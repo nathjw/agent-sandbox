@@ -1,11 +1,13 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
-`asb vm new [--name <id>] [-w <workspace>] [--profile <name>|none] [--sql|--no-sql]
+`asb vm new [--name <id>] [-w <workspace>] [--path <hostdir>] [--repo <url>] [--branch <b>]
+[--profile <name>|none] [--sql|--no-sql]
 [--path <hostdir>] [--repo <url>] [--branch <name>] [--cpus N] [--memory <s>] [--disk <s>]
 [--workspace-disk-size <s>] [--no-launch-claude] [--recreate] [--reuse-disk] [--fresh-disk]
 [--debug-password <pw>] [--network {nat|external}] [--external-nic <name>] [--with-repo]`
 
-Defaults: id = cwd basename; workspace = `default`; network = nat. Conflicting flags (exit 2):
+Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
+create creates that workspace INSTEAD as the launch target in addition to default); network = nat. Conflicting flags (exit 2):
 `--reuse-disk`+`--fresh-disk`, `--sql`+`--no-sql`, `--external-nic`+`--network nat`.
 
 ## Pre-flight (before any step)
@@ -21,8 +23,8 @@ Defaults: id = cwd basename; workspace = `default`; network = nat. Conflicting f
    `none` = base only). Load profile manifest (`sqlAutoStart`, `injectGitCredentials`,
    `imageVariant`, `requireRepoConsent`).
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
-   host git config (`git -C <repoDir> config --get user.name/email` when a workspace path
-   exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
+   host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
+   hostPath exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
    after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and no
    `--with-repo`.
 6. Workspace-disk decision: orphaned VHDX exists for the id?
@@ -53,7 +55,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown per topology) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: repo-source resolution — (a) cwd is a git repo (and no `--repo`): capture host state (committed+WIP) via bundle → install into `/data/workspace/<repoName>`; (b) `--repo` (or `--with-repo` without a cwd repo): in-guest proxy-aware `gh repo clone <slug> <path> -- --recurse-submodules --filter=blob:none` + optional branch checkout (parse: bare slug / https / ssh URL; parse failure = loud error; idempotency: skip when `<path>/.git` exists); (c) neither: empty workspace. `--path` overrides the host workspace dir |
+| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source resolution — (a) the workspace's hostPath (cwd or `--path`) is a git repo (and no `--repo`): capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) `--repo` (or `--with-repo` with no host repo): in-guest proxy-aware `gh repo clone <slug> <inVmPath> -- --recurse-submodules --filter=blob:none` + optional branch checkout (parse: bare slug / https / ssh URL; parse failure = loud error; idempotency: skip when `<inVmPath>/.git` exists); (c) neither: empty workspace. hostPath + origin stamped on the workspace record |
 | 17 | Pushing Claude config | dotClaude bundle push (hash stamped) + `.claude.json` defaults + SQL marker |
 | 18 | Saving sandbox state | final Status=Ready write |
 
@@ -61,7 +63,8 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 
 - Sandbox connectivity probe (SSH reachable, privnet route live).
 - Launch Claude unless `--no-launch-claude` (§verbs-core run-launch).
-- Completion banner: id, VM names, IPs, workspace path, ssh block/one-liner, next-step hints.
+- Completion banner: id, VM names, IPs, active workspace name + inVmPath + hostPath, ssh
+  block/one-liner, next-step hints.
 - Debug password (`--debug-password`): stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&
   shred -u` (never argv) + sshd drop-in `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf`
   (`PasswordAuthentication no`) + restart ssh — console (VM Connect) login only; SSH stays key-only.

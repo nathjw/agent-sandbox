@@ -34,8 +34,9 @@
 
 Sandboxes dir listing rule: enumerate NON-recursively `sandboxes/*/state.json` (dot-dirs and
 `.bak`/`.tmp` never match). An id must match `[A-Za-z0-9._-]+` (single path segment, no `..`);
-`default` is reserved for workspaces; `_global` is reserved as a secrets scope and rejected as
-a sandbox id.
+Workspace names: `[A-Za-z0-9._-]+`, unique per sandbox; `_global` is reserved as a secrets
+scope and rejected as a sandbox id. `default` is a REQUIRED workspace (always present; the
+create pipeline provisions it first).
 
 ## state.json schema (clean schema, version 1, camelCase, enums as names)
 
@@ -54,7 +55,6 @@ a sandbox id.
   "cidrOctet": 5,                        // 2..254
   "sandboxIp": "10.42.5.10",
   "gatewayIp": "10.42.5.2",
-  "workspacePath": "C:\\repos\\my-project",   // host dir
   "workspaceDiskPath": "C:\\Users\\…\\workspaces\\my-project.vhdx",
   "workspaceDiskSizeBytes": 53687091200,
   "caFingerprintSha256": "…",
@@ -75,7 +75,10 @@ a sandbox id.
   "sqlAutoStart": false,                      // null = unset → profile default
   "desktopEnvironment": null,                 // (deferred) "xfce" | "gnome"
   "desktopToolingHash": null,                 // (deferred)
-  "workspaces": [ {"name":"feature-x","inVmPath":"/data/workspace/feature-x"} ]  // named ws beyond default
+  "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default
+    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\\repos\\my-project"},
+    {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null}   // hostPath null = not host-bound
+  ]
 }
 ```
 

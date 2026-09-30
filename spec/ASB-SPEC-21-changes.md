@@ -86,3 +86,28 @@ Every future spec edit appends here — this is what keeps changes simple and co
   image keys unchanged (`sandbox`/`gateway`/`pentest-sandbox`), `--images` flag unchanged.
   The downloaded Ubuntu cloud image remains "the base image" (distinct artifact:
   base → template → clone). Hash input, PoC list, and all semantics unchanged.
+
+## 2025-09-30 — Workspaces become first-class (big change)
+
+- `state.workspaces` now lists EVERY workspace, including `default` (which always exists and is
+  provisioned first by create). Record: `{name, inVmPath, hostPath, origin?, branch?, createdAt}`.
+- `state.workspacePath` (host dir) REMOVED — replaced by per-workspace `hostPath`. One sandbox
+  can serve many host dirs/repos: each workspace binds its own host dir; `hostPath` may be
+  null (not host-bound).
+- Active workspace per invocation: `-w <name>`, default `default`. Create resolves the active
+  workspace (`-w` at create creates that workspace in addition to `default`) and stamps
+  hostPath/origin on it (step 16). Run create-or-adopt updates `hostPath` when the invocation
+  runs from a different host dir. Sync mirrors workspace hostPath ↔ inVmPath; `--path`
+  overrides and may persist to the record (decision below).
+- Affected: §02 schema, §10 create (defaults, git-identity pre-flight, step 16, banner),
+  §11 warm-run (active-workspace resolution, claude launch cwd), §12 repo-sync (workspaces
+  section + sync gates), §15 list/banner, §22 unit + e2e.
+- OPEN DECISIONS (user to confirm):
+  1. `vm sync --path` override: persist to the workspace record, or invocation-only?
+  2. `default` workspace naming: keep the name `default` (with inVmPath
+     `/data/workspace/default`), or keep the legacy flat path `/data/workspace` for default
+     only? (Spec now assumes uniform `/data/workspace/<name>` including default.)
+  3. Should ad-hoc workspaces created without a host dir be allowed to gain one later via
+     `vm run -w <name>` from a host dir (adopt-and-bind), or stay unbound?
+  4. Disk-per-workspace? (Current design: ONE shared workspace VHDX for all workspaces in the
+     sandbox; per-workspace disks would change §19 + delete semantics.)

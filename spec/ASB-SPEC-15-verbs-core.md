@@ -7,7 +7,8 @@ for elevation/exit codes and §warm-run for start/stop/run.
 ## `vm list [--json]`
 
 Scan `~/.agent-sbx/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
-ID, Status, VMs state, IPs, Network (nat/external), Profile, Workspaces, hostServices note.
+ID, Status, VMs state, IPs, Network (nat/external), Profile, Workspaces (each with hostPath
+or `-`), hostServices note.
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
 (they're handled by `rm --force`).
 
@@ -83,5 +84,6 @@ entries; prints per-image up-to-date/rebuilt + hash.
 
 ## Launch banner (create + run completion)
 
-Sandbox/gateway names + IPs, workspace host+guest paths, ssh one-liner, `asb vm code` hint,
+Sandbox/gateway names + IPs, ACTIVE workspace name + host+guest paths, ssh one-liner,
+`asb vm code` hint,
 SQL state hint. Claude-forwarding hint: `asb vm run <id> -- -c`.

@@ -24,7 +24,7 @@ defaults; script always exits 0 once it can emit the block.
 
 ## Install / apply (destination side)
 
-`install-repo-bundle.sh <bundle> <workspaceRoot> <workspacePath> <originUrl?> <branch?>
+`install-repo-bundle.sh <bundle> <workspaceRoot> <clonePath> <originUrl?> <branch?>
 <head> <snapshotCommit?>`: mkdir -p root → `git clone <bundle> <path>` (NO proxy egress) →
 checkout `-B <branch> <head>` (or detached) → replay WIP (snapshot tree as uncommitted changes)
 → re-point origin when supplied → re-assert upstream tracking → best-effort identity fetch.
@@ -34,7 +34,7 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
 ## `vm sync push [<id>] [--path <host>] [--force] [--full]` (host → VM) / `pull` (VM → host)
 
 1. Resolve id (cwd default) + host repo dir (`--path` or cwd); refuse when the sandbox state has
-   no WorkspacePath; state must be Ready; reachability probe (SSH) before any transfer.
+   the active workspace has no hostPath (and no `--path` override); state must be Ready; reachability probe (SSH) before any transfer.
 2. Inspect BOTH sides (`inspect-repo.sh` in-guest; host `git` directly).
 3. Gates (refuse without `--force`): dirty destination; divergence (destination has commits the
    source lacks); origin mismatch; not-Ready state.
@@ -50,17 +50,28 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
    untracked + deletions land UNCOMMITTED on the matched HEAD; `.gitignore`d files not synced;
    staged/unstaged distinction flattened.
 
-## Named workspaces
+## Workspaces (first-class)
 
-- Path `/data/workspace/<name>`; name `[A-Za-z0-9._-]+` (single segment, no `..`), `default`
-  reserved (the default workspace is the sandbox's primary, never listed in state.workspaces).
-- Create-or-adopt verbs (`vm new -w`, `vm run -w`): provision if missing —
-  inspect default workspace's origin → probe `test -d <target>/.git` (idempotency) → in-guest
-  proxy-aware `gh repo clone <originUrl> <target>` (branch = default) as agent; adopt = launch
-  into existing.
+- A sandbox holds one or more workspaces; EVERY one appears in `state.workspaces`, including
+  `default`. `default` always exists (provisioned first by create). Record per workspace:
+  `{name, inVmPath, hostPath, origin?, branch?, createdAt}` where
+  - `inVmPath` = `/data/workspace/<name>` (name `[A-Za-z0-9._-]+`, single segment, no `..`),
+  - `hostPath` = the host dir bound to this workspace (null when the sandbox was created
+    without one, or for ad-hoc named workspaces) — per-workspace host binding lets ONE sandbox
+    serve MANY host dirs/repos,
+  - `origin`/`branch` = the repo the workspace was provisioned from (informational).
+- Active workspace per invocation: `-w <name>` (default `default`).
+- Create-or-adopt verbs (`vm new -w`, `vm run -w`): provision if missing — clone source is
+  (in priority order) the workspace's own `--repo`/`--path` when given at create time, else the
+  `default` workspace's origin; probe `test -d <target>/.git` (idempotency) → in-guest
+  proxy-aware `gh repo clone <url> <target>` as agent; adopt = launch into existing and update
+  `hostPath` if the invocation's cwd/repo differs from the record.
 - Require-exists verbs (`vm shell/exec/code/sync` with `-w`): missing → clear error
-  ("workspace '<name>' does not exist; run 'asb vm <id> -w <name>' first").
-- `vm list` lists named workspaces.
+  ("workspace '<name>' does not exist; run 'asb vm run <id> -w <name>' first").
+- `vm list` lists all workspaces with hostPath (or `-`) per sandbox.
+- `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`;
+  `--path <host>` overrides the host side for the invocation (and MAY persist to the workspace
+  record when it differs — see open decisions §21).
 
 ## Host-side bundle service (GitBundleService equivalents)
 

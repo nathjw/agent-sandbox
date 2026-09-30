@@ -44,8 +44,9 @@
      lockdown re-apply (§hyperv-firewall); unelevated → skip + keep persisted set (pre-flight
      should have demanded elevation).
 4. Gateway-readiness probe (blocking; typed timeout error).
-5. Named workspace: `-w <name>` create-or-adopt (§repo-sync provision) for run/new;
-   require-exists for shell/exec/code/sync.
+5. Active workspace resolution: `-w <name>` (default `default`) — create-or-adopt for
+   run/new (§repo-sync), require-exists for shell/exec/code/sync. hostPath updated on the
+   workspace record when the invocation runs from a different host dir.
 6. Launch Claude.
 
 ## Claude launch (interactive TTY via ssh.exe)
@@ -53,7 +54,7 @@
 ```
 ssh -t -i <key> -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@<vm>.mshome.net
   "bash -lc '<quoted inner>'"
-inner = cd '<workspacePath>' && claude <forwarded args, each POSIX single-quoted>
+inner = cd '<active workspace inVmPath>' && claude <forwarded args, each POSIX single-quoted>
 ```
 Login shell (env from /etc/profile.d: proxy, placeholders, COLORTERM) is deliberate. Exit code
 propagated. Forwarded args = everything after a literal `--`.
