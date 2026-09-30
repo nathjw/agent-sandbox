@@ -15,8 +15,8 @@
 ## Binding record
 
 `{logicalName, credentialKey, headerName, targetHostPattern, targetPort?, scheme:
-raw|bearer|token|basic, basicUsername?}` — persisted in state (sandbox scope snapshot) and in
-the global store metadata; values only in the store.
+raw|bearer|token|basic, basicUsername?}` — snapshot in `state.security.secretBindings` and
+in the global store metadata; values only in the store.
 
 ## Presets
 

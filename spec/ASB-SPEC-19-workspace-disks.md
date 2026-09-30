@@ -8,8 +8,8 @@ group; the VHDX is ext4 and can be mounted by any tool if ever needed).
 
 ## `vm disk list [--json]` (deferred)
 
-Scan `~/.asb/workspaces/*.vhdx` + sizes; classify attached (a live sandbox state
-references the path) vs orphaned. Table: id, size, attached-to/orphaned.
+Scan `~/.asb/workspaces/*.vhdx` + sizes; classify attached (a live sandbox's `state.workspaceDisk.path` references the file) vs
+orphaned. Table: id, size, attached-to/orphaned.
 
 ## `vm disk rm <id> [--force]` / `vm disk prune [--force]` (deferred)
 

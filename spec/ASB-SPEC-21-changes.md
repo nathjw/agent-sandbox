@@ -402,3 +402,13 @@ Flat 20+-field schema grouped by concern (§02 rewritten):
 Field paths in §03/§10/§11/§15/§22 mapped (state.config.sizing, state.config.consolePassword,
 state.security.*, state.refresh.*); adoption story now expressed as which groups survive vs
 which is replaced.
+
+## 2025-09-30 — Consistency pass 3 (state.json grouping)
+
+- Mapped remaining flat-field references to grouped paths: §11 drift advisory
+  (`state.refresh.templateImageHash`), §10 early checkpoint (`security.caFingerprint`,
+  `security.secretBindings`), §10 create context (group seeds named), §10 preflight 4
+  (`config.profileName`), §18 (`state.desktop.toolingHash`/`environment`), §19
+  (`state.workspaceDisk.path`), §14 (`state.security.secretBindings`), §22 group-invariant test.
+- Verified: no old flat field names remain (caFingerprintSha256/workspaceDiskPath/
+  workspaceDiskSizeBytes/hostAccessPorts/configBundleHash/policyHash all absent outside §21).

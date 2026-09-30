@@ -17,8 +17,8 @@ Sequence (proxy-aware apt as agent, `DEBIAN_FRONTEND=noninteractive`):
 5. gnome extras: dconf system db keyfile `/etc/dconf/db/local.d/00-asb-gnome-rdp` (disable
    animations/hot-corners/wallpaper — system defaults, not locks) + mask Tracker indexer.
 6. `systemctl enable --now xrdp && systemctl restart xrdp`.
-Tooling hash (`DesktopToolingHash` in state) gates re-provisioning; `--de <other>` re-runs the
-installer for the new DE; last choice persisted (`DesktopEnvironment`).
+Tooling hash (`state.desktop.toolingHash`) gates re-provisioning; `--de <other>` re-runs the
+installer for the new DE; last choice persisted (`state.desktop.environment`).
 
 ## Password & connection
 

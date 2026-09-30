@@ -20,7 +20,7 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    `~/.asb/profiles/` (missing → error listing available profiles). Load its manifest
    (`injectGitCredentials`). `--agent <name>` must name an existing agent
    in `~/.asb/agents/` (missing → error listing available agents). Both are recorded:
-   profileName on the sandbox, agent on the default workspace record.
+   `config.profileName` on the sandbox, agent on the default workspace record.
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
    hostPath exists) → persisted `~/.asb/git-identity.json` → interactive prompt (persisted
@@ -49,7 +49,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
 | 2 | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
-| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
+| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, `security.caFingerprint`, `security.secretBindings`, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing |
 | 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
 | 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → run apply-egress-masquerade.sh (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
@@ -82,9 +82,9 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 
 ## Create context (the struct threaded through steps)
 
-Immutable: StateStore, Input (all CLI flags + resolved profile manifest), SandboxVmName,
-GatewayVmName, VSwitchName, GitIdentity. Mutable (set by steps, read later): BuildInfoSet,
-SandboxTemplate/GatewayTemplate, Octet, SandboxIp, GatewayIp, CaMaterial, HostAccessPorts,
+Immutable: StateStore, Input (all CLI flags + resolved profile manifest), VM names + vSwitch
+(they seed `vms`), GitIdentity. Mutable (set by steps, read later): BuildInfoSet,
+SandboxTemplate/GatewayTemplate, octet + IPs (seed `vms`), CaMaterial (seeds `security`),
 HostServices, State (seeded after step 3, mutated with checkpoint after each step).
 
 ## Error envelope

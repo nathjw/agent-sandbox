@@ -13,7 +13,7 @@
 6. **Sandbox VM** start.
 7. Clock push both guests: `sudo date -u -s @<epoch>` (best-effort; Hyper-V Time Sync is
    primary, htpdate steady-state).
-8. Drift advisories (never fatal): template stale (`state.TemplateImageHash ≠ current hash` →
+8. Drift advisories (never fatal): template stale (`state.refresh.templateImageHash ≠ current hash` →
    "…lacks any fixes made since… recreate when convenient"); CA expired/expiring
    ("…every TLS connection through the gateway fails…").
 
