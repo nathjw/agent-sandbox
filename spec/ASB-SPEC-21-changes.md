@@ -179,3 +179,10 @@ Every future spec edit appends here — this is what keeps changes simple and co
   had been mis-renamed to asb-sql.sh — resolves correctly now). Profile manifest fields are now
   just `injectGitCredentials` + `requireRepoConsent`. Warm-run refresh drops the SQL-marker
   re-apply. Affected §00, §01, §02, §06, §08, §10, §11, §13, §22 + artifacts.
+
+## 2025-09-30 — Workspace-disk adoption is implicit; drop `--reuse-disk`/`--fresh-disk`
+
+- `vm new` on an id with an existing VHDX adopts it unconditionally (idempotent ensure+prep;
+  no prompt); no VHDX → create new. No flags, no prompt. A brand-new disk for an occupied id
+  = delete the disk first (`vm delete --delete-disk`, deferred `vm disk` group). Affected
+  §10, §19, §22.

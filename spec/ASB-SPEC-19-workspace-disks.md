@@ -25,4 +25,6 @@ references the path) vs orphaned. Table: id, size, attached-to/orphaned.
 
 ## Adopt/reuse semantics (already in v1 via create)
 
-`--reuse-disk` / `--fresh-disk` / orphan prompt (§create-pipeline pre-flight).
+Adoption is IMPLICIT: `vm new` on an id with an existing VHDX adopts it automatically (no
+prompt, no flags — §create-pipeline pre-flight). A fresh disk for an occupied id requires
+deleting the disk first (`vm delete --delete-disk`, or the deferred `vm disk` group).

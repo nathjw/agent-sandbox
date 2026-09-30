@@ -3,12 +3,12 @@
 `asb vm new [--name <id>] [-w <workspace>]
 [--profile <name>|none]
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk-size <s>]
-[--workspace-disk-size <s>] [--no-launch-claude] [--recreate] [--reuse-disk] [--fresh-disk]
+[--workspace-disk-size <s>] [--no-launch-claude] [--recreate]
 [--debug-password <pw>] [--workspace-disk-size <s>]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
-create creates that workspace INSTEAD as the launch target in addition to default); network = nat. Conflicting flags (exit 2):
-`--reuse-disk`+`--fresh-disk`.
+create creates that workspace as the launch target in addition to default); network = nat.
+Conflicting flags (exit 2): none.
 
 ## Pre-flight (before any step)
 
@@ -26,9 +26,11 @@ create creates that workspace INSTEAD as the launch target in addition to defaul
    hostPath exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
    after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and the
    workspace has no host repo.
-6. Workspace-disk decision: orphaned VHDX exists for the id?
-   `--fresh-disk` → refuse (exit 1); `--reuse-disk` → adopt; else confirm-prompt (default
-   adopt). Adoption needs no special code (disk ensure + prep are idempotent).
+6. Workspace-disk decision (IMPLICIT): a VHDX exists for the id → adopt it (disk ensure + prep
+   are idempotent; nothing is deleted or prompted); none → create a new one. There is no
+   `--reuse-disk`/`--fresh-disk`: adoption is always implicit, and a brand-new disk for an id
+   whose disk exists is achieved by deleting the disk first (`vm delete --delete-disk` or the
+   deferred `vm disk` group).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
 8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.
