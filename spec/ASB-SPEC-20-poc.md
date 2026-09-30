@@ -83,5 +83,5 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
 
 ## Output
 
-Write results (pass/fail + measured numbers + deviations) to `~/.agent-sbx/poc-results.md` and
+Write results (pass/fail + measured numbers + deviations) to `~/.asb/poc-results.md` and
 fold any corrections back into §vm-factory/§network-model via §changes.

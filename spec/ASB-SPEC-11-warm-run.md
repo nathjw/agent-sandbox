@@ -45,7 +45,7 @@
 5. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
    `vm run` cannot create one (use `vm workspace new`). ADOPT NEVER MUTATES the workspace
    record (hostPath and agent are fixed at creation).
-6. Launch the workspace's recorded agent: resolve `~/.agent-sbx/agents/<agent>` → run
+6. Launch the workspace's recorded agent: resolve `~/.asb/agents/<agent>` → run
    `install` (idempotent, proxy-aware, on-demand for non-baked agents) → `health` check →
    interactive launch via the agent's `run` shape (`{agentHome}`, `{workspace}`, `{args}`).
    `--agent` is NOT allowed on run.

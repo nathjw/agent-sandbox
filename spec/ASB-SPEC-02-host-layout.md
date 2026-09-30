@@ -1,9 +1,9 @@
 # ASB-SPEC-02: Host Layout & State
 
-## `~/.agent-sbx/` layout
+## `~/.asb/` layout
 
 ```
-~/.agent-sbx/
+~/.asb/
   .build-info.json                 # template build metadata (per-image entries)
   base/
     noble-server-cloudimg-amd64.vhdx   # downloaded once, hash-verified
@@ -123,7 +123,7 @@ compat). Enum values persisted as names.
 
 ## Logging
 
-- File log per invocation under `~/.agent-sbx/logs/<yyyyMMdd-HHmmss>-<verb>.log` (structured
+- File log per invocation under `~/.asb/logs/<yyyyMMdd-HHmmss>-<verb>.log` (structured
   key=value lines, debug level controlled by `--debug`/env).
 - Console output is human-facing only (see §cli); secrets never logged (values revealed
   transiently; fingerprints only: `len=<n> sha256_8=<8hex>`).

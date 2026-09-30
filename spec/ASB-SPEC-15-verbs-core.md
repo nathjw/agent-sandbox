@@ -6,7 +6,7 @@ for elevation/exit codes and §warm-run for start/stop/run.
 
 ## `vm list [--json]`
 
-Scan `~/.agent-sbx/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
+Scan `~/.asb/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
 ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath or `-` + agent),
 hostServices note.
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
@@ -88,7 +88,7 @@ entries; prints per-image up-to-date/rebuilt + hash.
 
 - `new`: sandbox must be Ready + reachable; `-w` REQUIRED (no default — creating `default`
   again is an error; it always exists); `--agent` REQUIRED (must exist in
-  `~/.agent-sbx/agents/`); name rules per §repo-sync. Provisions per §repo-sync (mkdir +
+  `~/.asb/agents/`); name rules per §repo-sync. Provisions per §repo-sync (mkdir +
   agent-home + implicit repo source + agent config seed + install + health) and records it.
 - `delete`: refuse `default` (sandbox anchor); confirm (or `--force`); removes `<inVmPath>`
   (incl. agent-home) + the state record. Workspace disk (the VHDX) is untouched.

@@ -149,18 +149,18 @@ disk baseline is refused (grow-only) with both values in the error.
 
 | File | Location |
 |---|---|
-| state.json | `~/.agent-sbx/sandboxes/<id>/state.json` (+ `.bak`, `.tmp`, `.lock` sidecars) |
-| build info | `~/.agent-sbx/.build-info.json` |
-| secrets | `~/.agent-sbx/secrets/<scope>/<logical>.bin` (DPAPI) |
-| per-sandbox CA | `~/.agent-sbx/ca/<id>/asb-ca.crt` + `asb-ca.key` |
-| workspace VHDX | `~/.agent-sbx/workspaces/<id>.vhdx` |
-| base image | `~/.agent-sbx/base/noble-server-cloudimg-amd64.vhdx` |
-| clone VHDX | `~/.agent-sbx/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
+| state.json | `~/.asb/sandboxes/<id>/state.json` (+ `.bak`, `.tmp`, `.lock` sidecars) |
+| build info | `~/.asb/.build-info.json` |
+| secrets | `~/.asb/secrets/<scope>/<logical>.bin` (DPAPI) |
+| per-sandbox CA | `~/.asb/ca/<id>/asb-ca.crt` + `asb-ca.key` |
+| workspace VHDX | `~/.asb/workspaces/<id>.vhdx` |
+| base image | `~/.asb/base/noble-server-cloudimg-amd64.vhdx` |
+| clone VHDX | `~/.asb/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
 | host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
-| ports config | `~/.agent-sbx/profiles/<name>/ports.json` (single file; no defaults/local layers) |
-| profile manifest | `~/.agent-sbx/profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
-| agents | `~/.agent-sbx/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
-| git identity | `~/.agent-sbx/git-identity.json` |
+| ports config | `~/.asb/profiles/<name>/ports.json` (single file; no defaults/local layers) |
+| profile manifest | `~/.asb/profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
+| agents | `~/.asb/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
+| git identity | `~/.asb/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |
 
 ## Timestamps

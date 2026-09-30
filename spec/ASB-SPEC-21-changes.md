@@ -269,3 +269,9 @@ Commands:
 ## 2025-09-30 — `vm gateway allow rm` → `vm gateway allow remove`
 
 - Subverb renamed for surface consistency with `vm secret remove`. Affected §00, §15, §17, §22.
+
+## 2025-09-30 — State root `~/.agent-sbx/` → `~/.asb/`
+
+- Host state root renamed everywhere (specs only; artifacts had no host-root references).
+  Guest DNS names `host.agent-sbx.internal` / `direct.host.agent-sbx.internal` are UNCHANGED
+  (they are guest-facing names, not the host path). Affected all path-bearing specs.

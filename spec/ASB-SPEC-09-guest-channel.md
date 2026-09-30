@@ -14,7 +14,7 @@
 
 ## Host key / identity
 
-- CLI-managed key at `~/.agent-sbx/ssh/id_ed25519` (+`.pub`), generated on first use
+- CLI-managed key at `~/.asb/ssh/id_ed25519` (+`.pub`), generated on first use
   (`ssh-keygen -t ed25519 -N "" -C "asb <machine>"` or in-process ed25519 + OpenSSH marshal).
   Fall back to an existing `~/.ssh/id_ed25519|id_rsa|id_ecdsa` (probe pub+priv pair presence)
   before generating.

@@ -2,7 +2,7 @@
 
 ## Credential store (host)
 
-- Path: `~/.agent-sbx/secrets/<scope>/<logical>.bin`. Scope: `_global` (CLI token `global`) or
+- Path: `~/.asb/secrets/<scope>/<logical>.bin`. Scope: `_global` (CLI token `global`) or
   a sandbox id. Per-sandbox bindings override global on the
   `(LogicalName, TargetHostPattern, HeaderName)` triple.
 - Encryption: DPAPI (`CryptProtectData`, CurrentUser scope) over UTF-8 bytes; Go via

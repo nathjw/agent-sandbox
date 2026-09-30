@@ -6,7 +6,7 @@ linked: a profile shapes the gateway, an agent shapes the workspace. Neither is 
 built-in beyond the first-install seeds; there are NO defaults layer, NO local overrides, NO
 merging — a single profile and a single agent are each used as-is.
 
-## Agents (`~/.agent-sbx/agents/<name>/`) — decoupled from profiles
+## Agents (`~/.asb/agents/<name>/`) — decoupled from profiles
 
 An agent definition is a directory with `agent.json` (manifest) + `config/` (files seeded into
 the workspace's agent home on provision):

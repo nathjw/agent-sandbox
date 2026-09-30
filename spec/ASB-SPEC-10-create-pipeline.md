@@ -17,13 +17,13 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    `asb-net-<id>` (no suffix); names persisted in state.
 4. Profile selection: `--profile` wins; else state-existing profile (recreate re-prompts);
    No picker, no defaulting: `--profile <name>` must name an existing profile in
-   `~/.agent-sbx/profiles/` (missing → error listing available profiles). Load its manifest
+   `~/.asb/profiles/` (missing → error listing available profiles). Load its manifest
    (`injectGitCredentials`, `requireRepoConsent`). `--agent <name>` must name an existing agent
-   in `~/.agent-sbx/agents/` (missing → error listing available agents). Both are recorded:
+   in `~/.asb/agents/` (missing → error listing available agents). Both are recorded:
    profileName on the sandbox, agent on the default workspace record.
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
-   hostPath exists) → persisted `~/.agent-sbx/git-identity.json` → interactive prompt (persisted
+   hostPath exists) → persisted `~/.asb/git-identity.json` → interactive prompt (persisted
    after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and the
    workspace has no host repo.
 6. Workspace-disk decision (IMPLICIT): a VHDX exists for the id → adopt it (disk ensure + prep

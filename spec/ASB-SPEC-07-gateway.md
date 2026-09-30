@@ -76,7 +76,7 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 
 ## Per-sandbox CA
 
-- Generate per sandbox (create step 3, persisted `~/.agent-sbx/ca/<id>/`): RSA 2048, SHA-256,
+- Generate per sandbox (create step 3, persisted `~/.asb/ca/<id>/`): RSA 2048, SHA-256,
   self-signed, CN=`asb CA (<id>)`, O=agent sandbox, OU=asb; 365 days; basicConstraints
   CA:true pathlen:0 (critical); keyUsage keyCertSign|crlSign (critical); SKI. Write
   `asb-ca.crt` + unencrypted PKCS#1 `asb-ca.key`; dir ACL current-user only. SHA-256

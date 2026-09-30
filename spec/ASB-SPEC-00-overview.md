@@ -23,7 +23,7 @@ This spec set is **self-contained**: it is written to be built from directly, wi
 
 **Platform**: Windows 11 + Hyper-V only. Every verb exits early (code 3) on other hosts.
 
-**Environment**: single host; `~/.agent-sbx/` state root; per-VM SSH user `agent` (with
+**Environment**: single host; `~/.asb/` state root; per-VM SSH user `agent` (with
 passwordless sudo) on BOTH sandbox and gateway.
 
 ## Top-level security model (the product's reason to exist)
@@ -45,7 +45,7 @@ passwordless sudo) on BOTH sandbox and gateway.
 |---|------|----------|
 | 00 | overview | this file |
 | 01 | constants | every name, address, port, weight, timeout, default (single source of truth) |
-| 02 | host-layout | `~/.agent-sbx/` on-disk layout, state JSON schema, atomic-write rules |
+| 02 | host-layout | `~/.asb/` on-disk layout, state JSON schema, atomic-write rules |
 | 03 | vm-factory | base image download, template build, NoCloud seed, differencing clones, sizing, lifecycle (the PoC-critical spec) |
 | 04 | network-model | vSwitches, subnets, addressing, netplan shapes, detached apply, MASQUERADE |
 | 05 | hyperv-firewall | extended-ACL rule sets per NIC + host NAT/switch scripts (artifact refs) |

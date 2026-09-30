@@ -78,7 +78,7 @@ drives the REAL `asb` binary)
   `asb vm delete --force --delete-disk` after. Tests within a suite run sequentially against it
   (state-mutating tests) or in parallel where read-only (`list`, `ssh`, `logs`, `status`).
 - Fixture id prefix `asb-e2e-` + short suffix; fixtures name an explicit profile + agent (a fixture-local profile/agent is written into
-  `~/.agent-sbx/profiles|agents` by the harness).
+  `~/.asb/profiles|agents` by the harness).
 - Every test that starts/stops VMs is responsible for restoring the shared fixture to Running +
   Refreshed state (or its test is ordered last in the suite).
 - Suite selection flags: `-suite=core|network|sync|mount|lifecycle|full`; `-keep` to retain
@@ -132,7 +132,7 @@ dependency beyond the default allowlist.
 - Integration: build tag `integration`; temp dirs via `t.TempDir()`; skip guards
   (`SkipUnlessWindows`, `SkipUnlessHyperV`) print reason.
 - E2E: build tag `e2e`; every asb invocation logged (argv + exit + duration) to
-  `~/.agent-sbx/e2e-logs/<suite>-<test>.log`; assertions prefer observable state (state.json
+  `~/.asb/e2e-logs/<suite>-<test>.log`; assertions prefer observable state (state.json
   fields, `Get-VM`, in-guest `vm exec` probes) over stdout scraping (stdout asserted only where
   it IS the contract, e.g. banner, allow list annotations, exit codes).
 - No test talks to real external services beyond what the default allowlist already permits

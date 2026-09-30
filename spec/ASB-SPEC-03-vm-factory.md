@@ -8,7 +8,7 @@ hardware before the build is considered proven.
 
 - Ubuntu 24.04 cloud image for Hyper-V: `noble-server-cloudimg-amd64.vhdx` from
   `https://cloud-images.ubuntu.com/noble/current/` — ships as VHDX, no conversion needed. **[POC]**
-- Downloaded once per host to `~/.agent-sbx/base/`; verify SHA256 against the published
+- Downloaded once per host to `~/.asb/base/`; verify SHA256 against the published
   `.sha256` file (fetch and compare; mismatch → delete + re-download). Resumable download
   (Range) recommended; simple re-download acceptable v1.
 
@@ -26,7 +26,7 @@ Per template spec (sandbox, gateway):
    a. Render template → write cidata ISO (volume label `cidata`) containing:
       `user-data` = rendered template; `meta-data` = `instance-id: <templateLiveName>\nlocal-hostname: <templateLiveName>`.
       **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
-   b. Create differencing VHDX from the base image at `~/.agent-sbx/sandboxes/.templates/<base>.vhdx`
+   b. Create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
       (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <template.vhdx> -SizeBytes <spec disk>`).
    c. Create VM (Generation 2): `New-VM -Name <liveName> -Generation 2 -MemoryStartupBytes … -VHDPath …`;
       `Set-VM -AutomaticCheckpointsEnabled $false`; fixed memory (`Set-VMMemory -DynamicMemoryEnabled $false`);
@@ -108,5 +108,5 @@ the live name — acceptable v1: document "don't run two builds simultaneously")
 
 ## Template VM storage
 
-`~/.agent-sbx/sandboxes/.templates/<base>-<liveSuffix>.vhdx` + optional seed ISO. The `.templates`
+`~/.asb/sandboxes/.templates/<base>-<liveSuffix>.vhdx` + optional seed ISO. The `.templates`
 dot-dir is skipped by the sandbox-state glob.
