@@ -186,3 +186,8 @@ Every future spec edit appends here — this is what keeps changes simple and co
   no prompt); no VHDX → create new. No flags, no prompt. A brand-new disk for an occupied id
   = delete the disk first (`vm delete --delete-disk`, deferred `vm disk` group). Affected
   §10, §19, §22.
+
+## 2025-09-30 — Drop `--no-launch-claude`
+
+- `vm new` NEVER launches Claude; creating a sandbox and starting a session are separate acts
+  (launch via `vm run`). Affected §10, §22.

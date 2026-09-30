@@ -2,7 +2,7 @@
 
 `asb vm new [--name <id>] [-w <workspace>] [--profile <name>|none]
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
-[--no-launch-claude] [--recreate] [--debug-password <pw>]`
+[--recreate] [--debug-password <pw>]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace as the launch target in addition to default); network = nat.
@@ -64,7 +64,8 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 ## Post-pipeline (create tail)
 
 - Sandbox connectivity probe (SSH reachable, privnet route live).
-- Launch Claude unless `--no-launch-claude` (§verbs-core run-launch).
+- `vm new` does NOT launch Claude — creating a sandbox and starting a Claude session are
+  separate acts. Launch via `vm run` (immediately after create, or any time later).
 - Completion banner: id, VM names, IPs, active workspace name + inVmPath + hostPath, ssh
   block/one-liner, next-step hints.
 - Debug password (`--debug-password`): stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&

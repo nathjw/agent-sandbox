@@ -74,7 +74,7 @@ drives the REAL `asb` binary)
 ### Harness
 
 - **One shared sandbox per suite, not per test**: a suite-scoped fixture (`TestMain`) runs
-  `asb vm new` ONCE (with a fixture profile + `--no-launch-claude`) and tears down with
+  `asb vm new` ONCE (with a fixture profile; `vm new` never launches Claude) and tears down with
   `asb vm delete --force --delete-disk` after. Tests within a suite run sequentially against it
   (state-mutating tests) or in parallel where read-only (`list`, `ssh`, `logs`, `status`).
 - Fixture id prefix `asb-e2e-` + short suffix; all fixtures use the `none` profile by default
