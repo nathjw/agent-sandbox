@@ -32,7 +32,10 @@ create creates that workspace INSTEAD as the launch target in addition to defaul
    adopt). Adoption needs no special code (disk ensure + prep are idempotent).
 7. Grow-only check: `--disk` < variant template disk baseline (15G, pentest 30G) → refuse with
    both values.
-8. `--recreate`: run the remove flow FIRST (workspace disk preserved), then create.
+8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.
+   Explicit `--cpus/--memory/--disk` flags override; ABSENT flags reuse the persisted
+   `state.sizing` values (so a recreate keeps the sizing the user chose) — a fresh create with
+   no flags uses the §constants defaults.
 
 ## The 18 steps (sequential; each logs `[N/18] <description>`; checkpoint = persist running
 state record after the step; steps are idempotent-by-rerun where feasible)
@@ -43,7 +46,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink per topology (§network-model strategies); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, LastCompletedStep=3, CA fingerprint, effective allowlist, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
-| 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress [+hostsvc] gateway), workspace VHDX ensure+attach (sandbox), sizing overrides (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/topologyVersion/networkType |
+| 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress [+hostsvc] gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing/topologyVersion/networkType |
 | 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
 | 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (topology shape §network-model) → run apply-egress-masquerade.sh (60 s deadline) → DEPRIO sentinel handling (detached apply + route-settle poll) → host-services NIC netplan (external only) |
 | 7 | Installing CA on gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) |

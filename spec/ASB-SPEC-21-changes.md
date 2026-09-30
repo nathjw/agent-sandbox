@@ -111,3 +111,10 @@ Every future spec edit appends here — this is what keeps changes simple and co
      `vm run -w <name>` from a host dir (adopt-and-bind), or stay unbound?
   4. Disk-per-workspace? (Current design: ONE shared workspace VHDX for all workspaces in the
      sandbox; per-workspace disks would change §19 + delete semantics.)
+
+## 2025-09-30 — Persist applied VM sizing in state
+
+- New `state.sizing {cpus, memoryBytes, diskBytes}` — the APPLIED sandbox-VM sizing (source of
+  truth, previously only known to the retired VM tool). Stamped at create (step 4), updated by
+  `vm resize`. `vm new --recreate` reuses the persisted sizing when `--cpus/--memory/--disk`
+  are omitted; explicit flags override. Affected §02, §03, §10, §15, §22.

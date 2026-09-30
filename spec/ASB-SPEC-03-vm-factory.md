@@ -83,7 +83,9 @@ and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
 - `vm resize [--cpus] [--memory] [--disk]` (Stopped-only; disk grow-only via `Resize-VHD`):
   `Set-VMProcessor -Count`, `Set-VMMemory -StartupBytes` (fixed), `Resize-VHD -SizeBytes`.
   Refuse while Running with "VM must be stopped".
-- Sizing intent is persisted in state (source of truth); `Get-VM` reconciliation only in `vm list`.
+- Sizing is persisted in `state.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
+  source of truth for `vm resize` and for `--recreate`, which reuses them when the flags are
+  omitted); `Get-VM` reconciliation only in `vm list`.
 - Memory strings parsed per §constants grammar → bytes (16G → 17179869184).
 
 ## Lifecycle

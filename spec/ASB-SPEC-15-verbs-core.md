@@ -57,7 +57,7 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
 ## `vm resize [<id>] [--cpus N] [--memory <s>] [--disk <s>]`
 
 VM must be Stopped (else "VM must be stopped" exit 1); disk grow-only (`Resize-VHD` refused on
-shrink with both values); apply via Hyper-V (§vm-factory); persist resolved sizing in state.
+shrink with both values); apply via Hyper-V (§vm-factory); persist the new values into `state.sizing`.
 No flags → print current sizing. Conflicting/all-empty handling: at least one flag required
 (exit 2).
 
