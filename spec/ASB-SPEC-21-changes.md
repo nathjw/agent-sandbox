@@ -258,3 +258,10 @@ Commands:
   documents only what asb IS: updates are manual, no TUI, deferred verbs listed with designs.
   (The remaining "TUI CLI" phrasing in §00/§13 describes agent definitions — claude/codex are
   TUI CLIs — not the retired TUI feature.)
+
+## 2025-09-30 — No dropped-command references outside the changelog
+
+- Swept all specs: `vm usage`/`asb update`/the TUI/`vm recover` are no longer mentioned anywhere
+  outside §21. Deferred-but-designed features (desktop, disk group) keep "(deferred)" as
+  forward-scoping labels and are referenced by their spec ids (§desktop/§workspace-disks)
+  rather than as removals.

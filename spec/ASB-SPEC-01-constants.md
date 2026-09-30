@@ -162,7 +162,6 @@ disk baseline is refused (grow-only) with both values in the error.
 | agents | `~/.agent-sbx/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
 | git identity | `~/.agent-sbx/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |
-| diagnostics (post-v1) | `~/.agent-sbx/diagnostics/` |
 
 ## Timestamps
 

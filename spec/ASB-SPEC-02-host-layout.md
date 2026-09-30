@@ -32,8 +32,7 @@
     claude/                        # seeded at first install, never touched after
       agent.json, config/
     <name>/…
-  desktop/                         # (deferred) .rdp files
-  diagnostics/                     # (deferred)
+  desktop/                         # .rdp files (§desktop)
 ```
 
 Sandboxes dir listing rule: enumerate NON-recursively `sandboxes/*/state.json` (dot-dirs and
@@ -78,8 +77,8 @@ create pipeline provisions it first).
   "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
   "hostAccessPorts": [],                      // direct TCP ports (resolved hostServices tcp)
   "hostServices": [ {"name":"sql","port":1433,"protocol":"tcp"} ],
-  "desktopEnvironment": null,                 // (deferred) "xfce" | "gnome"
-  "desktopToolingHash": null,                 // (deferred)
+  "desktopEnvironment": null,                 // "xfce" | "gnome" (§desktop)
+  "desktopToolingHash": null,                 // (§desktop)
   "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default
     {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\\repos\\my-project", "agent":"claude"},
     {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null, "agent":"claude"}

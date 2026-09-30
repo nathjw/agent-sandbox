@@ -29,7 +29,7 @@ new: create always provisions the `default` workspace (with the given agent). Mi
 6. Workspace-disk decision (IMPLICIT): a VHDX exists for the id → adopt it (disk ensure + prep
    are idempotent; nothing is deleted or prompted); none → create a new one. There is no
    Adoption is always implicit; a brand-new disk for an id whose disk exists is achieved by
-   deleting the disk first (`vm delete --delete-disk` or the deferred `vm disk` group).
+   deleting the disk first (`vm delete --delete-disk` or the `vm disk` group, §workspace-disks).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
 8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.

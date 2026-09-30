@@ -116,7 +116,7 @@ dependency beyond the default allowlist.
 
 - Template build failure paths / cloud-init diagnostics (exercised by PoC P1/P2 on demand, not in
   the regular suite — too slow).
-- `desktop`/`disk` verbs (deferred features — suites added with them).
+- `desktop`/`disk` verbs (designed in §desktop/§workspace-disks; suites are added with them).
 
 ### Runtime budget
 

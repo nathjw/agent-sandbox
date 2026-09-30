@@ -9,7 +9,7 @@
   `golang.org/x/sys/windows` syscall. Value wrapper type with one-time `Reveal()`.
 - Never: on a command line (hidden prompt or `--stdin`), echoed, logged, or listed (list shows
   names + binding metadata only).
-- Reserved: `_global` rejected as a sandbox id; `__smb` (mount), `__desktop` (deferred) are
+- Reserved: `_global` rejected as a sandbox id; `__smb` (mount) and `__desktop` (§desktop) are
   reserved logical names.
 
 ## Binding record
