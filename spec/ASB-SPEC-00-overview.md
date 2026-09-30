@@ -19,8 +19,7 @@ This spec set is **self-contained**: it is written to be built from directly, wi
   `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|rm`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`
 - **NOT in v1** (designs exist in this spec where noted; build later): `vm desktop` (§desktop),
-  `vm disk list|rm|prune` (§workspace-disks), `vm usage` (dropped),
-  `asb update` (dropped; manual install), TUI (none).
+  `vm disk list|rm|prune` (§workspace-disks). Updates are manual (install script); no TUI.
 
 **Platform**: Windows 11 + Hyper-V only. Every verb exits early (code 3) on other hosts.
 

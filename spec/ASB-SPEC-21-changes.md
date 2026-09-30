@@ -251,3 +251,10 @@ Commands:
 - WSL2-based orphaned-disk recovery removed entirely (verb + design + §19 section + §22 probe).
   Orphaned workspace disks are managed as plain files (deferred `vm disk` group deletes them);
   a VHDX is ext4 and can be attached by any tool if ever needed.
+
+## 2025-09-30 — Remove history references from specs
+
+- The NOT-in-v1 list no longer names `vm usage`/`asb update`/the TUI as "dropped" — the spec set
+  documents only what asb IS: updates are manual, no TUI, deferred verbs listed with designs.
+  (The remaining "TUI CLI" phrasing in §00/§13 describes agent definitions — claude/codex are
+  TUI CLIs — not the retired TUI feature.)

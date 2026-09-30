@@ -114,7 +114,7 @@ compat). Enum values persisted as names.
 ```
 
 - Image keys: `sandbox`, `gateway` (`imageVariant` is NOT carried into asb v1 — the image
-  concept was dropped; `profile.json` carries no `imageVariant`).
+  concept does not exist in asb; `profile.json` carries no `imageVariant`).
 - Content hash input (EXACTLY): `"imageKey=<key>\n" + <expanded template>`. CPUs/memory/disk,
   role labels, and CLI version are NOT hash inputs (a CLI upgrade must not force a rebuild).
 - Each rebuild uses a fresh suffixed live name `<base>-<6hex>`; the OLD template is deleted by the

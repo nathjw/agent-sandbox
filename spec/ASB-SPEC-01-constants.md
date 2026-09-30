@@ -126,7 +126,6 @@ hardcode these; everything is referenced from here.
 | Netplan detached apply route-settle poll | bounded (see §network-model) |
 | Gateway readiness probe | 30 total, 1 s interval |
 | MASQUERADE script exec | 60 |
-| Session list | n/a (usage dropped) |
 
 ## Size-string grammar (disk/memory args)
 
