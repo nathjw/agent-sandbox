@@ -80,8 +80,13 @@ and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
 ## Sizing (replaces the retired tool's set/get)
 
 - Applied at clone time via create-vm.ps1 params (memory bytes, cpus, VHD size).
-- `vm resize [--cpus] [--memory] [--disk]` (Stopped-only; disk grow-only via `Resize-VHD`):
-  `Set-VMProcessor -Count`, `Set-VMMemory -StartupBytes` (fixed), `Resize-VHD -SizeBytes`.
+- `vm resize [--cpus] [--memory] [--disk] [--workspace-disk <s>]` (Stopped-only; both disks
+  grow-only via `Resize-VHD`): `Set-VMProcessor -Count`, `Set-VMMemory -StartupBytes` (fixed),
+  `Resize-VHD -SizeBytes` on the clone VHDX and/or the workspace VHDX. The workspace disk may
+  be resized while the VM is stopped; ext4 grows on the NEXT boot via the LABEL mount (add a
+  post-boot `resize2fs /dev/…` in-guest step on the first start after a workspace-disk grow —
+  one-shot, detected by comparing `state.sizing.workspaceDiskBytes` against the VHD's actual
+  size, or simply always run grow-only `resize2fs` at workspace-disk prep).
   Refuse while Running with "VM must be stopped".
 - Sizing is persisted in `state.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
   source of truth for `vm resize` and for `--recreate`, which reuses them when the flags are

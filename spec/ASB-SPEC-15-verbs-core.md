@@ -54,10 +54,14 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
   in profile config"); remove from `state.Allowlist` only; same live-apply-then-persist.
 - Typed outcomes with operator messages: Added / AlreadyPresent / Rejected / Failed.
 
-## `vm resize [<id>] [--cpus N] [--memory <s>] [--disk <s>]`
+## `vm resize [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]`
 
-VM must be Stopped (else "VM must be stopped" exit 1); disk grow-only (`Resize-VHD` refused on
-shrink with both values); apply via Hyper-V (§vm-factory); persist the new values into `state.sizing`.
+VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
+refused on shrink with both values); apply via Hyper-V (§vm-factory); persist new values into
+`state.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
+disk; the guest filesystem expands on next start (one-shot grow-only `resize2fs` at workspace
+disk prep, which is idempotent). No flags → print current sizing (VM disk + workspace disk).
+At least one flag required (exit 2).
 No flags → print current sizing. Conflicting/all-empty handling: at least one flag required
 (exit 2).
 

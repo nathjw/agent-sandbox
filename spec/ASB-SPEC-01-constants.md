@@ -136,7 +136,7 @@ hardcode these; everything is referenced from here.
 ## Size-string grammar (disk/memory args)
 
 `TryParseSize`: trailing letter K/M/G/T (case-insensitive) → IEC binary (K=2^10 … T=2^40);
-bare integer = bytes; numeric ≤ 0 or non-integer → invalid. Unparseable `--workspace-disk-size`
+bare integer = bytes; numeric ≤ 0 or non-integer → invalid. Unparseable `--workspace-disk-size` / `--workspace-disk`
 falls back to the 50 GiB default (never blocks create). `--disk` shrink vs the VARIANT template
 disk baseline is refused (grow-only) with both values in the error.
 

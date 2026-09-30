@@ -124,3 +124,10 @@ Every future spec edit appends here — this is what keeps changes simple and co
 - Removed from §02 schema and §10 early checkpoint. Recovery model: steps are idempotent, so an
   interrupted create is finished by re-running it from the top (or cleaned up by
   `vm delete --force`); no per-step resume cursor.
+
+## 2025-09-30 — `vm resize` gains `--workspace-disk`
+
+- Resize now covers both disks: `--disk` (VM root, Stopped-only) and `--workspace-disk`
+  (persistent /data VHDX). Both grow-only; state.sizing gains `workspaceDiskBytes`. Guest ext4
+  expands on next start via an idempotent grow-only `resize2fs` at workspace-disk prep.
+  Affected §01, §02, §03, §15, §22.

@@ -59,10 +59,11 @@ create pipeline provisions it first).
   "profileName": "cloud-authentication",      // null = none
   "networkType": "Nat",                       // Nat | External
   "networkTopologyVersion": 1,
-  "sizing": {                                 // APPLIED sandbox-VM sizing (persisted; source of truth
-    "cpus": 8,                                // for vm resize + --recreate; not what the template has)
+  "sizing": {                                 // APPLIED sizing (persisted; source of truth for
+    "cpus": 8,                                // vm resize + --recreate; not what the template has)
     "memoryBytes": 17179869184,
-    "diskBytes": 53687091200
+    "diskBytes": 53687091200,                 // sandbox VM root disk
+    "workspaceDiskBytes": 53687091200         // persistent /data VHDX
   },
   "templateImageHash": "…",                     // sandbox template content hash at clone time
   "caMaterialHash": "…",
