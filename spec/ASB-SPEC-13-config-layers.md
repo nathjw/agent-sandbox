@@ -54,7 +54,7 @@ wins over the built-in profile's (file-existence precedence at path resolution).
 
 ```jsonc
 { "sqlAutoStart": true, "injectGitCredentials": true,
-  "requireRepoConsent": false }    // --with-repo at create bypasses the consent gate (if ever used)
+  "requireRepoConsent": false }    // refuses git-identity prompt + repo provisioning unless the workspace is host-bound
 ```
 
 ## dotClaude layers (§sandbox-config)

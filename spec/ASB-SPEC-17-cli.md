@@ -12,7 +12,7 @@ asb vm run      [<id>] [-w <name>] [-- <args…>]
 asb vm resize   [<id>] [--cpus] [--memory] [--disk]
 asb vm shell|code|exec|ssh   (§verbs-core)
 asb vm gateway logs|allow (list|add|rm)
-asb vm sync     push|pull [<id>] [--path] [--force] [--full]
+asb vm sync     push|pull [<id>] [--force] [--full]
 asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
 asb vm mount|unmount  (§verbs-mount)
 ```

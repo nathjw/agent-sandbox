@@ -160,7 +160,7 @@ disk baseline is refused (grow-only) with both values in the error.
 | clone VHDX | `~/.agent-sbx/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
 | host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
 | ports config | embedded defaults + `profiles/<name>/ports.json` + `~/.agent-sbx/local/ports.json` |
-| profile manifest | `profiles/<name>/profile.json` (`sqlAutoStart`, `injectGitCredentials`, `imageVariant`, `requireRepoConsent`) |
+| profile manifest | `profiles/<name>/profile.json` (`sqlAutoStart`, `injectGitCredentials`, `requireRepoConsent`) |
 | local profile override | `~/.agent-sbx/local/profiles/<name>/…` (wins over built-in) |
 | git identity | `~/.agent-sbx/local/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |

@@ -31,10 +31,10 @@ checkout `-B <branch> <head>` (or detached) → replay WIP (snapshot tree as unc
 `checkout-host-state.sh` is the non-destructive-tree reshape variant used when the destination
 repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
 
-## `vm sync push [<id>] [--path <host>] [--force] [--full]` (host → VM) / `pull` (VM → host)
+## `vm sync push [<id>] [--force] [--full]` (host → VM) / `pull` (VM → host)
 
-1. Resolve id (cwd default) + host repo dir (`--path` or cwd); refuse when the sandbox state has
-   the active workspace has no hostPath (and no `--path` override); state must be Ready; reachability probe (SSH) before any transfer.
+1. Resolve id (cwd default); the host side is ALWAYS the active workspace's `hostPath`
+   (refuse when it is null); state must be Ready; reachability probe (SSH) before any transfer.
 2. Inspect BOTH sides (`inspect-repo.sh` in-guest; host `git` directly).
 3. Gates (refuse without `--force`): dirty destination; divergence (destination has commits the
    source lacks); origin mismatch; not-Ready state.
@@ -62,16 +62,17 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   - `origin`/`branch` = the repo the workspace was provisioned from (informational).
 - Active workspace per invocation: `-w <name>` (default `default`).
 - Create-or-adopt verbs (`vm new -w`, `vm run -w`): provision if missing — clone source is
-  (in priority order) the workspace's own `--repo`/`--path` when given at create time, else the
-  `default` workspace's origin; probe `test -d <target>/.git` (idempotency) → in-guest
-  proxy-aware `gh repo clone <url> <target>` as agent; adopt = launch into existing and update
+  IMPLICIT: the workspace's own `hostPath` repo when it has one (bundle-push its state), else
+  the `default` workspace's origin (in-guest proxy-aware `gh repo clone <url> <target>` as
+  agent); probe `test -d <target>/.git` (idempotency); adopt = launch into existing and update
   `hostPath` if the invocation's cwd/repo differs from the record.
 - Require-exists verbs (`vm shell/exec/code/sync` with `-w`): missing → clear error
   ("workspace '<name>' does not exist; run 'asb vm run <id> -w <name>' first").
 - `vm list` lists all workspaces with hostPath (or `-`) per sandbox.
-- `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`;
-  `--path <host>` overrides the host side for the invocation (and MAY persist to the workspace
-  record when it differs — see open decisions §21).
+- `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`.
+  NO `--path` flag: the binding is whatever the workspace record says. Re-binding a workspace to
+  a different host dir happens via `vm run -w <name>` from that dir (create-or-adopt updates
+  `hostPath`) — deliberate, visible, implicit.
 
 ## Host-side bundle service (GitBundleService equivalents)
 

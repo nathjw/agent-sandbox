@@ -153,3 +153,19 @@ Every future spec edit appends here — this is what keeps changes simple and co
 - Guest iptables LAN-hardening block in `apply-egress-masquerade.sh` KEPT as defense-in-depth
   (inert on a host-only /24).
 - Affected §00, §01, §02, §03, §04, §05, §07, §10, §11, §13, §15, §22.
+
+## 2025-09-30 — Repo provisioning fully implicit; drop `--repo`, `--branch`, `--path`, `--with-repo`
+
+- Repo source is IMPLICIT ONLY: a workspace is provisioned from its `hostPath` repo (cwd bundle
+  push) or, failing that, from the default workspace's origin (in-guest clone). NO explicit
+  repo/branch flags. Cloning a remote repo stays possible in-sandbox via plain `git clone`
+  through the proxy (or `vm sync push` from a host clone) — that is now the documented path.
+- `--path` dropped from BOTH `vm new` and `vm sync`: the host side is always the invocation cwd
+  (create) / the workspace record's `hostPath` (sync). Re-binding a workspace = `vm run -w` from
+  the new host dir (adopt updates `hostPath`) — resolves changelog open decision 1 (persist:
+  YES, via run-adopt; no flag needed) and simplifies decision 3 (adopt-and-bind is the ONLY
+  binding mechanism).
+- `--with-repo` dropped with `--repo` (it only existed to bypass the pentest consent gate);
+  `requireRepoConsent` profile field retained: it skips the interactive git-identity prompt and
+  repo provisioning when the workspace is not host-bound.
+- Affected §01, §10, §12, §13, §17, §22.

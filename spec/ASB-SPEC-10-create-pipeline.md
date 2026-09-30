@@ -1,10 +1,10 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
-`asb vm new [--name <id>] [-w <workspace>] [--path <hostdir>] [--repo <url>] [--branch <b>]
+`asb vm new [--name <id>] [-w <workspace>]
 [--profile <name>|none] [--sql|--no-sql]
-[--path <hostdir>] [--repo <url>] [--branch <name>] [--cpus N] [--memory <s>] [--disk <s>]
+[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk-size <s>]
 [--workspace-disk-size <s>] [--no-launch-claude] [--recreate] [--reuse-disk] [--fresh-disk]
-[--debug-password <pw>] [--with-repo]`
+[--debug-password <pw>] [--workspace-disk-size <s>]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace INSTEAD as the launch target in addition to default); network = nat. Conflicting flags (exit 2):
@@ -21,12 +21,12 @@ create creates that workspace INSTEAD as the launch target in addition to defaul
 4. Profile selection: `--profile` wins; else state-existing profile (recreate re-prompts);
    else interactive picker (shows profile sqlAutoStart default + cli-override indicator;
    `none` = base only). Load profile manifest (`sqlAutoStart`, `injectGitCredentials`,
-   `imageVariant`, `requireRepoConsent`).
+   `requireRepoConsent`).
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
    hostPath exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
-   after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and no
-   `--with-repo`.
+   after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and the
+   workspace has no host repo.
 6. Workspace-disk decision: orphaned VHDX exists for the id?
    `--fresh-disk` → refuse (exit 1); `--reuse-disk` → adopt; else confirm-prompt (default
    adopt). Adoption needs no special code (disk ensure + prep are idempotent).
@@ -58,7 +58,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source resolution — (a) the workspace's hostPath (cwd or `--path`) is a git repo (and no `--repo`): capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) `--repo` (or `--with-repo` with no host repo): in-guest proxy-aware `gh repo clone <slug> <inVmPath> -- --recurse-submodules --filter=blob:none` + optional branch checkout (parse: bare slug / https / ssh URL; parse failure = loud error; idempotency: skip when `<inVmPath>/.git` exists); (c) neither: empty workspace. hostPath + origin stamped on the workspace record |
+| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
 | 17 | Pushing Claude config | dotClaude bundle push (hash stamped) + `.claude.json` defaults + SQL marker |
 | 18 | Saving sandbox state | final Status=Ready write |
 
