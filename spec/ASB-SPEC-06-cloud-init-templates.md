@@ -1,8 +1,8 @@
 # ASB-SPEC-06: Cloud-Init Templates
 
-Three embedded templates in `artifacts/`:
-`sandbox-template.user-data.yaml.template` (sandbox), `gateway-sandbox-template.user-data.yaml.template` (gateway),
-`pentest-sandbox-template.user-data.yaml.template` (pentest sandbox variant). The templates' inline
+Two embedded templates in `artifacts/`:
+`sandbox-template.user-data.yaml.template` (sandbox) and
+`gateway-template.user-data.yaml.template` (gateway). The templates' inline
 comments are normative — they carry the WHY for every line; do not trim them.
 
 ## Include mechanism
@@ -52,7 +52,7 @@ Bakes (summary; the template is the source of truth):
   git-credential"`, gh git_protocol https).
 - NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
 
-## Gateway template (`gateway-sandbox-template.user-data.yaml.template`)
+## Gateway template (`gateway-template.user-data.yaml.template`)
 
 - NEW (asb decision): user `agent` with passwordless sudo (one SSH user everywhere); no `ubuntu` user.
 - Packages: squid-openssl (NOT stock squid — no TLS), openssl, ca-certificates, dnsmasq,
@@ -70,13 +70,6 @@ Bakes (summary; the template is the source of truth):
   (`security_file_certgen -c -s /var/lib/ssl_db -M 32MB` + chown); create spool dir; chmod log
   dir; bake INPUT rules (privnet tcp/3128, udp/53) + `netfilter-persistent save` + enable;
   enable dnsmasq + squid (enable-not-start — squid needs the per-sandbox CA first).
-
-## Pentest template (`pentest-sandbox-template.user-data.yaml.template`)
-
-Same base shape as the sandbox template minus .NET/protoc; plus nmap, nikto, sqlmap, python3-venv;
-runcmd installs AWS CLI v2, ffuf, nuclei (+httpx/subfinder/jwt_tool per the template), all
-best-effort (`|| true`-wrapped, warnings non-fatal). Nuclei templates NOT pre-downloaded
-(egress-scoped). Sizing: mem 8G / disk 30G; content-hash key `pentest-sandbox`.
 
 ## Template rendering (CLI side)
 

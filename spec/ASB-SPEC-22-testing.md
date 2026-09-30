@@ -27,7 +27,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/state` build-info | hash input EXACTLY `imageKey+template` (add a cpus field → hash UNCHANGED); selective rebuild preserves unselected entries; suffixed-name rotation |
 | `internal/config` merge | deep-merge semantics: scalar/whole-array replacement (not concat), object recursion; 3-layer precedence; local-profile-wins-over-builtin; missing base → empty |
 | `internal/config` hostService resolution | protocol default http; legacy hostAccess fold + warn-once; duplicate name/port rejection; ordering by port |
-| `internal/config` profile manifest | imageVariant resolution (null/default→sandbox, pentest→pentest-sandbox, unknown→error); injectGitCredentials filter drops github-token from both sets; requireRepoConsent semantics |
+| `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets; requireRepoConsent semantics |
 | `internal/config` dotClaude bundle | settings deep-merge; agents/skills/commands file overlay; CLAUDE.md/status-line replace; host-CLAUDE.md only-when-absent rule; `.credentials.json` exclusion (copy-time + final sweep); bundle hash determinism |
 | `internal/secrets` bindings | preset builders (claude = 1 binding; gh = 3 bindings with exact hosts/schemes/username); merge (sandbox-over-global per triple); profile filter hard-block + warn |
 | `internal/sync` bundle logic | metadata block parser (marker position, missing marker → is_git_repo=false, partial keys → defaults); thin vs full bundle decision; gate evaluation table (dirty/diverged/origin-mismatch/not-ready × force/full) as pure decision functions |
@@ -94,7 +94,7 @@ drives the REAL `asb` binary)
 | **sync** | same sandbox + a second host clone dir | `vm sync push` (clean host repo → guest tree matches incl. uncommitted file); dirty-destination refusal + `--force` stash path; `--full` bypasses in-sync no-op; `vm sync pull` back to the second clone (tree equality via git diff --exit-code); `-w` workspace create-or-adopt then require-exists failure for shell/exec; per-workspace hostPath: sync `-w` to a SECOND host dir on the same sandbox (multi-host-dir reuse: workspace record's hostPath used, `--path` override updates the record) |
 | **mount** | same sandbox | `vm mount` (drive appears; file written host→guest visible via `vm exec cat`); `vm unmount` (drive gone; smbd stopped) |
 | **lifecycle** (order-sensitive, runs LAST) | same sandbox | `vm stop` (both Off; `.mshome.net` unreachable) → `vm start` (gateway first observable via readiness order; clock sane: `vm exec date` within 5 min of host) → drift warnings appear (bump template hash in build-info → `vm start` prints TemplateStale; restore) → `vm stop --all` skips non-running |
-| **recreate/pentest** (own fixtures, not shared) | separate sandboxes | `vm new --recreate` preserves workspace disk content (marker file survives) and re-rolls VM name suffix; pentest variant: `--profile pentest` (or fixture local profile with imageVariant) → distinct template built; `requireRepoConsent` gate refuses without `--with-repo` |
+| **recreate** (own fixture, not shared) | separate sandbox | `vm new --recreate` preserves workspace disk content (marker file survives) and re-rolls VM name suffix; sizing reuse: recreate with no sizing flags re-applies `state.sizing` |
 
 ### Secrets suite (no shared fixture needed)
 

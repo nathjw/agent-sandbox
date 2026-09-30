@@ -30,7 +30,7 @@ the global store metadata; values only in the store.
 ## Merge & profile filter
 
 `MergeBindings(sandbox, global)`: sandbox wins per triple. Profile `injectGitCredentials=false`
-(e.g. pentest): drop the `github-token` binding from BOTH the global and sandbox sets at create
+(when a profile sets it): drop the `github-token` binding from BOTH the global and sandbox sets at create
 AND warm refresh; an explicit per-sandbox github-token binding is ALSO dropped (hard block +
 warn — operator asked for what the profile forbids). Anthropic token untouched.
 

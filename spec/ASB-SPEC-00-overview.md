@@ -71,8 +71,8 @@ passwordless sudo) on BOTH sandbox and gateway.
 
 Embeddable files, self-contained, asb-branded:
 
-- `sandbox-template.user-data.yaml.template` / `gateway-sandbox-template.user-data.yaml.template` /
-  `pentest-sandbox-template.user-data.yaml.template` — cloud-init templates
+- `sandbox-template.user-data.yaml.template` + `gateway-template.user-data.yaml.template`
+  — cloud-init templates
 - `scripts/guest/*.sh|*.py` — in-guest scripts (positional-args contract)
 - `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 19 scripts)
 - `scripts/windows/*.ps1` — SMB drive-letter + local-path helpers

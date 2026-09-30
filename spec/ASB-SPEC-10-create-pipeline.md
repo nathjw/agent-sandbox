@@ -30,7 +30,7 @@ create creates that workspace INSTEAD as the launch target in addition to defaul
 6. Workspace-disk decision: orphaned VHDX exists for the id?
    `--fresh-disk` → refuse (exit 1); `--reuse-disk` → adopt; else confirm-prompt (default
    adopt). Adoption needs no special code (disk ensure + prep are idempotent).
-7. Grow-only check: `--disk` < variant template disk baseline (15G, pentest 30G) → refuse with
+7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
 8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.
    Explicit `--cpus/--memory/--disk` flags override; ABSENT flags reuse the persisted

@@ -16,8 +16,7 @@ hardware before the build is considered proven.
 
 Triggered explicitly, or automatically by step 1 of `vm new` when hashes changed.
 
-Per template spec (sandbox, gateway; pentest-sandbox when selected by a pentest profile or
-`--images`):
+Per template spec (sandbox, gateway):
 
 1. Compute the content hash: `sha256("imageKey=<key>\n" + <expanded template>)` where
    `<expanded template>` = template bytes with every `{{include:shared/<file>}}` replaced by the

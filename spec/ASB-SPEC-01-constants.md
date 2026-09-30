@@ -13,7 +13,6 @@ hardcode these; everything is referenced from here.
 | Gateway VM name | `asb-gw-<id>-<suffix>` | same suffix discipline |
 | Template sandbox VM base name | `asb-sbx-template` | live instances carry per-build `-<suffix>` |
 | Template gateway VM base name | `asb-gw-template` | |
-| Template pentest VM base name | `asb-sbx-pentest-template` | pentest variant only |
 | Private vSwitch (per sandbox) | `asb-net-<id>` | Internal vSwitch, no suffix |
 | Egress vSwitch (NAT topology) | `asb-egress` | shared, CLI-owned |
 | Egress vSwitch (external topology) | `egress-ext` | shared, create-once, bound to a physical NIC |

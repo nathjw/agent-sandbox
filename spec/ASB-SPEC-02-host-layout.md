@@ -108,13 +108,12 @@ compat). Enum values persisted as names.
   "images": {
     "sandbox":  {"templateVmName":"asb-sbx-template-x9y2z1","contentHash":"…","builtAt":"…","asbVersion":"0.1.0"},
     "gateway":  {"templateVmName":"asb-gw-template-…", "contentHash":"…", "builtAt":"…", "asbVersion":"…"},
-    "pentest-sandbox": { … }
   }
 }
 ```
 
-- Image keys: `sandbox`, `gateway`, `pentest-sandbox` (variant resolution: `imageVariant`
-  null/`default` → `sandbox`; `pentest` → `pentest-sandbox`; anything else → error).
+- Image keys: `sandbox`, `gateway` (`imageVariant` is NOT carried into asb v1 — the image
+  concept was dropped; `profile.json` carries no `imageVariant`).
 - Content hash input (EXACTLY): `"imageKey=<key>\n" + <expanded template>`. CPUs/memory/disk,
   role labels, and CLI version are NOT hash inputs (a CLI upgrade must not force a rebuild).
 - Each rebuild uses a fresh suffixed live name `<base>-<6hex>`; the OLD template is deleted by the

@@ -131,3 +131,12 @@ Every future spec edit appends here — this is what keeps changes simple and co
   (persistent /data VHDX). Both grow-only; state.sizing gains `workspaceDiskBytes`. Guest ext4
   expands on next start via an idempotent grow-only `resize2fs` at workspace-disk prep.
   Affected §01, §02, §03, §15, §22.
+
+## 2025-09-30 — Drop the pentest template + imageVariant
+
+- Second template variant removed (unused in practice). `artifacts/` now carries exactly TWO
+  templates (sandbox + gateway). `imageVariant` removed from `profile.json` and from build-info
+  image keys (keys: `sandbox`, `gateway` only). `requireRepoConsent`/`--with-repo` KEPT in the
+  manifest/CLI surface (generic repo-consent gate, decoupled from pentest). `injectGitCredentials`
+  filter kept (generic profile capability). Grow-only baseline is uniformly the sandbox
+  template's 15G. Affected §00, §01, §02, §03, §06, §10, §13, §14, §22.
