@@ -4,13 +4,13 @@
 # disk, formats it on first use, and mounts it via a LABEL= fstab entry. Per-workspace agent
 # homes (/data/workspace/<name>/agent-home/) are created at workspace-provision time, NOT here.
 #
-# This replaces a host-rendered, string-substituted bash one-liner. Every environment-specific
-# value (the disk label, the mount point, the on-disk dirs, the agent owner, even the fstab path)
-# now arrives as a POSITIONAL argument so the script body carries NO hardcoded paths and the CLI constants (ASB-SPEC)
-# constants stay the single source of truth. The CLI (WorkspaceDiskInitializer.PrepareAsync)
-# owns those constants and hands them to `sudo bash -c <this body> prepare-workspace-disk <args>`;
-# this file owns only the mechanics. Parameterising fstab_path also lets the integration tests
-# point the fstab append at a temp file instead of the real /etc/fstab.
+# Every environment-specific value (the disk label, the mount point, the workspace dir, the
+# agent owner, even the fstab path) arrives as a POSITIONAL argument so the script body carries
+# NO hardcoded paths and the CLI constants (ASB-SPEC §constants) stay the single source of
+# truth. The CLI owns those constants and hands them to
+# `sudo bash -c <this body> prepare-workspace-disk <args>`; this file owns only the mechanics.
+# Parameterising fstab_path also lets the integration tests point the fstab append at a temp
+# file instead of the real /etc/fstab.
 #
 # Positional arguments (all required):
 #   $1  disk_label        — ext4 label stamped on / probed for the data disk (prod: asb-data)
@@ -27,8 +27,8 @@
 #   * The blkid gate makes first-time-vs-reuse idempotent: when `blkid -L <label>` already resolves
 #     the labelled filesystem we skip mkfs ENTIRELY, so re-running on an existing disk never
 #     reformats (no data loss).
-#   * Mount by LABEL= (never /dev/sdX, which is not stable across reboots / disk re-enumeration /
-#     `set disk`); the LABEL= entry survives a reboot and a disk resize.
+#   * Mount by LABEL= (never /dev/sdX, which is not stable across reboots / disk re-enumeration);
+#     the LABEL= entry survives a reboot and a disk resize.
 #   * `nofail` keeps a missing disk from blocking boot; `0 2` are the standard dump/pass values for
 #     a non-root ext4 filesystem.
 
@@ -42,7 +42,7 @@ agent_owner="$5"
 # $6 use_data_disk — "disk" (default; Hyper-V attaches a dedicated VHDX data disk) or
 # "rootfs" (single-disk model: no second disk is attached, so the same /data layout is created on
 # the root filesystem instead). In rootfs mode steps 1-2 (detect/format/mount a data disk) are
-# skipped; the workspace layout is identical, so the repo provisioning downstream is unaffected.
+# skipped; the workspace layout is identical.
 use_data_disk="${6:-disk}"
 
 # The LABEL= mount line is DERIVED here from the label + mount point (single source of truth) so the
@@ -71,7 +71,7 @@ if [ "$use_data_disk" = "disk" ]; then
         mkfs.ext4 -q -L "$disk_label" "/dev/$datadisk"
     fi
 
-    # 2. Mount at the mount point via a LABEL= fstab entry (survives reboot + set disk).
+    # 2. Mount at the mount point via a LABEL= fstab entry (survives reboot + disk resize).
     mkdir -p "$mount_point"
     if ! grep -qF "$fstab_line" "$fstab_path"; then
         echo "$fstab_line" >> "$fstab_path"
@@ -88,6 +88,13 @@ fi
 # 3. Lay out the workspace root on the disk. Per-workspace agent homes
 #    (/data/workspace/<name>/agent-home/) are created at workspace-provision time, NOT here.
 mkdir -p "$workspace_dir"
+
+# 3b. Grow the filesystem into a resized VHDX (vm resize --workspace-disk): grow-only and
+#     idempotent — resize2fs on an already-full ext4 is a no-op, so this runs at every prep.
+#     Only meaningful on a MOUNTED filesystem (device form via the LABEL mount, not /dev/sdX).
+if [ "$use_data_disk" = "disk" ]; then
+    resize2fs "$mount_point" 2>/dev/null || true
+fi
 
 # 4. Restore ownership of the mount point and the workspace root.
 chown "$agent_owner" "$mount_point"

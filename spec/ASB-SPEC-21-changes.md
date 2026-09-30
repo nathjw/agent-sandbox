@@ -466,3 +466,14 @@ New SPEC-23 closes the "build from specs alone" gaps a fresh-eyes builder would 
 - Version stamping source (ldflags/BuildInfo), debug surface (`--debug`, `ASB_DEBUG`,
   `ASB_STATE_ROOT`, `NO_COLOR`), install/uninstall.ps1 contract + release layout.
 - Cross-refs: §00 map, §17 version, §13 seeded-content pointer, §22 ASB_STATE_ROOT fixture note.
+
+## 2025-10-01 — PoC readiness pass
+
+- SPEC-20 rewritten from a checklist into an operator-ready plan: materials list (scripts,
+  image URL, keypair, working dir), each PoC drives the REAL consolidated scripts
+  (build-template/create-vm/ensure-network/apply-firewall/prepare-workspace-disk double as
+  their own validation), explicit PASS criteria, per-PoC FAIL→fallback decision tree, results
+  format for ~/.asb/poc-results.md, order + time budget.
+- Artifact fix surfaced by the pass: prepare-workspace-disk.sh gains the grow-only `resize2fs`
+  step (§08/§03 described it; the script didn't have it) + remaining history phrasing removed;
+  bash -n clean.
