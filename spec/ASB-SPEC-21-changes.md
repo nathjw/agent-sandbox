@@ -441,3 +441,15 @@ which is replaced.
 - All cross-spec step-number references converted to step IDs (§00/§03/§05/§06/§07/§09/§12/
   §15/§17/§22); §03's template-build substeps lettered a-h → named anchors (render/disk/
   machine/boot/ssh-wait/cloud-init/stop/seed).
+
+## 2025-09-30 — Step consolidation second pass
+
+- Verified: every step-ID reference across specs resolves to a defined ID; zero numeric step
+  references remain; table ID set == run order.
+- Fixed: §12's workspace-new record tuple aligned to the full shape (createdAt; hostPath
+  parenthetical moved); §10 step `gateway-network` probe failure diagnostics anchored to
+  §vm-factory's `cloud-init` anchor (the old `3f` numbered ref).
+- Added an ordering rationale to §10: `firewall` deliberately comes AFTER
+  `bootstrap`/`workspace` — nothing before it needs egress (repo install is a local bundle-push
+  over SSH; agent install/health run on the next `vm run`), so the privnet NIC stays
+  permit-all during provisioning and deny-by-default locks in at the end.

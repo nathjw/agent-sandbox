@@ -54,7 +54,8 @@ checkpoint = persist the running state record after the step. Steps are idempote
 | `ca` | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, `security.caFingerprint`, `security.secretBindings`, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | `clone` | Cloning the VM pair | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp `vms` (names/ips/vSwitch/octet), `config.sizing`, `workspaceDisk`, `refresh.templateImageHash` |
-| `gateway-network` | Configuring the gateway network | cheap `cloud-init status` probe on both clones (seedless; catches a bad template) → privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → `apply-egress-masquerade.sh <mac>` (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
+| `gateway-network` | Configuring the gateway network | cheap `cloud-init status` probe on both clones (seedless; catches a bad template; failure
+      diagnostics per §vm-factory `cloud-init` anchor) → privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → `apply-egress-masquerade.sh <mac>` (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
 | `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) → readiness probe (blocking) |
 | `sandbox-config` | Configuring the sandbox | privnet netplan (static 10.42.N.10/24, route+DNS via gateway; DETACHED apply + IP poll) → §sandbox-config proxy env files + htpdate enable + docker restart-if-present → CA cert → trust store + `update-ca-certificates` |
 | `bootstrap` | Applying bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped); stamp `refresh.gitIdentityHash` |
@@ -68,8 +69,14 @@ sandbox-config → bootstrap → firewall → workspace → ready`.
 Rationale for the grouping: each step is one retryable unit whose sub-actions share a failure
 domain (gateway software config; sandbox software config; the workspace as a produced
 artifact). Sub-actions inside a step are individually idempotent, so a re-run covers a partial
-failure. `gateway-network` absorbs the old standalone cloud-init probe: clones are seedless, so
-the probe is a pre-flight of the same SSH session that pushes the netplans.
+failure. `gateway-network` absorbs the standalone cloud-init probe: clones are seedless, so the
+probe is a pre-flight of the same SSH session that pushes the netplans.
+
+Ordering note: `firewall` comes AFTER `bootstrap`/`workspace` on purpose — nothing before it
+needs egress (repo install is a local bundle-push over the SSH channel; agent install/health
+run on the NEXT `vm run`), so the privnet NIC stays permit-all during provisioning and the
+deny-by-default posture locks in at the end. The proxy env files pushed by `sandbox-config`
+only take effect for later logins.
 
 ## Post-pipeline (create tail)
 

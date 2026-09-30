@@ -72,7 +72,8 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   + `agent-home/`; repo source IMPLICIT (the invocation cwd if a git repo → bundle-push its
   state into `<inVmPath>`, else empty dir); seed the agent's `config/` files into
   `agent-home/`; run the agent's `install` (idempotent, proxy-aware) + `health` check; record
-  `{name, inVmPath, hostPath=cwd-or-null, agent}` in state. (Create's `workspace` step also provisions the default workspace the same way, before the
+  `{name, inVmPath, hostPath, agent, createdAt}` in state (hostPath = the invocation cwd, or
+  null when there is none). (Create's `workspace` step also provisions the default workspace the same way, before the
   first `vm run`.)
 - `vm run`/`shell`/`exec`/`code`/`sync`/`workspace delete|list` operate on EXISTING
   workspaces only: missing → clear error ("workspace '<name>' does not exist; run
