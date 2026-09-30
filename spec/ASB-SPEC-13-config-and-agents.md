@@ -27,7 +27,8 @@ the workspace's agent home on provision):
   forwarded args; omitted when none).
 - **health** — cheap probe (exit 0); run after install and before launch; failure = typed error.
 - First install seeds `agents/claude/` (empty config/, version-gated noop install) and
-  `profiles/default/`; never touched afterwards. Users create further agents/profiles by hand.
+  `profiles/default/`; never touched afterwards (exact seeded content: §first-run-and-outputs).
+  Users create further agents/profiles by hand.
 - Per-workspace: each workspace's agent home lives at `<inVmPath>/agent-home/` on the
   workspace disk (survives the delete→new recreate path). There is NO sandbox-wide agent
   config. The workspace record carries `"agent": "<name>"` — set at workspace creation,

@@ -85,5 +85,5 @@ asb/
 
 ## Versioning
 
-`asb version` prints semver + commit. Build-info stamps `asbVersion` (informational only —
+`asb version` prints semver + commit (§first-run-and-outputs for the source). Build-info stamps `asbVersion` (informational only —
 never a rebuild trigger).

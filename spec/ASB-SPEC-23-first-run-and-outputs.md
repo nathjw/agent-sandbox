@@ -1,0 +1,134 @@
+# ASB-SPEC-23: First Run, Seeds & Output Shapes
+
+Everything a fresh machine needs before the first `vm new`, and the exact machine-readable
+output shapes. (Consolidates the scattered "first install seeds…" statements into one contract.)
+
+## First run (implicit, on ANY command)
+
+The first `asb` invocation on a host performs, in order, before the command's own work:
+
+1. Create the `~/.asb/` skeleton (§host-layout tree; missing dirs created as touched —
+   `profiles/`, `agents/`, `logs/` created eagerly; the rest lazily).
+2. Seed `~/.asb/profiles/default/` IF ABSENT — never overwritten once present:
+   - `ports.json`:
+     ```json
+     { "hostServices": [], "networkAllow": {} }
+     ```
+   - `profile.json`:
+     ```json
+     { "injectGitCredentials": true }
+     ```
+3. Seed `~/.asb/agents/claude/` IF ABSENT:
+   - `agent.json` (EXACTLY):
+     ```json
+     {
+       "name": "claude",
+       "install": "claude --version >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash",
+       "run": "claude --settings {agentHome}/settings.json {args}",
+       "health": "claude --version"
+     }
+     ```
+   - `config/` — EMPTY directory (an empty config seeds nothing).
+   Seeding is content-addressed-if-absent: the CLI writes these files only when missing;
+   a user's edits are never clobbered.
+4. Probe Hyper-V availability (§vm-factory) — only for verbs that need it (§cli gating).
+
+No interactive first-run experience: no wizard, no prompts. `vm new` fails with the standard
+"missing --profile/--agent" usage error if the operator skips them; the error message lists the
+available profiles/agents (which after first run is exactly `default` / `claude`).
+
+## Agent install network note
+
+An agent whose `install` downloads artifacts (e.g. codex via npm) can only succeed for hosts
+whose download endpoints are in the effective allowlist. The default allowlist covers
+claude/anthropic/npm/github — codex-class installs work if their registry host is added to the
+profile's `networkAllow`. The health-check failure message must include this hint when the
+install ran but `health` failed:
+"agent '<name>' failed its health check: <stderr>. If it was installed from a download host,
+that host may not be in the profile's networkAllow."
+
+## Machine-readable output shapes
+
+### `vm list --json`
+
+```jsonc
+{
+  "sandboxes": [
+    {
+      "id": "my-project",
+      "status": "Ready",                    // state.status
+      "vms": { "sandbox": "Running", "gateway": "Running" },   // live Get-VM state
+      "ips": { "sandbox": "10.42.5.10", "gateway": "10.42.5.2" },
+      "profile": "cloud-authentication",
+      "network": "nat",                     // informational constant
+      "workspaces": [ {"name":"default","hostPath":"C:\\repos\\my-project","agent":"claude"} ],
+      "hostServices": [ {"name":"litellm","port":4000} ],
+      "sizing": { "cpus":8, "memoryBytes":17179869184, "diskBytes":53687091200, "workspaceDiskBytes":53687091200 }
+    }
+  ]
+}
+```
+
+### `vm secret list [<scope>] --json`
+
+```jsonc
+{
+  "scope": "global",                        // resolved scope name (global | <id>)
+  "secrets": [
+    { "logicalName": "github-token", "bindings": [
+        {"host":"api.github.com","header":"Authorization","scheme":"token"},
+        {"host":"github.com","header":"Authorization","scheme":"basic","username":"x-access-token"},
+        {"host":"codeload.github.com","header":"Authorization","scheme":"basic","username":"x-access-token"} ] }
+  ]
+}
+```
+(Names + binding metadata only; NEVER values.)
+
+### `vm workspace list <id>` (plain)
+
+```
+NAME       AGENT     HOST PATH
+default    claude    C:\repos\my-project
+feature-x  claude    -
+```
+
+### Create completion banner (exact layout)
+
+```
+Sandbox '<id>' is ready.
+
+  sandbox VM   asb-sbx-<id>-<sfx>   10.42.<N>.10   <Running>
+  gateway VM   asb-gw-<id>-<sfx>    10.42.<N>.2    <Running>
+  profile      <name>
+  workspace    default → /data/workspace/default  (agent: claude)
+               host: C:\repos\my-project
+  ssh          ssh -i "<key>" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL
+                 agent@<sandboxVm>.mshome.net
+  next         asb vm run <id>            (launch the workspace agent)
+               asb vm run <id> -- -c      (forward args to the agent)
+               asb vm code <id>           (VS Code Remote-SSH)
+```
+
+## Version & build stamping
+
+- Single source: the Go module's `debug.ReadBuildInfo` / ldflags `-X main.version=<semver>`
+  (CI-stamped). `asb version` prints `<semver>+<short-commit>` (dev builds: `0.0.0-dev`).
+- `.build-info.json`'s `asbVersion` is stamped at template build time from the same value;
+  informational only (never a rebuild trigger).
+
+## Debug surface
+
+- `--debug` flag on the root command: file-log level → debug, PowerShell argv + SSH argv logged
+  (secret values redacted to fingerprints).
+- Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
+  tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
+
+## Install / uninstall (manual; no self-update)
+
+- `install.ps1` (repo-root artifact, CI-published alongside releases): downloads the release
+  zip for the pinned version, extracts `asb.exe` to `%LOCALAPPDATA%\asb\bin`, adds that dir to
+  the user PATH (registry), prints `asb version` to verify.
+- `uninstall.ps1`: removes the PATH entry + the bin dir. Does NOT touch `~/.asb/` (state,
+  secrets, disks survive; explicit `asb vm delete --forget` / disk cleanup is the operator's act).
+- Release layout (CI): `asb_<version>_windows_amd64.zip` containing `asb.exe` +
+  `install.ps1`/`uninstall.ps1` are separate repo-root scripts fetched by the one-liner.

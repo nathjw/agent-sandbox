@@ -69,6 +69,7 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 20 | poc | hardware validation plan for §vm-factory (run before/with the build) |
 | 21 | changes | changelog of spec edits (append-only; keeps edits simple and complete) |
 | 22 | testing | three-tier test spec: unit / integration / e2e |
+| 23 | first-run-and-outputs | first-run seeding contract, machine-readable output shapes, banner, version, debug surface, install |
 
 ## Artifacts (`artifacts/` next to the specs)
 

@@ -453,3 +453,16 @@ which is replaced.
   `bootstrap`/`workspace` — nothing before it needs egress (repo install is a local bundle-push
   over SSH; agent install/health run on the next `vm run`), so the privnet NIC stays
   permit-all during provisioning and deny-by-default locks in at the end.
+
+## 2025-10-01 — Build-readiness pass: add §23 (first run, seeds, output shapes)
+
+New SPEC-23 closes the "build from specs alone" gaps a fresh-eyes builder would hit:
+- First-run contract: WHEN seeding happens (any command, implicit), WHAT is written (skeleton +
+  profiles/default ports.json/profile.json bodies + agents/claude agent.json EXACT content +
+  empty config/), never-overwrite rule, no interactive wizard.
+- Agent-install network note: allowlist-hosts caveat + the health-check failure hint text.
+- Machine-readable output shapes: `vm list --json`, `vm secret list --json`, workspace list
+  table, the create banner (exact layout).
+- Version stamping source (ldflags/BuildInfo), debug surface (`--debug`, `ASB_DEBUG`,
+  `ASB_STATE_ROOT`, `NO_COLOR`), install/uninstall.ps1 contract + release layout.
+- Cross-refs: §00 map, §17 version, §13 seeded-content pointer, §22 ASB_STATE_ROOT fixture note.
