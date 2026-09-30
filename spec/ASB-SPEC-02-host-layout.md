@@ -72,10 +72,8 @@ create pipeline provisions it first).
   "gitIdentityHash": "…",
   "secretsHash": "…",
   "policyHash": "…",
-  "hostVnicIpApplied": "172.20.48.1",         // last Default-Switch host IP the lockdown used
   "allowlist": ["extra.example.com"],         // per-sandbox extra allow hosts (vm gateway allow)
   "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
-  "hostAccessPorts": [],                      // direct TCP ports (resolved hostServices tcp)
   "hostServices": [ {"name":"sql","port":1433,"protocol":"tcp"} ],
   "desktopEnvironment": null,                 // "xfce" | "gnome" (§desktop)
   "desktopToolingHash": null,                 // (§desktop)
@@ -86,7 +84,7 @@ create pipeline provisions it first).
 }
 ```
 
-Deserialization guards: `hostAccessPorts`, `hostServices`, `workspaces` must deserialize null →
+Deserialization guards: `hostServices`, `workspaces` must deserialize null →
 empty slice (Go: custom UnmarshalJSON or pointer+coalesce). Unknown fields ignored (forward
 compat). Enum values persisted as names.
 

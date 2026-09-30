@@ -58,7 +58,7 @@
 typed GuestCommandTimeout (named VM + duration; never a raw cancel). Streaming variant
 `RunStreaming(vm, cmd, onLine)` for log tails in-process. Proxy-aware exec wrapper
 (`RunAgentCommand(vm, inner, opts)`) prepends
-`env HTTP_PROXY=http://<gw>:3128 HTTPS_PROXY=… NO_PROXY=localhost,127.0.0.1,direct.host.agent-sbx.internal NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`
+`env HTTP_PROXY=http://<gw>:3128 HTTPS_PROXY=… NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`
 to the shape-2 argv — used by repo clone, tooling installs, anything touching the network as agent.
 
 ## File push/pull (staged-finalize contract — preserve exactly)

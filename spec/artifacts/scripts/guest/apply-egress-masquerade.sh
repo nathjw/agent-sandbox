@@ -2,29 +2,29 @@
 # apply-egress-masquerade.sh
 # ============================================================================
 # Rewrites the gateway's NAT/FORWARD path onto the CLI-owned EGRESS NIC, then
-# persists it. Runs POST-CLONE (from ASB-SPEC §create-pipeline step 6) because the
-# egress NIC does not exist at template-build time and its kernel interface name
-# is not guaranteed — so the template bakes NO `-o eth0` MASQUERADE and this script
+# persists it. Runs POST-CLONE (from create step 6) because the egress NIC does
+# not exist at template-build time and its kernel interface name is not
+# guaranteed — the template bakes NO `-o ethX` MASQUERADE and this script
 # discovers the egress interface by MAC and installs the correct rules.
 #
 # Positional args (via `sudo bash -c <body> <name> <args>` — see
-# ASB-SPEC §guest-invocation):
+# ASB-SPEC §guest-channel RootBashScriptInvocation):
 #   $1  egress NIC MAC (colon-separated lowercase, e.g. 00:15:5d:01:23:45)
-#   $2  gateway's own privnet IP (e.g. 10.42.5.2) — Squid is rebound to listen ONLY on this
-#       sandbox-facing address (see the http_port rebind below). Optional/empty is tolerated
-#       (the rebind is then skipped, leaving Squid on its template 0.0.0.0 bind).
 #
-# The privnet interface keeps its stable netplan set-name (`privnet`); the egress
-# interface was renamed to `egress` by the egress netplan. We resolve the egress
-# interface from its MAC (not its set-name) so this is robust even if the netplan
-# rename has not settled yet. eth0 is the mgmt plane only (its ACL blocks non-mgmt
-# traffic), so we strip its DHCP default route AND its DHCP-supplied resolver
-# entirely — leaving either in place is a black-hole trap (route) or a ~10s lookup
-# stall (resolver) whenever eth0's lease is the one consulted.
+# NOTES:
+#   * eth0 deprioritization is BAKED into the template
+#     (/etc/netplan/91-eth0-deprio.yaml, use-routes/use-dns false) — this script
+#     does NOT touch netplan and runs NO netplan apply (a synchronous apply
+#     would tear down the SSH control channel NIC mid-exec anyway).
+#   * The egress netplan (static 192.168.63.N/24, metric-50 default route via
+#     192.168.63.1) is pushed by the CLI BEFORE this script runs; its
+#     route-settle poll happens there.
+#   * Squid rebind to the privnet address is DROPPED as redundant: the INPUT
+#     lockdown below makes the egress NIC unreachable from outside the privnet
+#     plane, so the baked 0.0.0.0 bind exposes nothing.
 set -uo pipefail
 
 EGRESS_MAC="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"
-GATEWAY_PRIVNET_IP="${2:-}"
 PRIVNET_IF="privnet"
 
 if [ -z "$EGRESS_MAC" ]; then
@@ -48,47 +48,6 @@ if [ -z "$egress_if" ]; then
   exit 1
 fi
 echo "egress interface resolved: $egress_if (mac=$EGRESS_MAC)"
-
-# --- Strip eth0 of default route + resolver duties (best-effort) -----------
-# eth0 is the mgmt plane only: its ACL blocks non-mgmt traffic, so its DHCP
-# default route is a black-hole trap and its DHCP-supplied resolver causes
-# ~10s lookup stalls. `use-routes: false` / `use-dns: false` stop eth0 from
-# contributing either, leaving the egress NIC's route (metric 50) and the
-# public nameservers as the unambiguous default. eth0 KEEPS its DHCP address
-# (the ssh control channel rides it) — only routes/DNS are suppressed.
-#
-# NOTE: we deliberately do NOT `netplan apply` here. eth0 is the very NIC the
-# ssh exec control channel rides; a synchronous apply restarts
-# systemd-networkd and tears eth0 down mid-exec, hanging this call forever.
-# We only WRITE the netplan file and tell the caller (via the
-# DEPRIO_APPLY_REQUIRED sentinel below) whether one is now pending — the
-# caller (ASB-SPEC §create-pipeline step 6) applies it DETACHED via
-# CLI netplan pusher.ApplyPendingNetplanAndAwaitEgressDefaultRouteAsync, which
-# returns before the bounce and then polls for the egress route to settle.
-default_nic="$(ip route show default 2>/dev/null | awk '{print $5; exit}')"
-if [ -n "${default_nic:-}" ] && [ "$default_nic" != "$egress_if" ]; then
-  cat <<DEPRIO | tee /etc/netplan/91-eth0-deprio.yaml >/dev/null
-network:
-  version: 2
-  ethernets:
-    ${default_nic}:
-      dhcp4: true
-      dhcp4-overrides:
-        use-routes: false
-        use-dns: false
-DEPRIO
-  chmod 600 /etc/netplan/91-eth0-deprio.yaml 2>/dev/null || true
-  # Sentinel: MUST stay in sync with ASB-SPEC §create-pipeline step 6.DEPRIO sentinel
-  # + DEPRIO_APPLY_REQUIRED=1 ("DEPRIO_APPLY_REQUIRED=1") in
-  # ASB-SPEC §create-pipeline step 6 (sentinel contract).
-  echo "DEPRIO_APPLY_REQUIRED=1"
-else
-  echo "eth0 deprioritization skipped (default_nic='${default_nic:-<none>}')"
-  # Sentinel: MUST stay in sync with ASB-SPEC §create-pipeline step 6.DEPRIO sentinel
-  # + DEPRIO_APPLY_REQUIRED=0 ("DEPRIO_APPLY_REQUIRED=0") in
-  # ASB-SPEC §create-pipeline step 6 (sentinel contract).
-  echo "DEPRIO_APPLY_REQUIRED=0"
-fi
 
 # --- Rewrite the NAT/FORWARD path onto the egress interface ----------------
 # The template bakes only the INPUT rules (proxy 3128/tcp, dns 53/udp) and NO
@@ -144,21 +103,3 @@ iptables -t mangle -C FORWARD -o "$egress_if" -p tcp --tcp-flags SYN,RST SYN -j 
 netfilter-persistent save
 
 echo "egress MASQUERADE applied: privnet -> $egress_if (MASQUERADE), persisted"
-
-# --- Rebind Squid to the sandbox-facing privnet address (SECURITY) ----------
-# Belt-and-braces for the egress-NIC INPUT DROP above: the template bakes `http_port 3128 ...`, which
-# binds 0.0.0.0 (EVERY interface, including the egress NIC that faces the corporate LAN under the
-# `external` topology). Rebind it to the gateway's OWN privnet address so the secret-injecting proxy
-# only ever listens on the sandbox-facing interface. The per-sandbox privnet IP is not known at
-# template-build time (it varies with the allocated CIDR octet), so the rebind happens post-clone here.
-# Squid is enabled-but-NOT-yet-started at this point (issues the first issues the first
-# `systemctl restart squid` in the next create step), so no reconfigure is needed — the edited file is
-# read on first start. The sed matches the bare `3128` binding only, so a re-run (where the line is
-# already `<ip>:3128`) is a no-op. The gateway readiness probe curls through the gateway's own address
-# (not localhost), so it keeps working against the rebound listener.
-if [ -n "$GATEWAY_PRIVNET_IP" ]; then
-  sed -i -E "s#^([[:space:]]*)http_port 3128 (ssl-bump.*)#\1http_port ${GATEWAY_PRIVNET_IP}:3128 \2#" /etc/squid/squid.conf
-  echo "squid http_port rebound to ${GATEWAY_PRIVNET_IP}:3128 (privnet-only)"
-else
-  echo "squid http_port rebind skipped (no gateway privnet IP supplied)"
-fi

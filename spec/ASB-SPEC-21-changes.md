@@ -275,3 +275,26 @@ Commands:
 - Host state root renamed everywhere (specs only; artifacts had no host-root references).
   Guest DNS names `host.agent-sbx.internal` / `direct.host.agent-sbx.internal` are UNCHANGED
   (they are guest-facing names, not the host path). Affected all path-bearing specs.
+
+## 2025-09-30 — Networking complexity pass (4 simplifications)
+
+1. **Direct (tcp/udp) host services REMOVED** — all host services are gateway-path (via Squid,
+   `host.agent-sbx.internal:<port>`); the `direct.` hostname, NO_PROXY entry, per-port
+   mgmt-NIC allows, UDP allow variant, `state.hostAccessPorts`, and the entire host-vNIC
+   drift guard (`state.HostVnicIpApplied` + warm re-apply) are gone. The sandbox
+   Default-Switch lockdown is now fully ADDRESS-FREE (no HostIp parameter). Raw guest→host
+   sockets unsupported: run such services in-sandbox.
+2. **Host-services name records BAKED** — the gateway template writes the constant
+   `/etc/hosts` entry (`192.168.63.1 host.agent-sbx.internal`); no per-sandbox dnsmasq
+   include, no /etc/hosts rewrite, no name-record restarts, no warm-run re-push. dnsmasq
+   keeps default hosts-serving (no `no-hosts` needed with a constant file).
+3. **eth0 deprioritization BAKED into the gateway template** (`91-eth0-deprio.yaml`);
+   the DEPRIO sentinel protocol, create-time detached apply, and route polling for the
+   deprio are gone (the egress route-settle poll remains). POC item P6b: verify the mgmt
+   NIC keeps the name `eth0` on clones; on failure revert this one piece to post-clone push.
+4. **Squid privnet rebind DROPPED** as redundant — the egress-NIC INPUT DROP makes the baked
+   0.0.0.0 bind unreachable; `apply-egress-masquerade.sh` rewritten (args now just the
+   egress MAC; no netplan writes, no sentinel, no rebind).
+- Scripts: 5 host-side network scripts remain (was 8). Affected §01, §02, §03, §04
+  (rewritten), §05 (rewritten), §07, §08, §09, §10, §11, §13, §20 (P6b added), §22
+  + artifacts (gateway template, masquerade script).

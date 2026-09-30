@@ -40,32 +40,26 @@ the workspace's agent home on provision):
 
 ```jsonc
 {
-  "publish": [],            // NOT USED by asb (no docker backend) — parsed, ignored
-  "hostAccess": [],         // DEPRECATED: [{"port": N}] → {"name":"portN","port":N,"protocol":"tcp"} + warn-once
   "hostServices": [
-    {"name": "sql", "port": 1433, "protocol": "tcp"}   // protocol: "http"(default) | "tcp" | "udp"
+    {"name": "litellm", "port": 4000}   // gateway-path (via Squid) ONLY — no tcp/udp services
   ],
   "networkAllow": { "group": ["host", "*.host.com", "host:8443"] }
 }
 ```
 
-## hostServices semantics (resolved set)
+## hostServices semantics
 
-- Every service shares hostname `host.agent-sbx.internal` (dnsmasq), distinguished by port;
-  `name` is a label (diagnostics + secret binding), not DNS.
-- Names and ports must be unique (validated; duplicates → error).
-- `protocol http` (default): via Squid — CLI auto-adds the port-scoped allowlist entry
-  `host.agent-sbx.internal:<port>`; credential via `--service <name>` binding (port-scoped
-  injection). Reached as `ANTHROPIC_BASE_URL=http://host.agent-sbx.internal:4000` style.
-- `protocol tcp|udp`: raw guest→host socket over the Default Switch NIC; per-port outbound
-  firewall holes (§hyperv-firewall); surfaced in the create banner + `vm list` as a real egress
-  exception; HTTP-speaking direct services should use `direct.host.agent-sbx.internal`
-  (permanently in NO_PROXY).
-- Resolved set = declared hostServices (+ folded hostAccess) validated + ordered by port.
-- Direct TCP ports also feed the legacy `hostAccessPorts` field; UDP ports feed the UDP allow.
-- Changes take effect next `vm run` (elevated lockdown re-apply; §hyperv-firewall reconcile).
-- Gateway-path (http) services additionally need: egress-NIC allow (nat) or host-services-NIC
-  grant (`apply-egress-lockdown.ps1` per-port allows) — driven from the same resolved set.
+- Every service is GATEWAY-PATH (via Squid): the sandbox reaches it as
+  `host.agent-sbx.internal:<port>` through the proxy; the CLI auto-adds the port-scoped
+  allowlist entry and the gateway's egress lockdown carries the per-port hop to `192.168.63.1`.
+  Credential injection is port-scoped (`vm secret add … --service <name>`).
+- Names unique; ports unique. `name` is a label (diagnostics + secret binding), not DNS.
+- There are NO direct (tcp/udp) host services: raw guest→host sockets are not supported.
+  Anything that can't traverse the proxy runs INSIDE the sandbox (e.g. the baked SQL Server
+  container) — not on the host.
+- NO_PROXY is the fixed `localhost,127.0.0.1` (the `direct.` hostname does not exist).
+- Changes take effect next `vm run` (allowlist recompute + egress lockdown re-apply; elevated
+  pre-flight per §warm-run).
 
 ## profile.json (manifest)
 

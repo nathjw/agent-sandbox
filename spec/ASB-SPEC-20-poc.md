@@ -54,10 +54,19 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
 3. Boot a clone; verify internet egress through the NAT (curl via the egress NIC path) once
    MASQUERADE is applied in-guest (P7).
 
+## P6b — Baked eth0 name + deprio (template build assumption)
+
+1. After a template build + one clone boot: confirm the Default-Switch NIC is named `eth0` on
+   the clone (`ip -o link` / `/sys/class/net`), and the baked `/etc/netplan/91-eth0-deprio.yaml`
+   is applied (eth0 has no default route, no resolver; egress NIC owns the default route).
+2. PASS = `ip route show default` shows ONLY the egress route; `resolvectl` shows no eth0 DNS.
+3. FAIL → the deprio netplan must move back to post-clone push (revert to the
+   sentinel + detached-apply design for this piece only; §network-model note).
+
 ## P7 — In-guest network script (gateway role on the sandbox clone for PoC purposes)
 
 1. Attach a second NIC to `asb-egress`; push the NAT egress netplan; run
-   `apply-egress-masquerade.sh <mac> <privnetIp>`; verify DEPRIO sentinel + route settle.
+   `apply-egress-masquerade.sh <mac>`; verify MASQUERADE + INPUT lockdown + persist.
 2. PASS = default route via 192.168.63.1 metric 50; MASQUERADE works (guest reaches the
    internet); netfilter-persistent saved rules survive a reboot.
 

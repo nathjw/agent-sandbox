@@ -26,6 +26,23 @@ packages:
   - iptables-persistent
   - netfilter-persistent
 write_files:
+  # Deprioritize the mgmt NIC's DHCP contributions: egress is EXCLUSIVELY via the egress NIC
+  # (metric-50 static route pushed post-clone). eth0 keeps its DHCP address (the SSH control
+  # channel rides it) but contributes NO default route and NO resolver. Baked at template-build:
+  # the Default-Switch NIC is the first NIC and keeps the name `eth0` on clones [POC].
+  - path: /etc/netplan/91-eth0-deprio.yaml
+    permissions: "0600"
+    owner: root:root
+    content: |
+      network:
+        version: 2
+        ethernets:
+          eth0:
+            dhcp4: true
+            dhcp4-overrides:
+              use-routes: false
+              use-dns: false
+
   # Persist IP forwarding across reboots — a clone reboots fresh, runcmd
   # only fires on the original cloud-init build, not on clone boots.
   - path: /etc/sysctl.d/99-asb-forwarding.conf
@@ -238,6 +255,15 @@ write_files:
     content: |
       # asb generated secret include — empty placeholder until
       # the secret pusher pushes the per-sandbox bindings on first vm new.
+
+  # Static host-services name: Squid resolves host.agent-sbx.internal to the CLI-owned,
+  # never-drifting egress host vNIC (glibc consults /etc/hosts before DNS). Baked here because
+  # it is a CONSTANT — no per-sandbox push, no /etc/hosts rewrite, no dnsmasq/squid restarts
+  # for name records.
+  - path: /etc/hosts
+    append: true
+    content: |
+      192.168.63.1 host.agent-sbx.internal # asb-host-services
 
   # squid.service drop-in: initialise the on-disk cache_dir BEFORE squid first
   # starts. `squid -z` parses squid.conf to find cache_dir directives and creates

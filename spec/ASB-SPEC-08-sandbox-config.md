@@ -1,7 +1,7 @@
 # ASB-SPEC-08: Sandbox Config (proxy env, htpdate, workspace disk, claude defaults)
 
 Per-sandbox files pushed to the sandbox VM over SSH (staged-finalize per §guest-channel).
-Templated with `<gatewayIp>` and port 3128; NO_PROXY = `localhost,127.0.0.1,direct.host.agent-sbx.internal`.
+Templated with `<gatewayIp>` and port 3128; NO_PROXY = `localhost,127.0.0.1` (fixed; the `direct.` hostname does not exist).
 
 ## Files (mode / owner / content)
 
