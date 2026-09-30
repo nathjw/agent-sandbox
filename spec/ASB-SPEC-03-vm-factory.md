@@ -86,8 +86,8 @@ and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
   size, or simply always run grow-only `resize2fs` at workspace-disk prep).
   Refuse while Running with "VM must be stopped".
 - Sizing is persisted in `state.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
-  source of truth for `vm resize` and for `--recreate`, which reuses them when the flags are
-  omitted); `Get-VM` reconciliation only in `vm list`.
+  source of truth for `vm resize` and for the delete→new recreate path, which reuses them when
+  the flags are omitted); `Get-VM` reconciliation only in `vm list`.
 - Memory strings parsed per §constants grammar → bytes (16G → 17179869184).
 
 ## Lifecycle

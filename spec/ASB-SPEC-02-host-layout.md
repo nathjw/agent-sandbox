@@ -62,7 +62,7 @@ create pipeline provisions it first).
   "consolePassword": "…",                    // VM Connect console login (both VMs); PLAIN TEXT by decision
   "profileName": "cloud-authentication",      // REQUIRED at create; always set
   "sizing": {                                 // APPLIED sizing (persisted; source of truth for
-    "cpus": 8,                                // vm resize + --recreate; not what the template has)
+    "cpus": 8,                                // vm resize + the delete→new recreate path; not what the template has)
     "memoryBytes": 17179869184,
     "diskBytes": 53687091200,                 // sandbox VM root disk
     "workspaceDiskBytes": 53687091200         // persistent /data VHDX
@@ -71,8 +71,6 @@ create pipeline provisions it first).
   "caMaterialHash": "…",
   "gitIdentityHash": "…",
   "secretsHash": "…",
-  "policyHash": "…",
-  "allowlist": ["extra.example.com"],         // per-sandbox extra allow hosts (vm gateway allow)
   "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
   "hostServices": [ {"name":"sql","port":1433,"protocol":"tcp"} ],
   "desktopEnvironment": null,                 // "xfce" | "gnome" (§desktop)

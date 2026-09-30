@@ -157,7 +157,7 @@ disk baseline is refused (grow-only) with both values in the error.
 | clone VHDX | `~/.asb/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
 | host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
 | ports config | `~/.asb/profiles/<name>/ports.json` (single file; no defaults/local layers) |
-| profile manifest | `~/.asb/profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
+| profile manifest | `~/.asb/profiles/<name>/profile.json` (`injectGitCredentials`) |
 | agents | `~/.asb/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
 | git identity | `~/.asb/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |

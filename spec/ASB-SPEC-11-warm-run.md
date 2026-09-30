@@ -34,12 +34,11 @@
    - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
    - **Git identity** `sha256(name+"\n"+email)`: re-apply.
    - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
-   - **Gateway policy** `sha256(renderedBody)`: re-render + push include; effective allowlist
-     recomputed (defaults ∪ the sandbox's profile ∪ hostServices ∪ state.Allowlist); state.Allowlist +
-     PolicyHash persisted from the SAME render.
    - **hostServices reconcile**: resolved set ≠ persisted set → elevated re-apply of the egress
      lockdown's per-port allows only (§hyperv-firewall; the Default-Switch lockdowns are
-     address-free and never need re-apply); unelevated → skip + keep persisted set.
+     address-free and never need re-apply); unelevated → skip + keep persisted set. The
+     allowlist include is re-rendered + pushed from the profile on EVERY run (cheap, seconds;
+     no hash gate).
      lockdown re-apply (§hyperv-firewall); unelevated → skip + keep persisted set (pre-flight
      should have demanded elevation).
 4. Gateway-readiness probe (blocking; typed timeout error).

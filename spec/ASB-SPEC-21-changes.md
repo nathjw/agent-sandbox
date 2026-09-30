@@ -305,3 +305,20 @@ Commands:
   (gateway template round-13 comments, masquerade script notes, lockdown script DHCP-renewal
   rationale, §03/§07/§08/§11/§13/§17/§22). Specs and artifacts now state only the CURRENT
   design; §21 remains the sole history record.
+
+## 2025-09-30 — Simplification pass (5 decisions)
+
+1. **`vm gateway allow` group DROPPED entirely (incl. `list`)** — allowlist changes = edit the
+   profile's ports.json + `vm run` (re-rendered + pushed EVERY run now; no hash gate).
+   `state.Allowlist` + `policyHash` removed from state. §00/§07/§11/§13/§15/§17/§22.
+2. **`--recreate` DROPPED** — the path is now `vm delete` (PRESERVES state.json + CA + sandbox
+   secrets by default; new `--forget` flag does the old full-forget) then `vm new`, which
+   REFUSES when live VMs exist (exit 1) but ADOPTS orphaned state (fresh VM suffix; reuses
+   octet/IPs/disk/sizing/profile/workspaces/console password). Sizing flags absent → persisted
+   `state.sizing`. §02/§03/§10/§15/§22.
+3. Hash gates KEPT as-is (all six).
+4. **`requireRepoConsent` DROPPED** — profile.json is now `{ "injectGitCredentials": true }`
+   only. §01/§10/§13/§22.
+5. Workspace record drops `origin`/`branch` → `{name, inVmPath, hostPath, agent, createdAt}`.
+   §12/§10.
+`vm resize` KEPT for cpu/memory/both disks.

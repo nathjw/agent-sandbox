@@ -41,19 +41,6 @@ header-excluding `asbnohdr` columns: `%ts.%03tu %>a %Ss/%03>Hs %<st %rm %ru %mt`
 colouring: 2xx/3xx (incl. `NONE_NONE/200` bumped CONNECT) → green; `TCP_DENIED`/403 or
 non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header bytes never appear.
 
-## `vm gateway allow list|add|remove [<id>] [<host>]`
-
-- `list`: effective allowlist annotated by source (Default / Profile(<group>) / Sandbox /
-  HostService).
-- `add <host>`: normalize (`host.com` / `*.host.com` only; port-suffixed REJECTED — port
-  scoping is ports.json's job); reject if already effective; gateway-ready pre-check;
-  live-apply FIRST (validate-swap-reconfigure — parse failure leaves live config AND state
-  untouched) → then persist `state.Allowlist ∪ {new}` + `PolicyHash` recomputed from the SAME
-  render (byte-identical to warm refresh's computation).
-- `remove <host>`: reject default/profile entries ("part of the default/profile policy — change it
-  in profile config"); remove from `state.Allowlist` only; same live-apply-then-persist.
-- Typed outcomes with operator messages: Added / AlreadyPresent / Rejected / Failed.
-
 ## `vm resize [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]`
 
 VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
@@ -71,13 +58,14 @@ Teardown steps (best-effort per step; `--force` skips confirm + continues throug
 cleans orphan clones by suffix-scan when state is missing):
 1. Stop+delete both VMs + clone VHDXs (`remove-vm.ps1`).
 2. Remove vSwitch `asb-net-<id>`.
-3. Delete CA dir.
-4. Delete sandbox-scope secrets.
-5. Delete state file (+ lock/bak).
-6. Prune `~/.ssh/config` marker block (asb decision).
-7. (`--delete-disk`) delete workspace VHDX (refuses if attached to a live VM; state already gone
-   so the orphan check is by name).
-Default preserves the workspace disk. Confirmation prompt lists what will be removed.
+3. PRESERVE state.json (+ lock/bak), the CA dir, the sandbox-scope secrets, and (default) the
+   workspace VHDX — `vm new` adopts the orphaned state and re-attaches everything
+   (§create-pipeline preflight 9). `--forget` (new flag) deletes state.json + CA + sandbox
+   secrets instead — for "I'm done with this id for good".
+4. Prune `~/.ssh/config` marker block.
+5. (`--delete-disk`) delete the workspace VHDX (refuses if attached to a live VM; orphan check
+   by name). Default preserves it — the workspace + agent state survive delete→new.
+Confirmation prompt lists what will be removed/preserved.
 
 ## `vm build [--force] [--images <keys>]`
 
@@ -95,6 +83,9 @@ entries; prints per-image up-to-date/rebuilt + hash.
 - `list`: workspaces with name, inVmPath, hostPath (or `-`), agent.
 
 ## `vm secret …` — §secrets. `vm sync …` — §repo-sync. `vm mount/unmount` — §verbs-mount.
+
+Allowlist changes: edit the profile's `ports.json`, then `vm run` recomputes + pushes (§warm-run).
+`vm gateway logs` answers "what was blocked".
 
 ## Launch banner (create + run completion)
 

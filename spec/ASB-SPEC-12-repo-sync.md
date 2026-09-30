@@ -56,12 +56,11 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   `default`. `default` always exists (provisioned by `vm new`; `-w` is NOT allowed on new).
   Additional workspaces come ONLY from `vm workspace new <id> -w <name> --agent <name>`
   (agent REQUIRED; recorded, immutable). Record per workspace:
-  `{name, inVmPath, hostPath, agent, origin?, branch?, createdAt}` where
+  `{name, inVmPath, hostPath, agent, createdAt}` where
   - `inVmPath` = `/data/workspace/<name>` (name `[A-Za-z0-9._-]+`, single segment, no `..`),
   - `hostPath` = the host dir bound to this workspace (null when the sandbox was created
     without one, or for ad-hoc named workspaces) — per-workspace host binding lets ONE sandbox
     serve MANY host dirs/repos,
-  - `origin`/`branch` = the repo the workspace was provisioned from (informational).
 - Active workspace per invocation: `-w <name>` (default `default`).
 - Binding rule: a workspace's `hostPath` is FIXED AT CREATION (the cwd of the creating
   invocation; null when there was none) and NEVER re-bound. `-w` adopt on an existing workspace

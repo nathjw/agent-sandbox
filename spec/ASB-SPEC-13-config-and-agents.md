@@ -64,15 +64,13 @@ the workspace's agent home on provision):
 ## profile.json (manifest)
 
 ```jsonc
-{ "injectGitCredentials": true,
-  "requireRepoConsent": false }    // refuses git-identity prompt + repo provisioning unless the workspace is host-bound
+{ "injectGitCredentials": true }
 ```
 
 ## Effective egress allowlist (union order)
 
 `defaults` (the built-in host list below) ∪ the sandbox's ONE profile's `networkAllow`
-groups ∪ gateway-path host-service entries ∪ `state.Allowlist` (per-sandbox adds via
-`vm gateway allow add`) → trim/distinct/sort → render (§gateway). The default list (baked into
+groups ∪ gateway-path host-service entries → trim/distinct/sort → render (§gateway). The default list (baked into
 the CLI): api.anthropic.com, api.github.com, github.com, codeload.github.com,
 raw.githubusercontent.com, objects.githubusercontent.com, release-assets.githubusercontent.com,
 claude.ai, downloads.claude.ai, platform.claude.com, registry.npmjs.org, pypi.org,

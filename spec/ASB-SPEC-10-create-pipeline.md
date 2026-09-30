@@ -1,7 +1,7 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
 `asb vm new [--name <id>] --profile <name> --agent <name>
-[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>] [--recreate]`
+[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]`
 
 Defaults: id = cwd basename. `--profile` and `--agent` are REQUIRED. `-w` is NOT allowed on
 new: create always provisions the `default` workspace (with the given agent). Missing
@@ -12,30 +12,33 @@ new: create always provisions the `default` workspace (with the given agent). Mi
 1. Platform + elevation guard (§cli): requires Windows + elevation (exit 3/5 with remediation).
 2. Id resolution (`--name` or cwd basename; cannot-infer → error naming cwd; reject reserved
    `_global`).
-3. VM-name suffix: fresh 6-char `[a-z0-9]` crypto-random per create/recreate (fresh
+3. VM-name suffix: fresh 6-char `[a-z0-9]` crypto-random per create (fresh
    `.mshome.net` DNS record); names `asb-sbx-<id>-<sfx>`, `asb-gw-<id>-<sfx>`, vSwitch
    `asb-net-<id>` (no suffix); names persisted in state.
-4. Profile selection: `--profile` wins; else state-existing profile (recreate re-prompts);
+4. Profile: `--profile` is REQUIRED (no defaulting);
    No picker, no defaulting: `--profile <name>` must name an existing profile in
    `~/.asb/profiles/` (missing → error listing available profiles). Load its manifest
-   (`injectGitCredentials`, `requireRepoConsent`). `--agent <name>` must name an existing agent
+   (`injectGitCredentials`). `--agent <name>` must name an existing agent
    in `~/.asb/agents/` (missing → error listing available agents). Both are recorded:
    profileName on the sandbox, agent on the default workspace record.
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
    hostPath exists) → persisted `~/.asb/git-identity.json` → interactive prompt (persisted
-   after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and the
-   workspace has no host repo.
-6. Workspace-disk decision (IMPLICIT): a VHDX exists for the id → adopt it (disk ensure + prep
+   after answer).
+6. Workspace-disk decision (IMPLICIT; unchanged by the state-adoption path): a VHDX exists for the id → adopt it (disk ensure + prep
    are idempotent; nothing is deleted or prompted); none → create a new one. There is no
    Adoption is always implicit; a brand-new disk for an id whose disk exists is achieved by
    deleting the disk first (`vm delete --delete-disk` or the `vm disk` group, §workspace-disks).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
-8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.
-   Explicit `--cpus/--memory/--disk` flags override; ABSENT flags reuse the persisted
-   `state.sizing` values (so a recreate keeps the sizing the user chose) — a fresh create with
-   no flags uses the §constants defaults.
+8. Existing state for the id → REFUSE (exit 1: "sandbox '<id>' exists — run
+   'asb vm delete <id>' first"). State-level adoption (next bullet) covers the recreate path.
+9. EXISTING state.json for the id whose VMs are GONE (orphaned state — the delete flow's
+   teardown ran, or VMs were removed manually) → ADOPT it: reuse names? NO — fresh VM-name
+   suffix (fresh .mshome.net DNS), reuse cidrOctet/IPs/workspace disk path/sizing/profile/
+   workspaces/console password. This is the recreate path: `vm delete` (which PRESERVES
+   state.json) followed by `vm new` rebuilds the VM pair with everything else intact. A state
+   with VMs still PRESENT never reaches here (refused at 8).
 
 ## The 18 steps (sequential; each logs `[N/18] <description>`; checkpoint = persist running
 state record after the step; steps are idempotent-by-rerun where feasible)
@@ -58,7 +61,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 13 | Applying firewall rules | §hyperv-firewall composition (deny-all → proxy/DNS allows → sandbox Default-Switch lockdown → gateway Default-Switch lockdown → egress lockdown incl. host-service per-port allows; push dnsmasq… NOT NEEDED — host records are baked; no host-IP resolution — lockdowns are address-free) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath, agent}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
+| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath, agent}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath stamped on the workspace record |
 | 17 | Provisioning the workspace agent | run the agent's `install` (idempotent, proxy-aware) → `health` check → seed `config/` files into `<inVmPath>/agent-home/` → run-shape launch happens on `vm run`, not here |
 | 18 | Saving sandbox state | final Status=Ready write |
 
@@ -74,7 +77,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
   convenience, accepted trade-off) → stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&
   shred -u` (never argv) → sshd drop-in `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf`
   (`PasswordAuthentication no`) + restart ssh. Purpose: Hyper-V VM Connect console login for
-  both VMs; SSH stays key-only. `--recreate` keeps the persisted password (same chpasswd again).
+  both VMs; SSH stays key-only. State adoption (preflight 9) reuses the persisted password (same chpasswd again).
 
 ## Create context (the struct threaded through steps)
 
