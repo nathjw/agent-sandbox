@@ -34,7 +34,6 @@
    - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
    - **Git identity** `sha256(name+"\n"+email)`: re-apply.
    - **Config bundle** (§sandbox-config hash): re-push dotClaude bundle.
-   - **SQL marker**: re-applied EVERY load (cheap printf, ungated).
    - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
    - **Gateway policy** `sha256(renderedBody)`: re-render + push include; effective allowlist
      recomputed (defaults ∪ profile ∪ hostServices ∪ state.Allowlist); state.Allowlist +

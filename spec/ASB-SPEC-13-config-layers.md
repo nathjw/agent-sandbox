@@ -53,7 +53,7 @@ wins over the built-in profile's (file-existence precedence at path resolution).
 ## profile.json (manifest)
 
 ```jsonc
-{ "sqlAutoStart": true, "injectGitCredentials": true,
+{ "injectGitCredentials": true,
   "requireRepoConsent": false }    // refuses git-identity prompt + repo provisioning unless the workspace is host-bound
 ```
 

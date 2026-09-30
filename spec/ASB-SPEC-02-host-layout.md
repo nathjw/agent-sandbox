@@ -74,7 +74,6 @@ create pipeline provisions it first).
   "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
   "hostAccessPorts": [],                      // direct TCP ports (resolved hostServices tcp)
   "hostServices": [ {"name":"sql","port":1433,"protocol":"tcp"} ],
-  "sqlAutoStart": false,                      // null = unset → profile default
   "desktopEnvironment": null,                 // (deferred) "xfce" | "gnome"
   "desktopToolingHash": null,                 // (deferred)
   "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default

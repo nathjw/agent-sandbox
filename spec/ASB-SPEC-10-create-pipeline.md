@@ -1,14 +1,14 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
 `asb vm new [--name <id>] [-w <workspace>]
-[--profile <name>|none] [--sql|--no-sql]
+[--profile <name>|none]
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk-size <s>]
 [--workspace-disk-size <s>] [--no-launch-claude] [--recreate] [--reuse-disk] [--fresh-disk]
 [--debug-password <pw>] [--workspace-disk-size <s>]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace INSTEAD as the launch target in addition to default); network = nat. Conflicting flags (exit 2):
-`--reuse-disk`+`--fresh-disk`, `--sql`+`--no-sql`.
+`--reuse-disk`+`--fresh-disk`.
 
 ## Pre-flight (before any step)
 
@@ -19,8 +19,7 @@ create creates that workspace INSTEAD as the launch target in addition to defaul
    `.mshome.net` DNS record); names `asb-sbx-<id>-<sfx>`, `asb-gw-<id>-<sfx>`, vSwitch
    `asb-net-<id>` (no suffix); names persisted in state.
 4. Profile selection: `--profile` wins; else state-existing profile (recreate re-prompts);
-   else interactive picker (shows profile sqlAutoStart default + cli-override indicator;
-   `none` = base only). Load profile manifest (`sqlAutoStart`, `injectGitCredentials`,
+   else interactive picker (`none` = base only). Load profile manifest (`injectGitCredentials`,
    `requireRepoConsent`).
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
@@ -59,7 +58,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
 | 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
-| 17 | Pushing Claude config | dotClaude bundle push (hash stamped) + `.claude.json` defaults + SQL marker |
+| 17 | Pushing Claude config | dotClaude bundle push (hash stamped) + `.claude.json` defaults |
 | 18 | Saving sandbox state | final Status=Ready write |
 
 ## Post-pipeline (create tail)

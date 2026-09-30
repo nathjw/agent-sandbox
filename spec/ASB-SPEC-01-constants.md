@@ -53,10 +53,10 @@ hardcode these; everything is referenced from here.
 | Guest staging dir | `/tmp` (push staging `asb-push-<hex>`, scp staging `asb-scp-push-<hex>`) |
 | Proxy env files | `/etc/environment`, `/etc/profile.d/proxy.sh`, `/etc/apt/apt.conf.d/95proxy`, `/etc/skel/.npmrc`, `/etc/pip.conf`, `/etc/systemd/system/docker.service.d/proxy.conf`, `/home/agent/.docker/config.json` |
 | htpdate unit | `/etc/systemd/system/asb-htpdate.service` |
-| SQL helper paths | `/usr/local/share/asb/setup-sql.sh`, `/usr/local/share/asb/workspace-CLAUDE.md`, `/usr/local/share/asb/workspace-CLAUDE.sql-off.md`, marker `/usr/local/share/asb/sql-autostart` |
+| SQL helper paths | `/usr/local/share/asb/setup-sql.sh`, `/usr/local/share/asb/workspace-CLAUDE.md` |
 | chpasswd staging | `/root/.asb-chpasswd` (debug password), `/root/.asb-smbpasswd` (SMB), `/root/.asb-desktop-password` (desktop) |
 | sshd drop-in (key-only) | `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf` |
-| Workspace CLAUDE.md | `/usr/local/share/asb/workspace-CLAUDE.md` + `.sql-off.md` variant |
+| Workspace CLAUDE.md | `/usr/local/share/asb/workspace-CLAUDE.md` |
 | SQL login hook | `/etc/profile.d/asb-sql.sh` |
 
 ## Networking
@@ -160,7 +160,7 @@ disk baseline is refused (grow-only) with both values in the error.
 | clone VHDX | `~/.agent-sbx/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
 | host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
 | ports config | embedded defaults + `profiles/<name>/ports.json` + `~/.agent-sbx/local/ports.json` |
-| profile manifest | `profiles/<name>/profile.json` (`sqlAutoStart`, `injectGitCredentials`, `requireRepoConsent`) |
+| profile manifest | `profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
 | local profile override | `~/.agent-sbx/local/profiles/<name>/…` (wins over built-in) |
 | git identity | `~/.agent-sbx/local/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |

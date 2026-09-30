@@ -27,7 +27,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/state` build-info | hash input EXACTLY `imageKey+template` (add a cpus field → hash UNCHANGED); selective rebuild preserves unselected entries; suffixed-name rotation |
 | `internal/config` merge | deep-merge semantics: scalar/whole-array replacement (not concat), object recursion; 3-layer precedence; local-profile-wins-over-builtin; missing base → empty |
 | `internal/config` hostService resolution | protocol default http; legacy hostAccess fold + warn-once; duplicate name/port rejection; ordering by port |
-| `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets; requireRepoConsent semantics (no --with-repo flag: consent gate keyed on workspace host-binding) |
+| `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets; requireRepoConsent semantics (consent gate keyed on workspace host-binding) |
 | `internal/config` dotClaude bundle | settings deep-merge; agents/skills/commands file overlay; CLAUDE.md/status-line replace; host-CLAUDE.md only-when-absent rule; `.credentials.json` exclusion (copy-time + final sweep); bundle hash determinism |
 | `internal/secrets` bindings | preset builders (claude = 1 binding; gh = 3 bindings with exact hosts/schemes/username); merge (sandbox-over-global per triple); profile filter hard-block + warn |
 | `internal/sync` bundle logic | metadata block parser (marker position, missing marker → is_git_repo=false, partial keys → defaults); thin vs full bundle decision; gate evaluation table (dirty/diverged/origin-mismatch/not-ready × force/full) as pure decision functions |

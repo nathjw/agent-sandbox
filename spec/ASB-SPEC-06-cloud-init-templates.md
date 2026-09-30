@@ -11,7 +11,7 @@ comments are normative — they carry the WHY for every line; do not trim them.
 to the directive's indentation (every non-empty line prefixed; empty lines emitted empty).
 Regex: `(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`; trailing-newline split element dropped.
 Missing include = build-time error (never silent). Included files:
-`shared/asb-sql.sh`, `shared/workspace-CLAUDE.md`, `shared/workspace-CLAUDE.sql-off.md`.
+`shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md`.
 
 ## Template-vs-clone discipline (the cardinal rule)
 

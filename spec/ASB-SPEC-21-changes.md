@@ -168,3 +168,14 @@ Every future spec edit appends here — this is what keeps changes simple and co
   `requireRepoConsent` profile field retained: it skips the interactive git-identity prompt and
   repo provisioning when the workspace is not host-bound.
 - Affected §01, §10, §12, §13, §17, §22.
+
+## 2025-09-30 — SQL Server always-on; drop `--sql`/`--no-sql`
+
+- Every sandbox runs SQL Server; it starts on login. No marker file, no per-sandbox opt-out,
+  no profile `sqlAutoStart` field, no state field. `shared/workspace-CLAUDE.sql-off.md` DELETED
+  (single CLAUDE.md variant); `asb-sql.sh` hook simplified to unconditional start (backgrounded,
+  fail-safe, `docker start` resumes the same container). Template drops the sql-off write_files
+  entry; an artifact bug found and fixed during this edit (the template's setup-sql.sh include
+  had been mis-renamed to asb-sql.sh — resolves correctly now). Profile manifest fields are now
+  just `injectGitCredentials` + `requireRepoConsent`. Warm-run refresh drops the SQL-marker
+  re-apply. Affected §00, §01, §02, §06, §08, §10, §11, §13, §22 + artifacts.

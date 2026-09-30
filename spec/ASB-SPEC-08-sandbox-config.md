@@ -72,20 +72,14 @@ Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 "hasCompletedOnboarding": true}'` — shallow merge, our keys win, file 0600 indent=2, invalid
 existing file treated as empty. Run on create + warm refresh when config changed.
 
-## SQL Server auto-start (per-sandbox opt-in; precedence CLI flag > profile default > global OFF)
+## SQL Server (always-on)
 
 - Baked: docker + pre-pulled mssql image + `/usr/local/share/asb/setup-sql.sh` +
-  `/etc/profile.d/asb-sql.sh` login hook + workspace-CLAUDE.md variants (running / sql-off).
-- Marker file (path fixed in the template's login hook; asb default
-  `/usr/local/share/asb/sql-autostart`): `SetMarker(vm, bool)` — printf on/off; re-applied on
-  EVERY warm load (cheap, ungated; protects against state/template drift).
-- Changing an existing sandbox's setting: edit `sqlAutoStart` in the sandbox's state.json
-  (or pass `--sql/--no-sql` on a recreate); the next `vm run` re-applies the marker (it is
-  re-written on EVERY warm load) — no dedicated verb.
-- On login (hook): on → start container (pull if needed) + wait ready + update workspace
-  CLAUDE.md to running-variant; off → stop (not remove) the running container + sql-off variant.
-- `setup-sql.sh [--down]` fallback inside the sandbox (start idempotent + wait ready / stop+remove).
-
+  `/etc/profile.d/asb-sql.sh` login hook + workspace CLAUDE.md (single variant).
+- ALWAYS starts on login (backgrounded; the template pre-pulls the image so clones start
+  instantly). No marker file, no per-sandbox opt-out, no CLI flags.
+- `setup-sql.sh [--down]` fallback inside the sandbox (start idempotent + wait ready / stop+remove)
+  for manual control.
 ## Claude config bundle (dotClaude → guest)
 
 - Layers: embedded defaults (base settings.json + agents/skills/commands) → profile overlay →
@@ -97,4 +91,4 @@ existing file treated as empty. Run on create + warm refresh when config changed
 - Bundle hash: SHA-256 stream over (relpath ∥ content) for every file, paths sorted ordinal.
 - Push: stage /tmp → `sudo mv` → `sudo chown agent:agent` per file under `/home/agent/.claude/`.
 - Warm refresh: hash-gated.
-- Post-push: `.claude.json` defaults merge + SQL marker.
+- Post-push: `.claude.json` defaults merge.

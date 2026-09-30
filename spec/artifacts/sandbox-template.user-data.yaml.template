@@ -140,17 +140,12 @@ write_files:
     permissions: "0o755"
     owner: root:root
     content: |
-      {{include:shared/asb-sql.sh}}
+      {{include:shared/setup-sql.sh}}
   - path: /usr/local/share/asb/workspace-CLAUDE.md
     permissions: "0o644"
     owner: root:root
     content: |
       {{include:shared/workspace-CLAUDE.md}}
-  - path: /usr/local/share/asb/workspace-CLAUDE.sql-off.md
-    permissions: "0o644"
-    owner: root:root
-    content: |
-      {{include:shared/workspace-CLAUDE.sql-off.md}}
   - path: /etc/profile.d/asb-sql.sh
     permissions: "0o755"
     owner: root:root

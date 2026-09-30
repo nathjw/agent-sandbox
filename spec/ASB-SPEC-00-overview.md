@@ -76,7 +76,7 @@ Embeddable files, self-contained, asb-branded:
 - `scripts/guest/*.sh|*.py` — in-guest scripts (positional-args contract)
 - `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 19 scripts)
 - `scripts/windows/*.ps1` — SMB drive-letter + local-path helpers
-- `shared/asb-sql.sh`, `shared/workspace-CLAUDE.md`, `shared/workspace-CLAUDE.sql-off.md`
+- `shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md`
 
 go:embed logical names (pin; template include resolution reads the same tree):
 `templates/<template>`, `scripts/guest/*`, `scripts/hyperv/*`, `scripts/windows/*`, `shared/*`.
