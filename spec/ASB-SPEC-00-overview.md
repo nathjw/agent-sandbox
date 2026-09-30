@@ -16,7 +16,7 @@ This spec set is **self-contained**: it is written to be built from directly, wi
 - Core: `vm new` (`--profile` + `--agent` REQUIRED), `vm build`, `vm list`, `vm start`,
   `vm stop`, `vm workspace new|delete|list`,
   `vm delete`, `vm run`, `vm shell`, `vm exec`, `vm ssh`, `vm code`, `vm sync push|pull`,
-  `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|rm`
+  `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|remove`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`
 - **NOT in v1** (designs exist in this spec where noted; build later): `vm desktop` (§desktop),
   `vm disk list|rm|prune` (§workspace-disks). Updates are manual (install script); no TUI.

@@ -265,3 +265,7 @@ Commands:
   outside §21. Deferred-but-designed features (desktop, disk group) keep "(deferred)" as
   forward-scoping labels and are referenced by their spec ids (§desktop/§workspace-disks)
   rather than as removals.
+
+## 2025-09-30 — `vm gateway allow rm` → `vm gateway allow remove`
+
+- Subverb renamed for surface consistency with `vm secret remove`. Affected §00, §15, §17, §22.

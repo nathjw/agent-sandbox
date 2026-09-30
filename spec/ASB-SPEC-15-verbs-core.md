@@ -41,7 +41,7 @@ header-excluding `asbnohdr` columns: `%ts.%03tu %>a %Ss/%03>Hs %<st %rm %ru %mt`
 colouring: 2xx/3xx (incl. `NONE_NONE/200` bumped CONNECT) → green; `TCP_DENIED`/403 or
 non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header bytes never appear.
 
-## `vm gateway allow list|add|rm [<id>] [<host>]`
+## `vm gateway allow list|add|remove [<id>] [<host>]`
 
 - `list`: effective allowlist annotated by source (Default / Profile(<group>) / Sandbox /
   HostService).
@@ -50,7 +50,7 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
   live-apply FIRST (validate-swap-reconfigure — parse failure leaves live config AND state
   untouched) → then persist `state.Allowlist ∪ {new}` + `PolicyHash` recomputed from the SAME
   render (byte-identical to warm refresh's computation).
-- `rm <host>`: reject default/profile entries ("part of the default/profile policy — change it
+- `remove <host>`: reject default/profile entries ("part of the default/profile policy — change it
   in profile config"); remove from `state.Allowlist` only; same live-apply-then-persist.
 - Typed outcomes with operator messages: Added / AlreadyPresent / Rejected / Failed.
 

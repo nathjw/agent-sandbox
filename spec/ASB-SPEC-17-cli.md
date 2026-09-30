@@ -12,7 +12,7 @@ asb vm run      [<id>] [-w <name>] [-- <args…>]      # existing workspaces onl
 asb vm workspace new|delete|list [<id>] (-w required; --agent required on new)
 asb vm resize   [<id>] [--cpus] [--memory] [--disk]
 asb vm shell|code|exec|ssh   (§verbs-core)
-asb vm gateway logs|allow (list|add|rm)
+asb vm gateway logs|allow (list|add|remove)
 asb vm sync     push|pull [<id>] [--force] [--full]
 asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
 asb vm mount|unmount  (§verbs-mount)
