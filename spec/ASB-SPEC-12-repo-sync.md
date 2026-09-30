@@ -1,7 +1,7 @@
 # ASB-SPEC-12: Repo Sync & Workspace Provisioning
 
 Transport = git bundle over SFTP (no proxy egress; local git objects only). Scripts:
-`artifacts/scripts/guest/{export-repo-bundle,install-repo-bundle,inspect-repo,checkout-host-state}.sh`
+`artifacts/scripts/guest/export-repo-bundle.sh`, `install-repo-bundle.sh`, `inspect-repo.sh`, `checkout-host-state.sh`
 (all positional-args; inline comments normative).
 
 ## Metadata block contract

@@ -18,7 +18,8 @@
 
 - UNC: `\\<sandboxVmName>.mshome.net\data`; user `agent`.
 - Drive letter: `artifacts/scripts/windows/free-drive-letter.ps1` (scan Z→D for first free;
-  `--drive X:` explicit override).
+  `--drive X:` explicit override). `resolve-local-path.ps1` converts a host path to its
+  `\\?\`-prefixed local device form (used for path resolution on the host side).
 - Mapping via **Win32 MPR** — `WNetUseConnectionW(IntPtr.Zero, ref NETRESOURCE{dwType=RESOURCETYPE_DISK,
   lpRemoteName=UNC, lpLocalName="<X:>", lpProvider=null}, lpPassword=<revealed>, lpUserName="agent",
   dwFlags=0, …)`. NOT `New-SmbMapping` (CIM-managed — Explorer doesn't enumerate it) and not a

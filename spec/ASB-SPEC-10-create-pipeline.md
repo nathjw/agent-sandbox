@@ -33,8 +33,8 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    both values.
 8. Existing state for the id → REFUSE (exit 1: "sandbox '<id>' exists — run
    'asb vm delete <id>' first"). State-level adoption (next bullet) covers the recreate path.
-9. EXISTING state.json for the id whose VMs are GONE (orphaned state — the delete flow's
-   teardown ran, or VMs were removed manually) → ADOPT it: reuse names? NO — fresh VM-name
+9. EXISTING state.json for the id whose VMs no longer exist (orphaned state — the delete
+   flow's teardown ran, or VMs were removed manually) → ADOPT it: reuse names? NO — fresh VM-name
    suffix (fresh .mshome.net DNS), reuse cidrOctet/IPs/workspace disk path/sizing/profile/
    workspaces/console password. This is the recreate path: `vm delete` (which PRESERVES
    state.json) followed by `vm new` rebuilds the VM pair with everything else intact. A state
@@ -48,7 +48,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
 | 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink (§network-model); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
-| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, effective allowlist, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
+| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing |
 | 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
 | 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → run apply-egress-masquerade.sh (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |

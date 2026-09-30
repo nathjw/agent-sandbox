@@ -39,8 +39,6 @@
      address-free and never need re-apply); unelevated → skip + keep persisted set. The
      allowlist include is re-rendered + pushed from the profile on EVERY run (cheap, seconds;
      no hash gate).
-     lockdown re-apply (§hyperv-firewall); unelevated → skip + keep persisted set (pre-flight
-     should have demanded elevation).
 4. Gateway-readiness probe (blocking; typed timeout error).
 5. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
    `vm run` cannot create one (use `vm workspace new`). ADOPT NEVER MUTATES the workspace

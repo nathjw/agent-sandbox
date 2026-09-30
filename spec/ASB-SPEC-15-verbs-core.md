@@ -72,6 +72,13 @@ Confirmation prompt lists what will be removed/preserved.
 §vm-factory. Elevated (Hyper-V). Idempotent by hash; selective rebuild preserves unselected
 entries; prints per-image up-to-date/rebuilt + hash.
 
+## `vm status [<id>]`
+
+Health report (never fixes anything; read-only): both VMs' live states; the four gateway
+readiness checks WITHOUT short-circuit (one row per check, §gateway); gateway disk health
+(rootfs % full vs the sizing contract); sandbox disk rows (`df -BM /` and `/data`); per-sandbox
+drift advisories (template stale, CA expired/expiring). Exit 1 when state missing.
+
 ## `vm workspace new <id> -w <name> --agent <name>` / `delete <id> -w <name> [--force]` / `list [<id>]`
 
 - `new`: sandbox must be Ready + reachable; `-w` REQUIRED (no default — creating `default`

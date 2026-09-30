@@ -28,11 +28,10 @@ the workspace's agent home on provision):
 - **health** — cheap probe (exit 0); run after install and before launch; failure = typed error.
 - First install seeds `agents/claude/` (empty config/, version-gated noop install) and
   `profiles/default/`; never touched afterwards. Users create further agents/profiles by hand.
-- Per-workspace: NO sandbox-wide agent config (the dotClaude concept is gone — no
-  `~agent/.claude` symlink, no `.claude.json`, no settings push). Each workspace's agent home
-  lives at `<inVmPath>/agent-home/` on the workspace disk (state survives recreate). The
-  workspace record carries `"agent": "<name>"` — set at workspace creation, immutable
-  afterwards (different agent = new workspace).
+- Per-workspace: each workspace's agent home lives at `<inVmPath>/agent-home/` on the
+  workspace disk (survives the delete→new recreate path). There is NO sandbox-wide agent
+  config. The workspace record carries `"agent": "<name>"` — set at workspace creation,
+  immutable afterwards (different agent = new workspace).
 - `vm new --agent <name>` configures the (always-created) default workspace; `-w` is not
   allowed on new. `vm run` launches the workspace's recorded agent; `--agent` not allowed.
 

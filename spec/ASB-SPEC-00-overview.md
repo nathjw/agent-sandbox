@@ -1,10 +1,13 @@
 # ASB — Agent Sandbox (Windows/Hyper-V) — SPEC 00: Overview
 
-`asb` is a Go CLI that runs Claude Code inside a per-sandbox pair of Hyper-V VMs on Windows:
-a **sandbox VM** (agent + tooling) and a **gateway VM** (Squid ssl_bump proxy + dnsmasq). All
-sandbox-initiated egress that does not go through the gateway is dropped by host-enforced Hyper-V
-ACLs. Auth credentials stay on the host; the gateway injects them into proxied requests, so the
-sandbox never sees a raw token.
+`asb` is a Go CLI that runs TUI CLI coding agents (Claude Code by default; any agent definable
+via an agent definition) inside a per-sandbox pair of Hyper-V VMs on Windows: a **sandbox VM**
+(tooling) and a **gateway VM** (Squid ssl_bump proxy + dnsmasq). All sandbox-initiated egress
+that does not go through the gateway is dropped by host-enforced Hyper-V ACLs. Auth credentials
+stay on the host; the gateway injects them into proxied requests, so the sandbox never sees a
+raw token. Sandboxes hold **workspaces** (each workspace = one host dir/repo + one agent
+definition, provisioned with its own agent home); a **profile** (network/policy) is required at
+create.
 
 This spec set is **self-contained**: it is written to be built from directly.
 `ASB-SPEC §<name>` references resolve within this spec set.

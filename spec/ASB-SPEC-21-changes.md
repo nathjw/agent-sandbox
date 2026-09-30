@@ -322,3 +322,17 @@ Commands:
 5. Workspace record drops `origin`/`branch` → `{name, inVmPath, hostPath, agent, createdAt}`.
    §12/§10.
 `vm resize` KEPT for cpu/memory/both disks.
+
+## 2025-09-30 — Consistency pass
+
+- Orphaned artifacts named: `resolve-local-path.ps1` (§16), `export-repo-bundle.sh` (§12 list
+  de-braced so all four bundle scripts are greppable).
+- `vm status` was referenced by §07/§11/§22 operator text but had NO verb contract → added to
+  §15 (read-only health: VM states, 4 readiness checks without short-circuit, disk rows, drift
+  advisories) + §17 tree.
+- §17 tree: `delete` gains `--forget`; `resize` gains `--workspace-disk`.
+- §11 deduped a leftover duplicate reconcile sentence; §10 early-checkpoint no longer claims to
+  persist the removed `allowlist`.
+- §22 network suite: "ports.local" → fixture profile ports.json; tcp hostService test →
+  gateway-path http service test; "allow list annotations" stdout assertion dropped.
+- §00 intro reflects agents/workspaces/profiles; §13 history phrase removed.
