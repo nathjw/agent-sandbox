@@ -191,3 +191,11 @@ Every future spec edit appends here — this is what keeps changes simple and co
 
 - `vm new` NEVER launches Claude; creating a sandbox and starting a session are separate acts
   (launch via `vm run`). Affected §10, §22.
+
+## 2025-09-30 — Always-provisioned console password; drop `--debug-password`
+
+- Both VMs get a generated console (VM Connect) password on every create/recreate: 24-char
+  crypto-random, applied via staged chpasswd (never argv), SSH pinned key-only via sshd
+  drop-in. Persisted PLAIN TEXT as `state.consolePassword` (operator convenience; accepted
+  trade-off — state.json is user-profile-local). `--recreate` reuses the persisted password.
+  Affected §01, §02, §10, §22.

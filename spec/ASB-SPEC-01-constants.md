@@ -54,7 +54,7 @@ hardcode these; everything is referenced from here.
 | Proxy env files | `/etc/environment`, `/etc/profile.d/proxy.sh`, `/etc/apt/apt.conf.d/95proxy`, `/etc/skel/.npmrc`, `/etc/pip.conf`, `/etc/systemd/system/docker.service.d/proxy.conf`, `/home/agent/.docker/config.json` |
 | htpdate unit | `/etc/systemd/system/asb-htpdate.service` |
 | SQL helper paths | `/usr/local/share/asb/setup-sql.sh`, `/usr/local/share/asb/workspace-CLAUDE.md` |
-| chpasswd staging | `/root/.asb-chpasswd` (debug password), `/root/.asb-smbpasswd` (SMB), `/root/.asb-desktop-password` (desktop) |
+| chpasswd staging | `/root/.asb-chpasswd` (console password, both VMs), `/root/.asb-smbpasswd` (SMB) |
 | sshd drop-in (key-only) | `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf` |
 | Workspace CLAUDE.md | `/usr/local/share/asb/workspace-CLAUDE.md` |
 | SQL login hook | `/etc/profile.d/asb-sql.sh` |

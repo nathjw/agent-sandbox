@@ -2,7 +2,7 @@
 
 `asb vm new [--name <id>] [-w <workspace>] [--profile <name>|none]
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
-[--recreate] [--debug-password <pw>]`
+[--recreate]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace as the launch target in addition to default); network = nat.
@@ -68,9 +68,12 @@ state record after the step; steps are idempotent-by-rerun where feasible)
   separate acts. Launch via `vm run` (immediately after create, or any time later).
 - Completion banner: id, VM names, IPs, active workspace name + inVmPath + hostPath, ssh
   block/one-liner, next-step hints.
-- Debug password (`--debug-password`): stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&
-  shred -u` (never argv) + sshd drop-in `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf`
-  (`PasswordAuthentication no`) + restart ssh — console (VM Connect) login only; SSH stays key-only.
+- Console password (ALWAYS provisioned, both VMs): generate 24 chars `[A-Za-z0-9-_=+.]
+  (crypto-random) → persist in `state.consolePassword` (PLAIN TEXT in state.json — operator
+  convenience, accepted trade-off) → stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&
+  shred -u` (never argv) → sshd drop-in `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf`
+  (`PasswordAuthentication no`) + restart ssh. Purpose: Hyper-V VM Connect console login for
+  both VMs; SSH stays key-only. `--recreate` keeps the persisted password (same chpasswd again).
 
 ## Create context (the struct threaded through steps)
 

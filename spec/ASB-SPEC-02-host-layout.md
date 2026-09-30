@@ -56,6 +56,7 @@ create pipeline provisions it first).
   "workspaceDiskPath": "C:\\Users\\…\\workspaces\\my-project.vhdx",
   "workspaceDiskSizeBytes": 53687091200,
   "caFingerprintSha256": "…",
+  "consolePassword": "…",                    // VM Connect console login (both VMs); PLAIN TEXT by decision
   "profileName": "cloud-authentication",      // null = none
   "sizing": {                                 // APPLIED sizing (persisted; source of truth for
     "cpus": 8,                                // vm resize + --recreate; not what the template has)
