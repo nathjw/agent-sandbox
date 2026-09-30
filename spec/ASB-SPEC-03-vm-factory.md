@@ -91,10 +91,10 @@ disk).
   `Resize-VHD -SizeBytes` on the clone VHDX and/or the workspace VHDX. The workspace disk may
   be resized while the VM is stopped; ext4 grows on the NEXT boot via the LABEL mount (add a
   post-boot `resize2fs /dev/…` in-guest step on the first start after a workspace-disk grow —
-  one-shot, detected by comparing `state.sizing.workspaceDiskBytes` against the VHD's actual
+  one-shot, detected by comparing `state.config.sizing.workspaceDiskBytes` against the VHD's actual
   size, or simply always run grow-only `resize2fs` at workspace-disk prep).
   Refuse while Running with "VM must be stopped".
-- Sizing is persisted in `state.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
+- Sizing is persisted in `state.config.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
   source of truth for `vm resize` and for the delete→new recreate path, which reuses them when
   the flags are omitted); `Get-VM` reconciliation only in `vm list`.
 - Memory strings parsed per §constants grammar → bytes (16G → 17179869184).

@@ -34,9 +34,10 @@ new: create always provisions the `default` workspace (with the given agent). Mi
 8. Existing state for the id → REFUSE (exit 1: "sandbox '<id>' exists — run
    'asb vm delete <id>' first"). State-level adoption (next bullet) covers the recreate path.
 9. EXISTING state.json for the id whose VMs no longer exist (orphaned state — the delete
-   flow's teardown ran, or VMs were removed manually) → ADOPT it: reuse names? NO — fresh VM-name
-   suffix (fresh .mshome.net DNS), reuse cidrOctet/IPs/workspace disk path/sizing/profile/
-   workspaces/console password. This is the recreate path: `vm delete` (which PRESERVES
+   flow's teardown ran, or VMs were removed manually) → ADOPT it: replace `vms` — fresh VM-name
+   suffix (fresh .mshome.net DNS), fresh Get-VM-able NICs — and PRESERVE `config`,
+   `workspaces`, `workspaceDisk`, `security` (octet/IPs, disk path, sizing, profile,
+   workspaces, console password all ride along). This is the recreate path: `vm delete` (which PRESERVES
    state.json) followed by `vm new` rebuilds the VM pair with everything else intact. A state
    with VMs still PRESENT never reaches here (refused at 8).
 
@@ -73,7 +74,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 - Completion banner: id, VM names, IPs, default workspace (name/inVmPath/hostPath/agent),
   profile, ssh block/one-liner, next-step hints (launch via `asb vm run <id>`).
 - Console password (ALWAYS provisioned, both VMs): generate 24 chars `[A-Za-z0-9-_=+.]
-  (crypto-random) → persist in `state.consolePassword` (PLAIN TEXT in state.json — operator
+  (crypto-random) → persist in `state.config.consolePassword` (PLAIN TEXT in state.json — operator
   convenience, accepted trade-off) → stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&
   shred -u` (never argv) → sshd drop-in `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf`
   (`PasswordAuthentication no`) + restart ssh. Purpose: Hyper-V VM Connect console login for

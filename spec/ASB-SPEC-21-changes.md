@@ -386,3 +386,19 @@ one-shot invocations:
   apply-firewall.ps1. create-vm.ps1 header: egress-only extra switches, TimeSync spec ref.
 - §00 map row for §05 updated; script counts verified (10 hyperv + 6 guest + 2 windows +
   2 templates + 3 shared).
+
+## 2025-09-30 — state.json restructured into groups
+
+Flat 20+-field schema grouped by concern (§02 rewritten):
+- `vms` { sandbox{name,ip}, gateway{name,ip}, vSwitch, cidrOctet } — REPLACED by the delete→new
+  recreate path
+- `config` { profileName, sizing{cpus,memoryBytes,diskBytes,workspaceDiskBytes},
+  consolePassword } — user intent; survives
+- `workspaceDisk` { path, sizeBytes } — survives (unless --delete-disk)
+- `security` { caFingerprint, caMaterialHash, secretBindings, secretsHash } — survives
+- `hostServices` stays top-level (profile-derived snapshot)
+- `refresh` { templateImageHash, gitIdentityHash } — warm-run gates
+- `workspaces` unchanged; `desktop` { environment, toolingHash } parks the deferred fields
+Field paths in §03/§10/§11/§15/§22 mapped (state.config.sizing, state.config.consolePassword,
+state.security.*, state.refresh.*); adoption story now expressed as which groups survive vs
+which is replaced.

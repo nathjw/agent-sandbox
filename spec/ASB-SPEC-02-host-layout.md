@@ -45,6 +45,9 @@ create pipeline provisions it first).
 
 ## state.json schema (clean schema, version 1, camelCase, enums as names)
 
+Groups match the lifecycle: `config` + `workspaces` + `workspaceDisk` + `security` survive the
+delete→new recreate path; `vms` is replaced by it.
+
 ```jsonc
 {
   "schemaVersion": 1,
@@ -52,35 +55,55 @@ create pipeline provisions it first).
   "status": "Ready",                    // Provisioning | Ready | ProvisioningFailed
   "createdAt": "2025-01-01T00:00:00Z",  // RFC3339
   "updatedAt": "…",
-  "sandboxVmName": "asb-sbx-my-project-ab12cd",
-  "gatewayVmName": "asb-gw-my-project-ab12cd",
-  "vSwitchName": "asb-net-my-project",
-  "cidrOctet": 5,                        // 2..254
-  "sandboxIp": "10.42.5.10",
-  "gatewayIp": "10.42.5.2",
-  "workspaceDiskPath": "C:\\Users\\…\\workspaces\\my-project.vhdx",
-  "workspaceDiskSizeBytes": 53687091200,
-  "caFingerprintSha256": "…",
-  "consolePassword": "…",                    // VM Connect console login (both VMs); PLAIN TEXT by decision
-  "profileName": "cloud-authentication",      // REQUIRED at create; always set
-  "sizing": {                                 // APPLIED sizing (persisted; source of truth for
-    "cpus": 8,                                // vm resize + the delete→new recreate path; not what the template has)
-    "memoryBytes": 17179869184,
-    "diskBytes": 53687091200,                 // sandbox VM root disk
-    "workspaceDiskBytes": 53687091200         // persistent /data VHDX
+
+  // the two VMs and their wiring — replaced by the delete→new recreate path
+  "vms": {
+    "sandbox": { "name": "asb-sbx-my-project-ab12cd", "ip": "10.42.5.10" },
+    "gateway": { "name": "asb-gw-my-project-ab12cd",  "ip": "10.42.5.2"  },
+    "vSwitch": "asb-net-my-project",
+    "cidrOctet": 5                          // 2..254; ips are 10.42.<N>.10 / .2 (also stored — read constantly)
   },
-  "templateImageHash": "…",                     // sandbox template content hash at clone time
-  "caMaterialHash": "…",
-  "gitIdentityHash": "…",
-  "secretsHash": "…",
-  "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
+
+  // user intent at create/resize — survives the recreate path (absent flags reuse it)
+  "config": {
+    "profileName": "cloud-authentication",  // REQUIRED at create; always set
+    "sizing": {                             // APPLIED sizing; source of truth for vm resize
+      "cpus": 8,                            // and the recreate path; not what the template has
+      "memoryBytes": 17179869184,
+      "diskBytes": 53687091200,             // sandbox VM root disk
+      "workspaceDiskBytes": 53687091200     // persistent /data VHDX
+    },
+    "consolePassword": "…"                  // VM Connect console login (both VMs); PLAIN TEXT by decision
+  },
+
+  // the persistent data disk — survives the recreate path (unless --delete-disk)
+  "workspaceDisk": { "path": "C:\Users\…\workspaces\my-project.vhdx", "sizeBytes": 53687091200 },
+
+  // security material — survives the recreate path
+  "security": {
+    "caFingerprint": "…",
+    "caMaterialHash": "…",
+    "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
+    "secretsHash": "…"
+  },
+
+  // profile-derived snapshot read by the firewall (per-port allows) and the gateway
   "hostServices": [ {"name":"litellm","port":4000} ],
-  "desktopEnvironment": null,                 // "xfce" | "gnome" (§desktop)
-  "desktopToolingHash": null,                 // (§desktop)
-  "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default
-    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\\repos\\my-project", "agent":"claude"},
+
+  // refresh gates — derived state; updated by warm runs
+  "refresh": {
+    "templateImageHash": "…",               // sandbox template content hash at clone time
+    "gitIdentityHash": "…"
+  },
+
+  // FIRST-CLASS: every workspace is listed, including default — survives the recreate path
+  "workspaces": [
+    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\repos\my-project", "agent":"claude"},
     {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null, "agent":"claude"}
-  ]
+  ],
+
+  // deferred feature (§desktop) — parked under its future home
+  "desktop": { "environment": null, "toolingHash": null }   // "xfce" | "gnome"
 }
 ```
 

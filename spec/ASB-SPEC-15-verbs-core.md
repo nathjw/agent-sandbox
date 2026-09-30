@@ -45,7 +45,7 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
 
 VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
 refused on shrink with both values); apply via Hyper-V (§vm-factory); persist new values into
-`state.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
+`state.config.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
 disk; the guest filesystem expands on next start (one-shot grow-only `resize2fs` at workspace
 disk prep, which is idempotent). No flags → print current sizing (VM disk + workspace disk).
 At least one flag required (exit 2).
@@ -61,8 +61,9 @@ cleans orphan clones by suffix-scan when state is missing):
    (template-parent-guarded).
 3. PRESERVE state.json (+ lock/bak), the CA dir, the sandbox-scope secrets, and (default) the
    workspace VHDX — `vm new` adopts the orphaned state and re-attaches everything
-   (§create-pipeline preflight 9). `--forget` (new flag) deletes state.json + CA + sandbox
-   secrets instead — for "I'm done with this id for good".
+   (§create-pipeline preflight 9): `config` + `workspaces` + `workspaceDisk` + `security`
+   survive; `vms` is replaced. `--forget` deletes state.json + CA + sandbox secrets instead —
+   for "I'm done with this id for good".
 4. Prune `~/.ssh/config` marker block.
 5. (`--delete-disk`) delete the workspace VHDX (refuses if attached to a live VM; orphan check
    by name). Default preserves it — the workspace + agent state survive delete→new.
