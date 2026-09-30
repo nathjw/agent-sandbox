@@ -34,11 +34,10 @@
    - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
    - **Git identity** `sha256(name+"\n"+email)`: re-apply.
    - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
-   - **hostServices reconcile**: resolved set ≠ persisted set → elevated re-apply of the egress
-     lockdown's per-port allows only (§hyperv-firewall; the Default-Switch lockdowns are
-     address-free and never need re-apply); unelevated → skip + keep persisted set. The
-     allowlist include is re-rendered + pushed from the profile on EVERY run (cheap, seconds;
-     no hash gate).
+   - **hostServices reconcile**: resolved set ≠ persisted set → elevated full re-run of
+     `apply-firewall.ps1` (idempotent clear-then-add; §hyperv-firewall); unelevated → skip +
+     keep persisted set. The allowlist include is re-rendered + pushed from the profile on
+     EVERY run (cheap, seconds; no hash gate).
 4. Gateway-readiness probe (blocking; typed timeout error).
 5. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
    `vm run` cannot create one (use `vm workspace new`). ADOPT NEVER MUTATES the workspace

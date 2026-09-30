@@ -33,11 +33,12 @@ Per template spec (sandbox, gateway):
       **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
    b. Create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
       (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <template.vhdx> -SizeBytes <spec disk>`).
-   c. Create VM (Generation 2): `New-VM -Name <liveName> -Generation 2 -MemoryStartupBytes … -VHDPath …`;
-      `Set-VM -AutomaticCheckpointsEnabled $false`; fixed memory (`Set-VMMemory -DynamicMemoryEnabled $false`);
-      `Set-VMProcessor -Count <cpus>`; **`Set-VMFirmware -EnableSecureBoot Off` [POC]** (Ubuntu
-      images don't boot under the default MS template; MS UEFI CA 2023 on newer hosts is a future option);
-      attach dvd drive with the seed ISO; add ONE NIC on `Default Switch`; `Enable-VMIntegrationService -TimeSync`.
+   c. Run `artifacts/scripts/hyperv/build-template.ps1 <liveName> <baseVhdx> <templateVhdx>
+      <sizeBytes> <memoryBytes> <cpus> <seedIso>` — one invocation does: differencing VHDX
+      (`New-VHD -Differencing`, size ≥ parent), Gen-2 VM, fixed memory, cpus, Secure Boot
+      **Off** [POC] (Ubuntu images don't boot under the default MS template; MS UEFI CA 2023 on
+      newer hosts is a future option), seed ISO dvd, ONE Default-Switch NIC, TimeSync on,
+      `Start-VM`.
    d. `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
       bounded ~120 s; failure message: "Is Hyper-V's Default Switch healthy?"). **[POC]**
    e. Wait SSH (as `agent` — the template seeds the host's CLI-managed public key into the
@@ -76,8 +77,11 @@ For each of sandbox + gateway (in parallel):
    completed instance state and does nothing. **[POC]** (verify `cloud-init status` on first
    clone boot returns clean quickly without re-running modules.)
 
-Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (steps 1–4 + start in one script)
-and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
+Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (clone steps 1–4 + start in one
+invocation) and `build-template.ps1` (template-build 3c) and `teardown-sandbox.ps1` (delete
+flow VMs+switch). Clone VHDX deletion is CLI-side: `Get-VHD <clone>.ParentPath` must reference
+a LIVE template VHDX before `Remove-Item` (guard against deleting a template/base/workspace
+disk).
 
 ## Sizing
 
@@ -102,7 +106,7 @@ and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
 | start | `Start-VM <name>`; wait `State == Running` (300 s) |
 | stop | `Stop-VM <name>` graceful; bounded wait; then `Stop-VM -TurnOff -Force` if lingering (120 s) |
 | status/list | `Get-VM <name>` → map Running/Off/Paused/Saved → display Running/Stopped/Paused/Saved |
-| delete | graceful→force stop, `Remove-VM -Force`, delete clone VHDX (`remove-vm.ps1` guards: only deletes when the VHD has a live template parent — never a template/base/workspace disk) |
+| delete | `teardown-sandbox.ps1` (graceful→force stop both VMs + private vSwitch); CLI deletes the clone VHDXs (template-parent guard, above) |
 | MAC lookup | `get-nic-mac-address.ps1 <vm> <switch>` (single NIC on that switch; '' if none) |
 | Default Switch host IP | `get-default-switch-host-ip.ps1` (intrinsic alias `vEthernet (Default Switch)`) |
 | availability probe | `Get-VMComputerSystem`-style probe (`Get-VM -Name` on a probe query, or `Get-Command Get-VM`); persist positive marker `.hyperv-available.json`; negative results re-probe each run; exit 4 when unavailable |

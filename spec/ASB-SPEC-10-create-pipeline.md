@@ -46,7 +46,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | # | Step | Actions |
 |---|------|---------|
 | 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
-| 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink (§network-model); stamp octet/sandboxIp/gatewayIp |
+| 2 | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing |
@@ -58,7 +58,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 10 | Installing sandbox proxy config | §sandbox-config 8 files + htpdate enable + docker restart-if-present |
 | 11 | Installing CA on sandbox | cert → trust store + update-ca-certificates |
 | 12 | Applying per-sandbox bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped) |
-| 13 | Applying firewall rules | §hyperv-firewall composition (deny-all → proxy/DNS allows → sandbox Default-Switch lockdown → gateway Default-Switch lockdown → egress lockdown incl. host-service per-port allows; push dnsmasq… NOT NEEDED — host records are baked; no host-IP resolution — lockdowns are address-free) |
+| 13 | Applying firewall rules | `apply-firewall.ps1 <sandbox> <gateway> <privateSwitch> <gatewayIp> <egressSwitch> <egressPrefix> <hostIp> <hostServiceTcpPortsCsv>` — the whole composition in one invocation (§hyperv-firewall) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
 | 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath, agent}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath stamped on the workspace record |

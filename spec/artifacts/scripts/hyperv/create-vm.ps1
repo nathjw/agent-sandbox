@@ -1,4 +1,4 @@
-# NEW (this spec; replaces the retired external VM tooling, which previously did launch+clone+set). — an external VM tool did launch+clone+set before).
+# Creates a clone VM from a template base VHDX (ASB-SPEC §vm-factory).
 # Creates a clone VM from a template base VHDX with NO cloud-init seed (clones are seedless:
 # cloud-init instance state is baked complete in the template; all per-clone config is pushed
 # over SSH afterwards). Every environment-specific value arrives as a positional parameter so

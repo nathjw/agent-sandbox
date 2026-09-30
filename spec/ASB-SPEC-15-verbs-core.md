@@ -56,8 +56,9 @@ No flags → print current sizing. Conflicting/all-empty handling: at least one 
 
 Teardown steps (best-effort per step; `--force` skips confirm + continues through failures +
 cleans orphan clones by suffix-scan when state is missing):
-1. Stop+delete both VMs + clone VHDXs (`remove-vm.ps1`).
-2. Remove vSwitch `asb-net-<id>`.
+1. `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` — both VMs (graceful→
+   force) + the private vSwitch in one invocation; the CLI then deletes the clone VHDXs
+   (template-parent-guarded).
 3. PRESERVE state.json (+ lock/bak), the CA dir, the sandbox-scope secrets, and (default) the
    workspace VHDX — `vm new` adopts the orphaned state and re-attaches everything
    (§create-pipeline preflight 9). `--forget` (new flag) deletes state.json + CA + sandbox

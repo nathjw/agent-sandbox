@@ -77,7 +77,7 @@ Embeddable files, self-contained, asb-branded:
 - `sandbox-template.user-data.yaml.template` + `gateway-template.user-data.yaml.template`
   — cloud-init templates
 - `scripts/guest/*.sh|*.py` — in-guest scripts (positional-args contract)
-- `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 19 scripts)
+- `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 10 scripts)
 - `scripts/windows/*.ps1` — SMB drive-letter + local-path helpers
 - `shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md`
 

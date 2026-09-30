@@ -1,85 +1,59 @@
-# ASB-SPEC-05: Hyper-V Firewall (extended ACLs)
+# ASB-SPEC-05: Hyper-V Firewall
 
 Enforcement happens at the hypervisor (host vSwitch level), outside guest reach: root inside the
-guest cannot disable rules, change MACs, or route around them. All scripts are embedded artifacts
-(`artifacts/scripts/hyperv/`), positional-args, and follow two disciplines:
-
-- **Per-NIC scoping**: every script selects the SINGLE NIC on the named switch
-  (`Get-VMNetworkAdapter -VMName X | Where SwitchName -eq Y | Select -First 1`); targeting all
-  NICs of a VM would break management. Missing NIC → throw (or silent return where documented).
-- **Idempotency**: each script OWNS its NIC end-to-end — clear-then-add on re-apply (re-adding at
-  an existing weight fails 0x800700B7). Allow rules NEVER re-clear (they'd wipe the deny
-  foundation). Weights are unique per direction; highest weight wins; stateful rules require
-  `-Protocol` (TCP or UDP) and use `-IdleSessionTimeout 3600`.
+guest cannot disable rules, change MACs, or route around them. ONE embedded script applies the
+whole per-sandbox composition: `artifacts/scripts/hyperv/apply-firewall.ps1`.
 
 Invocation: PowerShell runner (§cli) — argv
 `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { <script> }" -- <escaped args…>`,
 escaper: empty→`''`; bare token (no whitespace `'` `"` `` ` `` `,` `;`)→verbatim; else `'…'` with
 `'`→`''`.
 
+## Rule discipline (normative)
+
+- Weights are unique per direction; highest weight wins. Bases: Deny=1, Allow=100; offsets:
+  stateful UDP +1, stateful TCP +2, egress internet +10, egress /24-deny +20, host-service
+  ports +21... (§constants).
+- Stateful rules require `-Protocol` (TCP or UDP) and use `-IdleSessionTimeout 3600`.
+- Each NIC section CLEARs its own NIC's rules then adds (clear-then-add keeps re-apply
+  idempotent; re-adding at an existing weight fails 0x800700B7).
+- Every remote address in the rule set is a CLI-owned constant (gateway IP, 192.168.63.1,
+  255.255.255.255) — nothing address-dependent on the drifting Default Switch.
+
 ## NIC inventory per VM
 
-| VM | NIC | Switch | Script (rules) |
+| VM | NIC | Switch | Section |
 |---|---|---|---|
-| sandbox | 1 | `asb-net-<id>` (privnet) | deny-all + allow ACLs |
-| sandbox | 2 | `Default Switch` | sandbox Default-Switch lockdown |
-| gateway | 1 | `asb-net-<id>` (privnet) | — (serves proxy/DNS; no ACL lockdown script) |
-| gateway | 2 | `Default Switch` | gateway Default-Switch lockdown |
-| gateway | 3 | `asb-egress` | egress lockdown |
+| sandbox | 1 | `asb-net-<id>` (privnet) | 1: deny-all + proxy/DNS allows |
+| sandbox | 2 | `Default Switch` | 2: address-free mgmt lockdown |
+| gateway | 1 | `asb-net-<id>` (privnet) | — (serves proxy/DNS; no lockdown) |
+| gateway | 2 | `Default Switch` | 3: address-free mgmt lockdown |
+| gateway | 3 | `asb-egress` | 4: egress lockdown + host-service ports |
 
-## Sandbox privnet NIC
+## The four sections (`apply-firewall.ps1 <SandboxVm> <GatewayVm> <PrivateSwitch> <GatewayIp> <EgressSwitch> <EgressPrefix> <HostIp> <HostServiceTcpPortsCsv>`)
 
-1. `apply-deny-all-acl.ps1 <vm> <switch> <weight=1>` — Deny In+Out pair (foundation).
-2. `apply-allow-acl.ps1` layered allows (params: vm, switch, Direction, Weight, Protocol,
-   LocalPort, RemotePort, RemoteIPAddress, Stateful; `''` = omit; `true` = stateful):
-   - Outbound TCP→`<gw>:3128` Stateful @100 (proxy)
-   - Outbound UDP→`<gw>:53` Stateful @101 (DNS)
+1. **Sandbox privnet**: Deny In+Out @1 (foundation); Allow Outbound TCP→`<gw>:3128` Stateful
+   @100 (proxy); Allow Outbound UDP→`<gw>:53` Stateful @101 (DNS).
+2. **Sandbox mgmt** (Default Switch): IN Allow ANY @100 (below the stateful pair so flow state
+   is created); IN UDP Stateful @101; IN TCP Stateful @102 (one address-free pair covers SSH 22
+   / SMB 445); OUT Deny catch-all @1 (closes the proxy-bypass path — a guest-sourced packet can
+   never ride a host-initiated session); OUT Allow UDP/67→255.255.255.255 @100 (DHCP broadcast
+   only — unicast RENEWING is not allowed; RFC 2131 §4.4.5 degrades it to broadcast REBINDING
+   at T2).
+3. **Gateway mgmt** (Default Switch): same shape as 2 (IN any @100, IN UDP/TCP Stateful
+   @101/102 for dnsmasq queries + SSH; OUT Deny @1, DHCP broadcast @100). Management-only: no
+   egress/DNS allows (the gateway egresses exclusively via the egress NIC).
+4. **Gateway egress** (`asb-egress`): IN Allow @100 (return traffic); OUT Deny→
+   `192.168.63.0/24` @120 (isolates host vNIC + PEER GATEWAYS — lateral-pivot surface; ACLs
+   match DESTINATION IP, not next-hop, so NAT'd internet is unaffected); OUT Allow
+   any-destination @110 (internet egress via host NAT); OUT Deny catch-all @1; OUT per
+   gateway-path host service: Allow TCP/<port>→`192.168.63.1` @121.. (carves the port out of
+   the /24 deny; per-port only, never a range).
 
-## Sandbox Default-Switch NIC — `apply-default-switch-lockdown.ps1`
-params: vm, switch, AllowWeightBase=100, DenyWeight=1, DhcpServerPort=67,
-DhcpBroadcast=255.255.255.255, StatefulUdpOffset=1, StatefulTcpOffset=2, IdleSessionTimeout=3600
-(fully host-address-FREE)
+## Apply points
 
-- IN: Allow ANY @100 (ICMP etc.; must stay BELOW the stateful pair); IN UDP Stateful @101;
-  IN TCP Stateful @102 (one address-free pair covers SSH 22 / SMB 445).
-- OUT: Deny catch-all @1 (closes the proxy-bypass path — a guest-sourced packet can never ride a
-  host-initiated session); Allow UDP/67→255.255.255.255 @100 (DHCP broadcast only — unicast
-  RENEWING is not allowed; RFC 2131 §4.4.5 degrades it to a broadcast REBINDING at T2).
-- NO per-port host-service allows: there are no direct (tcp/udp) host services
-  (§config-and-agents). The script has NO HostIp parameter and NO address-dependent rules —
-  it survives Default-Switch subnet re-rolls / VPN churn / ICS failure with no re-apply.
-## Gateway Default-Switch NIC — `apply-gateway-default-switch-lockdown.ps1`
-params: vm, switch, AllowWeightBase=100, DenyWeight=1, 67, 255.255.255.255, 1, 2, 3600
-(fully host-address-FREE)
-
-- IN: Allow ANY @100; IN UDP Stateful @101 (dnsmasq queries); IN TCP Stateful @102 (SSH mgmt).
-- OUT: Deny catch-all @1; Allow UDP/67→broadcast @100.
-- Management-only: no egress/DNS allows (gateway egresses exclusively via the egress NIC).
-
-## Gateway egress NIC, NAT topology — `apply-egress-lockdown.ps1`
-params: vm, switch=`asb-egress`, EgressPrefix=`192.168.63.0/24`, AllowBase=100, Deny=1,
-AllowInternetOffset=10, DenyEgressPrefixOffset=20, HostIp=`192.168.63.1`, HostServicePortsCsv
-
-- IN: Allow @100 (return traffic; non-stateful).
-- OUT: Deny → `192.168.63.0/24` @120 (isolates host vNIC + PEER GATEWAYS — lateral pivot).
-  ACLs match DESTINATION IP, not next-hop, so NAT'd internet (public dst) is unaffected.
-- OUT: Allow any-destination @110 (internet egress via host NAT).
-- OUT: Deny catch-all @1 (defensive fallthrough).
-- OUT: per gateway-mediated host service: Allow TCP/<port>→`192.168.63.1` @121.. (carves the
-  port out of the /24 deny; re-opens the deliberately-closed gateway→host path, per-port only).
-
-## Lockdown composition order (§create-pipeline step 13)
-
-1. deny-all → proxy allow → DNS allow (sandbox privnet).
-2. Sandbox Default-Switch lockdown (address-free).
-3. Gateway Default-Switch lockdown.
-4. Egress lockdown `apply-egress-lockdown.ps1` (includes host-service per-port allows to
-   `192.168.63.1`).
-Order matters: sandbox first (primary trust boundary), egress NIC last.
-## Warm-path reconcile
-
-The lockdowns are all static (no address-dependent rules anywhere — every remote address in the
-rule set is a CLI-owned constant: the gateway IP, 192.168.63.1, the broadcast address). Nothing
-drifts, so there is NO warm-path re-apply: apply once at create (step 13); re-apply only when
-the hostServices set changes (config edit) — that re-apply needs elevation (Hyper-V cmdlets)
-and recomputes ONLY the egress lockdown's per-port allows, not the whole composition.
+- Create step 13: full composition, once.
+- hostServices change in the profile: re-run ONLY section 4 (elevated) — sections 1-3 are
+  static and never need re-apply.
+- There is NO warm-path reconcile: every address in the rule set is a CLI-owned constant;
+  nothing drifts.

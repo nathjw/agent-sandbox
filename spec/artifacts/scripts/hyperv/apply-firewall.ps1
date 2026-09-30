@@ -1,0 +1,72 @@
+# Apply the FULL per-sandbox firewall composition in ONE invocation (create step 13):
+#   sandbox privnet NIC:   deny-all foundation + proxy(3128/tcp)/DNS(53/udp) stateful allows
+#   sandbox mgmt NIC:      address-free Default-Switch lockdown
+#   gateway mgmt NIC:      address-free Default-Switch lockdown
+#   gateway egress NIC:    egress lockdown + per-port host-service allows
+# Weight discipline (ASB-SPEC §hyperv-firewall): weights unique per direction, highest wins;
+# each section CLEARS only the NIC it owns (the section's scripts were merged, not their
+# ownership) — clear-then-add per section preserves idempotency. Stateful rules require
+# -Protocol; -IdleSessionTimeout 3600. Positional params (all from §01 constants):
+#   $1 SandboxVm  $2 GatewayVm  $3 PrivateSwitch  $4 GatewayIp  $5 EgressSwitch
+#   $6 EgressPrefix (192.168.63.0/24)  $7 HostIp (192.168.63.1)
+#   $8 HostServiceTcpPortsCsv ('' = none)
+param(
+    [string]$SandboxVm,
+    [string]$GatewayVm,
+    [string]$PrivateSwitch,
+    [string]$GatewayIp,
+    [string]$EgressSwitch,
+    [string]$EgressPrefix,
+    [string]$HostIp,
+    [string]$HostServiceTcpPortsCsv
+)
+$ErrorActionPreference = 'Stop'
+
+function Get-SectionNic([string]$VmName, [string]$SwitchName) {
+    $nic = Get-VMNetworkAdapter -VMName $VmName | Where-Object { $_.SwitchName -eq $SwitchName } | Select-Object -First 1
+    if (-not $nic) { throw "No NIC on VM '$VmName' is attached to vSwitch '$SwitchName'." }
+    return $nic
+}
+$Base = 100; $Deny = 1; $UdpOffset = 1; $TcpOffset = 2; $Idle = 3600
+$DhcpPort = 67; $DhcpBcast = '255.255.255.255'
+$InternetOffset = 10; $PrefixDenyOffset = 20
+$ProxyPort = 3128; $DnsPort = 53
+
+# --- Section 1: sandbox privnet (deny-all + proxy/DNS allows) -----------------------------------
+$nic = Get-SectionNic $SandboxVm $PrivateSwitch
+$nic | Get-VMNetworkAdapterExtendedAcl -ErrorAction SilentlyContinue | Remove-VMNetworkAdapterExtendedAcl
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Inbound -Weight $Deny | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -Weight $Deny | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol TCP -RemotePort $ProxyPort -RemoteIPAddress $GatewayIp -Stateful $true -IdleSessionTimeout $Idle -Weight $Base | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol UDP -RemotePort $DnsPort -RemoteIPAddress $GatewayIp -Stateful $true -IdleSessionTimeout $Idle -Weight ($Base + $UdpOffset) | Out-Null
+
+# --- Section 2: sandbox mgmt (Default Switch, address-free) -------------------------------------
+$nic = Get-SectionNic $SandboxVm 'Default Switch'
+$nic | Get-VMNetworkAdapterExtendedAcl -ErrorAction SilentlyContinue | Remove-VMNetworkAdapterExtendedAcl
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Weight $Base | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Protocol UDP -Stateful $true -IdleSessionTimeout $Idle -Weight ($Base + $UdpOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Protocol TCP -Stateful $true -IdleSessionTimeout $Idle -Weight ($Base + $TcpOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -Weight $Deny | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol UDP -RemotePort $DhcpPort -RemoteIPAddress $DhcpBcast -Weight $Base | Out-Null
+
+# --- Section 3: gateway mgmt (Default Switch, address-free) -------------------------------------
+$nic = Get-SectionNic $GatewayVm 'Default Switch'
+$nic | Get-VMNetworkAdapterExtendedAcl -ErrorAction SilentlyContinue | Remove-VMNetworkAdapterExtendedAcl
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Weight $Base | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Protocol UDP -Stateful $true -IdleSessionTimeout $Idle -Weight ($Base + $UdpOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Protocol TCP -Stateful $true -IdleSessionTimeout $Idle -Weight ($Base + $TcpOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -Weight $Deny | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol UDP -RemotePort $DhcpPort -RemoteIPAddress $DhcpBcast -Weight $Base | Out-Null
+
+# --- Section 4: gateway egress (internet allow, /24 isolate, host-service ports) ----------------
+$nic = Get-SectionNic $GatewayVm $EgressSwitch
+$nic | Get-VMNetworkAdapterExtendedAcl -ErrorAction SilentlyContinue | Remove-VMNetworkAdapterExtendedAcl
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Inbound -Weight $Base | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -RemoteIPAddress $EgressPrefix -Weight ($Base + $PrefixDenyOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Weight ($Base + $InternetOffset) | Out-Null
+$nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -Weight $Deny | Out-Null
+$hsWeight = $Base + $PrefixDenyOffset
+foreach ($portToken in ($HostServiceTcpPortsCsv -split ',' | Where-Object { $_ -ne '' })) {
+    $hsWeight = $hsWeight + 1
+    $nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol TCP -RemotePort ([int]$portToken) -RemoteIPAddress $HostIp -Weight $hsWeight | Out-Null
+}

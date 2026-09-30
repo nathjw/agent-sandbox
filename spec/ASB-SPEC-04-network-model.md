@@ -76,32 +76,25 @@ egress NIC doesn't exist at template-build time).
   (192.168.63.1). The `direct.` hostname does not exist; NO_PROXY is the fixed
   `localhost,127.0.0.1`.
 
-## Host-side network scripts (artifacts/scripts/hyperv/, all positional-args, idempotent)
+## Host-side network scripts (artifacts/scripts/hyperv/, positional-args, idempotent)
 
 | Script | Purpose |
 |---|---|
-| `ensure-internal-switch.ps1 <name>` | create-if-absent Internal vSwitch |
-| `remove-switch.ps1 <name>` | remove-if-present |
-| `ensure-host-nat.ps1 <switch> <hostIp> <cidr> <natName>` | ensure switch + static IP on `vEthernet (<switch>)` (clear-then-add when missing/wrong; 30 s bounded vNIC wait) + `New-NetNat` (create-if-absent) |
-| `reconcile-host-nat.ps1 <same>` | repair: re-assert IP; remove orphan/duplicate NetNats whose prefix OVERLAPS (network-address compare at the shorter prefix length) with a different name; recreate our NAT if missing/wrong prefix |
-| `connect-nic-to-switch.ps1 <vm> <switch>` | add ONE new NIC (no idempotency — single-use) |
+| `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` | per-sandbox Internal vSwitch + shared egress vSwitch + static host IP + NetNat, ONE invocation (idempotent; 30 s bounded vNIC wait; clear-then-add IP) |
+| `reconcile-host-nat.ps1 <same args>` | repair path: re-assert IP; remove orphan/duplicate NetNats whose prefix OVERLAPS with a different name; recreate our NAT if missing/wrong prefix |
+| `create-vm.ps1` / `build-template.ps1` / `teardown-sandbox.ps1` | §vm-factory |
+| `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` | delete flow: both VMs (graceful→force) + private vSwitch, one invocation |
 | `ensure-workspace-disk.ps1 <vm> <vhdx> <sizeBytes>` | New-VHD dynamic if absent + SCSI attach if not attached |
+| `connect-nic-to-switch.ps1 <vm> <switch>` | add ONE new NIC (single-use) |
 | `get-default-switch-host-ip.ps1` | echo IPv4 of `vEthernet (Default Switch)` |
 | `get-nic-mac-address.ps1 <vm> <switch>` | echo MAC ('' if none) |
-| `create-vm.ps1` / `remove-vm.ps1` | §vm-factory |
-
-`get-default-switch-host-ip.ps1` is used by the Default-Switch lockdown (§hyperv-firewall) only.
-The full script set: 9 files (7 firewall/lockdown + create-vm + remove-vm). The sandbox
-Default-Switch lockdown is fully address-free (no HostIp parameter; §hyperv-firewall).
-
-Run pattern (§cli): `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { <script> }" -- <escaped args…>`.
 
 ## Egress uplink (single strategy)
 
 ```
-EnsureHostUplink:     ensure-host-nat.ps1
+EnsureHostUplink:     ensure-network.ps1 (whole stack, one invocation)
 ReconcileHostUplink:  reconcile-host-nat.ps1
 EgressNetplan:        static shape above
-EgressLockdown:       apply-egress-lockdown.ps1 (incl. host-service per-port allows to 192.168.63.1)
+EgressLockdown:       apply-firewall.ps1 (section 4; host-service per-port allows to 192.168.63.1)
 EgressVSwitchName:    asb-egress
 ```

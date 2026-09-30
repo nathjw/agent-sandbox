@@ -1,0 +1,57 @@
+# Ensure the per-sandbox Internal vSwitch AND the shared CLI-owned host NAT stack.
+# ONE invocation per `vm new` (step 2): per-sandbox vSwitch + shared egress stack. All
+# values positional (ASB-SPEC §01):
+#   $1 PrivateSwitchName  — per-sandbox Internal vSwitch (create-if-absent)
+#   $2 EgressSwitchName   — shared egress Internal vSwitch (create-if-absent)
+#   $3 HostIp             — static IP on the egress switch's host vNIC (192.168.63.1)
+#   $4 EgressCidr         — 192.168.63.0/24
+#   $5 NatName            — asb-egress-nat
+# Idempotent end-to-end: re-running is a clean no-op. NEVER touches the Default Switch,
+# WinNAT, or any resource whose name does not match the passed names.
+param(
+    [string]$PrivateSwitchName,
+    [string]$EgressSwitchName,
+    [string]$HostIp,
+    [string]$EgressCidr,
+    [string]$NatName
+)
+$ErrorActionPreference = 'Stop'
+
+if ($EgressCidr -notmatch '^\d+\.\d+\.\d+\.\d+/(\d+)$') {
+    throw "EgressCidr '$EgressCidr' is not a valid IPv4 CIDR (expected e.g. '192.168.63.0/24')."
+}
+$prefixLength = [int]$Matches[1]
+
+# --- 1. Per-sandbox private vSwitch --------------------------------------------------------------
+if (-not (Get-VMSwitch -Name $PrivateSwitchName -ErrorAction SilentlyContinue)) {
+    New-VMSwitch -Name $PrivateSwitchName -SwitchType Internal | Out-Null
+}
+
+# --- 2. Shared egress vSwitch --------------------------------------------------------------------
+if (-not (Get-VMSwitch -Name $EgressSwitchName -ErrorAction SilentlyContinue)) {
+    New-VMSwitch -Name $EgressSwitchName -SwitchType Internal | Out-Null
+}
+
+# --- 3. Bounded wait for the egress host vNIC ----------------------------------------------------
+$vnicAlias = "vEthernet ($EgressSwitchName)"
+$deadline = (Get-Date).AddSeconds(30)
+while (-not (Get-NetAdapter -InterfaceAlias $vnicAlias -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 500
+}
+if (-not (Get-NetAdapter -InterfaceAlias $vnicAlias -ErrorAction SilentlyContinue)) {
+    throw "Host vNIC '$vnicAlias' did not appear after creating the vSwitch."
+}
+
+# --- 4. Static host IP on the egress vNIC only (clear-then-add when missing/wrong) ---------------
+$existingAddrs = Get-NetIPAddress -InterfaceAlias $vnicAlias -AddressFamily IPv4 -ErrorAction SilentlyContinue
+if (-not ($existingAddrs | Where-Object { $_.IPAddress -eq $HostIp })) {
+    if ($existingAddrs) {
+        $existingAddrs | Remove-NetIPAddress -Confirm:$false
+    }
+    New-NetIPAddress -InterfaceAlias $vnicAlias -IPAddress $HostIp -PrefixLength $prefixLength | Out-Null
+}
+
+# --- 5. NetNat (create-if-absent) ----------------------------------------------------------------
+if (-not (Get-NetNat -Name $NatName -ErrorAction SilentlyContinue)) {
+    New-NetNat -Name $NatName -InternalIPInterfaceAddressPrefix $EgressCidr | Out-Null
+}

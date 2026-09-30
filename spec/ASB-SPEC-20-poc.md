@@ -48,8 +48,8 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
 
 ## P6 — Host NAT stack + Default-Switch lockdown (reuse existing scripts verbatim)
 
-1. `ensure-host-nat.ps1 asb-egress 192.168.63.1 192.168.63.0/24 asb-egress-nat` → vNIC + IP +
-   NetNat present; re-run = no-op.
+1. `ensure-network.ps1 asb-net-poc asb-egress 192.168.63.1 192.168.63.0/24 asb-egress-nat` →
+   both switches + vNIC + IP + NetNat present; re-run = no-op.
 2. `reconcile-host-nat.ps1` repairs a hand-broken IP + removes a colliding NAT.
 3. Boot a clone; verify internet egress through the NAT (curl via the egress NIC path) once
    MASQUERADE is applied in-guest (P7).

@@ -354,3 +354,22 @@ Commands:
 - 09: invocation-shape-1 use cases drop the removed hosts-block rewrite.
 - Artifacts: gateway template history line ("old default ubuntu user is NOT created") removed.
 - All guest scripts bash -n OK; §-references resolve; includes resolve.
+
+## 2025-09-30 — Script consolidation (lean orchestration)
+
+Host-side Hyper-V scripts consolidated 19 → 10; the CLI's per-verb orchestration shrinks to
+one-shot invocations:
+- `ensure-network.ps1` = private vSwitch + egress vSwitch + static host IP + NetNat (was
+  ensure-internal-switch + ensure-host-nat).
+- `apply-firewall.ps1` = the ENTIRE per-sandbox ACL composition (was 6 invocations across
+  deny-all/allow×2/default-switch×2/egress-lockdown). One call at create step 13; a
+  hostServices change re-runs the same script (idempotent clear-then-add per section).
+- `build-template.ps1` = template-build machine sequence (differencing VHDX + Gen-2 VM +
+  firmware/seed/NIC/TimeSync + Start), one call; SSH/cloud-init waits stay in Go (guest channel).
+- `teardown-sandbox.ps1` = both VMs (graceful→force) + private vSwitch, one call (delete flow
+  steps 1–2). `remove-vm.ps1` DELETED — clone-VHDX deletion is CLI-side with the
+  template-parent guard documented in §03.
+- Kept separate (multi-call by design): reconcile-host-nat (repair path), workspace-disk,
+  connect-nic, get-ip/get-mac probes; guest sync scripts (inspect gates BEFORE transfer);
+  prepare-workspace-disk and apply-egress-masquerade (single-call each already).
+§03/§04/§05 (rewritten around apply-firewall)/§10/§11/§15/§20/§22 updated; §00 script count.
