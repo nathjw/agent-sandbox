@@ -53,8 +53,10 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
 ## Workspaces (first-class)
 
 - A sandbox holds one or more workspaces; EVERY one appears in `state.workspaces`, including
-  `default`. `default` always exists (provisioned first by create). Record per workspace:
-  `{name, inVmPath, hostPath, origin?, branch?, createdAt}` where
+  `default`. `default` always exists (provisioned by `vm new`; `-w` is NOT allowed on new).
+  Additional workspaces come ONLY from `vm workspace new <id> -w <name> --agent <name>`
+  (agent REQUIRED; recorded, immutable). Record per workspace:
+  `{name, inVmPath, hostPath, agent, origin?, branch?, createdAt}` where
   - `inVmPath` = `/data/workspace/<name>` (name `[A-Za-z0-9._-]+`, single segment, no `..`),
   - `hostPath` = the host dir bound to this workspace (null when the sandbox was created
     without one, or for ad-hoc named workspaces) — per-workspace host binding lets ONE sandbox
@@ -66,9 +68,13 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   is pure launch-into — it does NOT touch the record. To work a different host dir, create a
   NEW workspace (`vm run -w <new-name>` from that dir). Workspaces are ephemeral: recreate the
   sandbox (or delete the workspace) to start over.
-- Require-exists verbs (`vm shell/exec/code/sync` with `-w`): missing → clear error
-  ("workspace '<name>' does not exist; run 'asb vm run <id> -w <name>' first").
-- `vm list` lists all workspaces with hostPath (or `-`) per sandbox.
+- `vm run`/`shell`/`exec`/`code`/`sync`/`workspace delete|list` operate on EXISTING
+  workspaces only: missing → clear error ("workspace '<name>' does not exist; run
+  'asb vm workspace new <id> -w <name> --agent <agent>' first").
+- `vm workspace delete <id> -w <name>`: refuse `default` (the sandbox's anchor; `vm delete`
+  removes everything). Confirm + `--force`; removes `<inVmPath>` incl. agent-home and the
+  state record.
+- `vm workspace list <id>` (and `vm list`) shows workspaces with hostPath (or `-`) + agent.
 - `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`.
   NO `--path` flag: the binding is whatever the workspace record says (fixed at creation; see
   binding rule above).

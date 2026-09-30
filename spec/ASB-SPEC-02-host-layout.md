@@ -24,10 +24,14 @@
     id_ed25519(.pub)?              # CLI-managed key (fallback: ~/.ssh/id_ed25519)
   logs/
     <timestamp>-<verb>.log         # file log per invocation
-  local/
-    ports.json                     # personal port/network overrides
-    profiles/<name>/…              # local profiles (ports.json, profile.json, dotClaude overlay)
-    git-identity.json
+  profiles/
+    default/                       # seeded at first install, never touched after
+      ports.json, profile.json
+    <name>/…                       # user-created profiles
+  agents/
+    claude/                        # seeded at first install, never touched after
+      agent.json, config/
+    <name>/…
   desktop/                         # (deferred) .rdp files
   diagnostics/                     # (deferred)
 ```
@@ -57,7 +61,7 @@ create pipeline provisions it first).
   "workspaceDiskSizeBytes": 53687091200,
   "caFingerprintSha256": "…",
   "consolePassword": "…",                    // VM Connect console login (both VMs); PLAIN TEXT by decision
-  "profileName": "cloud-authentication",      // null = none
+  "profileName": "cloud-authentication",      // REQUIRED at create; always set
   "sizing": {                                 // APPLIED sizing (persisted; source of truth for
     "cpus": 8,                                // vm resize + --recreate; not what the template has)
     "memoryBytes": 17179869184,
@@ -66,7 +70,6 @@ create pipeline provisions it first).
   },
   "templateImageHash": "…",                     // sandbox template content hash at clone time
   "caMaterialHash": "…",
-  "configBundleHash": "…",
   "gitIdentityHash": "…",
   "secretsHash": "…",
   "policyHash": "…",
@@ -78,8 +81,8 @@ create pipeline provisions it first).
   "desktopEnvironment": null,                 // (deferred) "xfce" | "gnome"
   "desktopToolingHash": null,                 // (deferred)
   "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default
-    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\\repos\\my-project"},
-    {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null}   // hostPath null = not host-bound
+    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\\repos\\my-project", "agent":"claude"},
+    {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null, "agent":"claude"}
   ]
 }
 ```

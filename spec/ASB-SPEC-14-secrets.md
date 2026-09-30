@@ -25,7 +25,7 @@ the global store metadata; values only in the store.
 | `vm secret add claude` | `anthropic-auth-token` | api.anthropic.com, `Authorization`, bearer |
 | `vm secret add gh` | `github-token` | 3 bindings from ONE value: api.github.com (`Authorization: token <pat>`); github.com + codeload.github.com (`Authorization: Basic base64(x-access-token:<pat>)`) |
 | `vm secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme …] [--username <u>]` | custom | |
-| `vm secret add <scope> <name> --service <name>` | custom | resolves the service from the merged ports config (default+local) to `host.agent-sbx.internal:<port>`; profile-declared services bind with explicit `--host/--port` |
+| `vm secret add <scope> <name> --service <name>` | custom | resolves the service from the sandbox profile's ports.json to `host.agent-sbx.internal:<port>`; profile-declared services bind with explicit `--host/--port` |
 
 ## Merge & profile filter
 

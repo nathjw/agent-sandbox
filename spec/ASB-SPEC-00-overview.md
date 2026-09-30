@@ -13,7 +13,7 @@ This spec set is **self-contained**: it is written to be built from directly, wi
 
 **Verbs** (`asb vm <verb>`; the `vm` group is the whole CLI surface):
 
-- Core: `vm new`, `vm build`, `vm list`, `vm start`, `vm stop`,
+- Core: `vm new`, `vm build`, `vm list`, `vm start`, `vm stop`, `vm workspace new|delete|list`,
   `vm delete`, `vm run`, `vm shell`, `vm exec`, `vm ssh`, `vm code`, `vm sync push|pull`,
   `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|rm`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`
@@ -51,12 +51,12 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 05 | hyperv-firewall | extended-ACL rule sets per NIC + host NAT/switch scripts (artifact refs) |
 | 06 | cloud-init-templates | the three cloud-init templates: what's baked, include mechanism |
 | 07 | gateway | Squid config, allowlist include render, secret include render, CA, readiness probes, dnsmasq host records |
-| 08 | sandbox-config | proxy env files, htpdate, CA trust, workspace disk prep, claude.json defaults |
+| 08 | sandbox-config | proxy env files, htpdate, CA trust, workspace disk prep |
 | 09 | guest-channel | SSH/SFTP client contract, the four guest invocation shapes, file push patterns, timeouts |
 | 10 | create-pipeline | the 18 steps: inputs, actions, checkpointing, pre-flight |
 | 11 | warm-run | `vm run`/`start`/`stop` lifecycle, refresh hash gates, guards, clock |
 | 12 | repo-sync | git-bundle mirror (push/pull), gates, workspace provisioning, repo clone |
-| 13 | config-layers | ports.json/profiles/dotClaude three-layer merge, hostServices semantics |
+| 13 | config-and-agents | profiles (network/policy) + agents (per-workspace TUI CLI) definitions |
 | 14 | secrets | credential store (DPAPI), bindings, presets, UX |
 | 15 | verbs-core | per-verb contracts: args, exits, output (list/ssh/code/exec/shell/gateway-logs/allow/resize) |
 | 16 | verbs-mount | SMB mount/unmount (Win32 MPR) |

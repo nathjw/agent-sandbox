@@ -199,3 +199,38 @@ Every future spec edit appends here — this is what keeps changes simple and co
   drop-in. Persisted PLAIN TEXT as `state.consolePassword` (operator convenience; accepted
   trade-off — state.json is user-profile-local). `--recreate` reuses the persisted password.
   Affected §01, §02, §10, §22.
+
+## 2025-09-30 — Profiles simplified + agents become first-class, per-workspace (BIG CHANGE)
+
+Configuration:
+- DROPPED: embedded defaults layer, `~/.agent-sbx/local/` overrides, profile/dotClaude
+  merging, the `none` profile. ONE profile is used as-is.
+- Profiles live ONLY in `~/.agent-sbx/profiles/<name>/` (ports.json + profile.json with
+  `injectGitCredentials`/`requireRepoConsent`). `--profile <name>` is REQUIRED on `vm new`
+  (no defaulting). First install seeds `profiles/default` — never touched after.
+- dotClaude concept GONE: no settings push, no config bundle, no `.claude.json` (artifact
+  `merge-claude-json.py` deleted; state field `configBundleHash` dropped; §08/§13/§17/§22
+  updated). Spec 13 renamed to `config-and-agents`.
+
+Agents (new concept, `~/.agent-sbx/agents/<name>/` = `agent.json` + `config/`):
+- An agent = config seed + install (idempotent, proxy-aware) + run (launch shape with
+  `{agentHome}/{workspace}/{args}` tokens) + health (version probe). Agents are NOT
+  necessarily Claude Code (codex etc.). First install seeds `agents/claude` (install=noop —
+  the template still bakes Claude Code). Profiles and agents are DECOUPLED.
+- Per-workspace agent homes: `/data/workspace/<name>/agent-home/` on the workspace disk
+  (state survives recreate); agent launched with its explicit home flag. The shared
+  `~agent/.claude` symlink + `/data/agent` + `.claude.json` are gone; artifact
+  `prepare-workspace-disk.sh` rewritten (args now label/mount/fstab/workspace_dir/owner/
+  use_data_disk — 6 args, was 8).
+- Workspace record gains `"agent"` — set at creation, IMMUTABLE (ephemeral rule).
+
+Commands:
+- `vm new` REQUIRES `--profile` + `--agent` (they configure the always-created `default`
+  workspace); `-w` NOT ALLOWED on new.
+- `vm run [<id>] [-w <name>]`: existing workspaces only (default when omitted); CANNOT
+  create; `--agent` NOT ALLOWED; launches the workspace's recorded agent.
+- NEW verb group `vm workspace new <id> -w <name> --agent <name>` (agent REQUIRED) |
+  `delete <id> -w <name> [--force]` (default refused) | `list [<id>]`.
+- Affected §00, §01, §02, §06, §08, §09, §10, §11, §12, §13 (renamed/rewritten), §15, §17, §22
+  + artifacts (template sql-off/claude.json entries, prepare-workspace-disk.sh,
+  merge-claude-json.py deleted).

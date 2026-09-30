@@ -11,7 +11,8 @@ comments are normative — they carry the WHY for every line; do not trim them.
 to the directive's indentation (every non-empty line prefixed; empty lines emitted empty).
 Regex: `(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`; trailing-newline split element dropped.
 Missing include = build-time error (never silent). Included files:
-`shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md`.
+`shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md` (SQL guidance;
+agent config seeding is per-workspace at provision time, NOT template-baked).
 
 ## Template-vs-clone discipline (the cardinal rule)
 

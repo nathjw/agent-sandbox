@@ -1,12 +1,11 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
-`asb vm new [--name <id>] [-w <workspace>] [--profile <name>|none]
-[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
-[--recreate]`
+`asb vm new [--name <id>] --profile <name> --agent <name>
+[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>] [--recreate]`
 
-Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
-create creates that workspace as the launch target in addition to default); network = nat.
-Conflicting flags (exit 2): none.
+Defaults: id = cwd basename. `--profile` and `--agent` are REQUIRED. `-w` is NOT allowed on
+new: create always provisions the `default` workspace (with the given agent). Conflicting
+flags (exit 2): none.
 
 ## Pre-flight (before any step)
 
@@ -17,8 +16,11 @@ Conflicting flags (exit 2): none.
    `.mshome.net` DNS record); names `asb-sbx-<id>-<sfx>`, `asb-gw-<id>-<sfx>`, vSwitch
    `asb-net-<id>` (no suffix); names persisted in state.
 4. Profile selection: `--profile` wins; else state-existing profile (recreate re-prompts);
-   else interactive picker (`none` = base only). Load profile manifest (`injectGitCredentials`,
-   `requireRepoConsent`).
+   No picker, no defaulting: `--profile <name>` must name an existing profile in
+   `~/.agent-sbx/profiles/` (missing → error listing available profiles). Load its manifest
+   (`injectGitCredentials`, `requireRepoConsent`). `--agent <name>` must name an existing agent
+   in `~/.agent-sbx/agents/` (missing → error listing available agents). Both are recorded:
+   profileName on the sandbox, agent on the default workspace record.
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
    hostPath exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
@@ -57,8 +59,8 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
-| 17 | Pushing Claude config | dotClaude bundle push (hash stamped) + `.claude.json` defaults |
+| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces (with agent). Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
+| 17 | Provisioning the workspace agent | run the agent's `install` (idempotent, proxy-aware) → `health` check → seed `config/` files into `<inVmPath>/agent-home/` → run-shape launch happens on `vm run`, not here |
 | 18 | Saving sandbox state | final Status=Ready write |
 
 ## Post-pipeline (create tail)
@@ -66,8 +68,8 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 - Sandbox connectivity probe (SSH reachable, privnet route live).
 - `vm new` does NOT launch Claude — creating a sandbox and starting a Claude session are
   separate acts. Launch via `vm run` (immediately after create, or any time later).
-- Completion banner: id, VM names, IPs, active workspace name + inVmPath + hostPath, ssh
-  block/one-liner, next-step hints.
+- Completion banner: id, VM names, IPs, default workspace (name/inVmPath/hostPath/agent),
+  profile, ssh block/one-liner, next-step hints (launch via `asb vm run <id>`).
 - Console password (ALWAYS provisioned, both VMs): generate 24 chars `[A-Za-z0-9-_=+.]
   (crypto-random) → persist in `state.consolePassword` (PLAIN TEXT in state.json — operator
   convenience, accepted trade-off) → stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&

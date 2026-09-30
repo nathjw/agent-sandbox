@@ -34,9 +34,8 @@ hardcode these; everything is referenced from here.
 | Workspace mount | `/data` (persistent VHDX) |
 | Workspace root | `/data/workspace` |
 | Workspace in-VM path | `/data/workspace/<workspaceName>` (default workspace = the sandbox's primary) |
-| Claude state dir | `/data/agent` (the disk-backed home of `~agent/.claude`) |
-| Agent .claude | `/home/agent/.claude` (symlink → `/data/agent`) |
-| Agent .claude.json | `/home/agent/.claude.json` |
+| Agent home (per workspace) | `/data/workspace/<name>/agent-home/` (agent state; survives recreate) |
+
 | CA cert (sandbox trust) | `/usr/local/share/ca-certificates/asb-ca.crt` |
 | CA pem (gateway squid) | `/etc/squid/ssl_cert/asb-ca.pem` (cert+key combined) |
 | Squid allowlist include | `/etc/squid/allowlist.conf` (+ `.candidate` staging) |
@@ -159,10 +158,10 @@ disk baseline is refused (grow-only) with both values in the error.
 | base image | `~/.agent-sbx/base/noble-server-cloudimg-amd64.vhdx` |
 | clone VHDX | `~/.agent-sbx/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
 | host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
-| ports config | embedded defaults + `profiles/<name>/ports.json` + `~/.agent-sbx/local/ports.json` |
-| profile manifest | `profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
-| local profile override | `~/.agent-sbx/local/profiles/<name>/…` (wins over built-in) |
-| git identity | `~/.agent-sbx/local/git-identity.json` |
+| ports config | `~/.agent-sbx/profiles/<name>/ports.json` (single file; no defaults/local layers) |
+| profile manifest | `~/.agent-sbx/profiles/<name>/profile.json` (`injectGitCredentials`, `requireRepoConsent`) |
+| agents | `~/.agent-sbx/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
+| git identity | `~/.agent-sbx/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |
 | diagnostics (post-v1) | `~/.agent-sbx/diagnostics/` |
 

@@ -33,7 +33,6 @@
    the core path is fast by construction (no skip flag):
    - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
    - **Git identity** `sha256(name+"\n"+email)`: re-apply.
-   - **Config bundle** (§sandbox-config hash): re-push dotClaude bundle.
    - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
    - **Gateway policy** `sha256(renderedBody)`: re-render + push include; effective allowlist
      recomputed (defaults ∪ profile ∪ hostServices ∪ state.Allowlist); state.Allowlist +
@@ -43,17 +42,21 @@
      lockdown re-apply (§hyperv-firewall); unelevated → skip + keep persisted set (pre-flight
      should have demanded elevation).
 4. Gateway-readiness probe (blocking; typed timeout error).
-5. Active workspace resolution: `-w <name>` (default `default`) — create-or-adopt for
-   run/new (§repo-sync), require-exists for shell/exec/code/sync. ADOPT NEVER MUTATES the
-   workspace record (hostPath is fixed at creation; a different host dir means a new workspace).
-6. Launch Claude.
+5. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
+   `vm run` cannot create one (use `vm workspace new`). ADOPT NEVER MUTATES the workspace
+   record (hostPath and agent are fixed at creation).
+6. Launch the workspace's recorded agent: resolve `~/.agent-sbx/agents/<agent>` → run
+   `install` (idempotent, proxy-aware, on-demand for non-baked agents) → `health` check →
+   interactive launch via the agent's `run` shape (`{agentHome}`, `{workspace}`, `{args}`).
+   `--agent` is NOT allowed on run.
 
 ## Claude launch (interactive TTY via ssh.exe)
 
 ```
 ssh -t -i <key> -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@<vm>.mshome.net
   "bash -lc '<quoted inner>'"
-inner = cd '<active workspace inVmPath>' && claude <forwarded args, each POSIX single-quoted>
+inner = cd '{workspace}' && <agent run shape with {agentHome}={ws}/agent-home and {args}>
+(e.g. claude: `cd /data/workspace/default && claude --settings /data/workspace/default/agent-home/settings.json …`)
 ```
 Login shell (env from /etc/profile.d: proxy, placeholders, COLORTERM) is deliberate. Exit code
 propagated. Forwarded args = everything after a literal `--`.

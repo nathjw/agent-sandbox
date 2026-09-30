@@ -1,16 +1,40 @@
-# ASB-SPEC-13: Configuration Layers
+# ASB-SPEC-13: Profiles & Agents
 
-## Files
+Two independent user-owned configuration concepts: **profiles** (network/policy) and
+**agents** (how a TUI CLI agent is configured, installed, run, health-checked). They are NOT
+linked: a profile shapes the gateway, an agent shapes the workspace. Neither is shipped
+built-in beyond the first-install seeds; there are NO defaults layer, NO local overrides, NO
+merging — a single profile and a single agent are each used as-is.
 
-| Layer | Path | Gitignored |
-|---|---|---|
-| Defaults | embedded (`ports.default.json` + base dotClaude) | — |
-| Profile | `profiles/<name>/ports.json`, `profiles/<name>/profile.json`, `profiles/<name>/dotClaude-overlay/…` | — |
-| Local profile | `~/.agent-sbx/local/profiles/<name>/…` | yes (wins over built-in same-name profile) |
-| Local | `~/.agent-sbx/local/ports.json` + `~/.agent-sbx/local/dotClaude/…` | yes |
+## Agents (`~/.agent-sbx/agents/<name>/`) — decoupled from profiles
 
-Profile discovery: built-in + local profile dirs (same-name → local wins at merge time), sorted
-case-insensitive for the picker.
+An agent definition is a directory with `agent.json` (manifest) + `config/` (files seeded into
+the workspace's agent home on provision):
+
+```jsonc
+// agent.json
+{ "name": "claude",
+  "install": "claude --version >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash",
+  "run": "claude --settings {agentHome}/settings.json {args}",
+  "health": "claude --version" }
+```
+
+- **install** — idempotent in-guest shell command run through the proxy (agent user). The
+  template bakes Claude Code, so the seeded `claude` agent's install is a no-op; other agents
+  (e.g. codex) install on first use.
+- **run** — launch command with replacement tokens: `{agentHome}` (the workspace's
+  `/data/workspace/<name>/agent-home/`), `{workspace}` (launch cwd), `{args}` (POSIX-quoted
+  forwarded args; omitted when none).
+- **health** — cheap probe (exit 0); run after install and before launch; failure = typed error.
+- First install seeds `agents/claude/` (empty config/, version-gated noop install) and
+  `profiles/default/`; never touched afterwards. Users create further agents/profiles by hand.
+- Per-workspace: NO sandbox-wide agent config (the dotClaude concept is gone — no
+  `~agent/.claude` symlink, no `.claude.json`, no settings push). Each workspace's agent home
+  lives at `<inVmPath>/agent-home/` on the workspace disk (state survives recreate). The
+  workspace record carries `"agent": "<name>"` — set at workspace creation, immutable
+  afterwards (different agent = new workspace).
+- `vm new --agent <name>` configures the (always-created) default workspace; `-w` is not
+  allowed on new. `vm run` launches the workspace's recorded agent; `--agent` not allowed.
 
 ## ports.json shape
 
@@ -24,13 +48,6 @@ case-insensitive for the picker.
   "networkAllow": { "group": ["host", "*.host.com", "host:8443"] }
 }
 ```
-
-## Merge (exact semantics)
-
-Deep-JSON merge, base → profile → local: objects recurse; **arrays and scalars are REPLACED
-wholesale** (a group named in an overlay replaces the base group's entire list; hostServices
-arrays are replaced, not concatenated). Missing base → empty config. Local-profile ports.json
-wins over the built-in profile's (file-existence precedence at path resolution).
 
 ## hostServices semantics (resolved set)
 
@@ -57,16 +74,9 @@ wins over the built-in profile's (file-existence precedence at path resolution).
   "requireRepoConsent": false }    // refuses git-identity prompt + repo provisioning unless the workspace is host-bound
 ```
 
-## dotClaude layers (§sandbox-config)
-
-Base embedded → profile overlay → local overlay. Merge: settings.json deep-JSON; agents/,
-skills/, commands/ file-by-file; status-line.py + CLAUDE.md whole-file replace; host workspace
-CLAUDE.md included only when no layer provides one; `.credentials.json` excluded everywhere.
-`none` profile = base only.
-
 ## Effective egress allowlist (union order)
 
-`defaults` (§secrets preset table? no — the default host list) ∪ profile+local `networkAllow`
+`defaults` (the built-in host list below) ∪ the sandbox's ONE profile's `networkAllow`
 groups ∪ gateway-path host-service entries ∪ `state.Allowlist` (per-sandbox adds via
 `vm gateway allow add`) → trim/distinct/sort → render (§gateway). The default list (baked into
 the CLI): api.anthropic.com, api.github.com, github.com, codeload.github.com,

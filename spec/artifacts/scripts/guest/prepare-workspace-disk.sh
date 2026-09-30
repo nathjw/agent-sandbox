@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # prepare-workspace-disk.sh — one idempotent in-guest root pass that detects the attached data
-# disk, formats it on first use, mounts it via a LABEL= fstab entry, lays out the workspace +
-# Claude-state directories on it, and relocates the agent's ~/.claude onto the disk via a symlink.
+# disk, formats it on first use, and mounts it via a LABEL= fstab entry. Per-workspace agent
+# homes (/data/workspace/<name>/agent-home/) are created at workspace-provision time, NOT here.
 #
 # This replaces a host-rendered, string-substituted bash one-liner. Every environment-specific
 # value (the disk label, the mount point, the on-disk dirs, the agent owner, even the fstab path)
@@ -17,9 +17,7 @@
 #   $2  mount_point       — where the data disk is mounted (prod: /data)
 #   $3  fstab_path        — fstab file the LABEL= mount line is appended to (prod: /etc/fstab)
 #   $4  workspace_dir     — on-disk root for cloned repos (prod: /data/workspace)
-#   $5  agent_state_dir   — on-disk home for relocated Claude state (prod: /data/claude)
-#   $6  agent_claude_dir — the agent user's ~/.claude path, made a symlink (prod: /home/agent/.claude)
-#   $7  agent_owner       — owner:group restored on the disk-backed paths (prod: agent:agent)
+#   $5  agent_owner       — owner:group restored on the disk-backed paths (prod: agent:agent)
 #
 # why (hardware-validated):
 #   * First-time disk detection: exclude the disk backing / and pick the lsblk TYPE=disk entry with
@@ -40,16 +38,12 @@ disk_label="$1"
 mount_point="$2"
 fstab_path="$3"
 workspace_dir="$4"
-agent_state_dir="$5"
-agent_claude_dir="$6"
-agent_owner="$7"
-# $8 use_data_disk — "disk" (default; Windows/Hyper-V attaches a dedicated VHDX data disk) or
-# "rootfs" (macOS single-shared-bridge model: no second disk is attached, so the same /data layout
-# is created on the root filesystem instead). In rootfs mode steps 1-2 (detect/format/mount a data
-# disk) are skipped; the workspace + Claude-state layout (steps 3-5) is identical, so the repo clone
-# and config push downstream are unaffected. Persistence across `vm rm` (the VHDX's purpose) is the
-# documented macOS deferral — see MACOS.md.
-use_data_disk="${8:-disk}"
+agent_owner="$5"
+# $6 use_data_disk — "disk" (default; Hyper-V attaches a dedicated VHDX data disk) or
+# "rootfs" (single-disk model: no second disk is attached, so the same /data layout is created on
+# the root filesystem instead). In rootfs mode steps 1-2 (detect/format/mount a data disk) are
+# skipped; the workspace layout is identical, so the repo provisioning downstream is unaffected.
+use_data_disk="${6:-disk}"
 
 # The LABEL= mount line is DERIVED here from the label + mount point (single source of truth) so the
 # CLI side does not also carry a copy that could drift. See the `nofail`/`0 2` rationale above.
@@ -91,20 +85,10 @@ else
     mkdir -p "$mount_point"
 fi
 
-# 3. Lay out the workspace + Claude-state directories on the disk.
-mkdir -p "$workspace_dir" "$agent_state_dir"
+# 3. Lay out the workspace root on the disk. Per-workspace agent homes
+#    (/data/workspace/<name>/agent-home/) are created at workspace-provision time, NOT here.
+mkdir -p "$workspace_dir"
 
-# 4. Relocate ~agent/.claude onto the disk and symlink it back. If it already exists as a real
-#    directory, move its contents across once; if it is already a symlink, just retarget.
-if [ -e "$agent_claude_dir" ] && [ ! -L "$agent_claude_dir" ]; then
-    cp -a "$agent_claude_dir/." "$agent_state_dir/" 2>/dev/null || true
-    rm -rf "$agent_claude_dir"
-    ln -sfn "$agent_state_dir" "$agent_claude_dir"
-else
-    ln -sfn "$agent_state_dir" "$agent_claude_dir"
-fi
-
-# 5. Restore ownership: the symlink itself, the mount point, and the disk-backed dirs.
-chown -h "$agent_owner" "$agent_claude_dir"
+# 4. Restore ownership of the mount point and the workspace root.
 chown "$agent_owner" "$mount_point"
-chown -R "$agent_owner" "$workspace_dir" "$agent_state_dir"
+chown -R "$agent_owner" "$workspace_dir"

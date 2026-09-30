@@ -30,7 +30,7 @@ Contract-critical bits (all in the template):
 
 ## Allowlist render (deterministic; byte-identical output = the warm-run hash input)
 
-Merged entries = defaults (§config-layers) ∪ profile/local `networkAllow` ∪ gateway-path host-service
+Merged entries = defaults (§config-and-agents) ∪ the sandbox profile `networkAllow` ∪ gateway-path host-service
 entries (`host.agent-sbx.internal:<port>`) ∪ state.Allowlist extras → trim → distinct (ordinal)
 → sort (ordinal). Parse `host` / `*.host` / `host:port` (reject URLs, bare `*`, mid-pattern `*`,
 spaces, >1 colon, port range 1-65535 — loud errors naming the entry). Bare entry → ports

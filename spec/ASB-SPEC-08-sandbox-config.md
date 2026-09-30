@@ -57,20 +57,15 @@ via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env fo
 
 Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 `<disk_label=asb-data> <mount=/data> <fstab=/etc/fstab> <workspace_dir=/data/workspace>
-<claude_state_dir=/data/agent> <agent_claude_path=/home/agent/.claude> <owner=agent:agent>`:
+<owner=agent:agent>`:
 1. First-time format: `lsblk` TYPE=disk + empty FSTYPE + not the root disk (skips the sr0
    cidata CD-ROM); `mkfs.ext4 -q -L asb-data` (skipped when `blkid -L` already resolves).
 2. fstab append `LABEL=asb-data /data ext4 defaults,nofail 0 2` (idempotent grep) + `mount -a`.
-3. mkdir `/data/workspace` + `/data/agent`.
-4. Relocate `~agent/.claude` → symlink to `/data/agent` (copy contents across once if real dir).
-5. chown agent on all paths.
-`~/.claude` on the persistent disk is why history/memory survives `--recreate`.
-
-## `.claude.json` defaults (`artifacts/scripts/guest/merge-claude-json.py`)
-
-`sudo -u agent python3 -c <script> /home/agent/.claude.json '{"autoUpdates": true,
-"hasCompletedOnboarding": true}'` — shallow merge, our keys win, file 0600 indent=2, invalid
-existing file treated as empty. Run on create + warm refresh when config changed.
+3. mkdir `/data/workspace`.
+4. chown agent on all paths.
+Agent state lives per-workspace at `/data/workspace/<name>/agent-home/` (§config-and-agents);
+the retired shared `~agent/.claude` symlink and `/data/agent` are gone. The grow-only
+`resize2fs` step (§vm-factory --workspace-disk resize) runs here, idempotent.
 
 ## SQL Server (always-on)
 
@@ -80,15 +75,3 @@ existing file treated as empty. Run on create + warm refresh when config changed
   instantly). No marker file, no per-sandbox opt-out, no CLI flags.
 - `setup-sql.sh [--down]` fallback inside the sandbox (start idempotent + wait ready / stop+remove)
   for manual control.
-## Claude config bundle (dotClaude → guest)
-
-- Layers: embedded defaults (base settings.json + agents/skills/commands) → profile overlay →
-  local overlay (§config-layers).
-- Merge semantics: JSON deep-merge for settings.json (objects recurse; arrays replaced);
-  agents/skills/commands file-by-file overlay; status-line.py / CLAUDE.md whole-file replace;
-  host workspace CLAUDE.md copied into the bundle ONLY when no layer supplies one;
-  `.credentials.json` NEVER copied (skip at copy + final sweep + warn).
-- Bundle hash: SHA-256 stream over (relpath ∥ content) for every file, paths sorted ordinal.
-- Push: stage /tmp → `sudo mv` → `sudo chown agent:agent` per file under `/home/agent/.claude/`.
-- Warm refresh: hash-gated.
-- Post-push: `.claude.json` defaults merge.

@@ -7,8 +7,8 @@ for elevation/exit codes and §warm-run for start/stop/run.
 ## `vm list [--json]`
 
 Scan `~/.agent-sbx/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
-ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath
-or `-`), hostServices note.
+ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath or `-` + agent),
+hostServices note.
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
 (they're handled by `rm --force`).
 
@@ -84,10 +84,19 @@ Default preserves the workspace disk. Confirmation prompt lists what will be rem
 §vm-factory. Elevated (Hyper-V). Idempotent by hash; selective rebuild preserves unselected
 entries; prints per-image up-to-date/rebuilt + hash.
 
+## `vm workspace new <id> -w <name> --agent <name>` / `delete <id> -w <name> [--force]` / `list [<id>]`
+
+- `new`: sandbox must be Ready + reachable; `-w` REQUIRED (no default — creating `default`
+  again is an error; it always exists); `--agent` REQUIRED (must exist in
+  `~/.agent-sbx/agents/`); name rules per §repo-sync. Provisions per §repo-sync (mkdir +
+  agent-home + implicit repo source + agent config seed + install + health) and records it.
+- `delete`: refuse `default` (sandbox anchor); confirm (or `--force`); removes `<inVmPath>`
+  (incl. agent-home) + the state record. Workspace disk (the VHDX) is untouched.
+- `list`: workspaces with name, inVmPath, hostPath (or `-`), agent.
+
 ## `vm secret …` — §secrets. `vm sync …` — §repo-sync. `vm mount/unmount` — §verbs-mount.
 
 ## Launch banner (create + run completion)
 
-Sandbox/gateway names + IPs, ACTIVE workspace name + host+guest paths, ssh one-liner,
-`asb vm code` hint,
-SQL state hint. Claude-forwarding hint: `asb vm run <id> -- -c`.
+Sandbox/gateway names + IPs, default workspace name/host/agent + guest path, profile, ssh
+one-liner, `asb vm code` hint, arg-forwarding hint: `asb vm run <id> -- -c`.

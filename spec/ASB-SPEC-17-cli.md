@@ -3,12 +3,13 @@
 ## Command tree
 
 ```
-asb vm new      (§create-pipeline options)
+asb vm new      --profile <name> --agent <name> (§create-pipeline options)
 asb vm build    [--force] [--images <keys>]
 asb vm list       [--json]
 asb vm start|stop [<id>]          # stop also --all
 asb vm delete       [<id>] [--force] [--delete-disk]
-asb vm run      [<id>] [-w <name>] [-- <args…>]
+asb vm run      [<id>] [-w <name>] [-- <args…>]      # existing workspaces only; -w omitted = default
+asb vm workspace new|delete|list [<id>] (-w required; --agent required on new)
 asb vm resize   [<id>] [--cpus] [--memory] [--disk]
 asb vm shell|code|exec|ssh   (§verbs-core)
 asb vm gateway logs|allow (list|add|rm)
@@ -16,7 +17,7 @@ asb vm sync     push|pull [<id>] [--force] [--full]
 asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
 asb vm mount|unmount  (§verbs-mount)
 ```
-Verb gating: `list`, `secret.*`, `gateway allow list` work WITHOUT Hyper-V/VMs
+Verb gating: `list`, `secret.*`, `gateway allow list`, `workspace list` work WITHOUT Hyper-V/VMs
 (declarative allowlist, like the retired entry gate); everything else requires the Hyper-V
 probe (exit 4 when unavailable).
 
@@ -74,7 +75,8 @@ asb/
   internal/gateway/      # squid includes, CA, readiness, dnsmasq records
   internal/sandbox/      # proxy config, workspace disk prep, claude defaults
   internal/sync/         # bundle service + coordinator
-  internal/config/       # ports/profile/dotClaude merge, defaults
+  internal/agents/       # agent definitions (install/run/health), per-workspace seeding
+  internal/config/       # profile loading (single profile, no merge)
   internal/secrets/      # DPAPI store, bindings, presets
   internal/state/        # schema, atomic store, build info
   internal/network/      # netplan shapes, topology strategies, cidr allocator
