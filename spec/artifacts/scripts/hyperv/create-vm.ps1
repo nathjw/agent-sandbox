@@ -10,12 +10,12 @@
 #   $3 ParentVhdxPath    — template VHDX the clone is based on (differencing parent)
 #   $4 VhdxPath          — host path for the clone's VHDX (parent dirs must exist — like ensure-workspace-disk)
 #   $5 SizeBytes         — target max size for the clone VHDX (grow-only: must be >= parent max)
-#   $6 MemoryBytes       — fixed startup memory in bytes (dynamic memory OFF; ssh mgmt tool semantics)
+#   $6 MemoryBytes       — fixed startup memory in bytes (dynamic memory OFF)
 #   $7 CpuCount          — virtual processor count
 #   $8 DefaultSwitchName — literal "Default Switch" passed in (management NIC, DHCP)
 #   $9 InternalSwitchName— per-sandbox Internal vSwitch (privnet NIC)
-#   $10 ExtraSwitchNames — comma-separated additional switch names for gateway egress/host-services
-#                          NICs ('' = none). Each becomes its own NIC, in order.
+#   $10 ExtraSwitchNames — comma-separated additional switch names (the gateway's egress NIC;
+#                          '' = none). Each becomes its own NIC, in order.
 #
 # Security/idempotency notes:
 #   - Called ONCE per create (like connect-nic-to-switch.ps1 there is deliberately NO existence
@@ -24,7 +24,7 @@
 #     Windows" secure-boot template; enabling it requires the Microsoft UEFI CA 2023 template
 #     (newer hosts only) — a documented PoC item, off by default here.
 #   - AutomaticCheckpointsEnabled is OFF so the CLI's disk budget is not silently consumed.
-#   - TimeSync integration service asserted ON (belt-and-braces clock path; README-vm).
+#   - TimeSync integration service asserted ON (belt-and-braces clock path; §warm-run).
 param(
     [string]$VmName,
     [string]$Differencing,

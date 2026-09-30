@@ -72,7 +72,7 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
 
 ## P8 — Extended ACLs end-to-end
 
-1. Apply the sandbox lockdown set (deny-all + proxy/DNS allows + Default-Switch lockdown) from
+1. Run `apply-firewall.ps1` for a PoC sandbox+gateway pair; then verify from inside the guests:
    inside the guest's perspective: guest can reach `<gw>:3128` + `:53` only on privnet; guest
    CANNOT reach the internet directly; host→guest SSH works (stateful inbound).
 2. Re-apply twice: no 0x800700B7 (clear-then-add idempotency).

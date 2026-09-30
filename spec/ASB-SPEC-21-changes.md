@@ -373,3 +373,16 @@ one-shot invocations:
   connect-nic, get-ip/get-mac probes; guest sync scripts (inspect gates BEFORE transfer);
   prepare-workspace-disk and apply-egress-masquerade (single-call each already).
 §03/§04/§05 (rewritten around apply-firewall)/§10/§11/§15/§20/§22 updated; §00 script count.
+
+## 2025-09-30 — Verification pass on script consolidation
+
+- All 10 .ps1 parse clean (PowerShell Parser); no unused params; no env values hardcoded
+  (constants are inline per §01 with matching values: weights 1/100/+1/+2/+10/+20, idle 3600,
+  DHCP 67, ports 3128/53).
+- Rule-by-rule cross-check of apply-firewall.ps1 against §05's normative tables: all 10 rule
+  shapes present; clear-then-add exactly 4 (one per section).
+- Fixed: §05 apply-points said "re-run ONLY section 4" — the merged script re-runs as a whole;
+  aligned §05/§11 to "re-run the script (idempotent)". §04 clarified. P8 POC step now names
+  apply-firewall.ps1. create-vm.ps1 header: egress-only extra switches, TimeSync spec ref.
+- §00 map row for §05 updated; script counts verified (10 hyperv + 6 guest + 2 windows +
+  2 templates + 3 shared).

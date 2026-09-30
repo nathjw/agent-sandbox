@@ -95,6 +95,6 @@ egress NIC doesn't exist at template-build time).
 EnsureHostUplink:     ensure-network.ps1 (whole stack, one invocation)
 ReconcileHostUplink:  reconcile-host-nat.ps1
 EgressNetplan:        static shape above
-EgressLockdown:       apply-firewall.ps1 (section 4; host-service per-port allows to 192.168.63.1)
+EgressLockdown:       apply-firewall.ps1 (section 4 carries the host-service per-port allows to 192.168.63.1)
 EgressVSwitchName:    asb-egress
 ```

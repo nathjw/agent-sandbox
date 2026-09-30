@@ -51,7 +51,7 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 02 | host-layout | `~/.asb/` on-disk layout, state JSON schema, atomic-write rules |
 | 03 | vm-factory | base image download, template build, NoCloud seed, differencing clones, sizing, lifecycle (the PoC-critical spec) |
 | 04 | network-model | vSwitches, subnets, addressing, netplan shapes, detached apply, MASQUERADE |
-| 05 | hyperv-firewall | extended-ACL rule sets per NIC + host NAT/switch scripts (artifact refs) |
+| 05 | hyperv-firewall | the single apply-firewall.ps1 composition (ACL rule tables per NIC) |
 | 06 | cloud-init-templates | the three cloud-init templates: what's baked, include mechanism |
 | 07 | gateway | Squid config, allowlist include render, secret include render, CA, readiness probes, dnsmasq host records |
 | 08 | sandbox-config | proxy env files, htpdate, CA trust, workspace disk prep |
