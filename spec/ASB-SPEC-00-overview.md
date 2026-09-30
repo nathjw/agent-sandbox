@@ -13,7 +13,8 @@ This spec set is **self-contained**: it is written to be built from directly, wi
 
 **Verbs** (`asb vm <verb>`; the `vm` group is the whole CLI surface):
 
-- Core: `vm new`, `vm build`, `vm list`, `vm start`, `vm stop`, `vm workspace new|delete|list`,
+- Core: `vm new` (`--profile` + `--agent` REQUIRED), `vm build`, `vm list`, `vm start`,
+  `vm stop`, `vm workspace new|delete|list`,
   `vm delete`, `vm run`, `vm shell`, `vm exec`, `vm ssh`, `vm code`, `vm sync push|pull`,
   `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|rm`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`

@@ -41,7 +41,7 @@ Bakes (summary; the template is the source of truth):
   `DEFAULT=`).
 - `/etc/samba/smb.conf`: `[data]` share on `/data`, `valid users = agent`, SMB2 min, guest off;
   smbd disabled on demand (nmbd + samba-ad-dc masked).
-- `/usr/local/share/asb/`: setup-sql.sh + workspace CLAUDE.md variants; `/etc/profile.d/asb-sql.sh`.
+- `/usr/local/share/asb/`: setup-sql.sh + workspace CLAUDE.md (SQL guidance); `/etc/profile.d/asb-sql.sh`.
 - runcmd tooling: NodeSource Node 22; .NET SDK 10 (dotnet-install.sh → `/usr/share/dotnet` +
   `/usr/local/bin/dotnet` symlink); arm64 protoc workaround; pnpm; uv (astral.sh, UV_UNMANAGED_INSTALL);
   HashiCorp + GitHub CLI + Docker CE apt repos; coalesced update+install (terraform gh docker-ce…);

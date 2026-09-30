@@ -4,8 +4,8 @@
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>] [--recreate]`
 
 Defaults: id = cwd basename. `--profile` and `--agent` are REQUIRED. `-w` is NOT allowed on
-new: create always provisions the `default` workspace (with the given agent). Conflicting
-flags (exit 2): none.
+new: create always provisions the `default` workspace (with the given agent). Missing
+`--profile`/`--agent` → exit 2 (usage). `-w` on new → exit 2. Conflicting flags: none.
 
 ## Pre-flight (before any step)
 
@@ -23,14 +23,13 @@ flags (exit 2): none.
    profileName on the sandbox, agent on the default workspace record.
 5. Git identity resolution (BEFORE long steps so an interactive prompt lands up front):
    host git config (`git -C <repoDir> config --get user.name/email` when the workspace's
-   hostPath exists) → persisted `~/.agent-sbx/local/git-identity.json` → interactive prompt (persisted
+   hostPath exists) → persisted `~/.agent-sbx/git-identity.json` → interactive prompt (persisted
    after answer). Skipped (use persisted or empty) when `requireRepoConsent` is set and the
    workspace has no host repo.
 6. Workspace-disk decision (IMPLICIT): a VHDX exists for the id → adopt it (disk ensure + prep
    are idempotent; nothing is deleted or prompted); none → create a new one. There is no
-   `--reuse-disk`/`--fresh-disk`: adoption is always implicit, and a brand-new disk for an id
-   whose disk exists is achieved by deleting the disk first (`vm delete --delete-disk` or the
-   deferred `vm disk` group).
+   Adoption is always implicit; a brand-new disk for an id whose disk exists is achieved by
+   deleting the disk first (`vm delete --delete-disk` or the deferred `vm disk` group).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
 8. `--recreate`: run the delete flow FIRST (workspace disk preserved), then create.
@@ -59,7 +58,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces (with agent). Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
+| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath, agent}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath + origin stamped on the workspace record |
 | 17 | Provisioning the workspace agent | run the agent's `install` (idempotent, proxy-aware) → `health` check → seed `config/` files into `<inVmPath>/agent-home/` → run-shape launch happens on `vm run`, not here |
 | 18 | Saving sandbox state | final Status=Ready write |
 

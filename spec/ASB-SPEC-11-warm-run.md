@@ -35,7 +35,7 @@
    - **Git identity** `sha256(name+"\n"+email)`: re-apply.
    - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
    - **Gateway policy** `sha256(renderedBody)`: re-render + push include; effective allowlist
-     recomputed (defaults ∪ profile ∪ hostServices ∪ state.Allowlist); state.Allowlist +
+     recomputed (defaults ∪ the sandbox's profile ∪ hostServices ∪ state.Allowlist); state.Allowlist +
      PolicyHash persisted from the SAME render.
    - **dnsmasq host records**: re-push when the Default-Switch host IP drifted (or always — cheap).
    - **hostServices reconcile**: resolved set ≠ persisted set → elevated Default-Switch

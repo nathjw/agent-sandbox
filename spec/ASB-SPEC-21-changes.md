@@ -234,3 +234,14 @@ Commands:
 - Affected §00, §01, §02, §06, §08, §09, §10, §11, §12, §13 (renamed/rewritten), §15, §17, §22
   + artifacts (template sql-off/claude.json entries, prepare-workspace-disk.sh,
   merge-claude-json.py deleted).
+
+## 2025-09-30 — Second-pass alignment after the profiles/agents change
+
+- Binding-rule text now names `vm workspace new` (not run-create) as the only way to bind a
+  different host dir; §12 gains the full `vm workspace new` provision procedure (mkdir +
+  agent-home + implicit repo + config seed + install + health) mirroring create step 17.
+- git-identity path fixed to `~/.agent-sbx/git-identity.json` (local/ layer gone).
+- Step 16 record tuple now includes `agent`.
+- `vm new` usage exits: missing `--profile`/`--agent` → exit 2; `-w` on new → exit 2.
+- §07/§11 allowlist wording: "the sandbox's ONE profile" (no local layer).
+- §00 core line annotated with REQUIRED flags; stale flag names removed from §10.
