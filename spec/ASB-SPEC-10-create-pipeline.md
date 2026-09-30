@@ -4,11 +4,11 @@
 [--profile <name>|none] [--sql|--no-sql]
 [--path <hostdir>] [--repo <url>] [--branch <name>] [--cpus N] [--memory <s>] [--disk <s>]
 [--workspace-disk-size <s>] [--no-launch-claude] [--recreate] [--reuse-disk] [--fresh-disk]
-[--debug-password <pw>] [--network {nat|external}] [--external-nic <name>] [--with-repo]`
+[--debug-password <pw>] [--with-repo]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace INSTEAD as the launch target in addition to default); network = nat. Conflicting flags (exit 2):
-`--reuse-disk`+`--fresh-disk`, `--sql`+`--no-sql`, `--external-nic`+`--network nat`.
+`--reuse-disk`+`--fresh-disk`, `--sql`+`--no-sql`.
 
 ## Pre-flight (before any step)
 
@@ -43,19 +43,19 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | # | Step | Actions |
 |---|------|---------|
 | 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
-| 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink per topology (§network-model strategies); stamp octet/sandboxIp/gatewayIp |
+| 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink (§network-model); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, effective allowlist, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
-| 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress [+hostsvc] gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing/topologyVersion/networkType |
+| 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing |
 | 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
-| 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (topology shape §network-model) → run apply-egress-masquerade.sh (60 s deadline) → DEPRIO sentinel handling (detached apply + route-settle poll) → host-services NIC netplan (external only) |
+| 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model) → run apply-egress-masquerade.sh (60 s deadline) → DEPRIO sentinel handling (detached apply + route-settle poll) |
 | 7 | Installing CA on gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) |
 | 8 | Configuring gateway proxy | render allowlist include (§gateway) + push validate-swap-reconfigure; push merged secret include (single-pass, §gateway); readiness probe (blocking) |
 | 9 | Configuring sandbox network | privnet netplan: static 10.42.N.10/24, default route via gateway, nameserver = gateway |
 | 10 | Installing sandbox proxy config | §sandbox-config 8 files + htpdate enable + docker restart-if-present |
 | 11 | Installing CA on sandbox | cert → trust store + update-ca-certificates |
 | 12 | Applying per-sandbox bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped) |
-| 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown per topology) |
+| 13 | Applying firewall rules | §hyperv-firewall composition (fresh host IP; resolve hostServices from config; push dnsmasq host-records when any host services exist; egress lockdown) |
 | 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
 | 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
 | 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath}` in state.workspaces. Repo-source resolution — (a) the workspace's hostPath (cwd or `--path`) is a git repo (and no `--repo`): capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) `--repo` (or `--with-repo` with no host repo): in-guest proxy-aware `gh repo clone <slug> <inVmPath> -- --recurse-submodules --filter=blob:none` + optional branch checkout (parse: bare slug / https / ssh URL; parse failure = loud error; idempotency: skip when `<inVmPath>/.git` exists); (c) neither: empty workspace. hostPath + origin stamped on the workspace record |

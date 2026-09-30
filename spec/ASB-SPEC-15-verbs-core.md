@@ -7,7 +7,7 @@ for elevation/exit codes and §warm-run for start/stop/run.
 ## `vm list [--json]`
 
 Scan `~/.agent-sbx/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
-ID, Status, VMs state, IPs, Network (nat/external), Profile, Workspaces (each with hostPath
+ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath
 or `-`), hostServices note.
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
 (they're handled by `rm --force`).

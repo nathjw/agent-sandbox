@@ -25,7 +25,7 @@ escaper: empty→`''`; bare token (no whitespace `'` `"` `` ` `` `,` `;`)→verb
 | sandbox | 2 | `Default Switch` | sandbox Default-Switch lockdown |
 | gateway | 1 | `asb-net-<id>` (privnet) | — (serves proxy/DNS; no ACL lockdown script) |
 | gateway | 2 | `Default Switch` | gateway Default-Switch lockdown |
-| gateway | 3 | `asb-egress` (nat) / `egress-ext` (ext) | egress lockdown (topology-specific) |
+| gateway | 3 | `asb-egress` | egress lockdown |
 | gateway | 4 (ext only) | `asb-egress` | host-services lockdown |
 
 ## Sandbox privnet NIC
@@ -71,31 +71,15 @@ AllowInternetOffset=10, DenyEgressPrefixOffset=20, HostIp=`192.168.63.1`, HostSe
 - OUT: per gateway-mediated host service: Allow TCP/<port>→`192.168.63.1` @121.. (carves the
   port out of the /24 deny; re-opens the deliberately-closed gateway→host path, per-port only).
 
-## Gateway egress NIC, external topology — `apply-external-egress-lockdown.ps1`
-params: vm, switch=`egress-ext`, AllowBase=100, Deny=1, AllowInternetOffset=10
-
-- IN: Allow @100 (DHCP replies + return traffic); OUT: Allow any @110; OUT: Deny @1.
-- NO prefix-deny possible (the LAN subnet is the operator's own); confinement holds because it
-  is enforced on the privnet NIC + guest iptables, not here.
-
-## Gateway host-services NIC (external only) — `apply-host-services-lockdown.ps1`
-params: vm, switch=`asb-egress`, HostIp=`192.168.63.1`, HostServicePortsCsv, AllowBase=100, Deny=1
-
-- OUT: Deny catch-all @1; OUT: Allow TCP/<port>→`192.168.63.1` @101.. per declared port.
-- NO inbound allow (flows are gateway-initiated; absence of allow = deny).
-- Empty ports → deny-only (NIC inert). Missing NIC + empty ports → silent return (pre-feature
-  gateways); missing NIC + ports declared → throw naming the recreate remedy.
-
 ## Lockdown composition order (§create-pipeline step 13; §warm-run guard)
 
 1. Fresh-resolve Default-Switch host IP (never trust persisted).
 2. deny-all → proxy allow → DNS allow (sandbox privnet).
 3. Sandbox Default-Switch lockdown (with direct host-service ports + fresh host IP).
 4. Gateway Default-Switch lockdown.
-5. Egress lockdown for the selected topology (NAT then includes gateway-path host-service
-   ports; external always re-applies both external lockdowns).
+5. Egress lockdown `apply-egress-lockdown.ps1` (includes gateway-path host-service ports to
+   `192.168.63.1`).
 Order matters: sandbox first (primary trust boundary), egress NIC last.
-```
 
 ## Warm-path reconcile (Hyper-V host-vNIC lockdown guard)
 

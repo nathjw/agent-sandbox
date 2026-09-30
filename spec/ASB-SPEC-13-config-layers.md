@@ -48,7 +48,7 @@ wins over the built-in profile's (file-existence precedence at path resolution).
 - Direct TCP ports also feed the legacy `hostAccessPorts` field; UDP ports feed the UDP allow.
 - Changes take effect next `vm run` (elevated lockdown re-apply; §hyperv-firewall reconcile).
 - Gateway-path (http) services additionally need: egress-NIC allow (nat) or host-services-NIC
-  grant (external) — driven from the same resolved set.
+  grant (`apply-egress-lockdown.ps1` per-port allows) — driven from the same resolved set.
 
 ## profile.json (manifest)
 

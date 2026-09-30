@@ -14,8 +14,7 @@ hardcode these; everything is referenced from here.
 | Template sandbox VM base name | `asb-sbx-template` | live instances carry per-build `-<suffix>` |
 | Template gateway VM base name | `asb-gw-template` | |
 | Private vSwitch (per sandbox) | `asb-net-<id>` | Internal vSwitch, no suffix |
-| Egress vSwitch (NAT topology) | `asb-egress` | shared, CLI-owned |
-| Egress vSwitch (external topology) | `egress-ext` | shared, create-once, bound to a physical NIC |
+| Egress vSwitch | `asb-egress` | shared Internal vSwitch, CLI-owned |
 | Host NAT name | `asb-egress-nat` | Windows NetNat |
 | Egress host vNIC IP | `192.168.63.1` | static, CLI-owned, never drifts |
 | Workspace disk label | `asb-data` | ext4 label |
@@ -48,8 +47,7 @@ hardcode these; everything is referenced from here.
 | dnsmasq host-records include | `/etc/dnsmasq.d/host-services.conf` |
 | netplan: sandbox/gateway privnet | `/etc/netplan/01-private-nic.yaml` (staged `/tmp/01-private-nic.yaml`) |
 | netplan: egress | `/etc/netplan/10-egress-nic.yaml` (staged `/tmp/10-egress-nic.yaml`) |
-| netplan: host-services NIC | `/etc/netplan/20-hostsvc-nic.yaml` (staged `/tmp/20-hostsvc-nic.yaml`) |
-| netplan interface names | `privnet`, `egress`, `hostsvc` |
+| netplan interface names | `privnet`, `egress` |
 | eth0 deprio netplan | `/etc/netplan/91-eth0-deprio.yaml` |
 | cloud-init output log | `/var/log/cloud-init-output.log` |
 | Guest staging dir | `/tmp` (push staging `asb-push-<hex>`, scp staging `asb-scp-push-<hex>`) |
@@ -70,9 +68,9 @@ hardcode these; everything is referenced from here.
 | Gateway VM IP (privnet) | `10.42.<N>.2` |
 | Shared egress subnet | `192.168.63.0/24` |
 | Gateway egress IP | `192.168.63.<N>` (reuses the sandbox octet; range [2,254]; .1 is the host) |
+| Egress topology | SINGLE (NAT via `asb-egress` + NetNat) — no `--network`/`--external-nic` flags |
 | Egress route metric | 50 (beats eth0's DHCP metric 100) |
-| NAT-topology egress MTU | 1360 (upstream tunnel headroom) |
-| External-topology egress MTU | 1500 |
+| Egress MTU | 1360 (upstream tunnel headroom) |
 | Public DNS | `1.1.1.1`, `8.8.8.8` (gateway dnsmasq upstream + egress netplan) |
 | Proxy port | `3128` (Squid, sandbox-facing only after rebind) |
 | DNS port | `53/udp` (dnsmasq) |
@@ -89,7 +87,6 @@ hardcode these; everything is referenced from here.
 | StatefulIdleSessionTimeout | 3600 s | all stateful inbound rules |
 | EgressAllowInternetOffset | 10 | NAT egress lockdown |
 | EgressDenyEgressPrefixOffset | 20 | NAT egress lockdown (/24 deny) |
-| ExternalEgressAllowInternetOffset | 10 | external egress lockdown |
 | DhcpServerPort | 67 | outbound DHCP broadcast allow |
 | DhcpBroadcastAddress | `255.255.255.255` | |
 

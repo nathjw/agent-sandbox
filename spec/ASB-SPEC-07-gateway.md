@@ -72,7 +72,7 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
   implementation pushed sandbox-scope then global-scope sequentially, with the second write
   replacing the first — dropping sandbox overrides whenever a global secret existed.)
 - Source scoping: the trailing `asb_src` makes injection fire only for requests from THIS
-  sandbox — the guard that makes the external topology's LAN exposure safe.
+  sandbox — defense-in-depth regardless of network posture.
 
 ## Per-sandbox CA
 

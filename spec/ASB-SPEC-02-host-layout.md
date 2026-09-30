@@ -57,8 +57,6 @@ create pipeline provisions it first).
   "workspaceDiskSizeBytes": 53687091200,
   "caFingerprintSha256": "…",
   "profileName": "cloud-authentication",      // null = none
-  "networkType": "Nat",                       // Nat | External
-  "networkTopologyVersion": 1,
   "sizing": {                                 // APPLIED sizing (persisted; source of truth for
     "cpus": 8,                                // vm resize + --recreate; not what the template has)
     "memoryBytes": 17179869184,

@@ -14,7 +14,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 
 | Package under test | Cases |
 |---|---|
-| `internal/network` netplan renderers | byte-exact YAML for all four shapes (privnet sandbox/gateway, egress nat/external, hostsvc, eth0-deprio) — template-string assertions; MAC normalisation (12-hex → colon-lowercase); apply-command string form |
+| `internal/network` netplan renderers | byte-exact YAML for all three shapes (privnet sandbox/gateway, egress, eth0-deprio) — template-string assertions; MAC normalisation (12-hex → colon-lowercase); apply-command string form |
 | `internal/network` allowlist render | port grouping (bare=80+443; explicit port), wildcard→`.host` rewrite + apex exclusion/suppression rules, in-group dedup (wildcard-vs-wildcard, wildcard-vs-exact), unquoted dstdomain, trailing `deny all`, empty-group declaration, deterministic order (same input → byte-identical output) |
 | `internal/network` allowlist entry parse | every rejection case (URL-shaped, bare `*`, mid-pattern `*`, space, >1 colon, port bounds) with exact error strings; bare/host:port port-set resolution |
 | `internal/network` CIDR allocator | octet scan from state list, [2..254] bounds, exhaustion error, 1-reserved rationale |
@@ -116,8 +116,6 @@ dependency beyond the default allowlist.
 
 - Template build failure paths / cloud-init diagnostics (exercised by PoC P1/P2 on demand, not in
   the regular suite — too slow).
-- External egress topology (operator LAN-dependent; one optional `-suite=external` test run
-  manually on a suitable host).
 - `desktop`/`recover`/`disk` verbs (deferred features — suites added with them).
 
 ### Runtime budget

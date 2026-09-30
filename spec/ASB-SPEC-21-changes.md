@@ -140,3 +140,16 @@ Every future spec edit appends here — this is what keeps changes simple and co
   manifest/CLI surface (generic repo-consent gate, decoupled from pentest). `injectGitCredentials`
   filter kept (generic profile capability). Grow-only baseline is uniformly the sandbox
   template's 15G. Affected §00, §01, §02, §03, §06, §10, §13, §14, §22.
+
+## 2025-09-30 — Drop the external egress topology
+
+- `--network {nat|external}` and `--external-nic` REMOVED; single NAT egress topology
+  (`asb-egress` Internal vSwitch + static host IP 192.168.63.1 + New-NetNat). The gateway has
+  THREE NICs (mgmt, privnet, egress); the fourth host-services NIC is gone — gateway-path host
+  services ride `apply-egress-lockdown.ps1`'s per-port allows to `192.168.63.1`, as NAT always
+  did. `state.networkType` removed from the schema. `state.networkTopologyVersion` also removed (nothing left to version).
+- Artifacts removed: `ensure-external-switch.ps1`, `reconcile-external-switch.ps1`,
+  `apply-external-egress-lockdown.ps1`, `apply-host-services-lockdown.ps1`.
+- Guest iptables LAN-hardening block in `apply-egress-masquerade.sh` KEPT as defense-in-depth
+  (inert on a host-only /24).
+- Affected §00, §01, §02, §03, §04, §05, §07, §10, §11, §13, §15, §22.

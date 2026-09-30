@@ -64,9 +64,7 @@ For each of sandbox + gateway (in parallel):
    `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`; TimeSync on.
 3. Cold-attach NICs BEFORE start (guest enumerates on first boot):
    - both VMs: `Default Switch` (mgmt/eth0) + private vSwitch `asb-net-<id>` (privnet)
-   - gateway, NAT topology: + `asb-egress` (egress NIC)
-   - gateway, external topology: + `egress-ext` (egress NIC, DHCP) + `asb-egress` (host-services
-     NIC — attached ALWAYS in external mode; locked down to nothing until a service is declared)
+   - gateway: + `asb-egress` (egress NIC)
 4. Sandbox only: create-if-absent + SCSI-attach the workspace VHDX
    (`ensure-workspace-disk.ps1`).
 5. `Start-VM` (wait Running). Clones are SEEDLESS — no cidata ISO; cloud-init sees the template's

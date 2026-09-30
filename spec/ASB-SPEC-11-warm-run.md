@@ -5,7 +5,7 @@
 1. Load state (none → "No state for sandbox '<id>'", exit 1).
 2. Host-vNIC lockdown guard (§hyperv-firewall reconcile): drift+ports → elevated re-apply;
    ElevationRequired → hard-stop (exit 5, remediation shown; NO auto-elevation).
-3. Host-uplink reconcile per topology (best-effort; failure → warn + continue).
+3. Host-uplink reconcile (ensure/reconcile-host-nat; best-effort; failure → warn + continue).
 4. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
 5. Gateway warnings (never fatal): readiness probe (poll; not-ready → "Gateway '<id>' is not
    serving: <check>. Egress will fail until it recovers — run 'asb vm status <id>'…") + disk
