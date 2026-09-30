@@ -1,10 +1,8 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
-`asb vm new [--name <id>] [-w <workspace>]
-[--profile <name>|none]
-[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk-size <s>]
-[--workspace-disk-size <s>] [--no-launch-claude] [--recreate]
-[--debug-password <pw>] [--workspace-disk-size <s>]`
+`asb vm new [--name <id>] [-w <workspace>] [--profile <name>|none]
+[--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
+[--no-launch-claude] [--recreate] [--debug-password <pw>]`
 
 Defaults: id = cwd basename; workspace = `default` (always provisioned; `-w <name>` at
 create creates that workspace as the launch target in addition to default); network = nat.
