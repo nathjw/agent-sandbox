@@ -64,7 +64,6 @@ Real dependencies, fast, hermetic, parallel-safe. Two environments:
 |---|---|
 | Elevation check | real token query; assert non-elevated CI returns false (and true when run elevated manually) |
 | MPR mount smoke | `WNetUseConnectionW` against a local Windows SMB share target (or defer to e2e if no share) — assert the P/Invoke signature errors are well-formed (1219 path via a conflict) |
-| `wsl --version` probe | presence probe only (skip if absent) |
 | Hyper-V availability probe | `Get-VM` presence → marker file written (skip-if-no-HyperV) |
 
 ## Tier 3 — E2E (`asb-e2e` binary or `go test -tags=e2e`, Windows + Hyper-V + elevation;
@@ -117,7 +116,7 @@ dependency beyond the default allowlist.
 
 - Template build failure paths / cloud-init diagnostics (exercised by PoC P1/P2 on demand, not in
   the regular suite — too slow).
-- `desktop`/`recover`/`disk` verbs (deferred features — suites added with them).
+- `desktop`/`disk` verbs (deferred features — suites added with them).
 
 ### Runtime budget
 

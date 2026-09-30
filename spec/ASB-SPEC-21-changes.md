@@ -245,3 +245,9 @@ Commands:
 - `vm new` usage exits: missing `--profile`/`--agent` → exit 2; `-w` on new → exit 2.
 - §07/§11 allowlist wording: "the sandbox's ONE profile" (no local layer).
 - §00 core line annotated with REQUIRED flags; stale flag names removed from §10.
+
+## 2025-09-30 — Drop `vm recover`
+
+- WSL2-based orphaned-disk recovery removed entirely (verb + design + §19 section + §22 probe).
+  Orphaned workspace disks are managed as plain files (deferred `vm disk` group deletes them);
+  a VHDX is ext4 and can be attached by any tool if ever needed.

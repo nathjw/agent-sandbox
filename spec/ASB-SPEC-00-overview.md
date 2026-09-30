@@ -19,7 +19,7 @@ This spec set is **self-contained**: it is written to be built from directly, wi
   `vm secret add|list|remove`, `vm gateway logs`, `vm gateway allow list|add|rm`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`
 - **NOT in v1** (designs exist in this spec where noted; build later): `vm desktop` (§desktop),
-  `vm recover` (§workspace-disks), `vm disk list|rm|prune` (§workspace-disks), `vm usage` (dropped),
+  `vm disk list|rm|prune` (§workspace-disks), `vm usage` (dropped),
   `asb update` (dropped; manual install), TUI (none).
 
 **Platform**: Windows 11 + Hyper-V only. Every verb exits early (code 3) on other hosts.
@@ -63,7 +63,7 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 16 | verbs-mount | SMB mount/unmount (Win32 MPR) |
 | 17 | cli | command tree, id resolution, exit codes, elevation, console UX, PowerShell runner |
 | 18 | desktop | RDP desktop (deferred; design included) |
-| 19 | workspace-disks | VHDX lifecycle, orphan management, WSL recovery (deferred) |
+| 19 | workspace-disks | VHDX orphan management (deferred) |
 | 20 | poc | hardware validation plan for §vm-factory (run before/with the build) |
 | 21 | changes | changelog of spec edits (append-only; keeps edits simple and complete) |
 | 22 | testing | three-tier test spec: unit / integration / e2e |
