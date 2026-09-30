@@ -61,18 +61,17 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
     serve MANY host dirs/repos,
   - `origin`/`branch` = the repo the workspace was provisioned from (informational).
 - Active workspace per invocation: `-w <name>` (default `default`).
-- Create-or-adopt verbs (`vm new -w`, `vm run -w`): provision if missing — clone source is
-  IMPLICIT: the workspace's own `hostPath` repo when it has one (bundle-push its state), else
-  the `default` workspace's origin (in-guest proxy-aware `gh repo clone <url> <target>` as
-  agent); probe `test -d <target>/.git` (idempotency); adopt = launch into existing and update
-  `hostPath` if the invocation's cwd/repo differs from the record.
+- Binding rule: a workspace's `hostPath` is FIXED AT CREATION (the cwd of the creating
+  invocation; null when there was none) and NEVER re-bound. `-w` adopt on an existing workspace
+  is pure launch-into — it does NOT touch the record. To work a different host dir, create a
+  NEW workspace (`vm run -w <new-name>` from that dir). Workspaces are ephemeral: recreate the
+  sandbox (or delete the workspace) to start over.
 - Require-exists verbs (`vm shell/exec/code/sync` with `-w`): missing → clear error
   ("workspace '<name>' does not exist; run 'asb vm run <id> -w <name>' first").
 - `vm list` lists all workspaces with hostPath (or `-`) per sandbox.
 - `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`.
-  NO `--path` flag: the binding is whatever the workspace record says. Re-binding a workspace to
-  a different host dir happens via `vm run -w <name>` from that dir (create-or-adopt updates
-  `hostPath`) — deliberate, visible, implicit.
+  NO `--path` flag: the binding is whatever the workspace record says (fixed at creation; see
+  binding rule above).
 
 ## Host-side bundle service (GitBundleService equivalents)
 

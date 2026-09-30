@@ -45,8 +45,8 @@
      should have demanded elevation).
 4. Gateway-readiness probe (blocking; typed timeout error).
 5. Active workspace resolution: `-w <name>` (default `default`) — create-or-adopt for
-   run/new (§repo-sync), require-exists for shell/exec/code/sync. hostPath updated on the
-   workspace record when the invocation runs from a different host dir.
+   run/new (§repo-sync), require-exists for shell/exec/code/sync. ADOPT NEVER MUTATES the
+   workspace record (hostPath is fixed at creation; a different host dir means a new workspace).
 6. Launch Claude.
 
 ## Claude launch (interactive TTY via ssh.exe)
