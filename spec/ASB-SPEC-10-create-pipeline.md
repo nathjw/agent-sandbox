@@ -45,7 +45,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 | 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
 | 2 | Setting up network | ensure Internal vSwitch `asb-net-<id>`; allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); ensure host uplink per topology (§network-model strategies); stamp octet/sandboxIp/gatewayIp |
 | 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
-| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, LastCompletedStep=3, CA fingerprint, effective allowlist, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
+| — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, CA fingerprint, effective allowlist, secret bindings, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress [+hostsvc] gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp templateHash/diskPath/sizing/topologyVersion/networkType |
 | 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
 | 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (topology shape §network-model) → run apply-egress-masquerade.sh (60 s deadline) → DEPRIO sentinel handling (detached apply + route-settle poll) → host-services NIC netplan (external only) |
@@ -84,4 +84,6 @@ HostServices, State (seeded after step 3, mutated with checkpoint after each ste
 `TemplateBuildFailed` (per-VM diagnostics), step failure (typed: step label + command + exit +
 stderr), cloud-init failure (dump), catch-all → message + best-effort
 Status=ProvisioningFailed write (swallow its own errors so the original surfaces).
-Per-step checkpoints make `vm delete --force` / re-run recoverable.
+Per-step checkpoints (persist the running state after each step) make a killed create
+recoverable by `vm delete --force` / re-run; without lastCompletedStep tracking, a resumed
+create simply restarts the pipeline from step 1 (all steps are idempotent by design).

@@ -118,3 +118,9 @@ Every future spec edit appends here — this is what keeps changes simple and co
   truth, previously only known to the retired VM tool). Stamped at create (step 4), updated by
   `vm resize`. `vm new --recreate` reuses the persisted sizing when `--cpus/--memory/--disk`
   are omitted; explicit flags override. Affected §02, §03, §10, §15, §22.
+
+## 2025-09-30 — Drop `lastCompletedStep` / `lastCompletedStepName` from state
+
+- Removed from §02 schema and §10 early checkpoint. Recovery model: steps are idempotent, so an
+  interrupted create is finished by re-running it from the top (or cleaned up by
+  `vm delete --force`); no per-step resume cursor.

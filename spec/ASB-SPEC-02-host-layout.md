@@ -45,8 +45,6 @@ create pipeline provisions it first).
   "schemaVersion": 1,
   "id": "my-project",
   "status": "Ready",                    // Provisioning | Ready | ProvisioningFailed
-  "lastCompletedStep": 18,              // int, 0..18 (create pipeline position)
-  "lastCompletedStepName": "Saving sandbox state",
   "createdAt": "2025-01-01T00:00:00Z",  // RFC3339
   "updatedAt": "…",
   "sandboxVmName": "asb-sbx-my-project-ab12cd",
