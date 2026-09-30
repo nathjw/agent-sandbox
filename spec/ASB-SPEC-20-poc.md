@@ -17,12 +17,12 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
 
 ## P2 — Differencing clone is seedless-and-idempotent
 
-1. Stop the P1 VM (this is the "golden").
-2. Clone: `New-VHD -Differencing -ParentPath <golden.vhdx> -SizeBytes ≥ parent max` → `New-VM`
+1. Stop the P1 VM (this is the "template").
+2. Clone: `New-VHD -Differencing -ParentPath <template.vhdx> -SizeBytes ≥ parent max` → `New-VM`
    (no seed ISO) → Start.
 3. PASS = clone boots to ssh < ~30 s; `cloud-init status` reports clean/done quickly WITHOUT
    re-running modules (check `/var/lib/cloud/instance` semaphores unchanged; hostname stays the
-   golden's — acceptable; the CLI sets nothing per-clone via cloud-init).
+   template's — acceptable; the CLI sets nothing per-clone via cloud-init).
 4. Also verify: clone's NIC enumeration on first boot (cold-attached NICs appear with MACs);
    `Get-VMNetworkAdapter` IP discovery works for the Default-Switch NIC.
 
@@ -68,14 +68,14 @@ Everything in §vm-factory marked **[POC]** must be confirmed. The PoC is standa
    CANNOT reach the internet directly; host→guest SSH works (stateful inbound).
 2. Re-apply twice: no 0x800700B7 (clear-then-add idempotency).
 
-## P9 — Two concurrent clones from one golden (parallel create path)
+## P9 — Two concurrent clones from one template (parallel create path)
 
-1. Clone sandbox+gateway in parallel from the same stopped golden; both boot; no VHD contention.
+1. Clone sandbox+gateway in parallel from the same stopped template; both boot; no VHD contention.
 2. Record clone wall-clock (expect seconds).
 
-## P10 — Gateway golden end-to-end smoke
+## P10 — Gateway template end-to-end smoke
 
-1. Build the REAL gateway golden (template → seed ISO → boot → cloud-init done → stop).
+1. Build the REAL gateway template (template → seed ISO → boot → cloud-init done → stop).
 2. Clone; attach privnet + asb-egress NICs; push netplans; run masquerade; push a test
    allowlist include + secret include; restart squid; run the 4-check readiness probe.
 3. From a sandbox clone: curl through the proxy to an allowlisted host (200/bumped) and to

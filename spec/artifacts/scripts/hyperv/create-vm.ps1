@@ -1,13 +1,13 @@
 # NEW (this spec; replaces the retired external VM tooling, which previously did launch+clone+set). — an external VM tool did launch+clone+set before).
-# Creates a clone VM from a golden base VHDX with NO cloud-init seed (clones are seedless:
-# cloud-init instance state is baked complete in the golden; all per-clone config is pushed
+# Creates a clone VM from a template base VHDX with NO cloud-init seed (clones are seedless:
+# cloud-init instance state is baked complete in the template; all per-clone config is pushed
 # over SSH afterwards). Every environment-specific value arrives as a positional parameter so
 # the script body carries no hardcoded values (matches the existing scripts' contract).
 #
 # Positional parameters:
 #   $1 VmName            — new VM name (DNS-label safe; .mshome.net)
 #   $2 Differencing      — "true" = create a differencing VHD whose parent is $3; "false" = copy $3 (unused v1)
-#   $3 ParentVhdxPath    — golden VHDX the clone is based on (differencing parent)
+#   $3 ParentVhdxPath    — template VHDX the clone is based on (differencing parent)
 #   $4 VhdxPath          — host path for the clone's VHDX (parent dirs must exist — like ensure-workspace-disk)
 #   $5 SizeBytes         — target max size for the clone VHDX (grow-only: must be >= parent max)
 #   $6 MemoryBytes       — fixed startup memory in bytes (dynamic memory OFF; ssh mgmt tool semantics)
@@ -49,7 +49,7 @@ if ($Differencing -eq 'true') {
     # -SizeBytes must be >= the parent's MAXIMUM (grow-only contract enforced here too).
     $parent = Get-VHD -Path $ParentVhdxPath
     if ($SizeBytes -lt $parent.MaximumSize) {
-        throw "Clone size $SizeBytes bytes is smaller than the golden parent's maximum $($parent.MaximumSize) bytes. Disks are grow-only."
+        throw "Clone size $SizeBytes bytes is smaller than the template parent's maximum $($parent.MaximumSize) bytes. Disks are grow-only."
     }
     New-VHD -Differencing -ParentPath $ParentVhdxPath -Path $VhdxPath -SizeBytes $SizeBytes | Out-Null
 }

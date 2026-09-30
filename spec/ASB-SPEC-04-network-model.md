@@ -80,8 +80,8 @@ colon-lowercase (`00:15:5d:01:23:45`) for netplan match and guest scripts.
 7. Rebind Squid off 0.0.0.0: sed `http_port 3128 ssl-bump…` → `http_port <gatewayPrivnetIp>:3128 …`
    (proxy listens ONLY on the sandbox-facing interface; skipped when the arg is empty).
 
-Golden bakes only INPUT ACCEPTs for privnet (3128/tcp, 53/udp) + `netfilter-persistent save`;
-MASQUERADE is deliberately NOT baked (the egress NIC doesn't exist at golden-build time).
+Template bakes only INPUT ACCEPTs for privnet (3128/tcp, 53/udp) + `netfilter-persistent save`;
+MASQUERADE is deliberately NOT baked (the egress NIC doesn't exist at template-build time).
 
 ## Host-side network scripts (artifacts/scripts/hyperv/, all positional-args, idempotent)
 

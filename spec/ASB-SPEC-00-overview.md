@@ -46,10 +46,10 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 00 | overview | this file |
 | 01 | constants | every name, address, port, weight, timeout, default (single source of truth) |
 | 02 | host-layout | `~/.agent-sbx/` on-disk layout, state JSON schema, atomic-write rules |
-| 03 | vm-factory | base image download, golden build, NoCloud seed, differencing clones, sizing, lifecycle (the PoC-critical spec) |
+| 03 | vm-factory | base image download, template build, NoCloud seed, differencing clones, sizing, lifecycle (the PoC-critical spec) |
 | 04 | network-model | vSwitches, subnets, addressing, netplan shapes, detached apply, MASQUERADE |
 | 05 | hyperv-firewall | extended-ACL rule sets per NIC + host NAT/switch scripts (artifact refs) |
-| 06 | golden-templates | the three cloud-init templates: what's baked, include mechanism |
+| 06 | cloud-init-templates | the three cloud-init templates: what's baked, include mechanism |
 | 07 | gateway | Squid config, allowlist include render, secret include render, CA, readiness probes, dnsmasq host records |
 | 08 | sandbox-config | proxy env files, htpdate, CA trust, workspace disk prep, claude.json defaults |
 | 09 | guest-channel | SSH/SFTP client contract, the four guest invocation shapes, file push patterns, timeouts |
@@ -71,20 +71,20 @@ passwordless sudo) on BOTH sandbox and gateway.
 
 Embeddable files, self-contained, asb-branded:
 
-- `golden.user-data.yaml.template` / `gateway-golden.user-data.yaml.template` /
-  `pentest-golden.user-data.yaml.template` — cloud-init templates
+- `sandbox-template.user-data.yaml.template` / `gateway-sandbox-template.user-data.yaml.template` /
+  `pentest-sandbox-template.user-data.yaml.template` — cloud-init templates
 - `scripts/guest/*.sh|*.py` — in-guest scripts (positional-args contract)
 - `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 19 scripts)
 - `scripts/windows/*.ps1` — SMB drive-letter + local-path helpers
 - `shared/asb-sql.sh`, `shared/workspace-CLAUDE.md`, `shared/workspace-CLAUDE.sql-off.md`
 
 go:embed logical names (pin; template include resolution reads the same tree):
-`golden/<template>`, `scripts/guest/*`, `scripts/hyperv/*`, `scripts/windows/*`, `shared/*`.
+`templates/<template>`, `scripts/guest/*`, `scripts/hyperv/*`, `scripts/windows/*`, `shared/*`.
 
 ## Key invariants (the contract the whole set enforces)
 
-1. Cloud-init runs ONLY at golden build; everything per-sandbox is pushed over SSH post-clone.
-2. Golden VMs are Stopped after build; clones are differencing disks (seconds, seedless).
+1. Cloud-init runs ONLY at template build; everything per-sandbox is pushed over SSH post-clone.
+2. Template VMs are Stopped after build; clones are differencing disks (seconds, seedless).
 3. The workspace disk is a separate VHDX that survives `vm delete` by default.
 4. Every Squid include push is validate-before-swap (`squid -k parse` on a `.candidate`,
    swap on success, `squid -k reconfigure`).

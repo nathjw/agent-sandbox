@@ -1,7 +1,7 @@
 # ASB-SPEC-18: Desktop (DEFERRED — design kept for post-v1)
 
 Install-on-demand graphical desktop in the sandbox VM, opened via RDP (`mstsc.exe`).
-Never baked into the golden. Windows-only.
+Never baked into the template. Windows-only.
 
 ## Install (first use; per-DE, both stay installed)
 

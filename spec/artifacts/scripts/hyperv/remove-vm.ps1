@@ -1,18 +1,18 @@
 # NEW (this spec; replaces the retired external VM tooling's delete+purge).
 # Stops (force after a grace period) and removes a VM, then deletes its differencing VHDX
-# file. The golden parent VHDX is NEVER touched. Every value arrives as a positional parameter.
+# file. The template parent VHDX is NEVER touched. Every value arrives as a positional parameter.
 #
 # Positional parameters:
 #   $1 VmName      — VM to remove
 #   $2 VhdxPath    — the VM's clone VHDX on the host (deleted only when present and parented
-#                    to a golden — see the parent guard below)
+#                    to a template — see the parent guard below)
 #   $3 GraceSeconds— graceful Stop-VM wait before the forced Stop-VM -TurnOff
 #
 # Safety notes:
 #   - Teardown step in `vm rm` (best-effort semantics live in the CALLER, which continues
 #     through individual failures under --force; this script fails loudly on its own).
 #   - The VHDX delete is GUARDED: only delete when the VHD's ParentPath is non-empty (a
-#     differencing clone) AND the parent file exists (the golden). A workspace/data disk is a
+#     differencing clone) AND the parent file exists (the template). A workspace/data disk is a
 #     separate SCSI drive with its own path — this script never deletes it (the caller owns
 #     workspace-disk lifecycle via vm disk).
 param(
@@ -41,13 +41,13 @@ if ($vm) {
 # --- Delete the clone VHDX (guarded) ------------------------------------------------------------
 if (Test-Path -LiteralPath $VhdxPath) {
     $vhd = Get-VHD -Path $VhdxPath -ErrorAction SilentlyContinue
-    $isGolden = $true
+    $isTemplate = $true
     if ($vhd -and $vhd.ParentPath) {
-        # Differencing clone: safe to delete when its parent (the golden) still exists.
-        $isGolden = -not (Test-Path -LiteralPath $vhd.ParentPath)
+        # Differencing clone: safe to delete when its parent (the template) still exists.
+        $isTemplate = -not (Test-Path -LiteralPath $vhd.ParentPath)
     }
-    if ($isGolden) {
-        throw "Refusing to delete '$VhdxPath': it does not look like a sandbox clone (no live golden parent). The caller should manage golden/base disks explicitly."
+    if ($isTemplate) {
+        throw "Refusing to delete '$VhdxPath': it does not look like a sandbox clone (no live template parent). The caller should manage template/base disks explicitly."
     }
     Remove-Item -LiteralPath $VhdxPath -Force
 }

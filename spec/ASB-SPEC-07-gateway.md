@@ -1,6 +1,6 @@
 # ASB-SPEC-07: Gateway (Squid, allowlist, secrets, CA, DNS, readiness)
 
-## Squid (baked by the gateway golden; §golden-templates)
+## Squid (baked by the gateway template; §cloud-init-templates)
 
 Contract-critical bits (all in the template):
 - `ssl_bump peek step1` (SNI) + `ssl_bump bump all` — NO splice anywhere; the allowlist is
@@ -10,11 +10,11 @@ Contract-critical bits (all in the template):
   apply-egress-masquerade.sh.
 - The pushed include OWNS the entire access policy (ACLs + http_access + trailing
   `http_access deny all`); squid.conf carries only the include lines — policy changes hot-push
-  without a golden rebuild.
+  without a template rebuild.
 - Header-EXCLUDING access log (`asbnohdr`): no `%>h/%<h>` — injected secrets never reach the log.
 - Caching: immutable archives only (`\.(nupkg|tgz|whl|zip|jar)$`), 1.5 GB aufs, 64 MB max object,
   30-day override-expire; sizing contract 1500 MB + 2500 MB headroom ≤ 8 GiB disk.
-- Legacy-golden guard: refuse pushing the include to a gateway whose squid.conf still carries
+- Legacy-template guard: refuse pushing the include to a gateway whose squid.conf still carries
   its own http_access rules (probe: `sudo grep -qF -- "!allowlist" /etc/squid/squid.conf`;
   exit 0 = legacy → fail with rebuild+recreate guidance; other exits = treat as current).
 

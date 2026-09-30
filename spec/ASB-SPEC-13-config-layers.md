@@ -54,7 +54,7 @@ wins over the built-in profile's (file-existence precedence at path resolution).
 
 ```jsonc
 { "sqlAutoStart": true, "injectGitCredentials": true,
-  "imageVariant": null,            // null|"default" → sandbox golden; "pentest" → pentest golden
+  "imageVariant": null,            // null|"default" → sandbox template; "pentest" → pentest template
   "requireRepoConsent": false }    // pentest sets true; --with-repo bypasses
 ```
 

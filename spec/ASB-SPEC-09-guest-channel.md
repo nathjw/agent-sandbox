@@ -80,7 +80,7 @@ to the shape-2 argv — used by repo clone, tooling installs, anything touching 
 | Op | Default |
 |---|---|
 | availability/version probe, list/info | 30 s |
-| VM start / clone / golden launch | 300 / 300 / 1800 s |
+| VM start / clone / template launch | 300 / 300 / 1800 s |
 | VM stop/delete | 120 s |
 | transfer | 60 s |
 | captured exec | unbounded (opt-in per call) |

@@ -5,7 +5,7 @@ users:
     groups: [sudo]
     shell: /bin/bash
 # ============================================================================
-# asb gateway golden image (Squid ssl_bump bump-all).
+# asb gateway template image (Squid ssl_bump bump-all).
 # The gateway SSH user is `agent` (same as the sandbox) — ASB-SPEC decision:
 # one SSH user on every VM. The old default `ubuntu` user is NOT created.
 # Reproduces the retired addon's security properties via Squid's native peek+bump
@@ -124,7 +124,7 @@ write_files:
       # the http_access rules that consume them, ending in `http_access deny all`.
       # It is deliberately not split — the rule COUNT varies with the operator's
       # config (one allow per declared port group), so rules that lived here would
-      # need a golden rebuild on every allowlist shape change. Keeping them in the
+      # need a template rebuild on every allowlist shape change. Keeping them in the
       # hot-pushed include means a policy change lands on the next `vm run`.
       #
       # Enforcement still fires twice per bumped connection, as before: once at the
@@ -175,7 +175,7 @@ write_files:
       # squid.service ExecStartPre drop-in below (which runs `squid -z` once the
       # per-sandbox CA cert has landed and the service is about to start).
       #
-      # SIZING CONTRACT (enforced by ASB golden tests): this
+      # SIZING CONTRACT (enforced by ASB template tests): this
       # figure plus gateway-disk headroom must fit inside
       # ASB constants.DefaultGatewayDisk. Squid does NOT account for free disk
       # — cache_swap_high/low below are percentages of THIS number, not of the
@@ -247,7 +247,7 @@ write_files:
   # (NOT runcmd) so the init runs only when squid is actually about to start —
   # i.e. AFTER the per-sandbox CA cert has been pushed to /etc/squid/ssl_cert/
   # and `systemctl start squid` is issued. Running `squid -z` in runcmd would
-  # fire on the golden image's first boot, before any CA cert exists; the
+  # fire on the template image's first boot, before any CA cert exists; the
   # config-parse step is generally tolerant of missing cert paths, but the
   # systemd ordering removes the question entirely.
   #
@@ -271,7 +271,7 @@ runcmd:
 
   # Initialise the security_file_certgen leaf-cert DB Squid's ssl_bump uses to
   # mint per-host certs at request time. Done here (not on every clone boot)
-  # because the DB is on-disk state baked into the golden — clones inherit it.
+  # because the DB is on-disk state baked into the template — clones inherit it.
   # `-M 32MB` matches the in-memory `dynamic_cert_mem_cache_size` so the disk
   # and memory caps don't drift (a smaller disk cap would silently evict certs
   # the in-memory cache still believes are durable, doubling the mint cost).
@@ -299,7 +299,7 @@ runcmd:
   # port (3128/tcp) and DNS port (53/udp) are the only sandbox-facing inputs.
   #
   # NOTE: the NAT MASQUERADE + privnet<->egress FORWARD rules are DELIBERATELY NOT
-  # baked here. The egress NIC does not exist at golden-build time and its in-guest
+  # baked here. The egress NIC does not exist at template-build time and its in-guest
   # interface name is not guaranteed, so hardcoding `-o eth0` (the old round-12 rule)
   # would MASQUERADE out the wrong, drift-prone Default-Switch NIC. Those rules are
   # applied POST-CLONE by ASB-SPEC §create-pipeline step 6 (apply-egress-masquerade.sh),
@@ -315,7 +315,7 @@ runcmd:
   # /etc/squid/ssl_cert/asb-ca.pem before it can come up cleanly, and that
   # file is pushed post-clone. systemctl enable + restart-on-clone-boot is the
   # standard pattern (matches how docker is enabled-not-started in the sandbox
-  # golden).
+  # template).
   - systemctl daemon-reload
   - systemctl enable dnsmasq
   - systemctl enable squid

@@ -1,8 +1,8 @@
 # ASB-SPEC-16: SMB Mount (`vm mount` / `vm unmount`)
 
-## Guest side (share already baked in the sandbox golden)
+## Guest side (share already baked in the sandbox template)
 
-- Share `data` on `/data`; smbd installed but DISABLED in the golden (nmbd + samba-ad-dc MASKED).
+- Share `data` on `/data`; smbd installed but DISABLED in the template (nmbd + samba-ad-dc MASKED).
 - On mount: per-sandbox password — 24 chars from
   `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+.`, crypto-random;
   stored in the credential store under logical name `__smb`; applied via staged file

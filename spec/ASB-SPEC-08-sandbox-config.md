@@ -18,7 +18,7 @@ Templated with `<gatewayIp>` and port 3128; NO_PROXY = `localhost,127.0.0.1,dire
 
 Install order: `mkdir /home/agent/.docker` (0700 agent) + `mkdir /etc/systemd/system/docker.service.d`
 (root 0755) FIRST → write files → `systemctl daemon-reload` → `systemctl enable --now
-asb-htpdate.service` (best-effort: warn+continue on failure — golden pre-htpdate clones) →
+asb-htpdate.service` (best-effort: warn+continue on failure — template pre-htpdate clones) →
 `RestartUnitIfPresent docker.service` (daemon-reload NOT repeated — one reload covers both units).
 
 ## htpdate unit (exact flags — hardware-validated; do not change without re-validation)
@@ -50,7 +50,7 @@ WantedBy=multi-user.target
 ## CA trust (§gateway) + placeholder env
 
 Baked env placeholders (`…-injected-by-gateway`) + the real CA cert (`asb-ca.crt`) land in the
-golden/pushed files; the gateway injects real credentials in-flight. Node/uv/curl trust the CA
+template/pushed files; the gateway injects real credentials in-flight. Node/uv/curl trust the CA
 via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env for non-login shells.
 
 ## Workspace disk (guest prep — `artifacts/scripts/guest/prepare-workspace-disk.sh`)
@@ -76,9 +76,9 @@ existing file treated as empty. Run on create + warm refresh when config changed
 
 - Baked: docker + pre-pulled mssql image + `/usr/local/share/asb/setup-sql.sh` +
   `/etc/profile.d/asb-sql.sh` login hook + workspace-CLAUDE.md variants (running / sql-off).
-- Marker file (path fixed in the golden's login hook; asb default
+- Marker file (path fixed in the template's login hook; asb default
   `/usr/local/share/asb/sql-autostart`): `SetMarker(vm, bool)` — printf on/off; re-applied on
-  EVERY warm load (cheap, ungated; protects against state/golden drift).
+  EVERY warm load (cheap, ungated; protects against state/template drift).
 - Changing an existing sandbox's setting: edit `sqlAutoStart` in the sandbox's state.json
   (or pass `--sql/--no-sql` on a recreate); the next `vm run` re-applies the marker (it is
   re-written on EVERY warm load) — no dedicated verb.

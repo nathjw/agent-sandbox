@@ -12,5 +12,5 @@ host-side credential injection.
 - All edits: append to `ASB-SPEC-21-changes.md`.
 
 Build-from order (suggested): 17 cli shell + 01 constants → 02 host-layout/state → 09
-guest-channel → 03 vm-factory (behind 20 PoC) → 04/05 network+firewall → 06/07/08 goldens+config
+guest-channel → 03 vm-factory (behind 20 PoC) → 04/05 network+firewall → 06/07/08 templates+config
 → 10 create → 11 warm-run → 12 sync → 13/14 config+secrets → 15/16 verbs.

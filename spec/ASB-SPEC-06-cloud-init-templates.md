@@ -1,8 +1,8 @@
-# ASB-SPEC-06: Golden Templates (cloud-init)
+# ASB-SPEC-06: Cloud-Init Templates
 
 Three embedded templates in `artifacts/`:
-`golden.user-data.yaml.template` (sandbox), `gateway-golden.user-data.yaml.template` (gateway),
-`pentest-golden.user-data.yaml.template` (pentest sandbox variant). The templates' inline
+`sandbox-template.user-data.yaml.template` (sandbox), `gateway-sandbox-template.user-data.yaml.template` (gateway),
+`pentest-sandbox-template.user-data.yaml.template` (pentest sandbox variant). The templates' inline
 comments are normative — they carry the WHY for every line; do not trim them.
 
 ## Include mechanism
@@ -13,17 +13,17 @@ Regex: `(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`; trailing-newline split eleme
 Missing include = build-time error (never silent). Included files:
 `shared/asb-sql.sh`, `shared/workspace-CLAUDE.md`, `shared/workspace-CLAUDE.sql-off.md`.
 
-## Golden-vs-clone discipline (the cardinal rule)
+## Template-vs-clone discipline (the cardinal rule)
 
-Cloud-init runs ONLY during the golden build. A clone boots with NO seed and NO cloud-init
+Cloud-init runs ONLY during the template build. A clone boots with NO seed and NO cloud-init
 activity. Therefore:
-- Anything needed on every sandbox must be (a) baked in the golden, or (b) pushed over SSH by
+- Anything needed on every sandbox must be (a) baked in the template, or (b) pushed over SSH by
   the CLI after clone. Nothing per-sandbox may rely on runcmd.
-- `write_files`/`packages`/`runcmd` in the templates are golden-time-only.
+- `write_files`/`packages`/`runcmd` in the templates are template-time-only.
 - Per-sandbox values (gateway IP, proxy env, htpdate unit, CA, marker files) are CLI-pushed
   (§sandbox-config, §gateway).
 
-## Sandbox golden (`golden.user-data.yaml.template`)
+## Sandbox template (`sandbox-template.user-data.yaml.template`)
 
 Bakes (summary; the template is the source of truth):
 - User `agent` (passwordless sudo, bash).
@@ -52,7 +52,7 @@ Bakes (summary; the template is the source of truth):
   git-credential"`, gh git_protocol https).
 - NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
 
-## Gateway golden (`gateway-golden.user-data.yaml.template`)
+## Gateway template (`gateway-sandbox-template.user-data.yaml.template`)
 
 - NEW (asb decision): user `agent` with passwordless sudo (one SSH user everywhere); no `ubuntu` user.
 - Packages: squid-openssl (NOT stock squid — no TLS), openssl, ca-certificates, dnsmasq,
@@ -71,16 +71,16 @@ Bakes (summary; the template is the source of truth):
   dir; bake INPUT rules (privnet tcp/3128, udp/53) + `netfilter-persistent save` + enable;
   enable dnsmasq + squid (enable-not-start — squid needs the per-sandbox CA first).
 
-## Pentest golden (`pentest-golden.user-data.yaml.template`)
+## Pentest template (`pentest-sandbox-template.user-data.yaml.template`)
 
-Same base shape as the sandbox golden minus .NET/protoc; plus nmap, nikto, sqlmap, python3-venv;
+Same base shape as the sandbox template minus .NET/protoc; plus nmap, nikto, sqlmap, python3-venv;
 runcmd installs AWS CLI v2, ffuf, nuclei (+httpx/subfinder/jwt_tool per the template), all
 best-effort (`|| true`-wrapped, warnings non-fatal). Nuclei templates NOT pre-downloaded
 (egress-scoped). Sizing: mem 8G / disk 30G; content-hash key `pentest-sandbox`.
 
 ## Template rendering (CLI side)
 
-1. Load embedded template by logical name (`golden/<file>.template`).
+1. Load embedded template by logical name (`template/<file>.template`).
 2. Expand includes from the SAME embedded tree (`shared/*`).
 3. Hash: `sha256("imageKey=<key>\n" + expanded)` (§host-layout).
 4. Write to the cidata ISO's `user-data`.

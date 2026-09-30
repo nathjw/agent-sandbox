@@ -72,3 +72,17 @@ Every future spec edit appends here — this is what keeps changes simple and co
   the fast path: an unchanged sandbox re-pushes nothing, so the core path is fast by
   construction — no skip flag. §22 e2e now asserts the second `vm run` re-pushes nothing
   (log/timing evidence) instead of a `--fast` behaviour test.
+
+## 2025-09-30 — Rename "golden" → "template"
+
+- Terminology change across all specs + artifacts: golden images are now **template images**
+  (the Hyper-V-native term). File renames: `golden.user-data.yaml.template` →
+  `sandbox-template.user-data.yaml.template`, `gateway-golden…` → `gateway-template…`,
+  `pentest-golden…` → `pentest-template…`; spec 06 file renamed to
+  `ASB-SPEC-06-cloud-init-templates.md` (topic id `cloud-init-templates`).
+- Renamed identifiers: VM base names `asb-sbx-template` / `asb-gw-template`,
+  build-info field `templateVmName`, state field `templateImageHash`,
+  storage dir `~/.agent-sbx/sandboxes/.templates/`, error type `TemplateBuildFailed`,
+  image keys unchanged (`sandbox`/`gateway`/`pentest-sandbox`), `--images` flag unchanged.
+  The downloaded Ubuntu cloud image remains "the base image" (distinct artifact:
+  base → template → clone). Hash input, PoC list, and all semantics unchanged.

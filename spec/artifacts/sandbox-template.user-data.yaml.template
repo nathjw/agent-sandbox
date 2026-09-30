@@ -95,7 +95,7 @@ write_files:
   # owned per-sandbox by ASB-SPEC §proxy-config, which OVERWRITES it wholesale with
   # the gateway-templated HTTP_PROXY/HTTPS_PROXY/NO_PROXY. Anything baked into it here
   # would be clobbered on the first `vm run`. pam_env.conf keeps the existing ownership
-  # split intact: the golden owns the constants, the installer owns the per-sandbox values.
+  # split intact: the template owns the constants, the installer owns the per-sandbox values.
   #
   # append: true so the distro's shipped pam_env.conf (comments only) survives. The syntax
   # is pam_env's own, NOT shell — `VAR DEFAULT=value`, no `export`, no expansion. DEFAULT
@@ -109,7 +109,7 @@ write_files:
     content: |
       NODE_EXTRA_CA_CERTS DEFAULT=/usr/local/share/ca-certificates/asb-ca.crt
       UV_SYSTEM_CERTS DEFAULT=1
-  # Samba config baked into the golden (and therefore every clone). The [data] share
+  # Samba config baked into the template (and therefore every clone). The [data] share
   # exports the persistent workspace disk (/data) read-write to the `agent` user only;
   # guest access is off and a password is required (set per-sandbox by `vm mount` via
   # `smbpasswd`). It is fine to bake the share even though /data is mounted per-sandbox
@@ -189,7 +189,7 @@ runcmd:
   # uv via the OFFICIAL astral.sh installer.
   # Env vars (https://docs.astral.sh/uv/reference/installer/):
   #   UV_UNMANAGED_INSTALL – pins install dir AND disables `uv self update`
-  #                          (the golden image is an immutable template;
+  #                          (the template is an immutable image;
   #                          freshness is hash-driven, not self-updating).
   - "bash -c 'set -o pipefail; curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh'"
 
@@ -219,7 +219,7 @@ runcmd:
 
   # Pre-pull the SQL Server image so the first-login asb-sql.sh hook (below,
   # via /etc/profile.d) doesn't block a clone's first login on a ~1.5GB image pull.
-  # Best-effort: a transient network blip here must not fail the whole golden build —
+  # Best-effort: a transient network blip here must not fail the whole template build —
   # the login hook re-attempts the pull on every clone anyway.
   - 'systemctl start docker || true'
   - 'docker pull mcr.microsoft.com/mssql/server:2022-latest || true'
@@ -242,7 +242,7 @@ runcmd:
   # Disable systemd-timesyncd: it can only ever fail here (no udp/123 path) and would
   # otherwise fill the journal with "Timed out waiting for reply" while competing with
   # htpdate for adjtimex. `|| true` because the unit may already be inactive in the base
-  # image, and a non-zero exit must not fail the golden build.
+  # image, and a non-zero exit must not fail the template build.
   - 'systemctl mask htpdate.service || true'
   - 'systemctl disable --now systemd-timesyncd || true'
   - 'timedatectl set-ntp false || true'

@@ -11,9 +11,9 @@ hardcode these; everything is referenced from here.
 | CLI verb prefix | `vm` | e.g. `asb vm new` |
 | Sandbox VM name | `asb-sbx-<id>-<suffix>` | suffix = 6 chars `[a-z0-9]`, crypto-random, per create/recreate |
 | Gateway VM name | `asb-gw-<id>-<suffix>` | same suffix discipline |
-| Golden sandbox VM base name | `asb-sbx-golden` | live instances carry per-build `-<suffix>` |
-| Golden gateway VM base name | `asb-gw-golden` | |
-| Golden pentest VM base name | `asb-sbx-pentest-golden` | pentest variant only |
+| Template sandbox VM base name | `asb-sbx-template` | live instances carry per-build `-<suffix>` |
+| Template gateway VM base name | `asb-gw-template` | |
+| Template pentest VM base name | `asb-sbx-pentest-template` | pentest variant only |
 | Private vSwitch (per sandbox) | `asb-net-<id>` | Internal vSwitch, no suffix |
 | Egress vSwitch (NAT topology) | `asb-egress` | shared, CLI-owned |
 | Egress vSwitch (external topology) | `egress-ext` | shared, create-once, bound to a physical NIC |
@@ -113,9 +113,9 @@ hardcode these; everything is referenced from here.
 |---|---|
 | Sandbox cpus / memory / disk | 8 / 16G / 50G (grow-only) |
 | Workspace disk default | 50G (`DefaultWorkspaceDiskSizeBytes = 50×2^30`) |
-| Sandbox golden sizing | 2 cpu / 2G / 15G (clones resized up at create) |
-| Pentest golden sizing | mem 8G / disk 30G (variant-aware grow-only baseline) |
-| Gateway golden sizing | 2 cpu / 2G / 8G (clones inherit; never resized) |
+| Sandbox template sizing | 2 cpu / 2G / 15G (clones resized up at create) |
+| Pentest template sizing | mem 8G / disk 30G (variant-aware grow-only baseline) |
+| Gateway template sizing | 2 cpu / 2G / 8G (clones inherit; never resized) |
 
 ## Timeouts (per-call)
 
@@ -125,7 +125,7 @@ hardcode these; everything is referenced from here.
 | VM start (wait running) | 300 |
 | VM stop / delete | 120 |
 | Clone (New-VHD + New-VM) | 300 |
-| Golden launch (boot to cloud-init done) | 1800 (GoldenVmLaunchTimeoutSeconds — check 01 source value; set 1800) |
+| Template launch (boot to cloud-init done) | 1800 (TemplateVmLaunchTimeoutSeconds — check 01 source value; set 1800) |
 | SFTP/transfer | 60 (bundle transfers use the sync budgets) |
 | Captured SSH exec | default unbounded; per-call opt-in (GuestCommandTimeout) |
 | Netplan detached apply route-settle poll | bounded (see §network-model) |
@@ -137,7 +137,7 @@ hardcode these; everything is referenced from here.
 
 `TryParseSize`: trailing letter K/M/G/T (case-insensitive) → IEC binary (K=2^10 … T=2^40);
 bare integer = bytes; numeric ≤ 0 or non-integer → invalid. Unparseable `--workspace-disk-size`
-falls back to the 50 GiB default (never blocks create). `--disk` shrink vs the VARIANT golden
+falls back to the 50 GiB default (never blocks create). `--disk` shrink vs the VARIANT template
 disk baseline is refused (grow-only) with both values in the error.
 
 ## Exit codes

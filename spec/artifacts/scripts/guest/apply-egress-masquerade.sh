@@ -3,8 +3,8 @@
 # ============================================================================
 # Rewrites the gateway's NAT/FORWARD path onto the CLI-owned EGRESS NIC, then
 # persists it. Runs POST-CLONE (from ASB-SPEC §create-pipeline step 6) because the
-# egress NIC does not exist at golden-build time and its kernel interface name
-# is not guaranteed — so the golden bakes NO `-o eth0` MASQUERADE and this script
+# egress NIC does not exist at template-build time and its kernel interface name
+# is not guaranteed — so the template bakes NO `-o eth0` MASQUERADE and this script
 # discovers the egress interface by MAC and installs the correct rules.
 #
 # Positional args (via `sudo bash -c <body> <name> <args>` — see
@@ -12,7 +12,7 @@
 #   $1  egress NIC MAC (colon-separated lowercase, e.g. 00:15:5d:01:23:45)
 #   $2  gateway's own privnet IP (e.g. 10.42.5.2) — Squid is rebound to listen ONLY on this
 #       sandbox-facing address (see the http_port rebind below). Optional/empty is tolerated
-#       (the rebind is then skipped, leaving Squid on its golden 0.0.0.0 bind).
+#       (the rebind is then skipped, leaving Squid on its template 0.0.0.0 bind).
 #
 # The privnet interface keeps its stable netplan set-name (`privnet`); the egress
 # interface was renamed to `egress` by the egress netplan. We resolve the egress
@@ -91,9 +91,9 @@ else
 fi
 
 # --- Rewrite the NAT/FORWARD path onto the egress interface ----------------
-# The golden bakes only the INPUT rules (proxy 3128/tcp, dns 53/udp) and NO
+# The template bakes only the INPUT rules (proxy 3128/tcp, dns 53/udp) and NO
 # MASQUERADE. Flush any stale POSTROUTING MASQUERADE (defensive — a re-run or an
-# older golden could carry one) and install MASQUERADE out the egress interface
+# older template could carry one) and install MASQUERADE out the egress interface
 # plus the privnet<->egress FORWARD pair.
 iptables -t nat -F POSTROUTING
 iptables -t nat -A POSTROUTING -o "$egress_if" -j MASQUERADE
@@ -109,7 +109,7 @@ iptables -C FORWARD -i "$egress_if" -o "$PRIVNET_IF" -m state --state RELATED,ES
 # Under the `external` topology the egress NIC is bridged onto the operator's real corporate LAN
 # with a DHCP'd address, so ANY LAN host could otherwise reach the gateway's Squid proxy (:3128)
 # or dnsmasq (:53) and use it as an open forward proxy — or route a request for a secret-bound host
-# through it. The golden's INPUT chain only ADDS `-i privnet` ACCEPTs on a default-ACCEPT policy, so
+# through it. The template's INPUT chain only ADDS `-i privnet` ACCEPTs on a default-ACCEPT policy, so
 # the egress NIC is wide open. Scope a conntrack-based lockdown to THIS NIC (never privnet/loopback/
 # eth0-mgmt, which keep hitting the default ACCEPT policy): accept the gateway's own DHCP-client
 # replies (UDP 67->68) and any egress-INITIATED return traffic (ESTABLISHED,RELATED), then DROP every
@@ -146,11 +146,11 @@ netfilter-persistent save
 echo "egress MASQUERADE applied: privnet -> $egress_if (MASQUERADE), persisted"
 
 # --- Rebind Squid to the sandbox-facing privnet address (SECURITY) ----------
-# Belt-and-braces for the egress-NIC INPUT DROP above: the golden bakes `http_port 3128 ...`, which
+# Belt-and-braces for the egress-NIC INPUT DROP above: the template bakes `http_port 3128 ...`, which
 # binds 0.0.0.0 (EVERY interface, including the egress NIC that faces the corporate LAN under the
 # `external` topology). Rebind it to the gateway's OWN privnet address so the secret-injecting proxy
 # only ever listens on the sandbox-facing interface. The per-sandbox privnet IP is not known at
-# golden-build time (it varies with the allocated CIDR octet), so the rebind happens post-clone here.
+# template-build time (it varies with the allocated CIDR octet), so the rebind happens post-clone here.
 # Squid is enabled-but-NOT-yet-started at this point (issues the first issues the first
 # `systemctl restart squid` in the next create step), so no reconfigure is needed — the edited file is
 # read on first start. The sed matches the bare `3128` binding only, so a re-run (where the line is

@@ -4,16 +4,16 @@
 
 ```
 ~/.agent-sbx/
-  .build-info.json                 # golden-image build metadata (per-image entries)
+  .build-info.json                 # template build metadata (per-image entries)
   base/
     noble-server-cloudimg-amd64.vhdx   # downloaded once, hash-verified
     noble-server-cloudimg-amd64.vhdx.sha256
   sandboxes/
     <id>/
       state.json (+ .bak/.tmp/.lock)
-      sandbox.vhdx                 # differencing clone of the sandbox golden
-      gateway.vhdx                 # differencing clone of the gateway golden
-      seed-*.iso                   # (golden build only; clones are seedless)
+      sandbox.vhdx                 # differencing clone of the sandbox template
+      gateway.vhdx                 # differencing clone of the gateway template
+      seed-*.iso                   # (template build only; clones are seedless)
   workspaces/
     <id>.vhdx                      # persistent workspace disk (survives vm delete)
   ca/
@@ -61,7 +61,7 @@ a sandbox id.
   "profileName": "cloud-authentication",      // null = none
   "networkType": "Nat",                       // Nat | External
   "networkTopologyVersion": 1,
-  "goldenImageHash": "…",                     // sandbox golden content hash at clone time
+  "templateImageHash": "…",                     // sandbox template content hash at clone time
   "caMaterialHash": "…",
   "configBundleHash": "…",
   "gitIdentityHash": "…",
@@ -94,13 +94,13 @@ compat). Enum values persisted as names.
   release. All state writes go through this; reads are lock-free (atomic replace makes them safe).
 - build-info.json: same atomic write; no lock contention expected (single writer verbs).
 
-## Golden build info (`.build-info.json`)
+## Template build info (`.build-info.json`)
 
 ```jsonc
 {
   "images": {
-    "sandbox":  {"goldenVmName":"asb-sbx-golden-x9y2z1","contentHash":"…","builtAt":"…","asbVersion":"0.1.0"},
-    "gateway":  {"goldenVmName":"asb-gw-golden-…", "contentHash":"…", "builtAt":"…", "asbVersion":"…"},
+    "sandbox":  {"templateVmName":"asb-sbx-template-x9y2z1","contentHash":"…","builtAt":"…","asbVersion":"0.1.0"},
+    "gateway":  {"templateVmName":"asb-gw-template-…", "contentHash":"…", "builtAt":"…", "asbVersion":"…"},
     "pentest-sandbox": { … }
   }
 }
@@ -110,9 +110,9 @@ compat). Enum values persisted as names.
   null/`default` → `sandbox`; `pentest` → `pentest-sandbox`; anything else → error).
 - Content hash input (EXACTLY): `"imageKey=<key>\n" + <expanded template>`. CPUs/memory/disk,
   role labels, and CLI version are NOT hash inputs (a CLI upgrade must not force a rebuild).
-- Each rebuild uses a fresh suffixed live name `<base>-<6hex>`; the OLD golden is deleted by the
+- Each rebuild uses a fresh suffixed live name `<base>-<6hex>`; the OLD template is deleted by the
   PREVIOUSLY PERSISTED suffixed name; the new name is persisted here. Clone steps read
-  `goldenVmName` from this file, never from the base constant.
+  `templateVmName` from this file, never from the base constant.
 - Selective rebuild (`--images sandbox,gateway`) preserves unselected persisted entries.
 
 ## Logging

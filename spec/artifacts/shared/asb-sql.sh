@@ -1,9 +1,9 @@
 # ── Ensure the local SQL Server (Docker) container is running (opt-in, per-sandbox) ──
 # Gated on the per-sandbox marker the CLI pushes into every clone at `vm new`/`vm run`/
-# `vm options` time (ASB-SPEC §sql-server: marker path) — the golden
+# `vm options` time (ASB-SPEC §sql-server: marker path) — the template
 # image is built once and cloned for every sandbox, so the per-sandbox auto-start choice
 # cannot live in this baked hook itself and must be read from a side-channel file instead.
-# Missing/empty/unreadable marker (e.g. a golden image or clone that pre-dates this feature)
+# Missing/empty/unreadable marker (e.g. a template image or clone that pre-dates this feature)
 # is treated as OFF (fail-open-to-OFF), matching the CLI's SqlAutoStartResolver.GlobalDefault.
 # Backgrounded because first run pulls the image (~1.5GB). Best-effort: this hook must
 # NEVER break or error a login shell, so every step is guarded and failures are swallowed.
@@ -33,8 +33,8 @@ else
 fi
 
 # ── Stage the SQL helper script + workspace CLAUDE.md into the persistent /data disk ──
-# /data is mounted per-sandbox AFTER the golden clone boots, so this cannot happen at
-# golden-build time (write_files/runcmd) — do it here, on first login, once /data/workspace
+# /data is mounted per-sandbox AFTER the template clone boots, so this cannot happen at
+# template-build time (write_files/runcmd) — do it here, on first login, once /data/workspace
 # exists. Best-effort throughout: never break a login (e.g. a non-root login that can create
 # but not chown). setup-sql.sh is existence-guarded (copy once, never overwritten — it's a
 # fallback script the agent may edit); CLAUDE.md is tool-owned and REFRESHED every login (see

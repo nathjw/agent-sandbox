@@ -69,7 +69,7 @@ asb/
   cmd/asb/main.go
   internal/cli/          # command tree, console, exit codes, elevation
   internal/hyperv/       # PowerShell runner + VM service + network service (scripts embedded)
-  internal/vmfactory/    # base image, golden build, clones, sizing (§vm-factory)
+  internal/vmfactory/    # base image, template build, clones, sizing (§vm-factory)
   internal/guest/        # SSH/SFTP client, invocation shapes, push/pull, script loader
   internal/gateway/      # squid includes, CA, readiness, dnsmasq records
   internal/sandbox/      # proxy config, workspace disk prep, claude defaults
