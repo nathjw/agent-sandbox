@@ -1,6 +1,6 @@
 # ASB-SPEC-03: VM Factory (template build, clones, lifecycle)
 
-Replaces the retired external VM tool with direct Hyper-V. **This is the PoC-critical spec** —
+Direct-Hyper-V VM management. **This is the PoC-critical spec** —
 see §poc for the hardware validation plan; every statement marked **[POC]** must be confirmed on
 hardware before the build is considered proven.
 
@@ -74,7 +74,7 @@ For each of sandbox + gateway (in parallel):
 Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (steps 1–4 + start in one script)
 and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
 
-## Sizing (replaces the retired tool's set/get)
+## Sizing
 
 - Applied at clone time via create-vm.ps1 params (memory bytes, cpus, VHD size).
 - `vm resize [--cpus] [--memory] [--disk] [--workspace-disk <s>]` (Stopped-only; both disks

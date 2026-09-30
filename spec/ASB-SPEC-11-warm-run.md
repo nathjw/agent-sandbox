@@ -28,7 +28,7 @@
 
 1. Preflight: state exists; platform guard.
 2. Start VMs (gateway-first sequence as §warm-run, including guards/clock/drift warnings).
-3. Warm refresh — hash-gated, persist hash ONLY after successful push; legacy/null hash =
+3. Warm refresh — hash-gated, persist hash ONLY after successful push; null/missing hash =
    force push. The hash gates ARE the fast path: an unchanged sandbox re-pushes nothing, so
    the core path is fast by construction (no skip flag):
    - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
@@ -70,5 +70,5 @@ unit (steady-state, through the proxy; RuntimeMaxSec recycle = recovery cadence)
 
 ## Lifecycle cache (v1: OMIT)
 
-The retired CLI kept a `.lifecycle-cache/` stamp to skip redundant refresh work. v1 skips it:
-state-only checks + the hash gates are the source of truth. Add later if profiling demands.
+There is no lifecycle cache in v1: state-only checks + the hash gates are the source of
+truth. Add later if profiling demands.

@@ -6,8 +6,8 @@ sandbox-initiated egress that does not go through the gateway is dropped by host
 ACLs. Auth credentials stay on the host; the gateway injects them into proxied requests, so the
 sandbox never sees a raw token.
 
-This spec set is **self-contained**: it is written to be built from directly, without the
-(retired) CLI it replaces. `ASB-SPEC §<name>` references resolve within this spec set.
+This spec set is **self-contained**: it is written to be built from directly.
+`ASB-SPEC §<name>` references resolve within this spec set.
 
 ## Decided scope (v1)
 

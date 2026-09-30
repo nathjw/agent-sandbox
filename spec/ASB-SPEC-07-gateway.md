@@ -16,7 +16,7 @@ Contract-critical bits (all in the template):
   30-day override-expire; sizing contract 1500 MB + 2500 MB headroom ≤ 8 GiB disk.
 - Legacy-template guard: refuse pushing the include to a gateway whose squid.conf still carries
   its own http_access rules (probe: `sudo grep -qF -- "!allowlist" /etc/squid/squid.conf`;
-  exit 0 = legacy → fail with rebuild+recreate guidance; other exits = treat as current).
+  exit 0 = old-format config → fail with rebuild+recreate guidance; other exits = treat as current).
 
 ## Include deployment pattern (allowlist AND secret includes)
 
@@ -67,10 +67,8 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 - ACL name: `[A-Za-z0-9_]` only (others → `_`), prefix `inject_`, `_<seq>` suffix for
   uniqueness; deterministic order.
 - Missing credential → warn + skip binding (fingerprint log only: `len=<n> sha256_8=<8hex>`).
-- TWO-PASS DEFECT NOT CARRIED OVER: render ONE include from the FULL merged set (sandbox
-  overrides global on the (LogicalName, Target, Header) triple) and deploy once. (The retired
-  implementation pushed sandbox-scope then global-scope sequentially, with the second write
-  replacing the first — dropping sandbox overrides whenever a global secret existed.)
+- Single-pass: render ONE include from the FULL merged set (sandbox overrides global on the
+  (LogicalName, Target, Header) triple) and deploy once.
 - Source scoping: the trailing `asb_src` makes injection fire only for requests from THIS
   sandbox — defense-in-depth regardless of network posture.
 

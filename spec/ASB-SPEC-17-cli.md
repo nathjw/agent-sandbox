@@ -18,7 +18,7 @@ asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
 asb vm mount|unmount  (§verbs-mount)
 ```
 Verb gating: `list`, `secret.*`, `gateway allow list`, `workspace list` work WITHOUT Hyper-V/VMs
-(declarative allowlist, like the retired entry gate); everything else requires the Hyper-V
+(declarative allowlist); everything else requires the Hyper-V
 probe (exit 4 when unavailable).
 
 ## Exit codes

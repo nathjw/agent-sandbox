@@ -8,10 +8,9 @@ users:
 # asb gateway template image (Squid ssl_bump bump-all).
 # The gateway SSH user is `agent` (same as the sandbox) — ASB-SPEC decision:
 # one SSH user on every VM. The old default `ubuntu` user is NOT created.
-# Reproduces the retired addon's security properties via Squid's native peek+bump
-# and header strip/inject mechanisms; the in-process Python addon is retired in
-# favour of squid's own ACL engine (validated on hardware at ~12.94 MB/s single-
-# connection throughput, ~8.6x the prior in-process baseline).
+# Squid ssl_bump bump-all gateway: peek+bump + header strip/inject via squid's
+# own ACL engine (hardware-validated at ~12.94 MB/s single-connection
+# throughput).
 # ============================================================================
 package_update: true
 packages:
@@ -128,9 +127,9 @@ write_files:
         dynamic_cert_mem_cache_size=32MB
 
       # Step-1 peek exposes the SNI so the CONNECT-stage allowlist check can fire
-      # (mirrors the retired addon's http_connect hook). bump-all then terminates +
-      # inspects EVERY connection so the inner-Host re-check (the retired addon's
-      # requestheaders hook) fires on every request — NO splice anywhere, so domain-
+      # (the CONNECT-stage check). bump-all then terminates +
+      # inspects EVERY connection so the inner-Host re-check fires on every request — NO
+      # splice anywhere, so domain-
       # fronting cannot slip past a spliced tunnel.
       acl step1 at_step SslBump1
       ssl_bump peek step1

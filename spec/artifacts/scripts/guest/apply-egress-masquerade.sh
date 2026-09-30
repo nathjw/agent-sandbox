@@ -19,9 +19,8 @@
 #   * The egress netplan (static 192.168.63.N/24, metric-50 default route via
 #     192.168.63.1) is pushed by the CLI BEFORE this script runs; its
 #     route-settle poll happens there.
-#   * Squid rebind to the privnet address is DROPPED as redundant: the INPUT
-#     lockdown below makes the egress NIC unreachable from outside the privnet
-#     plane, so the baked 0.0.0.0 bind exposes nothing.
+#   * Squid binds 0.0.0.0:3128 as baked; the INPUT lockdown below confines it
+#     to the privnet plane.
 set -uo pipefail
 
 EGRESS_MAC="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"

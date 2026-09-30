@@ -3,8 +3,7 @@
 Three tiers, one rule at each boundary: **unit = no external systems; integration = real
 dependencies but fast and hermetic; e2e = the real `asb` binary against real Hyper-V**.
 
-Test strategy is opinionated by design (the retired project's test approach was not carried
-over). Named seams below are the ONLY mocking surfaces — anything not listed is tested through
+Test strategy is opinionated by design. Named seams below are the ONLY mocking surfaces — anything not listed is tested through
 its real implementation.
 
 ## Tier 1 — Unit tests (`go test ./...`, any OS, seconds)
@@ -26,7 +25,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/state` atomic store | write→bak rotation on temp dir; parse-failure fallback to `.bak`; corrupt + no bak → error. (No cross-process lock test here — that's integration.) |
 | `internal/state` build-info | hash input EXACTLY `imageKey+template` (add a cpus field → hash UNCHANGED); selective rebuild preserves unselected entries; suffixed-name rotation |
 | `internal/config` merge | deep-merge semantics: scalar/whole-array replacement (not concat), object recursion; 3-layer precedence; local-profile-wins-over-builtin; missing base → empty |
-| `internal/config` hostService resolution | protocol default http; legacy hostAccess fold + warn-once; duplicate name/port rejection; ordering by port |
+| `internal/config` hostService resolution | gateway-path-only validation (no protocol field); duplicate name/port rejection; ordering by port |
 | `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets; requireRepoConsent semantics (consent gate keyed on workspace host-binding) |
 | `internal/agents` definitions | agent.json parse/validation (required run/health; token coverage {agentHome}/{workspace}/{args}); config/ seed copying; first-install seed specs (profiles/default, agents/claude) |
 | `internal/secrets` bindings | preset builders (claude = 1 binding; gh = 3 bindings with exact hosts/schemes/username); merge (sandbox-over-global per triple); profile filter hard-block + warn |

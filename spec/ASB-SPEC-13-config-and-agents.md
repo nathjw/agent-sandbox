@@ -83,4 +83,4 @@ ghcr.io, mcr.microsoft.com, *.data.mcr.microsoft.com, update.code.visualstudio.c
 vscode.download.prss.microsoft.com, marketplace.visualstudio.com, *.gallerycdn.vsassets.io,
 *.vscode-cdn.net, *.vscode-unpkg.net, www.microsoft.com, api.snapcraft.io,
 dashboard.snapcraft.io, *.snapcraftcontent.com, login.ubuntu.com.
-(Keep the exact list in one table in the code; this is the v1 copy of the retired default set.)
+(Keep the exact list in one table in the code.)

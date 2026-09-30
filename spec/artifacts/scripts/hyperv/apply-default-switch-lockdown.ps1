@@ -62,7 +62,7 @@ param(
 # corresponding inbound session, so no state entry exists and the catch-all deny drops it. The
 # conversion closes that class of bypass outright.
 #
-# WHY THE UNICAST DHCP RENEWAL RULE IS GONE. It was the second reason this script needed the host
+# THE UNICAST DHCP RENEWAL RULE. It was the second reason this script needed the host
 # address (the DHCP server IS the host vNIC). Per RFC 2131 s4.4.5 a client whose unicast RENEWING
 # request goes unanswered from T1 falls through to REBINDING at T2 and BROADCASTS its DHCPREQUEST,
 # which rule 5 permits. The lease is preserved; renewal simply happens at T2 instead of T1.
@@ -111,7 +111,7 @@ $nic | Add-VMNetworkAdapterExtendedAcl -Action Deny -Direction Outbound -Weight 
 # the inbound base here is deliberate and safe: weights are scoped per direction.
 $outWeight = $AllowWeightBase
 # DHCP, all states, in one rule. DISCOVER / REQUEST(INIT) / REBINDING broadcast to 255.255.255.255;
-# RENEWING would unicast to the server but is no longer permitted (see the header) and degrades to
+# RENEWING is not permitted (see the header) and degrades to
 # REBINDING at T2. Broadcast UDP/67 is link-local — it never leaves the host vSwitch — so this rule
 # carries no egress risk despite having no host address in it.
 $nic | Add-VMNetworkAdapterExtendedAcl -Action Allow -Direction Outbound -Protocol UDP -RemotePort $DhcpServerPort -RemoteIPAddress $DhcpBroadcastAddress -Weight $outWeight | Out-Null

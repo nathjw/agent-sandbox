@@ -43,8 +43,8 @@ DhcpBroadcast=255.255.255.255, StatefulUdpOffset=1, StatefulTcpOffset=2, IdleSes
 - IN: Allow ANY @100 (ICMP etc.; must stay BELOW the stateful pair); IN UDP Stateful @101;
   IN TCP Stateful @102 (one address-free pair covers SSH 22 / SMB 445).
 - OUT: Deny catch-all @1 (closes the proxy-bypass path — a guest-sourced packet can never ride a
-  host-initiated session); Allow UDP/67→255.255.255.255 @100 (DHCP broadcast only; unicast
-  RENEWING deliberately dropped — RFC 2131 §4.4.5 degrades to broadcast REBINDING at T2).
+  host-initiated session); Allow UDP/67→255.255.255.255 @100 (DHCP broadcast only — unicast
+  RENEWING is not allowed; RFC 2131 §4.4.5 degrades it to a broadcast REBINDING at T2).
 - NO per-port host-service allows: there are no direct (tcp/udp) host services
   (§config-and-agents). The script has NO HostIp parameter and NO address-dependent rules —
   it survives Default-Switch subnet re-rolls / VPN churn / ICS failure with no re-apply.

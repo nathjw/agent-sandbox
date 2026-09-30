@@ -18,7 +18,7 @@ Templated with `<gatewayIp>` and port 3128; NO_PROXY = `localhost,127.0.0.1` (fi
 
 Install order: `mkdir /home/agent/.docker` (0700 agent) + `mkdir /etc/systemd/system/docker.service.d`
 (root 0755) FIRST → write files → `systemctl daemon-reload` → `systemctl enable --now
-asb-htpdate.service` (best-effort: warn+continue on failure — template pre-htpdate clones) →
+asb-htpdate.service` (best-effort: warn+continue on failure) →
 `RestartUnitIfPresent docker.service` (daemon-reload NOT repeated — one reload covers both units).
 
 ## htpdate unit (exact flags — hardware-validated; do not change without re-validation)
@@ -63,8 +63,8 @@ Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 2. fstab append `LABEL=asb-data /data ext4 defaults,nofail 0 2` (idempotent grep) + `mount -a`.
 3. mkdir `/data/workspace`.
 4. chown agent on all paths.
-Agent state lives per-workspace at `/data/workspace/<name>/agent-home/` (§config-and-agents);
-the retired shared `~agent/.claude` symlink and `/data/agent` are gone. The grow-only
+Agent state lives per-workspace at `/data/workspace/<name>/agent-home/` (§config-and-agents).
+The grow-only
 `resize2fs` step (§vm-factory --workspace-disk resize) runs here, idempotent.
 
 ## SQL Server (always-on)

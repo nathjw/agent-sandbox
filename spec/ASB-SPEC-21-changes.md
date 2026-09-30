@@ -298,3 +298,10 @@ Commands:
 - Scripts: 5 host-side network scripts remain (was 8). Affected §01, §02, §03, §04
   (rewritten), §05 (rewritten), §07, §08, §09, §10, §11, §13, §20 (P6b added), §22
   + artifacts (gateway template, masquerade script).
+
+## 2025-09-30 — Networking second pass: history language removed from specs + artifacts
+
+- All "dropped/removed/retired/legacy/no longer" phrasing removed from specs and artifacts
+  (gateway template round-13 comments, masquerade script notes, lockdown script DHCP-renewal
+  rationale, §03/§07/§08/§11/§13/§17/§22). Specs and artifacts now state only the CURRENT
+  design; §21 remains the sole history record.

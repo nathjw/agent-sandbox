@@ -58,13 +58,11 @@ colon-lowercase (`00:15:5d:01:23:45`) for netplan match and guest scripts.
    non-established packets into the gateway.
 4. MSS clamp: `-t mangle -A FORWARD -o <egress> -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu`.
 5. `netfilter-persistent save` (runcmd never fires on clone boots; rules must persist).
-6. Rebind Squid off 0.0.0.0 — DROPPED as redundant: the egress-NIC INPUT DROP (step 3) makes a
-   0.0.0.0-bound proxy unreachable from outside the privnet plane; the template's
-   `http_port 3128` bind stays as baked.
 
 Template bakes: the privnet INPUT ACCEPTs (3128/tcp, 53/udp), `netfilter-persistent save`, the
-eth0-deprio netplan, and the gateway's `/etc/hosts` entry (below). MASQUERADE is deliberately
-NOT baked (the egress NIC doesn't exist at template-build time).
+eth0-deprio netplan, and the gateway's `/etc/hosts` entry (below). Squid binds 0.0.0.0:3128 (the
+INPUT lockdown on the egress NIC confines it to the privnet plane). MASQUERADE is NOT baked (the
+egress NIC doesn't exist at template-build time).
 
 ## Host-services addressing
 
@@ -93,10 +91,8 @@ NOT baked (the egress NIC doesn't exist at template-build time).
 | `create-vm.ps1` / `remove-vm.ps1` | §vm-factory |
 
 `get-default-switch-host-ip.ps1` is used by the Default-Switch lockdown (§hyperv-firewall) only.
-REMOVED with the complexity pass: `ensure-external-switch.ps1`, `reconcile-external-switch.ps1`,
-`apply-external-egress-lockdown.ps1`, `apply-host-services-lockdown.ps1` (no direct services);
-`apply-default-switch-lockdown.ps1` loses its per-port host-service allows and its HostIp
-parameter (fully address-free — see §hyperv-firewall).
+The full script set: 9 files (7 firewall/lockdown + create-vm + remove-vm). The sandbox
+Default-Switch lockdown is fully address-free (no HostIp parameter; §hyperv-firewall).
 
 Run pattern (§cli): `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { <script> }" -- <escaped args…>`.
 
