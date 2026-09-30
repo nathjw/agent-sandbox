@@ -87,14 +87,14 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 - Drift advisories: expired/expiring-soon CA surfaced on `vm start` (never fatal).
 - Go: crypto/x509 + encoding/pem.
 
-## Host-services name records (BAKED — no per-sandbox push)
+## Host-services name records (baked)
 
 - The gateway TEMPLATE bakes the constant into `/etc/hosts`:
   `192.168.63.1 host.agent-sbx.internal` (marker `# asb-host-services`). glibc/Squid consult
   hosts before DNS, so Squid's gateway→host hop uses the static, never-drifting egress address.
-- dnsmasq serves the same name to the sandbox: with a CONSTANT /etc/hosts there is no need for
-  `no-hosts` — dnsmasq's default hosts-serving answers the sandbox identically. No include
-  file, no rewrite dance, no dnsmasq/squid restarts for name records, no warm-run re-push.
+- dnsmasq serves the same name to the sandbox via its default hosts-serving (no `no-hosts`
+  override; the file is a constant). Name records are entirely template-time; the runtime name
+  path needs no pushes or restarts.
 ## Gateway readiness probe (poll 1 s, deadline 30 s, first-failure short-circuit, ordered)
 
 Run on the gateway VM via SSH (user `agent`):

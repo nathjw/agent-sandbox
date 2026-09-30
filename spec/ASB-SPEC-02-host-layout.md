@@ -13,7 +13,9 @@
       state.json (+ .bak/.tmp/.lock)
       sandbox.vhdx                 # differencing clone of the sandbox template
       gateway.vhdx                 # differencing clone of the gateway template
-      seed-*.iso                   # (template build only; clones are seedless)
+  sandboxes/.templates/            # template VMs' VHDXs + seed ISOs (dot-dir; excluded from listing)
+    <base>-<liveSuffix>.vhdx
+    <liveName>-seed.iso
   workspaces/
     <id>.vhdx                      # persistent workspace disk (survives vm delete)
   ca/
@@ -36,7 +38,7 @@
 ```
 
 Sandboxes dir listing rule: enumerate NON-recursively `sandboxes/*/state.json` (dot-dirs and
-`.bak`/`.tmp` never match). An id must match `[A-Za-z0-9._-]+` (single path segment, no `..`);
+`.bak`/`.tmp` never match). An id must match `[A-Za-z0-9._-]+` (single path segment, no `..`).
 Workspace names: `[A-Za-z0-9._-]+`, unique per sandbox; `_global` is reserved as a secrets
 scope and rejected as a sandbox id. `default` is a REQUIRED workspace (always present; the
 create pipeline provisions it first).
@@ -72,7 +74,7 @@ create pipeline provisions it first).
   "gitIdentityHash": "…",
   "secretsHash": "…",
   "secretBindings": [ /* sandbox-scope bindings snapshot; see §secrets */ ],
-  "hostServices": [ {"name":"sql","port":1433,"protocol":"tcp"} ],
+  "hostServices": [ {"name":"litellm","port":4000} ],
   "desktopEnvironment": null,                 // "xfce" | "gnome" (§desktop)
   "desktopToolingHash": null,                 // (§desktop)
   "workspaces": [                                 // FIRST-CLASS: every workspace is listed, including default
@@ -103,13 +105,13 @@ compat). Enum values persisted as names.
 {
   "images": {
     "sandbox":  {"templateVmName":"asb-sbx-template-x9y2z1","contentHash":"…","builtAt":"…","asbVersion":"0.1.0"},
-    "gateway":  {"templateVmName":"asb-gw-template-…", "contentHash":"…", "builtAt":"…", "asbVersion":"…"},
+    "gateway":  {"templateVmName":"asb-gw-template-…", "contentHash":"…", "builtAt":"…", "asbVersion":"…"}
   }
 }
 ```
 
-- Image keys: `sandbox`, `gateway` (`imageVariant` is NOT carried into asb v1 — the image
-  concept does not exist in asb; `profile.json` carries no `imageVariant`).
+- Image keys: `sandbox`, `gateway` (one template each; `profile.json` carries no
+  `imageVariant` field).
 - Content hash input (EXACTLY): `"imageKey=<key>\n" + <expanded template>`. CPUs/memory/disk,
   role labels, and CLI version are NOT hash inputs (a CLI upgrade must not force a rebuild).
 - Each rebuild uses a fresh suffixed live name `<base>-<6hex>`; the OLD template is deleted by the

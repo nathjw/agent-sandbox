@@ -336,3 +336,21 @@ Commands:
 - §22 network suite: "ports.local" → fixture profile ports.json; tcp hostService test →
   gateway-path http service test; "allow list annotations" stdout assertion dropped.
 - §00 intro reflects agents/workspaces/profiles; §13 history phrase removed.
+
+## 2025-09-30 — Consistency pass 2 (deep read)
+
+- **REAL GAP FIXED: templates never provisioned the CLI's SSH key** — the `agent` user had no
+  authorized_keys, so the template build could never SSH in for the cloud-init wait. Both
+  templates gain an `ssh_authorized_keys` entry with a `{{ASB_HOST_SSH_PUBKEY}}` substitution
+  token (CLI-managed ed25519 pubkey, injected at render). The substitution is part of the
+  template content hash (regenerated host key ⇒ rebuild, correct). §03 (hash + step 3e) and §06
+  (tokens section) document it; clone-time authorized_keys install stays idempotent.
+- 02: template storage dir aligned to `sandboxes/.templates/` (matches 03); id/charset sentence
+  repaired; hostServices example now gateway-path (`{"name":"litellm","port":4000}`, no
+  protocol field); build-info image-keys line de-historicised; stray duplicate Workspace
+  CLAUDE.md row removed; dnsmasq host-records include row removed (baked).
+- 01: gateway SSH alias row clarified (user convenience only; CLI connects directly).
+- 07: host-records section rewritten positive-form (no absence lists).
+- 09: invocation-shape-1 use cases drop the removed hosts-block rewrite.
+- Artifacts: gateway template history line ("old default ubuntu user is NOT created") removed.
+- All guest scripts bash -n OK; §-references resolve; includes resolve.

@@ -14,6 +14,13 @@ Missing include = build-time error (never silent). Included files:
 `shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md` (SQL guidance;
 agent config seeding is per-workspace at provision time, NOT template-baked).
 
+## Substitution tokens
+
+- `{{include:shared/<file>}}` (above) and `{{ASB_HOST_SSH_PUBKEY}}` — replaced at render time
+  with the host's CLI-managed ed25519 public key; both templates seed it into the `agent` user
+  (`ssh_authorized_keys`) so the template build can SSH in (§vm-factory 3e) and every clone
+  inherits a working authorized_keys. The substitution is part of the content hash (§host-layout).
+
 ## Template-vs-clone discipline (the cardinal rule)
 
 Cloud-init runs ONLY during the template build. A clone boots with NO seed and NO cloud-init

@@ -20,7 +20,12 @@ Per template spec (sandbox, gateway):
 
 1. Compute the content hash: `sha256("imageKey=<key>\n" + <expanded template>)` where
    `<expanded template>` = template bytes with every `{{include:shared/<file>}}` replaced by the
-   included file's content (re-indented per §cloud-init-templates). Nothing else is hashed.
+   included file's content (re-indented per §cloud-init-templates) AND
+   `{{ASB_HOST_SSH_PUBKEY}}` replaced by the host's CLI-managed ed25519 public key (the
+   templates seed it into the `agent` user so the template build can SSH in for the cloud-init
+   wait; clones inherit it, and per-sandbox create additionally runs the idempotent
+   authorized_keys install). Nothing else is hashed — regenerating the host SSH key therefore
+   rebuilds the templates, which is correct (the baked authorized_keys changed).
 2. Skip when the persisted hash equals it (unless `--force`).
 3. Rebuild:
    a. Render template → write cidata ISO (volume label `cidata`) containing:
@@ -35,9 +40,9 @@ Per template spec (sandbox, gateway):
       attach dvd drive with the seed ISO; add ONE NIC on `Default Switch`; `Enable-VMIntegrationService -TimeSync`.
    d. `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
       bounded ~120 s; failure message: "Is Hyper-V's Default Switch healthy?"). **[POC]**
-   e. Wait SSH (as `agent` — the template creates the user; poll TCP connect to
-      `<liveName>.mshome.net:22` with the installed key, ~300 s).
-      NOTE: first boot the host key is unknown — the template-build SSH client must use
+   e. Wait SSH (as `agent` — the template seeds the host's CLI-managed public key into the
+      user; poll TCP connect to `<liveName>.mshome.net:22` with the CLI-managed private key,
+      ~300 s). First boot: the host key is unknown — the template-build SSH client uses
       `InsecureIgnoreHostKey` scoped to this ephemeral connection (the template is CLI-owned).
    f. Wait cloud-init terminal state: `sudo cloud-init status --wait` → exit 0 = clean;
       **exit 2 = degraded-done → warn + continue** (log `cloud-init status --long` output);

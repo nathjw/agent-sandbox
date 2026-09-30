@@ -1,13 +1,17 @@
 #cloud-config
 users:
+  # ssh_authorized_keys is INJECTED at template-build time by the CLI (the host's CLI-managed
+  # ed25519 public key) so the template build itself can SSH in for the cloud-init wait; clones
+  # inherit it, and per-sandbox create additionally runs the authorized_keys install (idempotent).
   - name: agent
     sudo: ALL=(ALL) NOPASSWD:ALL
     groups: [sudo]
     shell: /bin/bash
+    ssh_authorized_keys:
+      - {{ASB_HOST_SSH_PUBKEY}}
 # ============================================================================
 # asb gateway template image (Squid ssl_bump bump-all).
-# The gateway SSH user is `agent` (same as the sandbox) — ASB-SPEC decision:
-# one SSH user on every VM. The old default `ubuntu` user is NOT created.
+# The gateway SSH user is `agent` (same as the sandbox) — one SSH user on every VM.
 # Squid ssl_bump bump-all gateway: peek+bump + header strip/inject via squid's
 # own ACL engine (hardware-validated at ~12.94 MB/s single-connection
 # throughput).
