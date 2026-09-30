@@ -14,7 +14,7 @@ hardware before the build is considered proven.
 
 ## Template build (`vm build [--force] [--images <keys>]`)
 
-Triggered explicitly, or automatically by step 1 of `vm new` when hashes changed.
+Triggered explicitly, or automatically by the `templates` step of `vm new` when hashes changed.
 
 Per template spec (sandbox, gateway):
 
@@ -28,39 +28,39 @@ Per template spec (sandbox, gateway):
    rebuilds the templates, which is correct (the baked authorized_keys changed).
 2. Skip when the persisted hash equals it (unless `--force`).
 3. Rebuild:
-   a. Render template → write cidata ISO (volume label `cidata`) containing:
+   a. **render** — render template → write cidata ISO (volume label `cidata`) containing:
       `user-data` = rendered template; `meta-data` = `instance-id: <templateLiveName>\nlocal-hostname: <templateLiveName>`.
       **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
-   b. Create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
+   b. **disk** — create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
       (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <template.vhdx> -SizeBytes <spec disk>`).
-   c. Run `artifacts/scripts/hyperv/build-template.ps1 <liveName> <baseVhdx> <templateVhdx>
+   c. **machine** — run `artifacts/scripts/hyperv/build-template.ps1 <liveName> <baseVhdx> <templateVhdx>
       <sizeBytes> <memoryBytes> <cpus> <seedIso>` — one invocation does: differencing VHDX
       (`New-VHD -Differencing`, size ≥ parent), Gen-2 VM, fixed memory, cpus, Secure Boot
       **Off** [POC] (Ubuntu images don't boot under the default MS template; MS UEFI CA 2023 on
       newer hosts is a future option), seed ISO dvd, ONE Default-Switch NIC, TimeSync on,
       `Start-VM`.
-   d. `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
+   d. **boot** — `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
       bounded ~120 s; failure message: "Is Hyper-V's Default Switch healthy?"). **[POC]**
-   e. Wait SSH (as `agent` — the template seeds the host's CLI-managed public key into the
+   e. **ssh-wait** — wait SSH (as `agent` — the template seeds the host's CLI-managed public key into the
       user; poll TCP connect to `<liveName>.mshome.net:22` with the CLI-managed private key,
       ~300 s). First boot: the host key is unknown — the template-build SSH client uses
       `InsecureIgnoreHostKey` scoped to this ephemeral connection (the template is CLI-owned).
-   f. Wait cloud-init terminal state: `sudo cloud-init status --wait` → exit 0 = clean;
+   f. **cloud-init** — wait cloud-init terminal state: `sudo cloud-init status --wait` → exit 0 = clean;
       **exit 2 = degraded-done → warn + continue** (log `cloud-init status --long` output);
       anything else = failure. On failure ALSO capture last 100 lines of
       `/var/log/cloud-init-output.log` (`sudo tail -n 100`), then
       `Stop-VM -TurnOff`, delete the template VHDX + live VM, and raise
       `TemplateBuildFailed{role, liveName, exitCode, diagnostics}`. **[POC]**
-   g. Stop the VM (`Stop-VM`, wait Off). **Invariant: template VMs are always left Stopped** —
+   g. **stop** — stop the VM (`Stop-VM`, wait Off). **Invariant: template VMs are always left Stopped** —
       they are clone sources.
-   h. Delete the cidata ISO (optional) — keep for debugging under `sandboxes/.templates/`.
+   h. **seed** — delete the cidata ISO (optional) — keep for debugging under `sandboxes/.templates/`.
 4. Persist build-info: fresh suffixed live name, hash, timestamp, version. Delete the PREVIOUS
    template VM + VHDX by the previously-persisted name (never by base name).
 5. **`vm build` requires elevation** (it drives Hyper-V: `New-VM`/`Start-VM` etc.). All
    Hyper-V-touching verbs require elevation except read-only VM queries that work unelevated;
    keep the §cli elevation matrix.
 
-## Clone (`vm new` step 4 — see §create-pipeline)
+## Clone (`vm new` step `clone` — see §create-pipeline)
 
 For each of sandbox + gateway (in parallel):
 
@@ -77,11 +77,11 @@ For each of sandbox + gateway (in parallel):
    completed instance state and does nothing. **[POC]** (verify `cloud-init status` on first
    clone boot returns clean quickly without re-running modules.)
 
-Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (clone steps 1–4 + start in one
-invocation) and `build-template.ps1` (template-build 3c) and `teardown-sandbox.ps1` (delete
-flow VMs+switch). Clone VHDX deletion is CLI-side: `Get-VHD <clone>.ParentPath` must reference
-a LIVE template VHDX before `Remove-Item` (guard against deleting a template/base/workspace
-disk).
+Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (the whole clone sequence + start,
+one invocation), `build-template.ps1` (the whole template-build machine sequence, one
+invocation) and `teardown-sandbox.ps1` (delete flow VMs+switch). Clone VHDX deletion is
+CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template VHDX before
+`Remove-Item` (guard against deleting a template/base/workspace disk).
 
 ## Sizing
 

@@ -52,7 +52,7 @@ escaper: empty→`''`; bare token (no whitespace `'` `"` `` ` `` `,` `;`)→verb
 
 ## Apply points
 
-- Create step 13: the full composition, once.
+- Create step `firewall`: the full composition, once.
 - hostServices change in the profile: re-run the whole script (elevated; idempotent
   clear-then-add per section makes this a clean no-op apart from the new port list).
 - There is NO warm-path reconcile: every address in the rule set is a CLI-owned constant;

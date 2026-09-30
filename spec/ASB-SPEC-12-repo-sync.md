@@ -68,7 +68,7 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   NEW workspace (`vm workspace new <id> -w <new-name> --agent <agent>` run from that dir).
   Workspaces are ephemeral: recreate the sandbox (or delete the workspace) to start over.
 - `vm workspace new <id> -w <name> --agent <name>` provision procedure (same for create's
-  default workspace, §create-pipeline step 17): fail when the name exists; mkdir `<inVmPath>`
+  default workspace, §create-pipeline step `workspace`): fail when the name exists; mkdir `<inVmPath>`
   + `agent-home/`; repo source IMPLICIT (the invocation cwd if a git repo → bundle-push its
   state into `<inVmPath>`, else empty dir); seed the agent's `config/` files into
   `agent-home/`; run the agent's `install` (idempotent, proxy-aware) + `health` check; record

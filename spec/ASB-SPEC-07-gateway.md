@@ -74,14 +74,14 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 
 ## Per-sandbox CA
 
-- Generate per sandbox (create step 3, persisted `~/.asb/ca/<id>/`): RSA 2048, SHA-256,
+- Generate per sandbox (create step `ca`, persisted `~/.asb/ca/<id>/`): RSA 2048, SHA-256,
   self-signed, CN=`asb CA (<id>)`, O=agent sandbox, OU=asb; 365 days; basicConstraints
   CA:true pathlen:0 (critical); keyUsage keyCertSign|crlSign (critical); SKI. Write
   `asb-ca.crt` + unencrypted PKCS#1 `asb-ca.key`; dir ACL current-user only. SHA-256
   fingerprint recorded in state.
-- Install on gateway (step 7): push combined PEM (cert + "\n" + key) →
+- Install on gateway (step `gateway-proxy`): push combined PEM (cert + "\n" + key) →
   `/etc/squid/ssl_cert/asb-ca.pem` mode 0440 root:proxy; `RestartUnit squid.service` (first start).
-- Install on sandbox (step 11): push cert → `/usr/local/share/ca-certificates/asb-ca.crt`
+- Install on sandbox (step `sandbox-config`): push cert → `/usr/local/share/ca-certificates/asb-ca.crt`
   mode 0444; `sudo update-ca-certificates`.
 - Warm refresh: hash-gated on `sha256(certPem + "\n" + keyPem)`.
 - Drift advisories: expired/expiring-soon CA surfaced on `vm start` (never fatal).

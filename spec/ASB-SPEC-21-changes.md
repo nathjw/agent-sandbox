@@ -424,3 +424,20 @@ which is replaced.
 - §02 workspace rows carry `createdAt` (matches §12's record tuple); §22 e2e core asserts
   grouped fields.
 - Verified: workspace record tuple identical in §02/§12; no writer-less schema fields remain.
+
+## 2025-09-30 — Create pipeline: 18 numbered steps → 12 stable-ID steps
+
+- Steps now have STABLE string IDs (`templates, network, ca, clone, gateway-network,
+  gateway-proxy, sandbox-config, bootstrap, firewall, workspace, ready` + the quiet early
+  checkpoint after `ca`); a create run is an ordered list of step IDs. IDs never renumber —
+  logs/state/docs reference them.
+- Merges (one retryable unit each, sub-actions individually idempotent):
+  `gateway-network` absorbs the old standalone cloud-init probe (seedless clones; the probe is
+  a pre-flight of the same SSH session); `gateway-proxy` = CA install + proxy includes +
+  readiness; `sandbox-config` = privnet netplan + proxy env + CA trust; `workspace` = disk
+  prep + ssh key + workspace resolve/repo + agent install/health/seed.
+- Left separate: `templates`/`network`/`ca` (cheap, independent, checkpoint boundary),
+  `clone` (the one slow step), `bootstrap`/`firewall` (distinct failure domains).
+- All cross-spec step-number references converted to step IDs (§00/§03/§05/§06/§07/§09/§12/
+  §15/§17/§22); §03's template-build substeps lettered a-h → named anchors (render/disk/
+  machine/boot/ssh-wait/cloud-init/stop/seed).

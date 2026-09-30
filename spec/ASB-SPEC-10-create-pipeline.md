@@ -41,30 +41,35 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    state.json) followed by `vm new` rebuilds the VM pair with everything else intact. A state
    with VMs still PRESENT never reaches here (refused at 8).
 
-## The 18 steps (sequential; each logs `[N/18] <description>`; checkpoint = persist running
-state record after the step; steps are idempotent-by-rerun where feasible)
+## Steps (stable IDs, run in a defined order)
 
-| # | Step | Actions |
-|---|------|---------|
-| 1 | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway per variant); stamps SandboxTemplate/GatewayTemplate (name+hash) into the create context |
-| 2 | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp |
-| 3 | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
+Steps have STABLE string IDs (never renumbered — logs, state, and docs reference them); a
+create run is just an ordered list of step IDs. Each step logs `[step-id] <description>`;
+checkpoint = persist the running state record after the step. Steps are idempotent-by-rerun.
+
+| ID | Step | Actions |
+|----|------|---------|
+| `templates` | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway); stamps template names+hashes into the create context |
+| `network` | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp |
+| `ca` | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, `security.caFingerprint`, `security.secretBindings`, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
-| 4 | Cloning sandbox and gateway VMs | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp `vms` (names/ips/vSwitch/octet), `config.sizing`, `workspaceDisk`, `refresh.templateImageHash` |
-| 5 | Waiting for cloud-init | Clones are seedless: single cheap `cloud-init status` probe per VM (clean = pass; degraded-done = warn; else fail with `--long` + output-log tail per §vm-factory 3f) |
-| 6 | Configuring gateway network | privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → run apply-egress-masquerade.sh (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
-| 7 | Installing CA on gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) |
-| 8 | Configuring gateway proxy | render allowlist include (§gateway) + push validate-swap-reconfigure; push merged secret include (single-pass, §gateway); readiness probe (blocking) |
-| 9 | Configuring sandbox network | privnet netplan: static 10.42.N.10/24, default route via gateway, nameserver = gateway |
-| 10 | Installing sandbox proxy config | §sandbox-config 8 files + htpdate enable + docker restart-if-present |
-| 11 | Installing CA on sandbox | cert → trust store + update-ca-certificates |
-| 12 | Applying per-sandbox bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped); stamp `refresh.gitIdentityHash` |
-| 13 | Applying firewall rules | `apply-firewall.ps1 <sandbox> <gateway> <privateSwitch> <gatewayIp> <egressSwitch> <egressPrefix> <hostIp> <hostServiceTcpPortsCsv>` — the whole composition in one invocation (§hyperv-firewall) |
-| 14 | Preparing workspace disk | prepare-workspace-disk.sh (§sandbox-config) |
-| 15 | Installing SSH key | host key ensure + authorized_keys install + `~/.ssh/config` block |
-| 16 | Cloning repository | §repo-sync: resolve the ACTIVE workspace (`-w`, default `default`) — record `{name, inVmPath, hostPath, agent}` in state.workspaces. Repo-source is IMPLICIT only — (a) the workspace's hostPath (the invocation cwd) is a git repo: capture host state (committed+WIP) via bundle → install into `<inVmPath>`; (b) it is not a repo: empty workspace. There is NO `--repo`/`--branch` (cloning a remote repo is a deliberate `git clone` run inside the sandbox over the proxy, or a `vm sync push` from a host clone). Idempotency: skip install when `<inVmPath>/.git` exists. hostPath stamped on the workspace record |
-| 17 | Provisioning the workspace agent | run the agent's `install` (idempotent, proxy-aware) → `health` check → seed `config/` files into `<inVmPath>/agent-home/` → run-shape launch happens on `vm run`, not here |
-| 18 | Saving sandbox state | final Status=Ready write |
+| `clone` | Cloning the VM pair | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp `vms` (names/ips/vSwitch/octet), `config.sizing`, `workspaceDisk`, `refresh.templateImageHash` |
+| `gateway-network` | Configuring the gateway network | cheap `cloud-init status` probe on both clones (seedless; catches a bad template) → privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → `apply-egress-masquerade.sh <mac>` (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
+| `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) → readiness probe (blocking) |
+| `sandbox-config` | Configuring the sandbox | privnet netplan (static 10.42.N.10/24, route+DNS via gateway; DETACHED apply + IP poll) → §sandbox-config proxy env files + htpdate enable + docker restart-if-present → CA cert → trust store + `update-ca-certificates` |
+| `bootstrap` | Applying bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped); stamp `refresh.gitIdentityHash` |
+| `firewall` | Applying firewall | `apply-firewall.ps1 <sandbox> <gateway> <privateSwitch> <gatewayIp> <egressSwitch> <egressPrefix> <hostIp> <hostServiceTcpPortsCsv>` — the whole composition in one invocation (§hyperv-firewall) |
+| `workspace` | Provisioning the default workspace | prepare-workspace-disk.sh (§sandbox-config) → host key ensure + authorized_keys install + `~/.ssh/config` block → resolve the workspace (`-w`, default `default`) and record `{name, inVmPath, hostPath, agent, createdAt}` in state.workspaces → repo install (§repo-sync, implicit source: cwd repo bundle-push, else empty) → agent `install` (idempotent, proxy-aware) → `health` check → seed agent `config/` into `<inVmPath>/agent-home/` (launch happens on `vm run`) |
+| `ready` | Saving sandbox state | final Status=Ready write |
+
+Run order: `templates → network → ca → [checkpoint] → clone → gateway-network → gateway-proxy →
+sandbox-config → bootstrap → firewall → workspace → ready`.
+
+Rationale for the grouping: each step is one retryable unit whose sub-actions share a failure
+domain (gateway software config; sandbox software config; the workspace as a produced
+artifact). Sub-actions inside a step are individually idempotent, so a re-run covers a partial
+failure. `gateway-network` absorbs the old standalone cloud-init probe: clones are seedless, so
+the probe is a pre-flight of the same SSH session that pushes the netplans.
 
 ## Post-pipeline (create tail)
 
@@ -85,7 +90,7 @@ state record after the step; steps are idempotent-by-rerun where feasible)
 Immutable: StateStore, Input (all CLI flags + resolved profile manifest), VM names + vSwitch
 (they seed `vms`), GitIdentity. Mutable (set by steps, read later): BuildInfoSet,
 SandboxTemplate/GatewayTemplate, octet + IPs (seed `vms`), CaMaterial (seeds `security`),
-HostServices, State (seeded after step 3, mutated with checkpoint after each step).
+HostServices, State (seeded after step `ca`, mutated with checkpoint after each step).
 
 ## Error envelope
 
@@ -94,4 +99,4 @@ stderr), cloud-init failure (dump), catch-all → message + best-effort
 Status=ProvisioningFailed write (swallow its own errors so the original surfaces).
 Per-step checkpoints (persist the running state after each step) make a killed create
 recoverable by `vm delete --force` / re-run; without lastCompletedStep tracking, a resumed
-create simply restarts the pipeline from step 1 (all steps are idempotent by design).
+create simply restarts the pipeline from the first step (all steps are idempotent by design).

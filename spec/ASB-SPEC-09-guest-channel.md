@@ -18,7 +18,7 @@
   (`ssh-keygen -t ed25519 -N "" -C "asb <machine>"` or in-process ed25519 + OpenSSH marshal).
   Fall back to an existing `~/.ssh/id_ed25519|id_rsa|id_ecdsa` (probe pub+priv pair presence)
   before generating.
-- Install into guest (per VM, create step 15 + reconnects): ensure `~agent/.ssh` (0700
+- Install into guest (per VM, create step `workspace` + reconnects): ensure `~agent/.ssh` (0700
   agent:agent) + `authorized_keys` (0600); `grep -qF '<pubkey>'` before append (idempotent);
   chown agent.
 - `~/.ssh/config` block (Windows; marker-delimited; `vm ssh --write` / `vm code` ensure +

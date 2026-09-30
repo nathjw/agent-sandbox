@@ -1,87 +1,121 @@
-# ASB-SPEC-06: Cloud-Init Templates
+# ASB-SPEC-03: VM Factory (template build, clones, lifecycle)
 
-Two embedded templates in `artifacts/`:
-`sandbox-template.user-data.yaml.template` (sandbox) and
-`gateway-template.user-data.yaml.template` (gateway). The templates' inline
-comments are normative — they carry the WHY for every line; do not trim them.
+Direct-Hyper-V VM management. **This is the PoC-critical spec** —
+see §poc for the hardware validation plan; every statement marked **[POC]** must be confirmed on
+hardware before the build is considered proven.
 
-## Include mechanism
+## Base image
 
-`{{include:shared/<file>}}` on its own line expands to the referenced file's content, re-indented
-to the directive's indentation (every non-empty line prefixed; empty lines emitted empty).
-Regex: `(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`; trailing-newline split element dropped.
-Missing include = build-time error (never silent). Included files:
-`shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md` (SQL guidance;
-agent config seeding is per-workspace at provision time, NOT template-baked).
+- Ubuntu 24.04 cloud image for Hyper-V: `noble-server-cloudimg-amd64.vhdx` from
+  `https://cloud-images.ubuntu.com/noble/current/` — ships as VHDX, no conversion needed. **[POC]**
+- Downloaded once per host to `~/.asb/base/`; verify SHA256 against the published
+  `.sha256` file (fetch and compare; mismatch → delete + re-download). Resumable download
+  (Range) recommended; simple re-download acceptable v1.
 
-## Substitution tokens
+## Template build (`vm build [--force] [--images <keys>]`)
 
-- `{{include:shared/<file>}}` (above) and `{{ASB_HOST_SSH_PUBKEY}}` — replaced at render time
-  with the host's CLI-managed ed25519 public key; both templates seed it into the `agent` user
-  (`ssh_authorized_keys`) so the template build can SSH in (§vm-factory 3e) and every clone
-  inherits a working authorized_keys. The substitution is part of the content hash (§host-layout).
+Triggered explicitly, or automatically by the `templates` step of `vm new` when hashes changed.
 
-## Template-vs-clone discipline (the cardinal rule)
+Per template spec (sandbox, gateway):
 
-Cloud-init runs ONLY during the template build. A clone boots with NO seed and NO cloud-init
-activity. Therefore:
-- Anything needed on every sandbox must be (a) baked in the template, or (b) pushed over SSH by
-  the CLI after clone. Nothing per-sandbox may rely on runcmd.
-- `write_files`/`packages`/`runcmd` in the templates are template-time-only.
-- Per-sandbox values (gateway IP, proxy env, htpdate unit, CA, marker files) are CLI-pushed
-  (§sandbox-config, §gateway).
+1. Compute the content hash: `sha256("imageKey=<key>\n" + <expanded template>)` where
+   `<expanded template>` = template bytes with every `{{include:shared/<file>}}` replaced by the
+   included file's content (re-indented per §cloud-init-templates) AND
+   `{{ASB_HOST_SSH_PUBKEY}}` replaced by the host's CLI-managed ed25519 public key (the
+   templates seed it into the `agent` user so the template build can SSH in for the cloud-init
+   wait; clones inherit it, and per-sandbox create additionally runs the idempotent
+   authorized_keys install). Nothing else is hashed — regenerating the host SSH key therefore
+   rebuilds the templates, which is correct (the baked authorized_keys changed).
+2. Skip when the persisted hash equals it (unless `--force`).
+3. Rebuild:
+   a. **render** — render template → write cidata ISO (volume label `cidata`) containing:
+      `user-data` = rendered template; `meta-data` = `instance-id: <templateLiveName>\nlocal-hostname: <templateLiveName>`.
+      **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
+   b. **disk** — create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
+      (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <template.vhdx> -SizeBytes <spec disk>`).
+   c. **machine** — run `artifacts/scripts/hyperv/build-template.ps1 <liveName> <baseVhdx> <templateVhdx>
+      <sizeBytes> <memoryBytes> <cpus> <seedIso>` — one invocation does: differencing VHDX
+      (`New-VHD -Differencing`, size ≥ parent), Gen-2 VM, fixed memory, cpus, Secure Boot
+      **Off** [POC] (Ubuntu images don't boot under the default MS template; MS UEFI CA 2023 on
+      newer hosts is a future option), seed ISO dvd, ONE Default-Switch NIC, TimeSync on,
+      `Start-VM`.
+   d. **boot** — `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
+      bounded ~120 s; failure message: "Is Hyper-V's Default Switch healthy?"). **[POC]**
+   e. **ssh-wait** — wait SSH (as `agent` — the template seeds the host's CLI-managed public key into the
+      user; poll TCP connect to `<liveName>.mshome.net:22` with the CLI-managed private key,
+      ~300 s). First boot: the host key is unknown — the template-build SSH client uses
+      `InsecureIgnoreHostKey` scoped to this ephemeral connection (the template is CLI-owned).
+   f. **cloud-init** — wait cloud-init terminal state: `sudo cloud-init status --wait` → exit 0 = clean;
+      **exit 2 = degraded-done → warn + continue** (log `cloud-init status --long` output);
+      anything else = failure. On failure ALSO capture last 100 lines of
+      `/var/log/cloud-init-output.log` (`sudo tail -n 100`), then
+      `Stop-VM -TurnOff`, delete the template VHDX + live VM, and raise
+      `TemplateBuildFailed{role, liveName, exitCode, diagnostics}`. **[POC]**
+   g. **stop** — stop the VM (`Stop-VM`, wait Off). **Invariant: template VMs are always left Stopped** —
+      they are clone sources.
+   h. **seed** — delete the cidata ISO (optional) — keep for debugging under `sandboxes/.templates/`.
+4. Persist build-info: fresh suffixed live name, hash, timestamp, version. Delete the PREVIOUS
+   template VM + VHDX by the previously-persisted name (never by base name).
+5. **`vm build` requires elevation** (it drives Hyper-V: `New-VM`/`Start-VM` etc.). All
+   Hyper-V-touching verbs require elevation except read-only VM queries that work unelevated;
+   keep the §cli elevation matrix.
 
-## Sandbox template (`sandbox-template.user-data.yaml.template`)
+## Clone (`vm new` step `clone` — see §create-pipeline)
 
-Bakes (summary; the template is the source of truth):
-- User `agent` (passwordless sudo, bash).
-- Packages: ca-certificates, curl, git, gnupg, ripgrep, apt-transport-https, unzip, samba,
-  htpdate (SSL build ≥ 1.3.7-2).
-- `/etc/profile.d/asb-sbx-env.sh`: static env — `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`,
-  `UV_SYSTEM_CERTS=1`, placeholder tokens (`ASB_CLAUDE_CODE_OAUTH_TOKEN`-style names preserved
-  from the template: the gateway overwrites the header values in-flight, the env values are
-  placeholders named `…-injected-by-gateway`), `COLORTERM=truecolor`, `DOTNET_ROOT`,
-  `~/.dotnet/tools` on PATH, `ASB_SANDBOX=true` (template constant; was VM_SANDBOX),
-  `SQL_IntegrationTest_{Instance,Username,Password}` = `localhost` / `sa` / `Password01!`,
-  arm64-only PROTOBUF_PROTOC guard.
-- `/etc/security/pam_env.conf` append: the two CA hints for non-login sessions (pam_env syntax,
-  `DEFAULT=`).
-- `/etc/samba/smb.conf`: `[data]` share on `/data`, `valid users = agent`, SMB2 min, guest off;
-  smbd disabled on demand (nmbd + samba-ad-dc masked).
-- `/usr/local/share/asb/`: setup-sql.sh + workspace CLAUDE.md (SQL guidance); `/etc/profile.d/asb-sql.sh`.
-- runcmd tooling: NodeSource Node 22; .NET SDK 10 (dotnet-install.sh → `/usr/share/dotnet` +
-  `/usr/local/bin/dotnet` symlink); arm64 protoc workaround; pnpm; uv (astral.sh, UV_UNMANAGED_INSTALL);
-  HashiCorp + GitHub CLI + Docker CE apt repos; coalesced update+install (terraform gh docker-ce…);
-  `usermod -aG docker agent`; `systemctl enable docker`; best-effort `docker pull
-  mcr.microsoft.com/mssql/server:2022-latest`; mask nmbd/samba-ad-dc, disable smbd; mask packaged
-  htpdate.service, disable systemd-timesyncd, `timedatectl set-ntp false`; Claude Code install
-  (`curl -fsSL https://claude.ai/install.sh | bash` as agent); dotnet tools (csharpier, powershell);
-  git config (longpaths, insteadOf https rewrite of ssh URLs, `credential.helper "!gh auth
-  git-credential"`, gh git_protocol https).
-- NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
+For each of sandbox + gateway (in parallel):
 
-## Gateway template (`gateway-template.user-data.yaml.template`)
+1. `New-VHD -Differencing -ParentPath <template.vhdx> -Path <clone.vhdx> -SizeBytes <disk>` —
+   size ≥ parent maximum (grow-only enforced here). Seconds-fast. **[POC]**
+2. `New-VM -Name <new> -Generation 2 … -VHDPath <clone.vhdx>`; fixed memory; cpu count;
+   `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`; TimeSync on.
+3. Cold-attach NICs BEFORE start (guest enumerates on first boot):
+   - both VMs: `Default Switch` (mgmt/eth0) + private vSwitch `asb-net-<id>` (privnet)
+   - gateway: + `asb-egress` (egress NIC)
+4. Sandbox only: create-if-absent + SCSI-attach the workspace VHDX
+   (`ensure-workspace-disk.ps1`).
+5. `Start-VM` (wait Running). Clones are SEEDLESS — no cidata ISO; cloud-init sees the template's
+   completed instance state and does nothing. **[POC]** (verify `cloud-init status` on first
+   clone boot returns clean quickly without re-running modules.)
 
-- NEW (asb decision): user `agent` with passwordless sudo (one SSH user everywhere); no `ubuntu` user.
-- Packages: squid-openssl (NOT stock squid — no TLS), openssl, ca-certificates, dnsmasq,
-  iptables-persistent, netfilter-persistent.
-- Writes: ip_forward sysctl; journald size cap (200M/500M); `/etc/dnsmasq.d/internal.conf`
-  (`interface=privnet`, `bind-dynamic`, `no-resolv`, `server=1.1.1.1`, `server=8.8.8.8`,
-  `cache-size=1000`); `/etc/squid/squid.conf` (§gateway for the full contract: sslcrtd sizing,
-  `http_port 3128 ssl-bump cert=/etc/squid/ssl_cert/asb-ca.pem …`, peek-step1 + bump-all,
-  includes for allowlist + secret, header-excluding logformat `asbnohdr`, persistent-connection
-  tuning, immutable-artifact caching + sizing contract, shutdown_lifetime 1s); fail-closed
-  placeholder allowlist include; empty placeholder secret include (0600 root:proxy);
-  squid.service drop-in (`ExecStartPre=+/usr/sbin/squid -z` + chown spool) so cache init fires
-  only when squid starts AFTER the CA lands.
-- runcmd: `install -d -m 0750 -o root -g proxy /etc/squid/ssl_cert`; init ssl_db
-  (`security_file_certgen -c -s /var/lib/ssl_db -M 32MB` + chown); create spool dir; chmod log
-  dir; bake INPUT rules (privnet tcp/3128, udp/53) + `netfilter-persistent save` + enable;
-  enable dnsmasq + squid (enable-not-start — squid needs the per-sandbox CA first).
+Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (the whole clone sequence + start,
+one invocation), `build-template.ps1` (the whole template-build machine sequence, one
+invocation) and `teardown-sandbox.ps1` (delete flow VMs+switch). Clone VHDX deletion is
+CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template VHDX before
+`Remove-Item` (guard against deleting a template/base/workspace disk).
 
-## Template rendering (CLI side)
+## Sizing
 
-1. Load embedded template by logical name (`template/<file>.template`).
-2. Expand includes from the SAME embedded tree (`shared/*`).
-3. Hash: `sha256("imageKey=<key>\n" + expanded)` (§host-layout).
-4. Write to the cidata ISO's `user-data`.
+- Applied at clone time via create-vm.ps1 params (memory bytes, cpus, VHD size).
+- `vm resize [--cpus] [--memory] [--disk] [--workspace-disk <s>]` (Stopped-only; both disks
+  grow-only via `Resize-VHD`): `Set-VMProcessor -Count`, `Set-VMMemory -StartupBytes` (fixed),
+  `Resize-VHD -SizeBytes` on the clone VHDX and/or the workspace VHDX. The workspace disk may
+  be resized while the VM is stopped; ext4 grows on the NEXT boot via the LABEL mount (add a
+  post-boot `resize2fs /dev/…` in-guest step on the first start after a workspace-disk grow —
+  one-shot, detected by comparing `state.config.sizing.workspaceDiskBytes` against the VHD's actual
+  size, or simply always run grow-only `resize2fs` at workspace-disk prep).
+  Refuse while Running with "VM must be stopped".
+- Sizing is persisted in `state.config.sizing` (cpus/memoryBytes/diskBytes — the APPLIED values;
+  source of truth for `vm resize` and for the delete→new recreate path, which reuses them when
+  the flags are omitted); `Get-VM` reconciliation only in `vm list`.
+- Memory strings parsed per §constants grammar → bytes (16G → 17179869184).
+
+## Lifecycle
+
+| Operation | Command sequence |
+|---|---|
+| start | `Start-VM <name>`; wait `State == Running` (300 s) |
+| stop | `Stop-VM <name>` graceful; bounded wait; then `Stop-VM -TurnOff -Force` if lingering (120 s) |
+| status/list | `Get-VM <name>` → map Running/Off/Paused/Saved → display Running/Stopped/Paused/Saved |
+| delete | `teardown-sandbox.ps1` (graceful→force stop both VMs + private vSwitch); CLI deletes the clone VHDXs (template-parent guard, above) |
+| MAC lookup | `get-nic-mac-address.ps1 <vm> <switch>` (single NIC on that switch; '' if none) |
+| Default Switch host IP | `get-default-switch-host-ip.ps1` (intrinsic alias `vEthernet (Default Switch)`) |
+| availability probe | `Get-VMComputerSystem`-style probe (`Get-VM -Name` on a probe query, or `Get-Command Get-VM`); persist positive marker `.hyperv-available.json`; negative results re-probe each run; exit 4 when unavailable |
+
+Concurrent creates: vSwitch names are id-safe; template parents are read-only during clone;
+serialize template REBUILDS via the build-info hash gate (two concurrent `vm build` runs race on
+the live name — acceptable v1: document "don't run two builds simultaneously").
+
+## Template VM storage
+
+`~/.asb/sandboxes/.templates/<base>-<liveSuffix>.vhdx` + optional seed ISO. The `.templates`
+dot-dir is skipped by the sandbox-state glob.

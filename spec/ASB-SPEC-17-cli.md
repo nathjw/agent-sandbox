@@ -43,7 +43,7 @@ new. Reserved id `_global` rejected. Sandbox id charset `[A-Za-z0-9._-]+`.
 
 ## Console UX
 
-- Step headers `[N/18] <description>` (create) / `[N/M]` elsewhere.
+- Step headers `[step-id] <description>` (create uses the stable step IDs; §create-pipeline).
 - Spinner with live status text (plain `\r`-rewrite; no TUI dependency); `Spin(label, fn)` sets
   `status.Status = "…"` mid-flight.
 - WriteLine (info) / WriteWarning / WriteError (stderr) channels; success lines plain.
