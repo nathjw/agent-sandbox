@@ -98,8 +98,8 @@ delete→new recreate path; `vms` is replaced by it.
 
   // FIRST-CLASS: every workspace is listed, including default — survives the recreate path
   "workspaces": [
-    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\repos\my-project", "agent":"claude"},
-    {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null, "agent":"claude"}
+    {"name":"default", "inVmPath":"/data/workspace/default", "hostPath":"C:\repos\my-project", "agent":"claude", "createdAt":"2025-01-01T00:00:00Z"},
+    {"name":"feature-x", "inVmPath":"/data/workspace/feature-x", "hostPath":null, "agent":"claude", "createdAt":"…"}
   ],
 
   // deferred feature (§desktop) — parked under its future home

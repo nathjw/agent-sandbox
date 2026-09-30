@@ -412,3 +412,15 @@ which is replaced.
   (`state.workspaceDisk.path`), §14 (`state.security.secretBindings`), §22 group-invariant test.
 - Verified: no old flat field names remain (caFingerprintSha256/workspaceDiskPath/
   workspaceDiskSizeBytes/hostAccessPorts/configBundleHash/policyHash all absent outside §21).
+
+## 2025-09-30 — Consistency pass 4 (state grouping verification)
+
+- Step-stamp audit of the create pipeline: step 4 now names ALL stamped groups (`vms`,
+  `config.sizing`, `workspaceDisk`, `refresh.templateImageHash`); step 12 stamps
+  `refresh.gitIdentityHash` (was unstamped — the warm-run gate would have force-pushed every
+  run); step 17 provision wording already grouped.
+- §11 warm-run gates now name their schema paths (`security.caMaterialHash`,
+  `refresh.gitIdentityHash`, `security.secretsHash`).
+- §02 workspace rows carry `createdAt` (matches §12's record tuple); §22 e2e core asserts
+  grouped fields.
+- Verified: workspace record tuple identical in §02/§12; no writer-less schema fields remain.

@@ -31,9 +31,11 @@
 3. Warm refresh — hash-gated, persist hash ONLY after successful push; null/missing hash =
    force push. The hash gates ARE the fast path: an unchanged sandbox re-pushes nothing, so
    the core path is fast by construction (no skip flag):
-   - **CA material** `sha256(certPem+"\n"+keyPem)`: re-install gateway (cert+key) + sandbox (cert).
-   - **Git identity** `sha256(name+"\n"+email)`: re-apply.
-   - **Secrets** canonical hash (§secrets): re-push the merged secret include (single-pass).
+   - **CA material** `sha256(certPem+"\n"+keyPem)` vs `security.caMaterialHash`: re-install
+     gateway (cert+key) + sandbox (cert).
+   - **Git identity** `sha256(name+"\n"+email)` vs `refresh.gitIdentityHash`: re-apply.
+   - **Secrets** canonical hash (§secrets) vs `security.secretsHash`: re-push the merged secret
+     include (single-pass).
    - **hostServices reconcile**: resolved set ≠ persisted set → elevated full re-run of
      `apply-firewall.ps1` (idempotent clear-then-add; §hyperv-firewall); unelevated → skip +
      keep persisted set. The allowlist include is re-rendered + pushed from the profile on
