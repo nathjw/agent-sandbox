@@ -1,0 +1,108 @@
+# ASB-SPEC-03: VM Factory (golden build, clones, lifecycle)
+
+Replaces the retired external VM tool with direct Hyper-V. **This is the PoC-critical spec** —
+see §poc for the hardware validation plan; every statement marked **[POC]** must be confirmed on
+hardware before the build is considered proven.
+
+## Base image
+
+- Ubuntu 24.04 cloud image for Hyper-V: `noble-server-cloudimg-amd64.vhdx` from
+  `https://cloud-images.ubuntu.com/noble/current/` — ships as VHDX, no conversion needed. **[POC]**
+- Downloaded once per host to `~/.agent-sbx/base/`; verify SHA256 against the published
+  `.sha256` file (fetch and compare; mismatch → delete + re-download). Resumable download
+  (Range) recommended; simple re-download acceptable v1.
+
+## Golden build (`vm build [--force] [--images <keys>]`)
+
+Triggered explicitly, or automatically by step 1 of `vm new` when hashes changed.
+
+Per golden spec (sandbox, gateway; pentest-sandbox when selected by a pentest profile or
+`--images`):
+
+1. Compute the content hash: `sha256("imageKey=<key>\n" + <expanded template>)` where
+   `<expanded template>` = template bytes with every `{{include:shared/<file>}}` replaced by the
+   included file's content (re-indented per §golden-templates). Nothing else is hashed.
+2. Skip when the persisted hash equals it (unless `--force`).
+3. Rebuild:
+   a. Render template → write cidata ISO (volume label `cidata`) containing:
+      `user-data` = rendered template; `meta-data` = `instance-id: <goldenLiveName>\nlocal-hostname: <goldenLiveName>`.
+      **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
+   b. Create differencing VHDX from the base image at `~/.agent-sbx/sandboxes/.goldens/<base>.vhdx`
+      (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <golden.vhdx> -SizeBytes <spec disk>`).
+   c. Create VM (Generation 2): `New-VM -Name <liveName> -Generation 2 -MemoryStartupBytes … -VHDPath …`;
+      `Set-VM -AutomaticCheckpointsEnabled $false`; fixed memory (`Set-VMMemory -DynamicMemoryEnabled $false`);
+      `Set-VMProcessor -Count <cpus>`; **`Set-VMFirmware -EnableSecureBoot Off` [POC]** (Ubuntu
+      images don't boot under the default MS template; MS UEFI CA 2023 on newer hosts is a future option);
+      attach dvd drive with the seed ISO; add ONE NIC on `Default Switch`; `Enable-VMIntegrationService -TimeSync`.
+   d. `Start-VM`; wait for the Default-Switch DHCP lease (poll `Get-VMNetworkAdapter … IPAddresses`,
+      bounded ~120 s; failure message: "Is Hyper-V's Default Switch healthy?"). **[POC]**
+   e. Wait SSH (as `agent` — the template creates the user; poll TCP connect to
+      `<liveName>.mshome.net:22` with the installed key, ~300 s).
+      NOTE: first boot the host key is unknown — the golden-build SSH client must use
+      `InsecureIgnoreHostKey` scoped to this ephemeral connection (the golden is CLI-owned).
+   f. Wait cloud-init terminal state: `sudo cloud-init status --wait` → exit 0 = clean;
+      **exit 2 = degraded-done → warn + continue** (log `cloud-init status --long` output);
+      anything else = failure. On failure ALSO capture last 100 lines of
+      `/var/log/cloud-init-output.log` (`sudo tail -n 100`), then
+      `Stop-VM -TurnOff`, delete the golden VHDX + live VM, and raise
+      `GoldenBuildFailed{role, liveName, exitCode, diagnostics}`. **[POC]**
+   g. Stop the VM (`Stop-VM`, wait Off). **Invariant: golden VMs are always left Stopped** —
+      they are clone sources.
+   h. Delete the cidata ISO (optional) — keep for debugging under `sandboxes/.goldens/`.
+4. Persist build-info: fresh suffixed live name, hash, timestamp, version. Delete the PREVIOUS
+   golden VM + VHDX by the previously-persisted name (never by base name).
+5. **`vm build` requires elevation** (it drives Hyper-V: `New-VM`/`Start-VM` etc.). All
+   Hyper-V-touching verbs require elevation except read-only VM queries that work unelevated;
+   keep the §cli elevation matrix.
+
+## Clone (`vm new` step 4 — see §create-pipeline)
+
+For each of sandbox + gateway (in parallel):
+
+1. `New-VHD -Differencing -ParentPath <golden.vhdx> -Path <clone.vhdx> -SizeBytes <disk>` —
+   size ≥ parent maximum (grow-only enforced here). Seconds-fast. **[POC]**
+2. `New-VM -Name <new> -Generation 2 … -VHDPath <clone.vhdx>`; fixed memory; cpu count;
+   `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`; TimeSync on.
+3. Cold-attach NICs BEFORE start (guest enumerates on first boot):
+   - both VMs: `Default Switch` (mgmt/eth0) + private vSwitch `asb-net-<id>` (privnet)
+   - gateway, NAT topology: + `asb-egress` (egress NIC)
+   - gateway, external topology: + `egress-ext` (egress NIC, DHCP) + `asb-egress` (host-services
+     NIC — attached ALWAYS in external mode; locked down to nothing until a service is declared)
+4. Sandbox only: create-if-absent + SCSI-attach the workspace VHDX
+   (`ensure-workspace-disk.ps1`).
+5. `Start-VM` (wait Running). Clones are SEEDLESS — no cidata ISO; cloud-init sees the golden's
+   completed instance state and does nothing. **[POC]** (verify `cloud-init status` on first
+   clone boot returns clean quickly without re-running modules.)
+
+Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (steps 1–4 + start in one script)
+and `remove-vm.ps1`; NIC attach may use `create-vm.ps1`'s parameters directly.
+
+## Sizing (replaces the retired tool's set/get)
+
+- Applied at clone time via create-vm.ps1 params (memory bytes, cpus, VHD size).
+- `vm resize [--cpus] [--memory] [--disk]` (Stopped-only; disk grow-only via `Resize-VHD`):
+  `Set-VMProcessor -Count`, `Set-VMMemory -StartupBytes` (fixed), `Resize-VHD -SizeBytes`.
+  Refuse while Running with "VM must be stopped".
+- Sizing intent is persisted in state (source of truth); `Get-VM` reconciliation only in `vm list`.
+- Memory strings parsed per §constants grammar → bytes (16G → 17179869184).
+
+## Lifecycle
+
+| Operation | Command sequence |
+|---|---|
+| start | `Start-VM <name>`; wait `State == Running` (300 s) |
+| stop | `Stop-VM <name>` graceful; bounded wait; then `Stop-VM -TurnOff -Force` if lingering (120 s) |
+| status/list | `Get-VM <name>` → map Running/Off/Paused/Saved → display Running/Stopped/Paused/Saved |
+| delete | graceful→force stop, `Remove-VM -Force`, delete clone VHDX (`remove-vm.ps1` guards: only deletes when the VHD has a live golden parent — never a golden/base/workspace disk) |
+| MAC lookup | `get-nic-mac-address.ps1 <vm> <switch>` (single NIC on that switch; '' if none) |
+| Default Switch host IP | `get-default-switch-host-ip.ps1` (intrinsic alias `vEthernet (Default Switch)`) |
+| availability probe | `Get-VMComputerSystem`-style probe (`Get-VM -Name` on a probe query, or `Get-Command Get-VM`); persist positive marker `.hyperv-available.json`; negative results re-probe each run; exit 4 when unavailable |
+
+Concurrent creates: vSwitch names are id-safe; golden parents are read-only during clone;
+serialize golden REBUILDS via the build-info hash gate (two concurrent `vm build` runs race on
+the live name — acceptable v1: document "don't run two builds simultaneously").
+
+## Golden VM storage
+
+`~/.agent-sbx/sandboxes/.goldens/<base>-<liveSuffix>.vhdx` + optional seed ISO. The `.goldens`
+dot-dir is skipped by the sandbox-state glob.

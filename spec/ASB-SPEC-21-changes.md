@@ -1,0 +1,74 @@
+# ASB-SPEC-21: Change Log (append-only)
+
+Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
+Every future spec edit appends here — this is what keeps changes simple and complete.
+
+## 2025-09-30 — Initial spec set
+
+- Specs 00–20 created by consolidating the porting analysis (source docs retired).
+- Artifacts extracted, rebranded (`asb`), source references scrubbed:
+  - `host.claude-sbx.internal` → `host.agent-sbx.internal`; direct name likewise.
+  - VM/switch/NAT names → `asb-*`; disk label `asb-data`; squid logformat `asbnohdr`;
+    marker `ASB_SYNC_METADATA`; staging prefixes `asb-push-`/`asb-scp-push-`.
+  - Gateway golden gains user `agent` (passwordless sudo), no `ubuntu` user (one SSH user
+    everywhere).
+  - Sandbox golden drops `netcat-openbsd` (was macOS-only).
+  - `list-claude-sessions.py` dropped (usage verb dropped).
+  - NEW scripts drafted: `scripts/hyperv/create-vm.ps1`, `scripts/hyperv/remove-vm.ps1`.
+  - Sentinels renamed: `DEPRIO_APPLY_REQUIRED` kept (value contract unchanged).
+- Single-pass secret include (retired two-pass defect not carried over).
+- Deliberate divergences from the retired CLI recorded in their specs:
+  `vm rm` prunes the ssh config block (§verbs-core); `vm build` requires elevation (§vm-factory);
+  state root `~/.agent-sbx/` with clean schema (§host-layout); CLI name `asb` (§overview);
+  no lifecycle cache in v1 (§warm-run).
+
+## 2025-09-30 — Add test specification
+
+- ASB-SPEC-22-testing.md: three tiers (unit any-OS; integration real-deps-fast, 2a any-OS via
+  in-process SSH server + 2b Windows-hosted; e2e Windows+Hyper-V driving the real binary with
+  suite-scoped shared sandboxes and a per-suite coverage map over every CLI path).
+
+## 2025-09-30 — Remove bare `vm [<id>]` shorthand
+
+- `asb vm [<id>]` (shorthand for `vm run`) is REMOVED from the CLI surface. `vm run` is the only
+  launch verb. Affected: §overview verb list; §cli command tree; §warm-run run heading +
+  workspace create-or-adopt list; §repo-sync create-or-adopt verbs; §testing e2e core suite
+  (arg-forwarding test now via `vm run -- <args>`). Id resolution unchanged (still cwd-default
+  on `run` and all single-sandbox verbs).
+
+## 2025-09-30 — Rename `vm rm` → `vm delete`
+
+- Verb renamed across §00, §09, §10, §15, §17, §18, §19, §22 (+ §02 comment). Flags/semantics
+  unchanged (`--force`, `--delete-disk`, elevated, workspace disk preserved by default). The
+  `vm gateway allow rm` SUBVERB and the `vm disk rm` (deferred) subverb keep their names —
+  "rm" there refers to list-entry/disk removal, not the sandbox verb.
+
+## 2025-09-30 — Rename `ls` verbs → `list`
+
+- `vm ls` → `vm list`; deferred `vm disk ls` → `vm disk list`. Applied across §00, §03, §10,
+  §12, §13, §15, §17, §19, §22. `--json` output shapes unchanged; `vm secret list` and
+  `vm gateway allow list` already used `list` (untouched). "ls" in `lsblk`/filesystem contexts
+  is unrelated.
+
+## 2025-09-30 — Drop `vm logs` verb
+
+- Verb removed entirely (unused in practice). Affected: §00 verb list, §15 verb section,
+  §17 command tree, §09 ssh.exe-subprocess list, §22 e2e core suite. The
+  `/var/log/cloud-init-output.log` path and its tail-100 diagnostic capture remain in
+  §vm-factory golden-build failure handling and §01 constants — they are build-diagnostics,
+  not the verb.
+
+## 2025-09-30 — Drop `vm options` verb
+
+- Verb removed; the SQL auto-start choice is changed by editing `sqlAutoStart` in the sandbox's
+  state.json (or via `--sql/--no-sql` at create/recreate). The per-load marker re-write in
+  §sandbox-config still picks the change up on the next `vm run`. Affected: §00 verb list +
+  spec map, §08 SQL section (edit-in-config guidance), §15 verb section, §17 command tree +
+  verb gating, §22 e2e core suite.
+
+## 2025-09-30 — Drop `--fast` flag
+
+- Removed from `vm run` (§11, §17) and the banner hint (§15). The warm refresh's hash gates are
+  the fast path: an unchanged sandbox re-pushes nothing, so the core path is fast by
+  construction — no skip flag. §22 e2e now asserts the second `vm run` re-pushes nothing
+  (log/timing evidence) instead of a `--fast` behaviour test.

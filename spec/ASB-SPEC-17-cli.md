@@ -1,0 +1,87 @@
+# ASB-SPEC-17: CLI Shell (command tree, plumbing, console, PowerShell runner)
+
+## Command tree
+
+```
+asb vm new      (§create-pipeline options)
+asb vm build    [--force] [--images <keys>]
+asb vm list       [--json]
+asb vm start|stop [<id>]          # stop also --all
+asb vm delete       [<id>] [--force] [--delete-disk]
+asb vm run      [<id>] [-w <name>] [-- <args…>]
+asb vm resize   [<id>] [--cpus] [--memory] [--disk]
+asb vm shell|code|exec|ssh   (§verbs-core)
+asb vm gateway logs|allow (list|add|rm)
+asb vm sync     push|pull [<id>] [--path] [--force] [--full]
+asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
+asb vm mount|unmount  (§verbs-mount)
+```
+Verb gating: `list`, `secret.*`, `gateway allow list` work WITHOUT Hyper-V/VMs
+(declarative allowlist, like the retired entry gate); everything else requires the Hyper-V
+probe (exit 4 when unavailable).
+
+## Exit codes
+
+0 success; 1 failure/no state; 2 conflicting usage; 3 platform unsupported (or Windows-only
+feature on wrong host); 4 VM runtime unavailable; 5 not elevated.
+
+## Elevation
+
+Check = Windows elevated token (`OpenProcessToken` + `TokenElevation`,
+`golang.org/x/sys/windows`). Elevated verbs: `new`, `delete`, `build`, and warm-path lockdown
+re-applies (guard pre-checks; `run`/`start` are normally unelevated and only hard-stop with
+exit 5 when an elevated repair is needed — message printed, no auto-elevation). Unelevated
+verbs: everything else (Get-VM reads, SSH, SFTP, SMB, config pushes).
+Message: "asb vm requires an elevated shell. Hyper-V cmdlets need administrator privileges…"
++ remediation + note that read-only verbs need no elevation.
+
+## Id resolution
+
+`<id>` positional (optional on every single-sandbox verb; default cwd basename) / `--name` on
+new. Reserved id `_global` rejected. Sandbox id charset `[A-Za-z0-9._-]+`.
+
+## Console UX
+
+- Step headers `[N/18] <description>` (create) / `[N/M]` elsewhere.
+- Spinner with live status text (plain `\r`-rewrite; no TUI dependency); `Spin(label, fn)` sets
+  `status.Status = "…"` mid-flight.
+- WriteLine (info) / WriteWarning / WriteError (stderr) channels; success lines plain.
+- Colors: green allow/2xx, red deny/5xx, yellow warnings (gateway logs colour-coding §verbs-core).
+- `--debug` flag → verbose file-log level + command argv logging (secret values redacted).
+
+## PowerShell runner (the ONE Hyper-V invocation contract)
+
+```
+argv = ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",
+        "& { <scriptBody> }", "--", <escapedArg>…]
+binary = probe pwsh first ("$PSVersionTable.PSVersion" run), fallback powershell.exe; cache.
+escaper(arg): ""→"''"; token without whitespace/'/"/`/,/; → verbatim;
+              else "'" + arg.replace("'","''") + "'"
+exit ≠ 0 → error naming script + stderr.
+```
+Embed scripts via `go:embed` under the pinned logical names (§overview); loader = `fs.ReadFile`
+with loud missing-file error; per-name cache.
+
+## File layout (Go module, suggestion)
+
+```
+asb/
+  cmd/asb/main.go
+  internal/cli/          # command tree, console, exit codes, elevation
+  internal/hyperv/       # PowerShell runner + VM service + network service (scripts embedded)
+  internal/vmfactory/    # base image, golden build, clones, sizing (§vm-factory)
+  internal/guest/        # SSH/SFTP client, invocation shapes, push/pull, script loader
+  internal/gateway/      # squid includes, CA, readiness, dnsmasq records
+  internal/sandbox/      # proxy config, workspace disk prep, claude defaults
+  internal/sync/         # bundle service + coordinator
+  internal/config/       # ports/profile/dotClaude merge, defaults
+  internal/secrets/      # DPAPI store, bindings, presets
+  internal/state/        # schema, atomic store, build info
+  internal/network/      # netplan shapes, topology strategies, cidr allocator
+  internal/artifacts/    # go:embed of spec/artifacts/**
+```
+
+## Versioning
+
+`asb version` prints semver + commit. Build-info stamps `asbVersion` (informational only —
+never a rebuild trigger).

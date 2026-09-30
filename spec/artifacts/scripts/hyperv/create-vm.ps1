@@ -1,0 +1,87 @@
+# NEW (this spec; replaces the retired external VM tooling, which previously did launch+clone+set). — an external VM tool did launch+clone+set before).
+# Creates a clone VM from a golden base VHDX with NO cloud-init seed (clones are seedless:
+# cloud-init instance state is baked complete in the golden; all per-clone config is pushed
+# over SSH afterwards). Every environment-specific value arrives as a positional parameter so
+# the script body carries no hardcoded values (matches the existing scripts' contract).
+#
+# Positional parameters:
+#   $1 VmName            — new VM name (DNS-label safe; .mshome.net)
+#   $2 Differencing      — "true" = create a differencing VHD whose parent is $3; "false" = copy $3 (unused v1)
+#   $3 ParentVhdxPath    — golden VHDX the clone is based on (differencing parent)
+#   $4 VhdxPath          — host path for the clone's VHDX (parent dirs must exist — like ensure-workspace-disk)
+#   $5 SizeBytes         — target max size for the clone VHDX (grow-only: must be >= parent max)
+#   $6 MemoryBytes       — fixed startup memory in bytes (dynamic memory OFF; ssh mgmt tool semantics)
+#   $7 CpuCount          — virtual processor count
+#   $8 DefaultSwitchName — literal "Default Switch" passed in (management NIC, DHCP)
+#   $9 InternalSwitchName— per-sandbox Internal vSwitch (privnet NIC)
+#   $10 ExtraSwitchNames — comma-separated additional switch names for gateway egress/host-services
+#                          NICs ('' = none). Each becomes its own NIC, in order.
+#
+# Security/idempotency notes:
+#   - Called ONCE per create (like connect-nic-to-switch.ps1 there is deliberately NO existence
+#     guard — a name collision means the caller's state is wrong; fail loudly).
+#   - SecureBoot is DISABLED: Ubuntu cloud images do not boot under the default "Microsoft
+#     Windows" secure-boot template; enabling it requires the Microsoft UEFI CA 2023 template
+#     (newer hosts only) — a documented PoC item, off by default here.
+#   - AutomaticCheckpointsEnabled is OFF so the CLI's disk budget is not silently consumed.
+#   - TimeSync integration service asserted ON (belt-and-braces clock path; README-vm).
+param(
+    [string]$VmName,
+    [string]$Differencing,
+    [string]$ParentVhdxPath,
+    [string]$VhdxPath,
+    [long]$SizeBytes,
+    [long]$MemoryBytes,
+    [int]$CpuCount,
+    [string]$DefaultSwitchName,
+    [string]$InternalSwitchName,
+    [string]$ExtraSwitchNames
+)
+$ErrorActionPreference = 'Stop'
+
+if (Get-VM -Name $VmName -ErrorAction SilentlyContinue) {
+    throw "A VM named '$VmName' already exists. Refusing to create a duplicate."
+}
+
+# --- 1. Clone disk ---------------------------------------------------------------------------
+if ($Differencing -eq 'true') {
+    # Differencing disk: near-instant clone; parent stays read-only.
+    # -SizeBytes must be >= the parent's MAXIMUM (grow-only contract enforced here too).
+    $parent = Get-VHD -Path $ParentVhdxPath
+    if ($SizeBytes -lt $parent.MaximumSize) {
+        throw "Clone size $SizeBytes bytes is smaller than the golden parent's maximum $($parent.MaximumSize) bytes. Disks are grow-only."
+    }
+    New-VHD -Differencing -ParentPath $ParentVhdxPath -Path $VhdxPath -SizeBytes $SizeBytes | Out-Null
+}
+else {
+    # Full-copy fallback (slower; used only if differencing is rejected by hardware PoC).
+    Copy-Item -LiteralPath $ParentVhdxPath -Destination $VhdxPath
+    Resize-VHD -Path $VhdxPath -SizeBytes $SizeBytes
+}
+
+# --- 2. Create the VM ------------------------------------------------------------------------
+New-VM -Name $VmName -Generation 2 -MemoryStartupBytes $MemoryBytes -VHDPath $VhdxPath | Out-Null
+Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false | Out-Null
+
+# Fixed memory (ssh mgmt tool semantics: what you set is what the VM gets).
+Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
+Set-VMProcessor -VMName $VmName -Count $CpuCount | Out-Null
+
+# --- 3. Firmware / boot ----------------------------------------------------------------------
+# Ubuntu cloud images will not boot with the default Windows secure-boot template.
+Set-VMFirmware -VMName $VmName -EnableSecureBoot Off
+# Boot from the SCSI-attached VHDX (Gen 2 default boot order is fine once secure boot is off).
+
+# --- 4. NICs (cold-attached BEFORE start so first boot enumerates them) -----------------------
+Add-VMNetworkAdapter -VMName $VmName -SwitchName $DefaultSwitchName | Out-Null
+Add-VMNetworkAdapter -VMName $VmName -SwitchName $InternalSwitchName | Out-Null
+if ($ExtraSwitchNames -ne '') {
+    foreach ($switchName in $ExtraSwitchNames.Split(',')) {
+        if ($switchName -ne '') {
+            Add-VMNetworkAdapter -VMName $VmName -SwitchName $switchName | Out-Null
+        }
+    }
+}
+
+# --- 5. Integration services -----------------------------------------------------------------
+Enable-VMIntegrationService -VMName $VmName -TimeSync | Out-Null

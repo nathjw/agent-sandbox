@@ -1,0 +1,121 @@
+# ASB-SPEC-07: Gateway (Squid, allowlist, secrets, CA, DNS, readiness)
+
+## Squid (baked by the gateway golden; §golden-templates)
+
+Contract-critical bits (all in the template):
+- `ssl_bump peek step1` (SNI) + `ssl_bump bump all` — NO splice anywhere; the allowlist is
+  enforced at BOTH the CONNECT stage (SNI) and the decrypted inner request (blocks domain fronting).
+- `http_port 3128 ssl-bump cert=/etc/squid/ssl_cert/asb-ca.pem generate-host-certificates=on
+  dynamic_cert_mem_cache_size=32MB` — rebound to `<gatewayPrivnetIp>:3128` post-clone by
+  apply-egress-masquerade.sh.
+- The pushed include OWNS the entire access policy (ACLs + http_access + trailing
+  `http_access deny all`); squid.conf carries only the include lines — policy changes hot-push
+  without a golden rebuild.
+- Header-EXCLUDING access log (`asbnohdr`): no `%>h/%<h>` — injected secrets never reach the log.
+- Caching: immutable archives only (`\.(nupkg|tgz|whl|zip|jar)$`), 1.5 GB aufs, 64 MB max object,
+  30-day override-expire; sizing contract 1500 MB + 2500 MB headroom ≤ 8 GiB disk.
+- Legacy-golden guard: refuse pushing the include to a gateway whose squid.conf still carries
+  its own http_access rules (probe: `sudo grep -qF -- "!allowlist" /etc/squid/squid.conf`;
+  exit 0 = legacy → fail with rebuild+recreate guidance; other exits = treat as current).
+
+## Include deployment pattern (allowlist AND secret includes)
+
+1. Render body.
+2. Push to `<final>.candidate` via staged push (§guest-channel) — allowlist mode 0644; secret
+   mode **0600 root:proxy**, host temp file perms RESTRICTED (secret bytes inline).
+3. `sudo squid -k parse` — validate; failure leaves the LIVE file untouched, surfaces parser
+   stderr.
+4. `sudo mv <candidate> <final>`.
+5. `sudo squid -k reconfigure`.
+
+## Allowlist render (deterministic; byte-identical output = the warm-run hash input)
+
+Merged entries = defaults (§config-layers) ∪ profile/local `networkAllow` ∪ gateway-path host-service
+entries (`host.agent-sbx.internal:<port>`) ∪ state.Allowlist extras → trim → distinct (ordinal)
+→ sort (ordinal). Parse `host` / `*.host` / `host:port` (reject URLs, bare `*`, mid-pattern `*`,
+spaces, >1 colon, port range 1-65535 — loud errors naming the entry). Bare entry → ports
+80+443; `host:port` → that port only.
+
+Per port group (default group always rendered first, then explicit ports ascending):
+- Dedup within the group (Squid FATALs on redundant dstdomain entries in ONE ACL):
+  wildcard-vs-wildcard pass then wildcard-vs-exact pass; overlap test on Squid-shape
+  (`.host.com`) suffix, case-insensitive; apex-exclusion SUPPRESSED when the operator lists the
+  apex exactly.
+- Emit `acl <name> dstdomain <host>` lines (`*.h.com` → `.h.com`, plus apex into
+  `wildcard_apex_excluded` ACL when not suppressed); declare the ACL even when empty;
+  `acl <name>_ports port 80 443` (or the single port).
+- Rules: `http_access deny wildcard_apex_excluded <portsAcl>` (only when apex ACL emitted),
+  `http_access allow <hostsAcl> <portsAcl>` per group; trailing `http_access deny all` +
+  both-stages comment.
+- ACL names: default group `allowlist`/`wildcard_apex_excluded`/`allowlist_ports`;
+  port groups `allowlist_p<port>` etc.
+- **dstdomain args are UNQUOTED** (quoted tokens match literally incl. quote chars — silently
+  deny everything). Hardware-validated.
+
+## Secret include render
+
+Bindings (from §secrets), sandbox source IP ACL once before the first surviving binding:
+```
+acl asb_src src <sandboxIp>
+acl inject_<sanitised>_<seq> dstdomain <target>          # target UNQUOTED
+acl inject_<sanitised>_<seq>_port port <port>            # when port-scoped
+request_header_access <Header> deny inject_…[_port]      # strip client-supplied value
+request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUOTED; src-scoped
+```
+- `<rendered>`: raw → value; bearer → `Bearer <v>`; token → `token <v>`; basic →
+  `Basic base64(<user>:<v>)` (default user `x-access-token`).
+- ACL name: `[A-Za-z0-9_]` only (others → `_`), prefix `inject_`, `_<seq>` suffix for
+  uniqueness; deterministic order.
+- Missing credential → warn + skip binding (fingerprint log only: `len=<n> sha256_8=<8hex>`).
+- TWO-PASS DEFECT NOT CARRIED OVER: render ONE include from the FULL merged set (sandbox
+  overrides global on the (LogicalName, Target, Header) triple) and deploy once. (The retired
+  implementation pushed sandbox-scope then global-scope sequentially, with the second write
+  replacing the first — dropping sandbox overrides whenever a global secret existed.)
+- Source scoping: the trailing `asb_src` makes injection fire only for requests from THIS
+  sandbox — the guard that makes the external topology's LAN exposure safe.
+
+## Per-sandbox CA
+
+- Generate per sandbox (create step 3, persisted `~/.agent-sbx/ca/<id>/`): RSA 2048, SHA-256,
+  self-signed, CN=`asb CA (<id>)`, O=agent sandbox, OU=asb; 365 days; basicConstraints
+  CA:true pathlen:0 (critical); keyUsage keyCertSign|crlSign (critical); SKI. Write
+  `asb-ca.crt` + unencrypted PKCS#1 `asb-ca.key`; dir ACL current-user only. SHA-256
+  fingerprint recorded in state.
+- Install on gateway (step 7): push combined PEM (cert + "\n" + key) →
+  `/etc/squid/ssl_cert/asb-ca.pem` mode 0440 root:proxy; `RestartUnit squid.service` (first start).
+- Install on sandbox (step 11): push cert → `/usr/local/share/ca-certificates/asb-ca.crt`
+  mode 0444; `sudo update-ca-certificates`.
+- Warm refresh: hash-gated on `sha256(certPem + "\n" + keyPem)`.
+- Drift advisories: expired/expiring-soon CA surfaced on `vm start` (never fatal).
+- Go: crypto/x509 + encoding/pem.
+
+## dnsmasq host-service records (create step 13 + warm refresh; only when host services exist)
+
+- Push `/etc/dnsmasq.d/host-services.conf` (0644) + restart dnsmasq:
+  ```
+  # Answers the SANDBOX with the sandbox-side host address. no-hosts keeps dnsmasq from
+  # serving /etc/hosts, whose asb block carries the GATEWAY-side address for Squid.
+  no-hosts
+  host-record=host.agent-sbx.internal,direct.host.agent-sbx.internal,<defaultSwitchHostIp>
+  ```
+- Rewrite the gateway's `/etc/hosts` managed block (marker `# asb-host-services`; drop all
+  marker lines, append current; mktemp+grep -v+cat dance, `|| true` on the grep):
+  `<egressHostIp=192.168.63.1> host.agent-sbx.internal` and `… direct.host.agent-sbx.internal`
+  (glibc/Squid consult hosts before DNS — Squid's gateway→host hop uses this address).
+
+## Gateway readiness probe (poll 1 s, deadline 30 s, first-failure short-circuit, ordered)
+
+Run on the gateway VM via SSH (user `agent`):
+1. `sudo systemctl is-active squid` → stdout == `active`
+2. `sudo ss -ltn 'sport = :3128'` → stdout contains a LISTEN marker on 3128
+3. `sudo squid -k parse` → exit 0
+4. deny-fires: `sudo curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -x
+   http://<gatewayIp>:3128 https://probe.invalid/` → stdout == `403` (proves policy is live
+   end-to-end)
+Timeout → typed error naming the failed check. `vm status` runs all four without
+short-circuit (one row per check). `vm start` polls it for warnings only (never fails start).
+
+## Gateway disk health (warnings on start/status)
+
+`df -BM /` on the gateway vs the 8G contract: ≥85% full → "Gateway rootfs is N% full (M free).
+Squid aborts rather than degrades when the disk fills — clear /var/spool/squid before it does."

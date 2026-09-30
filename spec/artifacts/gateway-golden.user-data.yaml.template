@@ -1,0 +1,321 @@
+#cloud-config
+users:
+  - name: agent
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    groups: [sudo]
+    shell: /bin/bash
+# ============================================================================
+# asb gateway golden image (Squid ssl_bump bump-all).
+# The gateway SSH user is `agent` (same as the sandbox) — ASB-SPEC decision:
+# one SSH user on every VM. The old default `ubuntu` user is NOT created.
+# Reproduces the retired addon's security properties via Squid's native peek+bump
+# and header strip/inject mechanisms; the in-process Python addon is retired in
+# favour of squid's own ACL engine (validated on hardware at ~12.94 MB/s single-
+# connection throughput, ~8.6x the prior in-process baseline).
+# ============================================================================
+package_update: true
+packages:
+  # The stock `squid` package is built WITHOUT TLS, so `ssl_bump`/`sslcrtd_program`/
+  # `dynamic_cert_mem_cache_size` are unknown options and squid won't even parse its
+  # config. `squid-openssl` is the OpenSSL-enabled build (Conflicts/Replaces `squid`,
+  # pulls `squid-common` for the `squid.service` unit + the `security_file_certgen` helper).
+  - squid-openssl
+  - openssl
+  - ca-certificates
+  - dnsmasq
+  - iptables-persistent
+  - netfilter-persistent
+write_files:
+  # Persist IP forwarding across reboots — a clone reboots fresh, runcmd
+  # only fires on the original cloud-init build, not on clone boots.
+  - path: /etc/sysctl.d/99-asb-forwarding.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      net.ipv4.ip_forward=1
+
+  # Bound the journal. journald's default SystemMaxUse is 10% of the filesystem
+  # (capped at 4 GB), which on the gateway's disk is several hundred MB of
+  # UNBUDGETED growth competing with the squid cache spool for the same rootfs.
+  # Squid cannot see that pressure — it evicts against its own cache_dir figure,
+  # not against free disk — so an unbounded journal silently eats the headroom
+  # the sizing contract in squid.conf depends on, until squid FATALs on a failed
+  # write. 200M is ample for a gateway whose only chatty units are squid and
+  # dnsmasq, and it makes the disk budget arithmetic rather than hopeful.
+  - path: /etc/systemd/journald.conf.d/99-asb-size.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      [Journal]
+      SystemMaxUse=200M
+      SystemKeepFree=500M
+
+  # dnsmasq config — `privnet` is the static interface name the orchestrator's
+  # netplan push will assign to the Internal vSwitch NIC. dnsmasq still SERVES the
+  # sandbox on privnet (`interface=privnet` + `bind-dynamic` so it starts even if
+  # the interface isn't up yet on the clone's first boot); it only FORWARDS upstream
+  # to fixed public resolvers.
+  #
+  # Upstream resolution FORWARDS ONLY to the public resolvers 1.1.1.1 (Cloudflare)
+  # and 8.8.8.8 (Google), reached over the CLI-owned egress NAT via the gateway's
+  # egress-NIC default route. `no-resolv` stops dnsmasq reading /etc/resolv.conf so
+  # it never inherits the host-provided DNS. This is a DELIBERATE reversal of the
+  # prior "inherit host resolv.conf via /run/systemd/resolve/resolv.conf" approach:
+  # that path rode the flaky Default-Switch NIC and DRIFTED whenever a host VPN
+  # connected/disconnected, wedging DNS for the sandbox. DNS-over-the-static-NAT is
+  # drift-proof (proven in the PoC) because the egress NAT's host vNIC IP never
+  # changes across VPN flaps. Trade-off accepted: no VPN-internal name resolution —
+  # the gateway only needs public API/LLM/GitHub endpoints, which these resolvers
+  # answer.
+  - path: /etc/dnsmasq.d/internal.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      interface=privnet
+      bind-dynamic
+      no-resolv
+      server=1.1.1.1
+      server=8.8.8.8
+      cache-size=1000
+
+  # Squid main config — bakes the bytes-for-bytes shape validated by the
+  # round-13 PoC (poc-1-provision.ps1 lines 196-247). The two include files
+  # below (allowlist.conf + secret.conf) ship as deny-all placeholders so the
+  # daemon is fail-closed until the orchestrator's per-sandbox push lands.
+  - path: /etc/squid/squid.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      # ============================================================================
+      # asb Squid ssl_bump gateway (round 13). bump-all, NO splice.
+      # Reproduces the retired in-process addon's security properties via Squid's
+      # native peek-step1 ACLs (SNI check) + bump-all (decrypted inner-Host re-check)
+      # + request_header_access deny/add (secret strip+inject) + header-excluding
+      # logformat (rendered values never reach the access log).
+      # ============================================================================
+
+      # --- ssl_bump leaf-cert generator -----------------------------------------
+      # `-M 32MB` (disk-backed cert DB) + `sslcrtd_children 32` (helper-process
+      # pool) + `dynamic_cert_mem_cache_size=32MB` on http_port (in-process LRU)
+      # are sized for parallel restores hitting many distinct hostnames. The
+      # round-13 defaults (5 / 4MB / 4MB) bottlenecked cert minting under load:
+      # a parallel `dotnet restore` touches 50+ hostnames, and 4MB ≈ 30-50 leaf
+      # certs before LRU evicts and the next request pays full mint cost.
+      sslcrtd_program /usr/lib/squid/security_file_certgen -s /var/lib/ssl_db -M 32MB
+      sslcrtd_children 32
+
+      # --- Explicit forward proxy on 3128, bumping every connection -------------
+      http_port 3128 ssl-bump \
+        cert=/etc/squid/ssl_cert/asb-ca.pem \
+        generate-host-certificates=on \
+        dynamic_cert_mem_cache_size=32MB
+
+      # Step-1 peek exposes the SNI so the CONNECT-stage allowlist check can fire
+      # (mirrors the retired addon's http_connect hook). bump-all then terminates +
+      # inspects EVERY connection so the inner-Host re-check (the retired addon's
+      # requestheaders hook) fires on every request — NO splice anywhere, so domain-
+      # fronting cannot slip past a spliced tunnel.
+      acl step1 at_step SslBump1
+      ssl_bump peek step1
+      ssl_bump bump all
+
+      # --- Allowlist + access policy (rendered include — policy) --
+      # The include owns the ENTIRE access policy: the dstdomain/port ACL pairs AND
+      # the http_access rules that consume them, ending in `http_access deny all`.
+      # It is deliberately not split — the rule COUNT varies with the operator's
+      # config (one allow per declared port group), so rules that lived here would
+      # need a golden rebuild on every allowlist shape change. Keeping them in the
+      # hot-pushed include means a policy change lands on the next `vm run`.
+      #
+      # Enforcement still fires twice per bumped connection, as before: once at the
+      # CONNECT stage on the SNI peeked at step1, and again on the decrypted inner
+      # request — the re-check is what blocks domain-fronting.
+      include /etc/squid/allowlist.conf
+
+      # --- Secret injection (rendered 0600 include — secrets) -------
+      include /etc/squid/secret.conf
+
+      # --- Header-EXCLUDING access log -----------------------------------------
+      # Columns: timestamp, client, result/status, bytes, method, URL, mime. NO
+      # %>h / %<h — the injected secret never reaches this log line.
+      logformat asbnohdr %ts.%03tu %>a %Ss/%03>Hs %<st %rm %ru %mt
+      access_log /var/log/squid/access.log asbnohdr
+
+      # --- Persistent connections ----------------------------------------------
+      # Squid 6's defaults are "on" for both directions, but ssl-bump has a
+      # documented pattern of dropping the upstream (proxy→origin) connection
+      # after each request even when the client→proxy connection persists.
+      # That manifests as a constant TTFB floor (~230 ms per request) on a
+      # warm-reused client connection — the proxy re-handshakes upstream every
+      # time. Pinning these explicitly + `half_closed_clients off` + a slightly
+      # more eager `pipeline_prefetch` keeps the upstream pool healthy so the
+      # second-and-subsequent requests on the same bumped tunnel skip the
+      # origin TLS handshake.
+      server_persistent_connections on
+      client_persistent_connections on
+      half_closed_clients off
+      pconn_timeout 60 seconds
+      pipeline_prefetch 2
+
+      # --- Caching (immutable artifacts only) ----------------------------------
+      # The previous round-13 config carried `cache deny all` so the gateway
+      # acted as a pure forward filter. That made every restore pay full origin
+      # bandwidth + the ssl-bump latency floor on every package, every time.
+      # Package archives (nupkg, tgz, whl, zip, jar) are CONTENT-ADDRESSED by
+      # version in their URL — they never change once published — so they are
+      # the safest possible targets for proxy caching. Everything else stays
+      # uncached so we remain a forward filter for dynamic content / HTML /
+      # API metadata (which has its own short freshness windows on the origin).
+      acl cacheable_immutable urlpath_regex -i \.(nupkg|tgz|whl|zip|jar)$
+      cache allow cacheable_immutable
+      cache deny all
+
+      # 1.5 GB aufs cache. 16 L1 × 256 L2 dirs ≈ 4096 buckets — keeps each bucket
+      # small for filesystem efficiency. Cache spool is initialised by the
+      # squid.service ExecStartPre drop-in below (which runs `squid -z` once the
+      # per-sandbox CA cert has landed and the service is about to start).
+      #
+      # SIZING CONTRACT (enforced by ASB golden tests): this
+      # figure plus gateway-disk headroom must fit inside
+      # ASB constants.DefaultGatewayDisk. Squid does NOT account for free disk
+      # — cache_swap_high/low below are percentages of THIS number, not of the
+      # filesystem — so it will happily grow into the last free byte and then
+      # `FATAL: Write failure` rather than degrade. That is exactly how a 1500 MB
+      # spool killed the gateway on a 4 GB rootfs: 2.3 GB base + 1.5 GB cache
+      # filled /dev/sda1 and squid died on the swap-log write. The disk is the
+      # budget; every other consumer lives in the headroom.
+      cache_dir aufs /var/spool/squid 1500 16 256
+
+      # Evict at 90% of cache_dir down to 80% (squid defaults are 95/90). The
+      # earlier trigger buys the store a wider margin to complete evictions under
+      # a burst of parallel restores before the spool reaches its configured cap.
+      cache_swap_low 80
+      cache_swap_high 90
+
+      # 64 MB max object (was 200 MB). This is a CACHE-EFFICIENCY bound, not a
+      # disk-safety one: at 200 MB against a 1500 MB spool, ~7 objects can evict
+      # the entire cache, so one oversized artifact destroys the hit rate for
+      # every package behind it. 64 MB still admits the overwhelming majority of
+      # nupkg/tgz/whl archives; anything larger simply streams through uncached.
+      maximum_object_size 64 MB
+
+      # Treat immutable artifacts as essentially permanent (30 days min + max,
+      # override-expire so we don't honour upstream's typically-short Expires,
+      # ignore-no-store so an over-cautious origin can't disable caching of
+      # genuinely immutable bytes). Everything else falls through to the
+      # default-shape pattern (no min, 20% heuristic, max 3 days).
+      refresh_pattern -i \.(nupkg|tgz|whl|zip|jar)$  43200 100% 43200 override-expire ignore-no-store
+      refresh_pattern .                                  0  20%   4320
+
+      # --- Tidy gateway behaviour ----------------------------------------------
+      shutdown_lifetime 1 second
+
+  # Placeholder allowlist — fail-closed (every request denied) until
+  # the policy pusher pushes the real policy. Must mirror the include contract
+  # in SquidAllowlistRenderer: empty ACLs plus the http_access rules that use
+  # them, ending in `deny all`.
+  - path: /etc/squid/allowlist.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      # asb generated allowlist include — fail-closed placeholder until
+      # the policy pusher pushes the per-sandbox allowlist on first vm new.
+      # Squid requires an ACL to be defined before it is referenced; these match
+      # nothing, so every request falls through to the trailing deny.
+      acl allowlist dstdomain
+      acl wildcard_apex_excluded dstdomain
+      acl allowlist_ports port 80 443
+      http_access deny wildcard_apex_excluded allowlist_ports
+      http_access allow allowlist allowlist_ports
+      http_access deny all
+
+  # Placeholder secret include — empty so squid -k parse succeeds before the
+  # orchestrator's the secret pusher push lands. Mode 0600, root:proxy so
+  # the deployed file's ownership matches what the writer's chown expects.
+  - path: /etc/squid/secret.conf
+    permissions: "0o600"
+    owner: root:proxy
+    content: |
+      # asb generated secret include — empty placeholder until
+      # the secret pusher pushes the per-sandbox bindings on first vm new.
+
+  # squid.service drop-in: initialise the on-disk cache_dir BEFORE squid first
+  # starts. `squid -z` parses squid.conf to find cache_dir directives and creates
+  # the L1/L2 swap structure (16 × 256 = 4096 buckets for our 1.5 GB aufs cache),
+  # then exits. Idempotent — re-running on an already-initialised spool is a
+  # silent no-op, so it's safe to run on every start. We use a systemd drop-in
+  # (NOT runcmd) so the init runs only when squid is actually about to start —
+  # i.e. AFTER the per-sandbox CA cert has been pushed to /etc/squid/ssl_cert/
+  # and `systemctl start squid` is issued. Running `squid -z` in runcmd would
+  # fire on the golden image's first boot, before any CA cert exists; the
+  # config-parse step is generally tolerant of missing cert paths, but the
+  # systemd ordering removes the question entirely.
+  #
+  # The `+` prefix on ExecStartPre runs it as root (Squid drops to the `proxy`
+  # user at runtime via cache_effective_user; the dir-init step needs root to
+  # create subdirs under /var/spool/squid). The post-init chown keeps the swap
+  # tree owned by proxy so the running daemon can write to it.
+  - path: /etc/systemd/system/squid.service.d/cache-init.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      [Service]
+      ExecStartPre=+/usr/sbin/squid -z
+      ExecStartPre=+/bin/chown -R proxy:proxy /var/spool/squid
+runcmd:
+  # Create the per-sandbox CA directory (root:proxy, 0750 so squid's `proxy`
+  # user can read asb-ca.pem). The CA itself is pushed post-clone by
+  # ICaInstaller; this just creates the parent directory the cloud-init writer
+  # cannot create with mixed-ownership permissions.
+  - install -d -m 0750 -o root -g proxy /etc/squid/ssl_cert
+
+  # Initialise the security_file_certgen leaf-cert DB Squid's ssl_bump uses to
+  # mint per-host certs at request time. Done here (not on every clone boot)
+  # because the DB is on-disk state baked into the golden — clones inherit it.
+  # `-M 32MB` matches the in-memory `dynamic_cert_mem_cache_size` so the disk
+  # and memory caps don't drift (a smaller disk cap would silently evict certs
+  # the in-memory cache still believes are durable, doubling the mint cost).
+  - rm -rf /var/lib/ssl_db
+  - /usr/lib/squid/security_file_certgen -c -s /var/lib/ssl_db -M 32MB
+  - chown -R proxy:proxy /var/lib/ssl_db
+
+  # Create the on-disk cache_dir spool. The structure (16 × 256 subdirs) is
+  # populated by `squid -z` via the squid.service drop-in (cache-init.conf),
+  # which fires on first start — i.e. after the per-sandbox CA cert lands.
+  # We just need the top-level dir present, owned proxy:proxy, with 0750 so
+  # only proxy + root can traverse it.
+  - install -d -m 0750 -o proxy -g proxy /var/spool/squid
+
+  # /var/log/squid is created by the squid apt postinst (owned proxy:proxy);
+  # tighten the mode so the tail in vm proxy-ui / vm logs --proxy needs sudo
+  # to read the access log (the access log carries no secret bytes thanks to
+  # the header-excluding logformat, but defense-in-depth keeps the file root-
+  # readable only).
+  - chmod 0750 /var/log/squid
+
+  # Bake the sandbox-facing INPUT rules into /etc/iptables/rules.v4 via
+  # iptables-persistent (the netfilter-persistent unit re-applies them on every
+  # boot, including the clone's first boot when runcmd does NOT fire). The proxy
+  # port (3128/tcp) and DNS port (53/udp) are the only sandbox-facing inputs.
+  #
+  # NOTE: the NAT MASQUERADE + privnet<->egress FORWARD rules are DELIBERATELY NOT
+  # baked here. The egress NIC does not exist at golden-build time and its in-guest
+  # interface name is not guaranteed, so hardcoding `-o eth0` (the old round-12 rule)
+  # would MASQUERADE out the wrong, drift-prone Default-Switch NIC. Those rules are
+  # applied POST-CLONE by ASB-SPEC §create-pipeline step 6 (apply-egress-masquerade.sh),
+  # which discovers the egress interface by MAC, installs MASQUERADE out IT + the
+  # privnet<->egress FORWARD pair, and re-runs `netfilter-persistent save` so the
+  # correct ruleset persists.
+  - iptables -A INPUT -i privnet -p tcp --dport 3128 -j ACCEPT
+  - iptables -A INPUT -i privnet -p udp --dport 53 -j ACCEPT
+  - netfilter-persistent save
+  - systemctl enable netfilter-persistent
+
+  # Enable units but do NOT start them — squid needs the per-sandbox CA in
+  # /etc/squid/ssl_cert/asb-ca.pem before it can come up cleanly, and that
+  # file is pushed post-clone. systemctl enable + restart-on-clone-boot is the
+  # standard pattern (matches how docker is enabled-not-started in the sandbox
+  # golden).
+  - systemctl daemon-reload
+  - systemctl enable dnsmasq
+  - systemctl enable squid
