@@ -26,8 +26,7 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    hostPath exists) → persisted `~/.asb/git-identity.json` → interactive prompt (persisted
    after answer).
 6. Workspace-disk decision (IMPLICIT; unchanged by the state-adoption path): a VHDX exists for the id → adopt it (disk ensure + prep
-   are idempotent; nothing is deleted or prompted); none → create a new one. There is no
-   Adoption is always implicit; a brand-new disk for an id whose disk exists is achieved by
+   are idempotent; nothing is deleted or prompted); none → create a new one. Adoption is always implicit; a brand-new disk for an id whose disk exists is achieved by
    deleting the disk first (`vm delete --delete-disk` or the `vm disk` group, §workspace-disks).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.

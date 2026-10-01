@@ -63,8 +63,8 @@ fi
 # --- Best-effort upstream tracking ---------------------------------------------------
 # Set ONLY when the branch is named (a detached HEAD has no branch to track) AND an origin URL is
 # present (no origin ⇒ nothing to track against). `git checkout -B` above PRESERVES any existing
-# branch.* config, so re-asserting it here is what self-heals a sandbox created by the OLD broken
-# installer (which left the branch with no upstream). Assumes the branch tracks origin/<same-name>
+# branch.* config, so re-asserting it here is what self-heals a workspace whose branch lacked upstream
+# tracking (which an earlier provisioning pass could leave behind). Assumes the branch tracks origin/<same-name>
 # (the overwhelmingly common case); a differently-named upstream is not replicated because the host
 # snapshot carries only the branch name.
 #

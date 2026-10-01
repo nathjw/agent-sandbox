@@ -42,7 +42,7 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
    (refuse when it is null); state must be Ready; reachability probe (SSH) before any transfer.
 2. Inspect BOTH sides (`inspect-repo.sh` in-guest; host `git` directly).
 3. Gates (refuse without `--force`): dirty destination; divergence (destination has commits the
-   source lacks); origin mismatch; not-Ready state.
+   source lacks); origin mismatch. (State must be Ready — covered by the reachability probe.)
 4. Already-in-sync check (same branch+HEAD, no source WIP, clean destination) → "already in
    sync", no transfer. Fires under `--force` too; BYPASSED by `--full`.
 5. `--force`: stash destination prior state first (host: `git stash`; guest: guest-side stash

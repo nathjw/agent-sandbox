@@ -572,3 +572,16 @@ The verification agent found the round-1 fix log overstated several claims. All 
   corrected to the single `<egressMAC>` arg.
 - Validation re-run: guest sh `bash -n` clean; 10/10 PS parse clean; no residual hits on any
   audited pattern.
+
+## 2025-10-01 — Round-3 verification + final residuals (spec-audit/ROUND3.md)
+
+Round 3 (targeted, incremental): 24 FIXED / 1 PARTIAL / 3 NOT-FIXED. The 4 residuals fixed:
+- **m2** §10:30 garbled "There is no / Adoption is always implicit" → single clean sentence.
+- **m23** §12 step-3 gates still listed "not-Ready state" (contradicting §22's corrected table
+  and the reachability probe) → dropped, with the probe-covers-it note.
+- **m24** checkout-host-state.sh "the OLD broken installer" → "an earlier provisioning pass".
+- **m28** §22 Python-stdin row marked unit-test-only (not exercised by any flow).
+- **m26 residual** the promised `optional: true` note now EXISTS in §04 (netplan
+  NIC-availability section) — the round-2 fix had referenced it without adding it.
+Validation: checkout-host-state.sh bash -n clean. The spec set is now clean against all three
+audit rounds (AUDIT.md → VERIFICATION.md → ROUND3.md).

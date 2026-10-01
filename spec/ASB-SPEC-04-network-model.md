@@ -66,6 +66,13 @@ eth0-deprio netplan, and the gateway's `/etc/hosts` entry (below). Squid binds 0
 INPUT lockdown on the egress NIC confines it to the privnet plane). MASQUERADE is NOT baked (the
 egress NIC doesn't exist at template-build time).
 
+## Netplan NIC-availability note
+
+Clones get their NICs cold-attached BEFORE first boot, so every interface exists when the first
+netplan applies. If a NIC is ever found missing at apply time (unexpected boot ordering), add
+`optional: true` to that interface's netplan entry — networkd will not block boot waiting for
+it. The egress route-settle poll (§guest-channel) is the safety net either way.
+
 ## Host-services addressing
 
 - `host.agent-sbx.internal` is a CONSTANT: the template bakes it into the gateway's
