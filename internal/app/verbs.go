@@ -16,6 +16,8 @@ import (
 	"asb/internal/guest"
 	"asb/internal/hyperv"
 	"asb/internal/network"
+	"asb/internal/secrets"
+	"asb/internal/smbmount"
 	"asb/internal/state"
 	"asb/internal/vmfactory"
 )
@@ -436,14 +438,71 @@ var _ = config.Load
 // FindSSH locates the in-box ssh.exe (§09 ssh.exe-subprocess transports).
 func FindSSH() string { return findSSHExe() }
 
-// mountSandbox / unmountSandbox: the §16 SMB flow lands with internal/smbmount;
-// failing loudly until then keeps the verb surface honest.
+// mountSandbox runs the §16 SMB flow: per-sandbox __smb password → staged
+// smbpasswd → smbd enable → WNetUseConnectionW (drive appears).
 func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
-	return fmt.Errorf("vm mount is not wired yet (internal/smbmount pending)")
+	if st.VMS == nil {
+		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
+	}
+	// The UNC must target the MGMT NIC (the host-facing path); the privnet
+	// IP in state is guest-side only (§04). Resolve via KVP; fall back to the
+	// .mshome.net name.
+	mgmtIP, _ := env.ResolveVMIP()(st.VMS.Sandbox.Name)
+	flow := &smbmount.MountFlow{
+		Guest:       &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}},
+		VMName:      st.VMS.Sandbox.Name,
+		SandboxIP:   mgmtIP,
+		Store:       &smbStore{env: env, scope: st.ID},
+		DriveLetter: drive,
+	}
+	used, err := flow.Mount(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stdout, "mapped %s → %s (share: \\\\%s.mshome.net\\data, user: agent)\n", st.VMS.Sandbox.Name, used, st.VMS.Sandbox.Name)
+	return nil
 }
 
+// unmountSandbox stops smbd + disconnects the drive (§16).
 func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
-	return fmt.Errorf("vm unmount is not wired yet (internal/smbmount pending)")
+	if st.VMS == nil {
+		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
+	}
+	flow := &smbmount.MountFlow{
+		Guest:  &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}},
+		VMName: st.VMS.Sandbox.Name,
+	}
+	return flow.Unmount(ctx, drive)
+}
+
+// mountGuest adapts GuestAdapter to smbmount.GuestExec.
+type mountGuest struct{ g *GuestAdapter }
+
+func (m *mountGuest) ExecRoot(ctx context.Context, body string, t time.Duration) (int, string, string, error) {
+	return m.g.execRoot(ctx, guest.RootBashScriptInvocation("smb-mount", body), t)
+}
+func (m *mountGuest) PushText(ctx context.Context, content []byte, finalPath, mode, owner string) error {
+	return m.g.pushText(ctx, content, finalPath, mode, owner)
+}
+
+// smbStore adapts the secrets store to smbmount.SecretStore (__smb logical).
+type smbStore struct {
+	env   *Env
+	scope string
+}
+
+func (s *smbStore) GetSMB(string) (string, bool) {
+	store := secrets.NewStore(s.env.StateRoot)
+	sec, err := store.Get(s.scope, "__smb")
+	if err != nil || sec == nil {
+		return "", false
+	}
+	return sec.Reveal(), true
+}
+
+func (s *smbStore) SetSMB(_, pw string) error {
+	store := secrets.NewStore(s.env.StateRoot)
+	return store.Set(s.scope, "__smb", secrets.NewSecret(pw), nil)
 }
 
 // manifestRunShapeRefersSettings reports whether the agent's run shape

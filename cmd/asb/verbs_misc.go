@@ -15,6 +15,7 @@ import (
 	"asb/internal/cli"
 	"asb/internal/guest"
 	"asb/internal/secrets"
+	"asb/internal/smbmount"
 	"asb/internal/state"
 )
 
@@ -382,7 +383,10 @@ func verbMount(env *app.Env, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	_, flags, _ := splitFlags(args)
-	drive := flagOrEmpty(flags, "drive")
+	drive := smbmount.NormalizeDrive(flagOrEmpty(flags, "drive"))
+	if drive == "" {
+		drive = smbmount.HighestFreeDrive(driveTaken)
+	}
 	if verb == "mount" {
 		if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
 			c.WriteError("%v", err)
@@ -408,4 +412,12 @@ func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, 
 func jsonOut(v any) string {
 	raw, _ := json.MarshalIndent(v, "", "  ")
 	return string(raw)
+}
+
+// driveTaken reports whether a drive letter is in use (WMI-free check via
+// GetDriveType on candidate letters).
+func driveTaken(letter string) bool {
+	// '\?\X:' query via Windows; a simple heuristic: path exists check
+	_, err := os.Stat(letter + string(os.PathSeparator))
+	return err == nil
 }
