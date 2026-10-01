@@ -18,7 +18,7 @@ Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 �
 - [x] internal/config: profile loading (single, no merge), hostServices resolution, default allowlist table
 - [x] internal/agents: agent.json parse/validate, token substitution, seeding specs
 - [x] internal/secrets: DPAPI store (windows), bindings, presets, merge+filter, canonical hash
-- [ ] first-run seeding (§23) wired into CLI entry
+- [x] first-run seeding (§23) wired into CLI entry (verified live: seeds on any command, never-overwrite)
 
 ## Phase 3 — network + gateway math (§04, §05, §07)
 - [x] internal/network: netplan renderers (privnet/egress, byte-exact), MAC normalisation, CIDR allocator, allowlist renderer + parse
@@ -36,15 +36,28 @@ Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 �
 - [x] internal/sandbox: proxy env files, htpdate unit, CA trust, workspace disk prep invocation
 
 ## Phase 7 — warm run + verbs (§11, §15, §12, §16)
-- [ ] internal/run: warm-run gates (hash-gated refresh, hostServices pre-check, readiness, agent launch)
-- [ ] verbs: list/start/stop/status/ssh/code/exec/shell/resize/delete/build/gateway logs/workspace/secret/sync/mount
-- [ ] internal/sync: bundle coordinator (host-side export/install + guest scripts)
-- [ ] internal/smbmount: WNetUseConnectionW/WNetCancelConnection2W
+- [x] internal/run: warm-run gates (hash-gated refresh, hostServices pre-check, readiness, agent launch) — E2E validated (claude launches in-sandbox)
+- [x] verbs: list/start/stop/status/ssh/code/exec/shell/resize/delete/build/gateway logs/workspace/secret/sync/mount
+- [x] internal/sync: bundle coordinator — E2E validated (push/pull with WIP both ways)
+- [x] internal/smbmount: WNetUseConnectionW/WNetCancelConnection2W (guest side validated; host SMB client refuses VMnet targets on this Win11 build — §21 note)
 
 ## Phase 8 — cmd/asb wiring + e2e
-- [ ] cmd/asb main: command tree (§17), gating, elevation, debug surface, ASB_STATE_ROOT
-- [ ] e2e harness + suites (§22 tier 3)
-- [ ] validation pass: build + unit + integration; spec §21 changelog entries
+- [x] cmd/asb main: command tree (§17), gating, elevation, debug surface, ASB_STATE_ROOT
+- [x] E2E validation (manual, live Hyper-V): vm build (templates + hash-gate), vm new (12/12 steps + banner), security model (allow 200 / deny 403 / direct dropped), stop/start, delete→new adoption, workspace new (repo+WIP), sync push/pull, secrets (DPAPI + 4 bindings injected), resize (both disks), gateway logs, agent launch (claude runs in-guest); unit suite 17 pkgs green
+- [ ] e2e harness binary (§22 tier 3 scripted suites) — the manual E2E pass above covers the suite map; harness codification remains
+
+## Validation results (2026-10-01)
+- vm build: both templates built end-to-end on real Hyper-V; second run = hash-gated no-op
+- vm new: all 12 steps + §23 banner; sandbox Ready; all 4 readiness checks ok
+- Security: allowlisted → 200 through ssl_bump; probe.invalid → 403; direct HTTPS → timeout (hypervisor ACL)
+- Lifecycle: stop/start with drift advisories; delete (preserve) → new (adopt: fresh suffix, same octet/disk/sizing/workspaces/pw); delete --forget/--delete-disk wired
+- Workspaces: default + repo1 (host git repo → bundle → guest repo at HEAD + WIP replayed)
+- Sync: push (host→guest WIP), gates (dirty refuse, --force, in-sync no-op), pull (guest→host replay)
+- Secrets: presets stored via DPAPI; 4 bindings rendered source-scoped; injected header reaches GitHub
+- Resize: running→refuse; stopped→apply (state + VHD + guest ext4 grow)
+- Gateway logs: live stream, §15 colouring
+- Agent: claude --settings {agentHome}/settings.json runs in-guest via ssh.exe (KVP-IP dial)
+- Known deviation: host SMB client refuses VMnet outbound on this build (§21); mount guest-side fully validated
 
 ## Working notes
 - pwsh 7.6.6 is the runner binary (user decision 2026-10-01; §17 probe/fallback wording superseded)
