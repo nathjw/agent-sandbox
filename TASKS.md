@@ -44,7 +44,23 @@ Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 �
 ## Phase 8 — cmd/asb wiring + e2e
 - [x] cmd/asb main: command tree (§17), gating, elevation, debug surface, ASB_STATE_ROOT
 - [x] E2E validation (manual, live Hyper-V): vm build (templates + hash-gate), vm new (12/12 steps + banner), security model (allow 200 / deny 403 / direct dropped), stop/start, delete→new adoption, workspace new (repo+WIP), sync push/pull, secrets (DPAPI + 4 bindings injected), resize (both disks), gateway logs, agent launch (claude runs in-guest); unit suite 17 pkgs green
-- [ ] e2e harness binary (§22 tier 3 scripted suites) — the manual E2E pass above covers the suite map; harness codification remains
+- [ ] E2E harness binary (§22 tier 3) — cmd/asb-e2e, in progress (see breakdown below)
+
+## E2E harness (§22 tier 3) — task breakdown
+Contract: asb-e2e binary; -suite=core|network|sync|lifecycle|secrets|mount|full; -keep; -vv; -asb <path>;
+ASB_STATE_ROOT per-fixture temp state root; fixture id asb-e2e-*; every invocation logged to
+<root>/e2e-logs/<suite>-<test>.log; suite-scoped fixture (vm new ONCE per suite, teardown after);
+suite runs elevated; template cache: .build-info.json + ssh keys copied from E2E_TEMPLATE_CACHE
+(default ~/.asb) so suites do not rebuild templates.
+
+- [ ] harness: flags, fixture create/teardown, asb invocation runner (exit-code capture + logging), assertion helpers, elevation guard
+- [ ] core: vm build (idempotent: 2nd run fast) | vm new full pipeline (banner + [step-id] lines + state groups vms/config.sizing/workspaceDisk/workspaces[0].agent/security.* + cloud-init disabled in-guest + toolchain health: docker/sql-image/claude/dotnet/node/terraform/gh/pnpm/uv/pwsh/csharpier) | vm list shows it | new usage exits: no --profile→2, no --agent→2, -w→2, on LIVE sandbox→1 | vm run launches agent (claude --version) + run -w missing→error | warm run twice: secret.conf mtime UNCHANGED 2nd run (gates skipped), allowlist mtime CHANGED both runs, corrupt hash → re-push | vm exec echo/exit-code/no-args→2 | vm ssh block print + --write idempotent | vm code (stub on PATH) | vm shell (stdin-scripted) | unknown id→1 | console password in state + sshd drop-in PasswordAuthentication no | delete→new recreate (fresh suffix, same octet, /data marker survives) | resize: running→1, stopped→apply both disks | throwaway sandbox: delete --forget (state+CA+secrets gone) vs default (preserved), --delete-disk removes VHDX
+- [ ] network: vm status 4 checks ok | vm gateway logs streams (traffic via exec curl, BLOCKED + 2xx lines) | allowlist edit: add host→vm run→in-guest curl 200; remove→403 | hostServices: declare http sink (harness net/http listener)→vm run→in-guest curl to host.agent-sbx.internal:<port> succeeds + sink asserts request; undeclare→403
+- [ ] sync: workspace new from host repo (committed + WIP) → guest matches | push: host change lands in-guest uncommitted | dirty-destination refusal + --force stash | in-sync no-op message; --full bypasses | pull: guest change → host updated
+- [ ] lifecycle (order-sensitive, last): stop → both Off | start → gateway-first order observable via readiness, clock within 5 min of host, deny probe 403, MASQUERADE/FORWARD saved rules survive | drift: bump template hash in build-info → start prints TemplateStale → restore | stop --all skips non-running
+- [ ] secrets: add claude/gh (stdin) | list metadata only, never values | custom binding --host/--port/--header + hostService → injection verified at sink | remove | _global scope rejected
+- [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
+- [ ] run all suites; fix every issue found; record results in TASKS.md
 
 ## Validation results (2026-10-01)
 - vm build: both templates built end-to-end on real Hyper-V; second run = hash-gated no-op
