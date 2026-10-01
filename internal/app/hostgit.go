@@ -92,13 +92,14 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	snap := hostSnapshotCommit(hostPath, idx)
 	meta["snapshot"] = snap
 
-	peer := ""
-	if meta["head"] != "" {
-		peer = meta["head"]
-	}
+	// The bundle must carry a CLONEABLE ref set: the branch (so HEAD
+	// resolves on clone) + the WIP snapshot ref + HEAD.
 	args := []string{"-C", hostPath, "bundle", "create", tmp}
-	if peer != "" {
-		args = append(args, peer)
+	if br := meta["branch"]; br != "" && br != "HEAD" {
+		args = append(args, br)
+	}
+	if meta["head"] != "" {
+		args = append(args, meta["head"])
 	}
 	args = append(args, "refs/asb/sync")
 	cmd := exec.Command("git", args...)
@@ -136,7 +137,12 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 		return strings.TrimSpace(string(out))
 	}
 	_ = do("read-tree", "HEAD")
-	do("add", "-A")
+	// add -A can fail on unreadable entries (Windows device-name files such
+	// as NUL, ACL walls); fall back to tracked-only so the WIP still carries
+	// modifications of known files.
+	if do("add", "-A") == "" {
+		do("add", "-u")
+	}
 	tree := do("write-tree")
 	if tree == "" {
 		return ""

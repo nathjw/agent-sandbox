@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -45,14 +47,31 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 		return err
 	}
 	// install via the guest script (root argv; §12 install contract)
-	args := []string{"/tmp/asb-sync.bundle", "/data/workspace", inVmPath,
+	// The workspace dir already holds agent-home/ (§12 provision order), so
+	// `git clone <bundle> <inVmPath>` cannot run in place — clone into a
+	// staging dir, then move the repo tree into the workspace (agent-home
+	// preserved). install-repo-bundle.sh takes <workspaceRoot>/<clonePath>
+	// so root=/tmp and clonePath=asb-clone-<hex> gives a clean staging dir.
+	stage := "asb-clone-" + randHex6()
+	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
 		orEmpty(meta["origin"]), orEmpty(meta["branch"]), meta["head"], orEmpty(meta["snapshot"])}
-	exit, _, stderr, err := sb.pushScript(ctx, "scripts/guest/install-repo-bundle.sh", args...)
+	exit, stdout, stderr, err := sb.pushScript(ctx, "scripts/guest/install-repo-bundle.sh", args...)
 	if err != nil {
 		return err
 	}
 	if exit != 0 {
-		return fmt.Errorf("install-repo-bundle exit %d: %s", exit, stderr)
+		return fmt.Errorf("install-repo-bundle exit %d: %s%s", exit, stdout, stderr)
+	}
+	if exit != 0 {
+		return fmt.Errorf("install-repo-bundle exit %d: %s%s", exit, stdout, stderr)
+	}
+	// move the staged repo into the workspace (agent-home preserved; the
+	// workspace dir becomes the repo root)
+	move := fmt.Sprintf(
+		"sudo sh -c 'cp -a /tmp/%s/. %s/ && rm -rf /tmp/%s' && sudo chown -R agent:agent %s",
+		stage, guest.POSIXSingleQuote(inVmPath), stage, guest.POSIXSingleQuote(inVmPath))
+	if exit2, _, moveErr, err2 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-repo-move", move), 120*time.Second); err2 != nil || exit2 != 0 {
+		return fmt.Errorf("workspace repo move: exit %d: %s (%v)", exit2, moveErr, err2)
 	}
 	// staged bundle removed by a SEPARATE rm (never chained, §12)
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
@@ -164,4 +183,13 @@ func cliResolveID(explicit string) (string, error) { return cli.ResolveID(explic
 // (called from the orchestrator once the state record exists).
 func NewCreateSyncDeps(env *Env, st *state.State) create.SyncDeps {
 	return &syncDepsImpl{env: env, st: st}
+}
+
+// randHex6 returns 6 hex chars for staging names (§constants staging shape).
+func randHex6() string {
+	b := make([]byte, 3)
+	if _, err := crand.Read(b); err != nil {
+		return "000000"
+	}
+	return hex.EncodeToString(b)
 }
