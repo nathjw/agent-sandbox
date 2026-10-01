@@ -128,6 +128,19 @@ func ResizeSandbox(ctx context.Context, env *Env, args []string, cpus int64, mem
 		return fmt.Errorf("resize is grow-only (current memory=%d disk=%d; requested memory=%d disk=%d)",
 			st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, newSizing.MemoryBytes, newSizing.DiskBytes)
 	}
+	// --workspace-disk is independent of the VM sizing grammar (§15): parse
+	// it separately and enforce grow-only against the persisted value.
+	if wsd != "" {
+		wsNew, perr := vmfactory.ParseSize(wsd)
+		if perr != nil {
+			return fmt.Errorf("--workspace-disk: %w", perr)
+		}
+		if wsNew < st.Config.Sizing.WorkspaceDiskBytes {
+			return fmt.Errorf("workspace disk resize is grow-only (current=%d, requested=%d)",
+				st.Config.Sizing.WorkspaceDiskBytes, wsNew)
+		}
+		newSizing.WorkspaceDiskBytes = wsNew
+	}
 	if newSizing.WorkspaceDiskBytes < st.Config.Sizing.WorkspaceDiskBytes {
 		return fmt.Errorf("workspace disk resize is grow-only (current=%d)", st.Config.Sizing.WorkspaceDiskBytes)
 	}
