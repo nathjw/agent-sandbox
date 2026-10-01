@@ -181,9 +181,11 @@ func TestPipelineOrder(t *testing.T) {
 		"ensure-network", "clone-gw", "clone-sbx",
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
 		"gw-exec", // detached netplan apply
+		"gw-exec", // route-settle poll
 		"gw-script:scripts/guest/apply-egress-masquerade.sh",
 		"gw-ca", "render-allowlist", "push-allowlist", "render-secrets", "push-secrets", "readiness",
-		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "proxy-env", "ca-trust",
+		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "sbx-exec", // apply + settle poll
+		"proxy-env", "ca-trust",
 		"git-identity", "firewall",
 		"disk-prep", "auth-keys", "ssh-config", "repo", "agent-seed",
 	}

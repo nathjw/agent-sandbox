@@ -39,6 +39,7 @@ func ResolveEnv(debugFlag bool) *Env {
 		root = filepath.Join(home, ".asb")
 	}
 	debug := debugFlag || os.Getenv("ASB_DEBUG") == "1"
+	globalEnvStateRoot = root
 	return &Env{StateRoot: root, Debug: debug, Console: cli.NewConsole()}
 }
 
@@ -130,3 +131,7 @@ func (e *Env) ResolveVMIP() func(string) (string, error) {
 	svc := e.NewHyperVService()
 	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
 }
+
+// globalEnvStateRoot is set by ResolveEnv (agent-seed helper reads it; the
+// CLI is single-invocation so a package-level is safe).
+var globalEnvStateRoot string

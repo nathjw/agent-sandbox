@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"asb/internal/config"
 	"asb/internal/gateway"
@@ -161,4 +162,21 @@ func (c collectorConsole) Warn(f string, a ...any) { c.f(f, a...) }
 
 func sprintf(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
+}
+
+// vmSSHTarget resolves the SSH dial target: the KVP-reported mgmt IPv4 (the
+// .mshome.net name does not register for seedless clones, §04); falls back to
+// the state-recorded IP.
+func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
+	svc := env.NewHyperVService()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ip, err := svc.GetVMIP(ctx, vmName)
+	if err == nil && ip != "" {
+		return ip, nil
+	}
+	if stateIP != "" {
+		return stateIP, nil
+	}
+	return "", fmt.Errorf("no mgmt IP for %s (KVP query failed: %v)", vmName, err)
 }

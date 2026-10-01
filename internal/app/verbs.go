@@ -269,12 +269,19 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 			return err
 		}
 	}
-	// ensure the agent-home dir exists even with an empty config
-	if len(entries) == 0 {
-		_, _, _, err := sb.execRoot(context.Background(), guest.RootBashScriptInvocation("agent-home",
-			fmt.Sprintf("sudo mkdir -p %s && sudo chown agent:agent %s",
-				guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 120*time.Second)
+	// ensure the agent-home dir exists even with an empty config; when the
+	// agent's run shape references {agentHome}/settings.json (the seeded claude
+	// manifest), materialize a minimal settings.json so the launch works.
+	if _, _, _, err := sb.execRoot(context.Background(), guest.RootBashScriptInvocation("agent-home",
+		fmt.Sprintf("sudo mkdir -p %s && sudo chown agent:agent %s",
+			guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 120*time.Second); err != nil {
 		return err
+	}
+	if strings.Contains(manifestRunShapeRefersSettings(agent), "settings.json") {
+		minimal := "{\n  \"includeCoAuthoredBy\": false\n}\n"
+		if err := sb.pushText(context.Background(), []byte(minimal), agentHome+"/settings.json", "0644", "agent:agent"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -293,9 +300,16 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
+	// seedless clones keep the template hostname — the .mshome.net DNS name
+	// is unreliable for the transport (§04); dial the KVP-reported IP.
+	target, err := vmSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+	if err != nil {
+		return 1
+	}
+	_ = err
 	cmd := exec.Command(ssh, "-t", "-i", keyPath,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
-		"agent@"+st.VMS.Sandbox.Name+".mshome.net",
+		"agent@"+target,
 		"bash", "-lc", guest.POSIXSingleQuote(inner))
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -417,4 +431,14 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 
 func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
 	return fmt.Errorf("vm unmount is not wired yet (internal/smbmount pending)")
+}
+
+// manifestRunShapeRefersSettings reports whether the agent's run shape
+// references a settings.json in the agent home (drives the minimal-seed).
+func manifestRunShapeRefersSettings(agent string) string {
+	m, _, err := agents.Load(globalEnvStateRoot, agent)
+	if err != nil {
+		return ""
+	}
+	return m.Run
 }
