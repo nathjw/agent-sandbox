@@ -29,7 +29,7 @@ feature on wrong host); 4 VM runtime unavailable; 5 not elevated.
 ## Elevation
 
 Check = Windows elevated token (`OpenProcessToken` + `TokenElevation`,
-`golang.org/x/sys/windows`). Elevated verbs: `new`, `delete`, `build`. `run`/`start` are unelevated EXCEPT the hostServices
+`golang.org/x/sys/windows`). Elevated verbs: `new`, `delete`, `build`, `resize` (Set-VM*/Resize-VHD need admin; `start`/`stop` likewise drive `Start-VM`/`Stop-VM` — require elevation OR membership of the Hyper-V Administrators group, probed at pre-flight). `run`/`start` are unelevated EXCEPT the hostServices
 pre-check: when the resolved set differs from the persisted one, an unelevated run hard-stops
 with exit 5 ("re-run elevated") BEFORE starting VMs; an elevated run applies and continues.
 No auto-elevation. Unelevated

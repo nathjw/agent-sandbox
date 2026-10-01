@@ -28,7 +28,8 @@ The first `asb` invocation on a host performs, in order, before the command's ow
        "health": "claude --version"
      }
      ```
-   - `config/` — EMPTY directory (an empty config seeds nothing).
+   - `config/` — empty directory (an empty config seeds nothing). NOTE: `go:embed` cannot
+    embed an empty dir — the CLI materializes it at seed time with an explicit mkdir.
    Seeding is content-addressed-if-absent: the CLI writes these files only when missing;
    a user's edits are never clobbered.
 4. Probe Hyper-V availability (§vm-factory) — only for verbs that need it (§cli gating).
@@ -60,7 +61,7 @@ that host may not be in the profile's networkAllow."
       "vms": { "sandbox": "Running", "gateway": "Running" },   // live Get-VM state
       "ips": { "sandbox": "10.42.5.10", "gateway": "10.42.5.2" },
       "profile": "cloud-authentication",
-      "network": "nat",                     // informational constant
+      "network": "nat",                     // CONSTANT (single egress topology; not state-derived)
       "workspaces": [ {"name":"default","hostPath":"C:\\repos\\my-project","agent":"claude"} ],
       "hostServices": [ {"name":"litellm","port":4000} ],
       "sizing": { "cpus":8, "memoryBytes":17179869184, "diskBytes":53687091200, "workspaceDiskBytes":53687091200 }
@@ -76,9 +77,9 @@ that host may not be in the profile's networkAllow."
   "scope": "global",                        // resolved scope name (global | <id>)
   "secrets": [
     { "logicalName": "github-token", "bindings": [
-        {"host":"api.github.com","header":"Authorization","scheme":"token"},
-        {"host":"github.com","header":"Authorization","scheme":"basic","username":"x-access-token"},
-        {"host":"codeload.github.com","header":"Authorization","scheme":"basic","username":"x-access-token"} ] }
+        {"targetHostPattern":"api.github.com","header":"Authorization","scheme":"token"},
+        {"targetHostPattern":"github.com","header":"Authorization","scheme":"basic","basicUsername":"x-access-token"},
+        {"targetHostPattern":"codeload.github.com","header":"Authorization","scheme":"basic","basicUsername":"x-access-token"} ] }
   ]
 }
 ```

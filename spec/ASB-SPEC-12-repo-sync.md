@@ -19,8 +19,8 @@ defaults; script always exits 0 once it can emit the block.
   (`asb sync <sync@agent-sbx.local>`), message `asb sync snapshot`.
 - Thin bundle when a peer HEAD is supplied; complete bundle for `--full`.
 - Bundle path `/tmp/asb-sync.bundle`; temp index `/tmp/asb-sync-index`.
-- The bundle file in guest /tmp is owned by the transfer user in sticky /tmp: removal is a
-  separate `sudo rm -f` AFTER install, never chained into the install's exit path.
+- The staged bundle in guest /tmp is removed by a SEPARATE `sudo rm -f` after install, never
+  chained into the install's exit path.
 
 ## Install / apply (destination side)
 
@@ -71,7 +71,8 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   default workspace, §create-pipeline step `workspace`): fail when the name exists; mkdir `<inVmPath>`
   + `agent-home/`; repo source IMPLICIT (the invocation cwd if a git repo → bundle-push its
   state into `<inVmPath>`, else empty dir); seed the agent's `config/` files into
-  `agent-home/`; run the agent's `install` (idempotent, proxy-aware) + `health` check; record
+  `agent-home/`; agent `install` + `health` are NOT run here (deferred to the next `vm run`,
+  matching create's `workspace` step); record
   `{name, inVmPath, hostPath, agent, createdAt}` in state (hostPath = the invocation cwd, or
   null when there is none). (Create's `workspace` step also provisions the default workspace the same way, before the
   first `vm run`.)
@@ -86,15 +87,13 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   NO `--path` flag: the binding is whatever the workspace record says (fixed at creation; see
   binding rule above).
 
-## Host-side bundle service (GitBundleService equivalents)
+## Host-side bundle service
 
 Host export/install mirror the guest scripts using host `git`:
-- export: temp index (`GIT_INDEX_FILE`) + add -A + write-tree + commit-tree on
-  `refs/asb/sync` + `git bundle create <tmp> <peerHead>… <ref>`; metadata block parsed from the
-  guest scripts on guest-side export.
-- install (host): clone bundle to temp → set origin → fetch into the destination or replace —
-  the host pull path: `git clone <bundle> <tmpDir>` → re-point/remove origin →
-  checkout -B <branch> <head> → replay WIP → move into place (host dir swap guarded by the
-  dirty-destination gate + `--force` stash).
+- export: temp index (`GIT_INDEX_FILE`) + `git add -A` + write-tree + commit-tree on
+  `refs/asb/sync` + `git bundle create <tmp> <peerHead>… <ref>`.
+- install (host pull path): `git clone <bundle> <tmpDir>` → re-point origin →
+  `checkout -B <branch> <head>` → replay WIP → swap into the destination dir (the swap is what
+  the dirty-destination gate + `--force` stash protect).
 - Snapshot commit message `asb provisioning snapshot` (create-time capture) vs
   `asb sync snapshot` (sync) — both under the sentinel identity.

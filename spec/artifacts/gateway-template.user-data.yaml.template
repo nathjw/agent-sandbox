@@ -79,14 +79,9 @@ write_files:
   # Upstream resolution FORWARDS ONLY to the public resolvers 1.1.1.1 (Cloudflare)
   # and 8.8.8.8 (Google), reached over the CLI-owned egress NAT via the gateway's
   # egress-NIC default route. `no-resolv` stops dnsmasq reading /etc/resolv.conf so
-  # it never inherits the host-provided DNS. This is a DELIBERATE reversal of the
-  # prior "inherit host resolv.conf via /run/systemd/resolve/resolv.conf" approach:
-  # that path rode the flaky Default-Switch NIC and DRIFTED whenever a host VPN
-  # connected/disconnected, wedging DNS for the sandbox. DNS-over-the-static-NAT is
-  # drift-proof (proven in the PoC) because the egress NAT's host vNIC IP never
-  # changes across VPN flaps. Trade-off accepted: no VPN-internal name resolution —
-  # the gateway only needs public API/LLM/GitHub endpoints, which these resolvers
-  # answer.
+  # it never inherits the host-provided DNS — the egress NAT path is drift-proof
+  # because the egress NAT's host vNIC IP never changes. Trade-off accepted: no
+  # VPN-internal name resolution — the gateway only needs public endpoints.
   - path: /etc/dnsmasq.d/internal.conf
     permissions: "0o644"
     owner: root:root
@@ -98,8 +93,7 @@ write_files:
       server=8.8.8.8
       cache-size=1000
 
-  # Squid main config — bakes the bytes-for-bytes shape validated by the
-  # round-13 PoC (poc-1-provision.ps1 lines 196-247). The two include files
+  # Squid main config — bakes the hardware-validated shape. The two include files
   # below (allowlist.conf + secret.conf) ship as deny-all placeholders so the
   # daemon is fail-closed until the orchestrator's per-sandbox push lands.
   - path: /etc/squid/squid.conf
@@ -107,11 +101,10 @@ write_files:
     owner: root:root
     content: |
       # ============================================================================
-      # asb Squid ssl_bump gateway (round 13). bump-all, NO splice.
-      # Reproduces the retired in-process addon's security properties via Squid's
-      # native peek-step1 ACLs (SNI check) + bump-all (decrypted inner-Host re-check)
-      # + request_header_access deny/add (secret strip+inject) + header-excluding
-      # logformat (rendered values never reach the access log).
+      # asb Squid ssl_bump gateway. bump-all, NO splice.
+      # Enforcement shape: peek-step1 ACLs (SNI check) + bump-all (decrypted
+      # inner-Host re-check) + request_header_access deny/add (secret strip+inject)
+      # + header-excluding logformat (rendered values never reach the access log).
       # ============================================================================
 
       # --- ssl_bump leaf-cert generator -----------------------------------------
@@ -178,8 +171,8 @@ write_files:
       pipeline_prefetch 2
 
       # --- Caching (immutable artifacts only) ----------------------------------
-      # The previous round-13 config carried `cache deny all` so the gateway
-      # acted as a pure forward filter. That made every restore pay full origin
+      # `cache deny all` here would make the gateway a pure forward filter: every
+      # restore would pay full origin
       # bandwidth + the ssl-bump latency floor on every package, every time.
       # Package archives (nupkg, tgz, whl, zip, jar) are CONTENT-ADDRESSED by
       # version in their URL — they never change once published — so they are
@@ -195,7 +188,7 @@ write_files:
       # squid.service ExecStartPre drop-in below (which runs `squid -z` once the
       # per-sandbox CA cert has landed and the service is about to start).
       #
-      # SIZING CONTRACT (enforced by ASB template tests): this
+      # SIZING CONTRACT (asserted by the template integration tests): this
       # figure plus gateway-disk headroom must fit inside
       # ASB constants.DefaultGatewayDisk. Squid does NOT account for free disk
       # — cache_swap_high/low below are percentages of THIS number, not of the
@@ -232,7 +225,7 @@ write_files:
 
   # Placeholder allowlist — fail-closed (every request denied) until
   # the policy pusher pushes the real policy. Must mirror the include contract
-  # in SquidAllowlistRenderer: empty ACLs plus the http_access rules that use
+  # in the rendered include (ASB-SPEC §gateway): empty ACLs plus the http_access rules that use
   # them, ending in `deny all`.
   - path: /etc/squid/allowlist.conf
     permissions: "0o644"
@@ -294,7 +287,7 @@ write_files:
 runcmd:
   # Create the per-sandbox CA directory (root:proxy, 0750 so squid's `proxy`
   # user can read asb-ca.pem). The CA itself is pushed post-clone by
-  # ICaInstaller; this just creates the parent directory the cloud-init writer
+  # the CLI's CA-install push (ASB-SPEC §gateway); this just creates the parent directory the cloud-init writer
   # cannot create with mixed-ownership permissions.
   - install -d -m 0750 -o root -g proxy /etc/squid/ssl_cert
 
@@ -316,7 +309,7 @@ runcmd:
   - install -d -m 0750 -o proxy -g proxy /var/spool/squid
 
   # /var/log/squid is created by the squid apt postinst (owned proxy:proxy);
-  # tighten the mode so the tail in vm proxy-ui / vm logs --proxy needs sudo
+  # tighten the mode so reading the access log (vm gateway logs) needs sudo
   # to read the access log (the access log carries no secret bytes thanks to
   # the header-excluding logformat, but defense-in-depth keeps the file root-
   # readable only).

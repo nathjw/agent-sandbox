@@ -1,4 +1,4 @@
-# Apply the FULL per-sandbox firewall composition in ONE invocation (create step 13):
+# Apply the FULL per-sandbox firewall composition in ONE invocation (create step `firewall`):
 #   sandbox privnet NIC:   deny-all foundation + proxy(3128/tcp)/DNS(53/udp) stateful allows
 #   sandbox mgmt NIC:      address-free Default-Switch lockdown
 #   gateway mgmt NIC:      address-free Default-Switch lockdown
@@ -21,6 +21,8 @@ param(
     [string]$HostServiceTcpPortsCsv
 )
 $ErrorActionPreference = 'Stop'
+# The literal 'Default Switch' below is Hyper-V's INTRINSIC name for that switch (the one
+# legitimate hardcoded literal, per ASB-SPEC §constants) — never a passed-in environment value.
 
 function Get-SectionNic([string]$VmName, [string]$SwitchName) {
     $nic = Get-VMNetworkAdapter -VMName $VmName | Where-Object { $_.SwitchName -eq $SwitchName } | Select-Object -First 1

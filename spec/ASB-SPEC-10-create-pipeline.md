@@ -31,8 +31,8 @@ new: create always provisions the `default` workspace (with the given agent). Mi
    deleting the disk first (`vm delete --delete-disk` or the `vm disk` group, §workspace-disks).
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
-8. Existing state for the id → REFUSE (exit 1: "sandbox '<id>' exists — run
-   'asb vm delete <id>' first"). State-level adoption (next bullet) covers the recreate path.
+8. Existing state for the id with LIVE VMs → REFUSE (exit 1: "sandbox '<id>' exists — run
+   'asb vm delete <id>' first"). An orphaned state (VMs gone) is ADOPTED instead — see 9.
 9. EXISTING state.json for the id whose VMs no longer exist (orphaned state — the delete
    flow's teardown ran, or VMs were removed manually) → ADOPT it: replace `vms` — fresh VM-name
    suffix (fresh .mshome.net DNS), fresh Get-VM-able NICs — and PRESERVE `config`,
@@ -50,17 +50,17 @@ checkpoint = persist the running state record after the step. Steps are idempote
 | ID | Step | Actions |
 |----|------|---------|
 | `templates` | Ensuring template images are fresh | §vm-factory build-if-changed (sandbox + gateway); stamps template names+hashes into the create context |
-| `network` | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp |
+| `network` | Setting up network | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` (one invocation: private vSwitch + egress switch + static host IP + NetNat); allocate CIDR octet (scan state store, [2..254], exhaustion → clear error); stamp octet/sandboxIp/gatewayIp; stamp `hostServices` snapshot (resolved from the profile — the warm-run reconcile's baseline) |
 | `ca` | Generating certificate authority | §gateway CA generate; stamp CA material + fingerprint |
 | — | Early state checkpoint (quiet) | Persist state: Status=Provisioning, `security.caFingerprint`, `security.secretBindings`, timestamps — so a kill leaves `vm list`/`delete`/`shell` something to operate on |
 | `clone` | Cloning the VM pair | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp `vms` (names/ips/vSwitch/octet), `config.sizing`, `workspaceDisk`, `refresh.templateImageHash` |
 | `gateway-network` | Configuring the gateway network | cheap `cloud-init status` probe on both clones (seedless; catches a bad template; failure
       diagnostics per §vm-factory `cloud-init` anchor) → privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → `apply-egress-masquerade.sh <mac>` (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
-| `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) → readiness probe (blocking) |
+| `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) + stamp `security.secretsHash` → readiness probe (blocking) |
 | `sandbox-config` | Configuring the sandbox | privnet netplan (static 10.42.N.10/24, route+DNS via gateway; DETACHED apply + IP poll) → §sandbox-config proxy env files + htpdate enable + docker restart-if-present → CA cert → trust store + `update-ca-certificates` |
 | `bootstrap` | Applying bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped); stamp `refresh.gitIdentityHash` |
 | `firewall` | Applying firewall | `apply-firewall.ps1 <sandbox> <gateway> <privateSwitch> <gatewayIp> <egressSwitch> <egressPrefix> <hostIp> <hostServiceTcpPortsCsv>` — the whole composition in one invocation (§hyperv-firewall) |
-| `workspace` | Provisioning the default workspace | prepare-workspace-disk.sh (§sandbox-config) → host key ensure + authorized_keys install + `~/.ssh/config` block → resolve the workspace (`-w`, default `default`) and record `{name, inVmPath, hostPath, agent, createdAt}` in state.workspaces → repo install (§repo-sync, implicit source: cwd repo bundle-push, else empty) → agent `install` (idempotent, proxy-aware) → `health` check → seed agent `config/` into `<inVmPath>/agent-home/` (launch happens on `vm run`) |
+| `workspace` | Provisioning the default workspace | prepare-workspace-disk.sh (§sandbox-config) → host key ensure + authorized_keys install + `~/.ssh/config` block → resolve the default workspace (NO `-w` on create) and record `{name, inVmPath, hostPath, agent, createdAt}` in state.workspaces → repo install (§repo-sync, implicit source: cwd repo bundle-push, else empty) → seed agent `config/` into `<inVmPath>/agent-home/` (agent `install` + `health` DEFERRED to the first `vm run` — the ordering note below explains why; §12 mirrors this) |
 | `ready` | Saving sandbox state | final Status=Ready write |
 
 Run order: `templates → network → ca → [checkpoint] → clone → gateway-network → gateway-proxy →

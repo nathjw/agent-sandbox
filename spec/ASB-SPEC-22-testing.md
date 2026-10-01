@@ -24,7 +24,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/state` hash canonical forms | policy (bytes), CA (cert+`\n`+key), git identity (name+`\n`+email), secrets (sorted tab-lines + value-hash + `<missing>`) — exact expected digests for fixed inputs; config-bundle hash over an in-memory tree |
 | `internal/state` atomic store | write→bak rotation on temp dir; parse-failure fallback to `.bak`; corrupt + no bak → error. (No cross-process lock test here — that's integration.) |
 | `internal/state` build-info | hash input EXACTLY `imageKey+template` (add a cpus field → hash UNCHANGED); selective rebuild preserves unselected entries; suffixed-name rotation |
-| `internal/config` merge | deep-merge semantics: scalar/whole-array replacement (not concat), object recursion; 3-layer precedence; local-profile-wins-over-builtin; missing base → empty |
+| `internal/config` profile loading | single-profile load/validation (no merge): ports.json + profile.json parse; `injectGitCredentials` semantics; missing profile → error listing available |
 | `internal/config` hostService resolution | gateway-path-only validation (no protocol field); duplicate name/port rejection; ordering by port |
 | `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets |
 | `internal/agents` definitions | agent.json parse/validation (required run/health; token coverage {agentHome}/{workspace}/{args}); config/ seed copying; first-install seed specs (profiles/default, agents/claude) |
@@ -83,6 +83,9 @@ drives the REAL `asb` binary)
 - Suite selection flags: `-suite=core|network|sync|mount|lifecycle|full`; `-keep` to retain
   fixtures for debugging; `-vv` for streaming asb output.
 - The binary under test is resolved via `-asb <path>` (default: freshly built by the harness).
+- The harness sets `ASB_STATE_ROOT` to a per-fixture temp state root (§first-run-and-outputs) so
+  tests never touch a real `~/.asb/`. The secrets suite needs its own small sandbox fixture
+  (the in-guest curl verification requires a running pair).
 
 ### Suites & coverage map (every CLI path touched)
 

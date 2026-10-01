@@ -1,4 +1,4 @@
-# Tear down a sandbox's VM pair + private vSwitch in ONE invocation (delete flow steps 1-2).
+# Tear down a sandbox's VM pair + private vSwitch in ONE invocation (the delete flow's VM+switch teardown).
 # Workspace VHDX, CA, secrets, state are HOST-SIDE concerns the CLI handles; this script is
 # strictly the Hyper-V teardown. Never touches template/base disks or any switch whose name
 # does not match. Positional params:

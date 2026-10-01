@@ -43,9 +43,17 @@ the workspace's agent home on provision):
   "hostServices": [
     {"name": "litellm", "port": 4000}   // gateway-path (via Squid) ONLY — no tcp/udp services
   ],
-  "networkAllow": { "group": ["host", "*.host.com", "host:8443"] }
+  "networkAllow": {
+    "team-apis": ["api.example.com", "api.example.com:8443"]   // group key = LABEL ONLY
+  }
 }
 ```
+
+`networkAllow` is an OBJECT whose keys are LABELS (for operator organization + `vm list`
+annotations), never port groups and never matched on. Semantics: entries from ALL keys are
+POOLED into one flat list (union across keys, dedup by entry string), then port-grouped exactly
+as §gateway's renderer describes. Ordering across keys is irrelevant (the pool is sorted
+before rendering). The seeded default is `"networkAllow": {}`.
 
 ## hostServices semantics
 

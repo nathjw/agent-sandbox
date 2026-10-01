@@ -138,10 +138,14 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 1. Build the REAL gateway template: render
    `artifacts/gateway-template.user-data.yaml.template` (substitute
-   `{{ASB_HOST_SSH_PUBKEY}}`, expand the two `{{include:shared/…}}` — both per §06) → cidata
+   `{{ASB_HOST_SSH_PUBKEY}}`; the gateway template has NO includes — the sandbox template's
+   three `{{include:shared/…}}` are exercised by the §22 expansion test) → cidata
    ISO → `build-template.ps1` → ssh-wait → cloud-init wait → stop.
 2. Clone it; attach privnet (`asb-net-poc`) + egress (`asb-egress`) NICs; push both netplans;
    run the masquerade script; restart squid; verify the 4 readiness checks (§gateway probe).
+   EXPECTED: the fail-closed placeholder allowlist (with its EMPTY `acl … dstdomain` lines)
+   must parse — if squid rejects zero-arg dstdomain ACLs, record it: the renderer's "declare
+   even when empty" rule changes to comment-only placeholder groups.
 3. From a sandbox clone: `curl -x http://<gw-privnet-ip>:3128 https://api.github.com` → 200
    (bumped, allowlisted) and `curl -x … https://probe.invalid/` → **403** (deny fires).
 4. **PASS** = the full security loop works end to end. This is the gate before writing the

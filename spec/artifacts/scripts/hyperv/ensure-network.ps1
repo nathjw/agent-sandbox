@@ -1,5 +1,5 @@
 # Ensure the per-sandbox Internal vSwitch AND the shared CLI-owned host NAT stack.
-# ONE invocation per `vm new` (step 2): per-sandbox vSwitch + shared egress stack. All
+# ONE invocation per `vm new` (step `network`): per-sandbox vSwitch + shared egress stack. All
 # values positional (ASB-SPEC §01):
 #   $1 PrivateSwitchName  — per-sandbox Internal vSwitch (create-if-absent)
 #   $2 EgressSwitchName   — shared egress Internal vSwitch (create-if-absent)

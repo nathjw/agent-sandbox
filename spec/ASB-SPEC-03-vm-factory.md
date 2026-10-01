@@ -85,13 +85,13 @@ Embedded scripts (full positional contracts — the CLI passes §constants value
   each CSV entry), TimeSync on, `Start-VM` + bounded wait-Running (300 s). Called ONCE per VM
   (no existence guard — a name collision fails loudly).
 - `build-template.ps1 <LiveName> <BaseVhdx> <TemplateVhdx> <SizeBytes> <MemoryBytes> <CpuCount>
-  <SeedIsoPath>` — template-build `disk`+`machine`+`boot` in one invocation (§build sequence).
+  <SeedIsoPath>` — template-build `disk`+`machine`+`boot` in one invocation (the build sequence, below).
 - `teardown-sandbox.ps1 <SandboxVm> <GatewayVm> <PrivateSwitchName> <GraceSeconds>` — delete
   flow VMs+switch in one invocation.
 - Clone VHDX deletion is CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template
   VHDX before `Remove-Item` (guard against deleting a template/base/workspace disk).
-- §03's numbered build/clone sequences describe WHAT the scripts do (they are the narrative);
-  the scripts are authoritative for HOW.
+- These numbered build/clone sequences describe WHAT the scripts do (narrative); the scripts
+  are authoritative for HOW.
 
 ## Sizing
 
@@ -123,7 +123,10 @@ Embedded scripts (full positional contracts — the CLI passes §constants value
 
 Concurrent creates: vSwitch names are id-safe; template parents are read-only during clone;
 serialize template REBUILDS via the build-info hash gate (two concurrent `vm build` runs race on
-the live name — acceptable v1: document "don't run two builds simultaneously").
+the live name — acceptable v1: document "don't run two builds simultaneously"). Two concurrent
+`vm new` runs can also race on the CIDR-octet allocation (both scan state before either
+checkpoints) — same v1 answer: "don't run two creates simultaneously"; the §host-layout
+`.lock` discipline is the mechanism if v2 wants it.
 
 ## Template VM storage
 

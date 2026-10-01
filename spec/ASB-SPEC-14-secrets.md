@@ -12,18 +12,24 @@
 - Reserved: `_global` rejected as a sandbox id; `__smb` (mount) and `__desktop` (§desktop) are
   reserved logical names.
 
-## Binding record
+## Binding record & store layout
 
-`{logicalName, credentialKey, headerName, targetHostPattern, targetPort?, scheme:
-raw|bearer|token|basic, basicUsername?}` — snapshot in `state.security.secretBindings` and
-in the global store metadata; values only in the store.
+Binding record: `{logicalName, headerName, targetHostPattern, targetPort?, scheme:
+raw|bearer|token|basic, basicUsername?}` (no separate credentialKey — the logicalName IS the
+store key). Snapshot: `state.security.secretBindings`. Store metadata: sidecar
+`~/.asb/secrets/<scope>/<logical>.json` (the binding list for that logical name, written by
+`secret add` alongside the `.bin` value file) — `secret remove` deletes BOTH files.
+
+Preset scope: `vm secret add claude` / `add gh` write to the GLOBAL scope only (they have no
+scope argument; the printed hint says "applies to every sandbox"). A per-sandbox anthropic or
+github binding can be made with the generic form (`vm secret add <id> my-claude --host …`).
 
 ## Presets
 
 | Command | Logical | Bindings |
 |---|---|---|
-| `vm secret add claude` | `anthropic-auth-token` | api.anthropic.com, `Authorization`, bearer |
-| `vm secret add gh` | `github-token` | 3 bindings from ONE value: api.github.com (`Authorization: token <pat>`); github.com + codeload.github.com (`Authorization: Basic base64(x-access-token:<pat>)`) |
+| `vm secret add claude` (global scope only) | `anthropic-auth-token` | api.anthropic.com, `Authorization`, bearer |
+| `vm secret add gh` (global scope only) | `github-token` | 3 bindings from ONE value: api.github.com (`Authorization: token <pat>`); github.com + codeload.github.com (`Authorization: Basic base64(x-access-token:<pat>)`) |
 | `vm secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme …] [--username <u>]` | custom | |
 | `vm secret add <scope> <name> --service <name>` | custom | resolves the service from the sandbox profile's ports.json to `host.agent-sbx.internal:<port>`; profile-declared services bind with explicit `--host/--port` |
 

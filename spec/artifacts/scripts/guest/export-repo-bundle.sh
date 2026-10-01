@@ -51,7 +51,7 @@ peer_head="${11}"
 # `cherry-pick -n` + reset, taking only the snapshot's TREE. So the sentinel never reaches
 # origin and the operator's real git identity (when configured) is left untouched for their
 # actual commits. (The transport base64-encodes this whole script so the outer login
-# shell cannot pre-expand these values; see GuestShell.WrapScriptWithArgs.)
+# shell cannot pre-expand these values; see the base64-shielded login-shell wrapper (ASB-SPEC §guest-channel).)
 export GIT_AUTHOR_NAME="$author_name"
 export GIT_AUTHOR_EMAIL="$author_email"
 export GIT_COMMITTER_NAME="$committer_name"
@@ -88,7 +88,7 @@ fi
 git update-ref "$sync_ref" "$S"
 
 # --- Bundle creation -----------------------------------------------------------------
-# The SAME two-level shape as the push side's CreateSyncRefBundleAsync:
+# The SAME two-level shape as the push side's the export procedure (ASB-SPEC §repo-sync):
 #   1. (Optional) delta-by-merge-base: resolve `mb = merge-base(peerHead, S)` (gated by
 #      cat-file -e so a peerHead we lack is never fed to merge-base), then `--not "$mb"`
 #      guarded by `[ -n "$mb" ]`. The boundary is the best COMMON ancestor of the host's

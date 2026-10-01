@@ -502,3 +502,38 @@ New SPEC-23 closes the "build from specs alone" gaps a fresh-eyes builder would 
 - **C7**: the elevated hostServices re-run inside `vm run` had no defined ordering/exit path —
   pinned as warm-run step 2.5 BEFORE any VM starts (unelevated → remediation + exit 5;
   elevated → apply + continue); §17 elevation matrix rewritten; §13 pointer aligned.
+
+## 2025-10-01 — Audit fixes: majors + minors (spec-audit/AUDIT.md)
+
+Majors: M1 (pentest constants gone from §01; uniform 15G baseline), M2 (host SSH key path
+unified on `~/.asb/ssh/id_ed25519`, ed25519-only for the template token, §01), M3 (§22 tests
+single-profile loading, not the abolished 3-layer merge), M4 (§04 egress netplan: match/
+set-name preamble + nameservers map form), M5 (reconcile-host-nat 4-arg contract), M6
+(agent install/health DEFERRED to first `vm run` — workspace step + §12 + ordering note now
+agree), M7 (per-script sync metadata key lists matching the actual scripts), M8 (ubuntu-user
+EPERM rationale removed from install-repo-bundle.sh), M9 (prepare-workspace-disk: 6th arg +
+rootfs/macOS mode REMOVED — Windows-only product; §08 documents the 5 args + resize2fs step),
+M10 (create-vm.ps1 10-arg contract documented in §03; scripts authoritative for HOW), M11
+(build-template.ps1 owns VHDX creation — §03's CLI-side New-VHD struck), M12 (vm status in
+§00 + §17 tree), M13 (§17 tree: --forget, --workspace-disk, -w on sync), M14 (networkAllow
+keys are LABELS; pooled then port-grouped; default `{}`), M15 (secrets store sidecar schema
+`<logical>.json`; presets global-only; credentialKey field dropped), M16 (writers pinned:
+`gateway-proxy` stamps security.secretsHash; `network` stamps hostServices), M17 (sync scripts
+run as AGENT user, shape 2, pinned in §12), M18 (artifact history sweep: external-topology
+rationale, round-12/13, retired, poc-1-provision, vm proxy-ui, previously — all gone), M19
+(old-source identifiers GitBundleService/WrapScriptWithArgs/CreateSyncRef/SquidAllowlistRenderer/
+ICaInstaller replaced with spec concepts), M20 (§16 resolve-local-path = unmount drive lookup),
+M21 (resize/start/stop elevation clarified — admin or Hyper-V Administrators), M22 (host pull
+path canonicalized), M23 (P10: gateway template has no includes), M24 (P10 records the
+empty-dstdomain-ACL parse decision), M25 (§12 provision = create's workspace step; ssh-key
+block noted).
+
+Minors: m1-m22 (self-referential note, garbled sentence, preflight 8/9 clarification, `-w`
+wording, `vm delete --force` rename, resize dedupe, delete-flow renumber, Default-Switch
+intrinsic note in apply-firewall, SQL constants block in §01, desktop staging path, availability
+marker path, octet-allocation serialization note → §03, CA expiring-soon = 30 days, mount
+preconditions + --drive flag, secrets suite in -suite list, ASB_STATE_ROOT in §22 harness,
+list --json network constant note, binding field names aligned §14↔§23, go:embed empty-dir
+note, install/uninstall.ps1 in §00 artifact map, checkout-host-state wording, host pull path).
+Validation: all guest scripts bash -n clean; all 10 PS parse clean; both templates YAML-valid
+(stubbed).

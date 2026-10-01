@@ -47,10 +47,13 @@ hardcode these; everything is referenced from here.
 | eth0 deprio netplan | `/etc/netplan/91-eth0-deprio.yaml` |
 | cloud-init output log | `/var/log/cloud-init-output.log` |
 | Guest staging dir | `/tmp` (push staging `asb-push-<hex>`, scp staging `asb-scp-push-<hex>`) |
+| Hyper-V availability marker | `~/.asb/.hyperv-available.json` |
+| CA "expiring soon" window | 30 days (drift advisory threshold) |
+| SQL Server (baked) | container `sqlserver`, image `mcr.microsoft.com/mssql/server:2022-latest`, port 1433, SA password `Password01!`, env `SQL_IntegrationTest_{Instance,Username,Password}` = `localhost`/`sa`/`Password01!` |
 | Proxy env files | `/etc/environment`, `/etc/profile.d/proxy.sh`, `/etc/apt/apt.conf.d/95proxy`, `/etc/skel/.npmrc`, `/etc/pip.conf`, `/etc/systemd/system/docker.service.d/proxy.conf`, `/home/agent/.docker/config.json` |
 | htpdate unit | `/etc/systemd/system/asb-htpdate.service` |
 | SQL helper paths | `/usr/local/share/asb/setup-sql.sh`, `/usr/local/share/asb/workspace-CLAUDE.md` |
-| chpasswd staging | `/root/.asb-chpasswd` (console password, both VMs), `/root/.asb-smbpasswd` (SMB) |
+| chpasswd staging | `/root/.asb-chpasswd` (console password, both VMs), `/root/.asb-smbpasswd` (SMB), `/root/.asb-desktop-password` (desktop, §desktop) |
 | sshd drop-in (key-only) | `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf` |
 | SQL login hook | `/etc/profile.d/asb-sql.sh` |
 
@@ -105,7 +108,6 @@ hardcode these; everything is referenced from here.
 | Sandbox cpus / memory / disk | 8 / 16G / 50G (grow-only) |
 | Workspace disk default | 50G (`DefaultWorkspaceDiskSizeBytes = 50×2^30`) |
 | Sandbox template sizing | 2 cpu / 2G / 15G (clones resized up at create) |
-| Pentest template sizing | mem 8G / disk 30G (variant-aware grow-only baseline) |
 | Gateway template sizing | 2 cpu / 2G / 8G (clones inherit; never resized) |
 
 ## Timeouts (per-call)
@@ -116,7 +118,7 @@ hardcode these; everything is referenced from here.
 | VM start (wait running) | 300 |
 | VM stop / delete | 120 |
 | Clone (New-VHD + New-VM) | 300 |
-| Template launch (boot to cloud-init done) | 1800 (TemplateVmLaunchTimeoutSeconds — check 01 source value; set 1800) |
+| Template launch (boot to cloud-init done) | 1800 |
 | SFTP/transfer | 60 (bundle transfers use the sync budgets) |
 | Captured SSH exec | default unbounded; per-call opt-in (GuestCommandTimeout) |
 | Netplan detached apply route-settle poll | bounded (see §network-model) |
@@ -152,7 +154,7 @@ disk baseline is refused (grow-only) with both values in the error.
 | workspace VHDX | `~/.asb/workspaces/<id>.vhdx` |
 | base image | `~/.asb/base/noble-server-cloudimg-amd64.vhdx` |
 | clone VHDX | `~/.asb/sandboxes/<id>/sandbox.vhdx` / `gateway.vhdx` |
-| host SSH key | `~/.ssh/id_ed25519[.pub]` (generated if absent) |
+| host SSH key | `~/.asb/ssh/id_ed25519[.pub]` (CLI-managed; generated if absent; ed25519 only — this key's pubkey feeds the template hash substitution; pre-existing `~/.ssh` keys may be used for connections but NEVER for the template token) |
 | ports config | `~/.asb/profiles/<name>/ports.json` (single file; no defaults/local layers) |
 | profile manifest | `~/.asb/profiles/<name>/profile.json` (`injectGitCredentials`) |
 | agents | `~/.asb/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |

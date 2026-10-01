@@ -17,7 +17,7 @@ This spec set is **self-contained**: it is written to be built from directly.
 **Verbs** (`asb vm <verb>`; the `vm` group is the whole CLI surface):
 
 - Core: `vm new` (`--profile` + `--agent` REQUIRED), `vm build`, `vm list`, `vm start`,
-  `vm stop`, `vm workspace new|delete|list`,
+  `vm stop`, `vm workspace new|delete|list`, `vm status`,
   `vm delete`, `vm run`, `vm shell`, `vm exec`, `vm ssh`, `vm code`, `vm sync push|pull`,
   `vm secret add|list|remove`, `vm gateway logs`
 - Secondary: `vm mount` / `vm unmount` (SMB), `vm resize`
@@ -81,6 +81,7 @@ Embeddable files, self-contained, asb-branded:
 - `scripts/hyperv/*.ps1` — host Hyper-V scripts (positional-args contract; 10 scripts)
 - `scripts/windows/*.ps1` — SMB drive-letter + local-path helpers
 - `shared/asb-sql.sh`, `shared/setup-sql.sh`, `shared/workspace-CLAUDE.md`
+- Repo-root (NOT embedded): `install.ps1`, `uninstall.ps1` (§first-run-and-outputs)
 
 go:embed logical names (pin; template include resolution reads the same tree):
 `templates/<template>`, `scripts/guest/*`, `scripts/hyperv/*`, `scripts/windows/*`, `shared/*`.

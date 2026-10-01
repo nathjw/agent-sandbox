@@ -2,7 +2,7 @@
 # apply-egress-masquerade.sh
 # ============================================================================
 # Rewrites the gateway's NAT/FORWARD path onto the CLI-owned EGRESS NIC, then
-# persists it. Runs POST-CLONE (from create step 6) because the egress NIC does
+# persists it. Runs POST-CLONE (create step `gateway-network`) because the egress NIC does
 # not exist at template-build time and its kernel interface name is not
 # guaranteed — the template bakes NO `-o ethX` MASQUERADE and this script
 # discovers the egress interface by MAC and installs the correct rules.
@@ -64,16 +64,13 @@ iptables -C FORWARD -i "$egress_if" -o "$PRIVNET_IF" -m state --state RELATED,ES
   || iptables -A FORWARD -i "$egress_if" -o "$PRIVNET_IF" -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # --- Lock down INPUT + FORWARD arriving on the egress NIC (SECURITY) --------
-# Under the `external` topology the egress NIC is bridged onto the operator's real corporate LAN
-# with a DHCP'd address, so ANY LAN host could otherwise reach the gateway's Squid proxy (:3128)
-# or dnsmasq (:53) and use it as an open forward proxy — or route a request for a secret-bound host
-# through it. The template's INPUT chain only ADDS `-i privnet` ACCEPTs on a default-ACCEPT policy, so
-# the egress NIC is wide open. Scope a conntrack-based lockdown to THIS NIC (never privnet/loopback/
+# The template's INPUT chain only ADDS `-i privnet` ACCEPTs on a default-ACCEPT policy, so the
+# egress NIC is wide open. Scope a conntrack-based lockdown to THIS NIC (never privnet/loopback/
 # eth0-mgmt, which keep hitting the default ACCEPT policy): accept the gateway's own DHCP-client
-# replies (UDP 67->68) and any egress-INITIATED return traffic (ESTABLISHED,RELATED), then DROP every
-# other LAN-initiated inbound. Harmless under `nat` (that egress NIC faces the CLI-owned host-only
-# /24 and takes a static IP, so nothing legitimately initiates inbound to it). `-C` guards keep this
-# idempotent; the append order guarantees the two ACCEPTs precede the DROP.
+# replies (UDP 67->68) and any egress-INITIATED return traffic (ESTABLISHED,RELATED), then DROP
+# every other inbound. The egress NIC faces the CLI-owned host-only /24 with a static IP, so
+# nothing legitimately initiates inbound to it — the DROP is defense-in-depth. `-C` guards keep
+# this idempotent; the append order guarantees the two ACCEPTs precede the DROP.
 iptables -C INPUT -i "$egress_if" -p udp --sport 67 --dport 68 -j ACCEPT 2>/dev/null \
   || iptables -A INPUT -i "$egress_if" -p udp --sport 67 --dport 68 -j ACCEPT
 iptables -C INPUT -i "$egress_if" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \

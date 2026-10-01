@@ -20,10 +20,9 @@
 #   $6  head             — host HEAD commit SHA to check out
 #   $7  snapshot_commit  — WIP snapshot SHA; when != head there is work-in-progress to replay
 #
-# The bundle file itself is NOT removed here. It is owned by the `ubuntu` transfer user and lives
-# in sticky-bit /tmp, so the `agent` user this script runs as cannot delete it directly; chaining
-# an EPERM `rm` onto the success chain would falsely fail the step. the CLI removes it via a
-# SEPARATE post-install `sudo rm -f` whose exit code is decoupled from this script.
+# The bundle file itself is NOT removed here. Removal is a SEPARATE post-install `sudo rm -f`
+# whose exit code is decoupled from this script (a chained rm would falsely fail the step if
+# the file was already gone).
 #
 # Fail fast on any unexpected git failure so the caller's exit-code check surfaces it.
 set -e

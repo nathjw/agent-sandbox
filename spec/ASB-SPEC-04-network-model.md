@@ -35,8 +35,10 @@ Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercas
     dhcp4: false, addresses: [<ip>/24], routes: [{to: default, via: <gw>}],      # sandbox only
     nameservers: {addresses: [<gw>]}}}}                                          # sandbox only (gateway: none)
   ```
-- **egress** (gateway): `dhcp4: false`, `mtu: 1360`, `addresses: [192.168.63.N/24]`,
-  `routes: [{to: 0.0.0.0/0, via: 192.168.63.1, metric: 50}]`, `nameservers: [1.1.1.1, 8.8.8.8]`.
+- **egress** (gateway): same preamble (`match: {macaddress: M}`, `set-name: egress`),
+  `dhcp4: false`, `mtu: 1360`, `addresses: [192.168.63.N/24]`,
+  `routes: [{to: 0.0.0.0/0, via: 192.168.63.1, metric: 50}]`,
+  `nameservers: {addresses: [1.1.1.1, 8.8.8.8]}` (MAP form — netplan's schema requires it).
 - **eth0 deprio** — BAKED into the template at build time
   (`/etc/netplan/91-eth0-deprio.yaml`: `dhcp4-overrides: {use-routes: false, use-dns: false}` on
   the mgmt NIC name). [POC: the mgmt NIC keeps the name `eth0` on clones — first-NIC naming.]

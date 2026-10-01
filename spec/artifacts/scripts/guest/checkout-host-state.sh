@@ -3,7 +3,7 @@
 # checkout-host-state.sh — the DESTRUCTIVE step of the host→guest "push": move the guest workspace
 # onto the host's exact branch/HEAD, replay any work-in-progress, and (re-)assert upstream tracking.
 #
-# This is the in-guest mirror of the host-side GitBundleService.ApplyBundleToHostAsync checkout step.
+# This is the in-guest mirror of the host-side bundle install's checkout step (§repo-sync).
 # It runs AFTER the non-destructive bundle fetch and the divergence gate (both separate CLI execs):
 # the snapshot commit + its ancestry are already in the guest object store, so this script only
 # reshapes refs + the working tree. Every environment-specific value (paths, branch, commit SHAs,

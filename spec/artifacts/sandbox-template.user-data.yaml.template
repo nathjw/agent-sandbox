@@ -41,12 +41,12 @@ packages:
   # runcmd masks the packaged htpdate.service (its stock config points at Debian's default
   # server list, which is NOT allow-listed and would retry forever) and disables
   # systemd-timesyncd. The REAL unit is asb-htpdate.service, written per-sandbox by
-  # ASB-SPEC §proxy-config because it must carry this sandbox's gateway IP.
+  # ASB-SPEC §sandbox-config because it must carry this sandbox's gateway IP.
   - htpdate
 write_files:
   # Bake every constant env placeholder. Login shells (sudo -iu agent, ssh agent@…,
   # ssh exec … sudo -iu agent …) all source /etc/profile, which sources
-  # /etc/profile.d/*.sh. ASB-SPEC §proxy-config continues to write
+  # /etc/profile.d/*.sh. ASB-SPEC §sandbox-config continues to write
   # /etc/environment + /etc/profile.d/proxy.sh per-sandbox for the GATEWAY-templated
   # HTTP_PROXY/HTTPS_PROXY/NO_PROXY values; the constants below live ONLY here.
   - path: /etc/profile.d/asb-env.sh
@@ -54,7 +54,7 @@ write_files:
     owner: root:root
     content: |
       # Static env exported into every agent login session. See
-      # docs/comments in ASB-SPEC §proxy-config for what each value does;
+      # docs/comments in ASB-SPEC §sandbox-config for what each value does;
       # everything here is a public, non-secret PLACEHOLDER overwritten by the
       # gateway enforcer for headers that need real credentials.
       export NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt
@@ -91,14 +91,14 @@ write_files:
       [ -x /usr/local/lib/protoc-arm64-fix/protoc ] && export PROTOBUF_PROTOC=/usr/local/lib/protoc-arm64-fix/protoc
   # The same two CA hints as asb-env.sh above, restated for pam_env so they also
   # reach NON-LOGIN, NON-INTERACTIVE sessions — `ssh agent@vm '<cmd>'`, `sudo -u agent
-  # bash -c …` — which never source /etc/profile.d/*.sh and so previously ran with no CA
+  # bash -c …` — which never source /etc/profile.d/*.sh and would otherwise run with no CA
   # config at all (node/uv then reject the mitmproxy CA with an opaque TLS error).
   # pam_env always reads /etc/security/pam_env.conf, and the pam_env line in
   # /etc/pam.d/sshd (and in sudo's stack, via common-session-noninteractive) runs for
   # exactly those sessions.
   #
   # Why here and not /etc/environment, the other file pam_env reads: /etc/environment is
-  # owned per-sandbox by ASB-SPEC §proxy-config, which OVERWRITES it wholesale with
+  # owned per-sandbox by ASB-SPEC §sandbox-config, which OVERWRITES it wholesale with
   # the gateway-templated HTTP_PROXY/HTTPS_PROXY/NO_PROXY. Anything baked into it here
   # would be clobbered on the first `vm run`. pam_env.conf keeps the existing ownership
   # split intact: the template owns the constants, the installer owns the per-sandbox values.
@@ -233,7 +233,7 @@ runcmd:
   - 'systemctl disable smbd'
 
   # Time sync: hand the clock to htpdate-over-proxy (asb-htpdate.service, written
-  # per-sandbox with this sandbox's gateway IP by ASB-SPEC §proxy-config).
+  # per-sandbox with this sandbox's gateway IP by ASB-SPEC §sandbox-config).
   #
   # Mask the PACKAGED htpdate.service: its stock config polls Debian's default server list,
   # which is not allow-listed, so it would block on every poll forever. Masking (not just

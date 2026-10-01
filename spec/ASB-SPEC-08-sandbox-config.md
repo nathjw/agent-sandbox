@@ -57,12 +57,14 @@ via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env fo
 
 Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 `<disk_label=asb-data> <mount=/data> <fstab=/etc/fstab> <workspace_dir=/data/workspace>
-<owner=agent:agent>`:
+<owner=agent:agent>` (5 args):
 1. First-time format: `lsblk` TYPE=disk + empty FSTYPE + not the root disk (skips the sr0
    cidata CD-ROM); `mkfs.ext4 -q -L asb-data` (skipped when `blkid -L` already resolves).
 2. fstab append `LABEL=asb-data /data ext4 defaults,nofail 0 2` (idempotent grep) + `mount -a`.
 3. mkdir `/data/workspace`.
 4. chown agent on all paths.
+5. grow-only `resize2fs` on the mount point (idempotent; expands the fs after
+   `vm resize --workspace-disk`).
 Agent state lives per-workspace at `/data/workspace/<name>/agent-home/` (§config-and-agents).
 The grow-only
 `resize2fs` step (§vm-factory --workspace-disk resize) runs here, idempotent.

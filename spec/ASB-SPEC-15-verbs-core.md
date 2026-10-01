@@ -10,7 +10,7 @@ Scan `~/.asb/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
 ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath or `-` + agent),
 hostServices note.
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
-(they're handled by `rm --force`).
+(they're handled by `vm delete --force`).
 
 ## `vm ssh [<id>] [--write]`
 
@@ -46,11 +46,9 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
 VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
 refused on shrink with both values); apply via Hyper-V (§vm-factory); persist new values into
 `state.config.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
-disk; the guest filesystem expands on next start (one-shot grow-only `resize2fs` at workspace
-disk prep, which is idempotent). No flags → print current sizing (VM disk + workspace disk).
-At least one flag required (exit 2).
-No flags → print current sizing. Conflicting/all-empty handling: at least one flag required
-(exit 2).
+disk; the guest filesystem expands on next start (grow-only `resize2fs` at workspace-disk
+prep, idempotent). No flags → print current sizing (VM disk + workspace disk). At least one
+flag required (exit 2).
 
 ## `vm delete [<id>] [--force] [--delete-disk]` (elevated)
 
@@ -59,13 +57,13 @@ cleans orphan clones by suffix-scan when state is missing):
 1. `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` — both VMs (graceful→
    force) + the private vSwitch in one invocation; the CLI then deletes the clone VHDXs
    (template-parent-guarded).
-3. PRESERVE state.json (+ lock/bak), the CA dir, the sandbox-scope secrets, and (default) the
+2. PRESERVE state.json (+ lock/bak), the CA dir, the sandbox-scope secrets, and (default) the
    workspace VHDX — `vm new` adopts the orphaned state and re-attaches everything
    (§create-pipeline preflight 9): `config` + `workspaces` + `workspaceDisk` + `security`
    survive; `vms` is replaced. `--forget` deletes state.json + CA + sandbox secrets instead —
    for "I'm done with this id for good".
-4. Prune `~/.ssh/config` marker block.
-5. (`--delete-disk`) delete the workspace VHDX (refuses if attached to a live VM; orphan check
+3. Prune `~/.ssh/config` marker block.
+4. (`--delete-disk`) delete the workspace VHDX (refuses if attached to a live VM; orphan check
    by name). Default preserves it — the workspace + agent state survive delete→new.
 Confirmation prompt lists what will be removed/preserved.
 
