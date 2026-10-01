@@ -1,0 +1,209 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"asb/internal/config"
+	"asb/internal/create"
+	"asb/internal/gateway"
+	"asb/internal/hyperv"
+	"asb/internal/network"
+	"asb/internal/state"
+	"asb/internal/vmfactory"
+)
+
+// CreateOrchestrator runs the concrete vm new pipeline (§10).
+type CreateOrchestrator struct {
+	Env      *Env
+	Hyperv   *hyperv.Service
+	Factory  *vmfactory.Builder
+	GuestKey []byte
+	Pubkey   string
+	Console  *consoleAdapter
+
+	// concrete dep values (wired in the constructor):
+	hyperv         *hyperv.Service
+	factory        *vmfactory.Builder
+	multi          *multiGuest
+	guestDepsVal   create.GuestDeps
+	gatewayDepsVal create.GatewayDeps
+	sandboxDepsVal create.SandboxDeps
+	syncDepsVal    create.SyncDeps
+	agentDepsVal   create.AgentDeps
+	adoptingOctet  int // -1 = fresh; >=0 = adoption keeps its octet
+}
+
+// consoleAdapter maps the console to create.ConsoleDeps.
+type consoleAdapter struct{ c ConsoleI }
+
+func (a consoleAdapter) Step(id, desc string)       { a.c.Step(id, desc) }
+func (a consoleAdapter) Info(f string, args ...any) { a.c.Info(f, args...) }
+func (a consoleAdapter) Warn(f string, args ...any) { a.c.Warn(f, args...) }
+
+// toServiceRefs converts config host services to the create refs.
+func toServiceRefs(in []config.HostService) []create.HostServiceRef {
+	out := make([]create.HostServiceRef, 0, len(in))
+	for _, s := range in {
+		out = append(out, create.HostServiceRef{Name: s.Name, Port: s.Port})
+	}
+	return out
+}
+
+// CreateInput is the CLI-resolved input for vm new.
+type CreateInput struct {
+	ID                string
+	Profile           *config.Profile
+	Agent             string
+	CPUsFlag          int64
+	MemoryFlag        string
+	DiskFlag          string
+	WorkspaceDiskFlag string
+	HostPath          *string
+	GitIdentity       create.GitIdentity
+}
+
+// PreFlight implements §10 preflight: guards 7/8/9 + adoption decision.
+// Returns (adoptedState, freshSuffix, sizing, error).
+func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*state.State, string, vmfactory.Sizing, error) {
+	st, err := o.loadState(in.ID)
+	if err != nil {
+		return nil, "", vmfactory.Sizing{}, err
+	}
+	suffix := vmfactory.NewSuffix()
+	if st == nil {
+		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
+		return nil, suffix, sizing, err
+	}
+	// state exists: refuse when LIVE VMs (§10 preflight 8); adopt otherwise (9)
+	live := false
+	if st.VMS != nil {
+		for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
+			if ok, err := o.Hyperv.VMExists(ctx, ref.Name); err == nil && ok {
+				live = true
+				break
+			}
+		}
+	}
+	if live {
+		return nil, "", vmfactory.Sizing{}, fmt.Errorf(
+			"sandbox '%s' exists — run 'asb vm delete %s' first", in.ID, in.ID)
+	}
+	// ADOPT: preserve config/workspaces/workspaceDisk/security; replace vms
+	sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, &vmfactory.Sizing{
+		CPUs:               st.Config.Sizing.CPUs,
+		MemoryBytes:        st.Config.Sizing.MemoryBytes,
+		DiskBytes:          st.Config.Sizing.DiskBytes,
+		WorkspaceDiskBytes: st.Config.Sizing.WorkspaceDiskBytes,
+	})
+	if err != nil {
+		return nil, "", vmfactory.Sizing{}, err
+	}
+	return st, suffix, sizing, nil
+}
+
+func (o *CreateOrchestrator) loadState(id string) (*state.State, error) {
+	store := state.NewStore(o.Env.SandboxDir(id))
+	if !store.Exists() {
+		return nil, nil
+	}
+	return store.Load()
+}
+
+// Run executes the whole create flow (preflight + pipeline + tail, §10).
+func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.State, error) {
+	adopted, suffix, sizing, err := o.PreFlight(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	// names (§10 preflight 3)
+	names := create.VMNames{
+		SandboxVM: "asb-sbx-" + in.ID + "-" + suffix,
+		GatewayVM: "asb-gw-" + in.ID + "-" + suffix,
+		PrivateSw: "asb-net-" + in.ID,
+		EgressSw:  "asb-egress",
+	}
+	// octet allocation (§10 step network; scan existing states)
+	octet, err := o.allocateOctet(in.ID)
+	if err != nil {
+		return nil, err
+	}
+	// host IP (egress static; §constants 192.168.63.1)
+	hostIP := "192.168.63.1"
+	// CA (§10 step ca; generated up-front so the early checkpoint carries it)
+	ca, err := gateway.GenerateCA(in.ID)
+	if err != nil {
+		return nil, fmt.Errorf("generate CA: %w", err)
+	}
+	// console password (reuse on adopt; §10 post-pipeline)
+	consolePassword := o.consolePassword(adopted)
+	// state record (grouped schema, §host-layout)
+	st := o.newState(in, adopted, names, octet, sizing, ca, consolePassword)
+	store := state.NewStore(o.Env.SandboxDir(in.ID))
+
+	// effective allowlist + secret sources (§13/§14)
+	entries, err := config.EffectiveAllowlist(in.Profile, gateway.HostServicesHostname)
+	if err != nil {
+		return nil, err
+	}
+	secretSrc, secretsHash, err := o.mergedSecrets(in, st, network.SandboxIP(octet))
+	if err != nil {
+		return nil, err
+	}
+
+	c := &create.Context{
+		Store:   &stateStoreAdapter{store: store},
+		Hyperv:  &createHyperv{o: o, cx: c2(names, octet, sizing, in)},
+		Guest:   o.guestDeps(names),
+		Gateway: o.gatewayDeps(names, ca),
+		Sandbox: o.sandboxDeps(names, ca),
+		Sync:    o.syncDeps(in),
+		Agents:  o.agentDeps(in),
+		State:   &create.StateRecord{ID: in.ID, Status: state.StatusProvisioning},
+		Input: create.Input{
+			ID: in.ID,
+			Profile: &create.ProfileManifest{
+				Name:                 in.Profile.Name,
+				InjectGitCredentials: in.Profile.InjectGitCredentials,
+				HostServices:         toServiceRefs(in.Profile.HostServices),
+			},
+			Agent:             in.Agent,
+			CPUsFlag:          in.CPUsFlag,
+			MemoryFlag:        in.MemoryFlag,
+			DiskFlag:          in.DiskFlag,
+			WorkspaceDiskFlag: in.WorkspaceDiskFlag,
+			HostPath:          in.HostPath,
+		},
+		VMNames:   names,
+		Octet:     octet,
+		GatewayIP: network.GatewayIP(octet),
+		SandboxIP: network.SandboxIP(octet),
+		HostIP:    hostIP,
+		CAMaterial: create.CaMaterial{
+			CertPEM: ca.CertPEM, KeyPEM: ca.KeyPEM,
+			Fingerprint: ca.Fingerprint(), MaterialHash: ca.MaterialHash(),
+		},
+		HostServices:    toServiceRefs(in.Profile.HostServices),
+		TemplateHashes:  o.Factory.TemplateHashes(),
+		TemplateVhdxSbx: o.Factory.TemplateVhdx(state.ImageKeySandbox),
+		TemplateVhdxGw:  o.Factory.TemplateVhdx(state.ImageKeyGateway),
+		GitIdentity:     in.GitIdentity,
+	}
+	c.SetAllowlist(entries)
+	c.SetSecrets(secretSrc)
+
+	// bind guest adapters to the fresh names
+	o.multi.SetVMNames(names.SandboxVM, names.GatewayVM)
+	// templates step pre-work: vm build-if-changed happened in the CLI verb
+	// (elevated); the pipeline asserts freshness.
+	pipeline := create.NewPipeline()
+	pipeline.Console = o.Console
+	if err := pipeline.Run(ctx, c); err != nil {
+		// catch-all → best-effort ProvisioningFailed write (swallow, §10)
+		st.Status = state.StatusProvisioningFailed
+		_ = store.Save(st)
+		return nil, err
+	}
+	_ = secretsHash
+	return o.loadState(in.ID)
+}

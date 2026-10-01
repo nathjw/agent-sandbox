@@ -226,3 +226,32 @@ func remove(p string) error {
 	}
 	return err
 }
+
+// TemplateHashes returns the current content hashes for both image keys
+// (computed at call time from the embedded templates + wired pubkey).
+func (b *Builder) TemplateHashes() map[string]string {
+	out := map[string]string{}
+	for key, file := range map[string]string{
+		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
+		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
+	} {
+		if _, hash, err := ExpandTemplate(b.ArtifactsFS, key, file, b.HostPubkey); err == nil {
+			out[key] = hash
+		}
+	}
+	return out
+}
+
+// TemplateVhdx resolves the live template VHDX path for one image key
+// (build-info templateVmName; empty when unbuilt).
+func (b *Builder) TemplateVhdx(key string) string {
+	bi, err := LoadBuildInfo(b.StateRoot)
+	if err != nil {
+		return ""
+	}
+	p, err := TemplateVhdxFor(b.StateRoot, bi, key)
+	if err != nil {
+		return ""
+	}
+	return p
+}

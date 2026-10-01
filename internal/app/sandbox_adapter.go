@@ -1,0 +1,70 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"asb/internal/guest"
+	"asb/internal/sandbox"
+)
+
+// SandboxAdapter implements create.SandboxDeps against the sandbox VM.
+type SandboxAdapter struct {
+	Guest     *GuestAdapter
+	GatewayIP string
+	CertPEM   string // the generated per-sandbox CA cert (wired at create)
+}
+
+// Pusher impl for sandbox.Configurator backed by the GuestAdapter.
+type adapterPusher struct{ g *GuestAdapter }
+
+func (a adapterPusher) PushText(ctx context.Context, content []byte, finalPath, mode, owner string) error {
+	return a.g.pushText(ctx, content, finalPath, mode, owner)
+}
+func (a adapterPusher) Exec(ctx context.Context, argv []string, _ timeoutAlias) (int, string, string, error) {
+	return a.g.execRoot(ctx, argv, 120*time.Second)
+}
+func (a adapterPusher) PushScript(ctx context.Context, scriptName string, args ...string) (int, string, string, error) {
+	return a.g.pushScript(ctx, scriptName, args...)
+}
+
+// timeoutAlias matches sandbox.Configurator's duration alias.
+type timeoutAlias = int64
+
+// Configurator returns the sandbox.Configurator bound to this VM.
+func (s *SandboxAdapter) Configurator() *sandbox.Configurator {
+	return &sandbox.Configurator{GatewayIP: s.GatewayIP, Guest: adapterPusher{g: s.Guest}}
+}
+
+// PushProxyEnvFiles (§08).
+func (s *SandboxAdapter) PushProxyEnvFiles(ctx context.Context) error {
+	return s.Configurator().Apply(ctx)
+}
+
+// PushCAAndTrust (§08/§gateway).
+func (s *SandboxAdapter) PushCAAndTrust(ctx context.Context) error {
+	return s.Configurator().ApplyCATrust(ctx, s.CertPEM)
+}
+
+// ApplyGitIdentity applies git config as agent (§10 bootstrap: POSIX
+// single-quoted values, never unescaped).
+func (s *SandboxAdapter) ApplyGitIdentity(ctx context.Context, name, email string) error {
+	body := fmt.Sprintf("git config --global user.name %s && git config --global user.email %s",
+		guest.POSIXSingleQuote(name), guest.POSIXSingleQuote(email))
+	exit, _, stderr, err := s.Guest.execRoot(ctx,
+		guest.RootBashScriptInvocation("git-identity",
+			"sudo -u agent bash -lc "+guest.POSIXSingleQuote(body)), 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return fmt.Errorf("git identity apply exit %d: %s", exit, stderr)
+	}
+	return nil
+}
+
+// PrepWorkspaceDisk (§08).
+func (s *SandboxAdapter) PrepWorkspaceDisk(ctx context.Context) error {
+	return s.Configurator().PrepWorkspaceDisk(ctx)
+}

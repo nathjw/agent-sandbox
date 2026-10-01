@@ -1,0 +1,309 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"asb/internal/create"
+	"asb/internal/gateway"
+	"asb/internal/network"
+	"asb/internal/secrets"
+	"asb/internal/state"
+	"asb/internal/vmfactory"
+)
+
+// ---- adapters between app and the create package's interfaces ----
+
+// stateStoreAdapter maps state.Store to create.StateStore.
+type stateStoreAdapter struct{ store *state.Store }
+
+func (a *stateStoreAdapter) Load() (*create.StateRecord, error) {
+	st, err := a.store.Load()
+	if err != nil {
+		return nil, err
+	}
+	return &create.StateRecord{ID: st.ID, Status: st.Status, Raw: nil}, nil
+}
+func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
+	// the orchestrator owns the real state; checkpoints refresh status only
+	st, err := a.store.Load()
+	if err != nil {
+		return err
+	}
+	st.Status = r.Status
+	return a.store.Save(st)
+}
+func (a *stateStoreAdapter) Exists() bool { return a.store.Exists() }
+
+// createHyperv implements create.HypervDeps concretely.
+type createHyperv struct {
+	o  *CreateOrchestrator
+	cx *cloneCtx
+}
+
+func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, natName string) error {
+	return h.o.hyperv.EnsureNetwork(ctx, privateSw, egressSw, hostIP, cidr, natName)
+}
+func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.cloneSandbox(ctx) }
+func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
+func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
+	return h.o.hyperv.ApplyFirewall(ctx, h.cx.names.SandboxVM, h.cx.names.GatewayVM,
+		h.cx.names.PrivateSw, h.cx.gatewayIP, h.cx.names.EgressSw, "192.168.63.0/24", "192.168.63.1", ports)
+}
+func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
+	return h.o.hyperv.StartVM(ctx, vm) // Start-VM + bounded wait-Running
+}
+func (h *createHyperv) GetNicMac(ctx context.Context, vm, sw string) (string, error) {
+	return h.o.hyperv.GetNicMacAddress(ctx, vm, sw)
+}
+func (h *createHyperv) GetVMIP(ctx context.Context, vm string) (string, error) {
+	return h.o.hyperv.GetVMIP(ctx, vm)
+}
+func (h *createHyperv) StopVM(ctx context.Context, vm string) error {
+	return h.o.hyperv.StopVM(ctx, vm)
+}
+func (h *createHyperv) Teardown(ctx context.Context) error {
+	return h.o.hyperv.TeardownSandbox(ctx, h.cx.names.SandboxVM, h.cx.names.GatewayVM, h.cx.names.PrivateSw, 120)
+}
+
+// cloneCtx carries what the clone step needs.
+type cloneCtx struct {
+	o         *CreateOrchestrator
+	names     create.VMNames
+	octet     int
+	sizing    vmfactory.Sizing
+	input     *CreateInput
+	gatewayIP string
+	sandboxIP string
+}
+
+func c2(names create.VMNames, octet int, sizing vmfactory.Sizing, in *CreateInput) *cloneCtx {
+	return &cloneCtx{
+		names: names, octet: octet, sizing: sizing, input: in,
+		gatewayIP: network.GatewayIP(octet), sandboxIP: network.SandboxIP(octet),
+	}
+}
+
+// cloneSandbox clones + starts the sandbox VM (§vm-factory clone; sandbox
+// attaches the workspace VHDX).
+func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
+	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
+	if err != nil {
+		return err
+	}
+	tpl, err := vmfactory.TemplateVhdxFor(cx.o.Env.StateRoot, bi, state.ImageKeySandbox)
+	if err != nil {
+		return err
+	}
+	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "sandbox.vhdx")
+	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
+	diskPath := cx.o.Env.WorkspaceVHDX(cx.input.ID)
+	_ = os.MkdirAll(filepath.Dir(diskPath), 0o755)
+	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
+		VmName:       cx.names.SandboxVM,
+		TemplateVhdx: tpl,
+		CloneVhdx:    vhdx,
+		SizeBytes:    cx.sizing.DiskBytes,
+		MemoryBytes:  cx.sizing.MemoryBytes,
+		CPUs:         cx.sizing.CPUs,
+		PrivateSw:    cx.names.PrivateSw,
+	}, vmfactory.CreateVMOptions{
+		DefaultSwitch:     "Default Switch",
+		WorkspaceDiskPath: diskPath,
+		WorkspaceDiskSize: cx.sizing.WorkspaceDiskBytes,
+	})
+}
+
+// cloneGateway clones + starts the gateway VM (template sizing; egress NIC).
+func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
+	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
+	if err != nil {
+		return err
+	}
+	tpl, err := vmfactory.TemplateVhdxFor(cx.o.Env.StateRoot, bi, state.ImageKeyGateway)
+	if err != nil {
+		return err
+	}
+	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "gateway.vhdx")
+	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
+	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateMemoryBytes), int64(vmfactory.TemplateCPUs)
+	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
+		VmName:       cx.names.GatewayVM,
+		TemplateVhdx: tpl,
+		CloneVhdx:    vhdx,
+		SizeBytes:    sizeBytes,
+		MemoryBytes:  memoryBytes,
+		CPUs:         cpus,
+		PrivateSw:    cx.names.PrivateSw,
+		ExtraSwitch:  []string{cx.names.EgressSw},
+	}, vmfactory.CreateVMOptions{DefaultSwitch: "Default Switch"})
+}
+
+// ---- orchestration deps (wired lazily; nil until the full wiring lands) ----
+
+func (o *CreateOrchestrator) guestDeps(names create.VMNames) create.GuestDeps { return o.guestDepsVal }
+func (o *CreateOrchestrator) gatewayDeps(names create.VMNames, ca *gateway.CA) create.GatewayDeps {
+	return o.gatewayDepsVal
+}
+func (o *CreateOrchestrator) sandboxDeps(names create.VMNames, ca *gateway.CA) create.SandboxDeps {
+	return o.sandboxDepsVal
+}
+func (o *CreateOrchestrator) syncDeps(in *CreateInput) create.SyncDeps { return o.syncDepsVal }
+func (o *CreateOrchestrator) agentDeps(in *CreateInput) create.AgentDeps {
+	return o.agentDepsVal
+}
+
+// allocateOctet scans existing sandbox states (§10 step network; §03
+// concurrency note: serialize via "don't run two creates" in v1).
+func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
+	ids, err := o.Env.ListSandboxIDs()
+	if err != nil {
+		return 0, err
+	}
+	var used []int
+	for _, id := range ids {
+		if id == excludeID && o.adoptingOctet < 0 {
+			continue
+		}
+		st, err := state.NewStore(o.Env.SandboxDir(id)).Load()
+		if err != nil || st.VMS == nil {
+			continue
+		}
+		used = append(used, st.VMS.CIDROctet)
+	}
+	if o.adoptingOctet >= 0 {
+		return o.adoptingOctet, nil // adoption keeps its octet (§10 preflight 9)
+	}
+	return network.AllocateOctet(used)
+}
+
+// mergedSecrets computes the merged binding set + canonical hash (§14).
+func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, sandboxIP string) ([]create.SecretBindingSource, string, error) {
+	store := secrets.NewStore(o.Env.StateRoot)
+	globalList, _ := store.List(secrets.GlobalScope)
+	sandboxList, _ := store.List(in.ID)
+	merged := secrets.MergeBindings(sandboxList, globalList)
+	filtered, warns := secrets.FilterForProfile(merged, in.Profile.InjectGitCredentials)
+	for _, w := range warns {
+		o.Console.Warn("%s", w)
+	}
+	values := map[string]string{}
+	var src []create.SecretBindingSource
+	for _, b := range filtered {
+		sec, err := store.Get(secrets.GlobalScope, b.LogicalName)
+		if err != nil {
+			return nil, "", err
+		}
+		if sec == nil {
+			sec, err = store.Get(in.ID, b.LogicalName)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		missing := sec == nil
+		v := ""
+		if !missing {
+			v = sec.Reveal()
+		}
+		values[b.LogicalName] = orMissing(v)
+		src = append(src, create.SecretBindingSource{
+			LogicalName: b.LogicalName, HeaderName: b.HeaderName,
+			TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort,
+			Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+			Value: v, Missing: missing,
+		})
+	}
+	hash := state.SecretCanonicalHash(filtered, values)
+	return src, hash, nil
+}
+
+func orMissing(v string) string {
+	if v == "" {
+		return "<missing>"
+	}
+	return v
+}
+
+// consolePassword reuses the persisted one on adopt (§10 post-pipeline).
+func (o *CreateOrchestrator) consolePassword(adopted *state.State) string {
+	if adopted != nil && adopted.Config.ConsolePassword != "" {
+		return adopted.Config.ConsolePassword
+	}
+	pw, err := create.NewConsolePassword()
+	if err != nil {
+		return ""
+	}
+	return pw
+}
+
+// newState builds the state record (grouped schema) for the run.
+func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, names create.VMNames,
+	octet int, sizing vmfactory.Sizing, ca *gateway.CA, consolePassword string) *state.State {
+	now := time.Now().UTC().Truncate(time.Second)
+	if adopted != nil {
+		// PRESERVE config/workspaces/workspaceDisk/security; replace vms (§10 pf 9)
+		adopted.VMS = &state.VMS{
+			Sandbox:   state.VMRef{Name: names.SandboxVM, IP: network.SandboxIP(octet)},
+			Gateway:   state.VMRef{Name: names.GatewayVM, IP: network.GatewayIP(octet)},
+			VSwitch:   names.PrivateSw,
+			CIDROctet: octet,
+		}
+		adopted.Status = state.StatusProvisioning
+		adopted.CreatedAt = now
+		o.adoptingOctet = octet // already stamped above
+		return adopted
+	}
+	hostPathNull := in.HostPath == nil
+	_ = hostPathNull
+	var hostPath *string
+	if in.HostPath != nil {
+		h := *in.HostPath
+		hostPath = &h
+	}
+	return &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            in.ID,
+		Status:        state.StatusProvisioning,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		VMS: &state.VMS{
+			Sandbox:   state.VMRef{Name: names.SandboxVM, IP: network.SandboxIP(octet)},
+			Gateway:   state.VMRef{Name: names.GatewayVM, IP: network.GatewayIP(octet)},
+			VSwitch:   names.PrivateSw,
+			CIDROctet: octet,
+		},
+		Config: state.Config{
+			ProfileName: in.Profile.Name,
+			Sizing: state.Sizing{
+				CPUs:               sizing.CPUs,
+				MemoryBytes:        sizing.MemoryBytes,
+				DiskBytes:          sizing.DiskBytes,
+				WorkspaceDiskBytes: sizing.WorkspaceDiskBytes,
+			},
+			ConsolePassword: consolePassword,
+		},
+		Security: state.Security{
+			CAFingerprint:  ca.Fingerprint(),
+			CAMaterialHash: ca.MaterialHash(),
+		},
+		HostServices: []state.HostService{},
+		Workspaces: []state.Workspace{{
+			Name:      "default",
+			InVmPath:  "/data/workspace/default",
+			HostPath:  hostPath,
+			Agent:     in.Agent,
+			CreatedAt: now,
+		}},
+	}
+}
+
+// sortIDs is a helper for deterministic listings.
+func sortIDs(ids []string) { sort.Strings(ids) }
+
+var _ = fmt.Sprintf
+var _ = gateway.HostServicesHostname
+var _ = create.StepOrder
