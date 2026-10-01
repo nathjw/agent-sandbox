@@ -634,3 +634,65 @@ audit rounds (AUDIT.md → VERIFICATION.md → ROUND3.md).
   ssl_bump; `probe.invalid` → 403; direct HTTPS → timeout under the Hyper-V ACL. P10 PASS.
 - `.gitattributes` pins guest shell scripts to LF so Windows worktrees cannot reintroduce the
   observed `$'\r'` bash failures. Updated §01/§03/§04/§06/§07/§09/§20/§22 and artifacts.
+
+## 2026-10-01 — Build-pass corrections (asb Go app; hardware-validated during the build)
+
+Corrections found while building the Go CLI against the running PoC-validated pipeline. Each
+was exercised on real Hyper-V.
+
+- **§cli/§09 (SSH transport)**: seedless clones keep the template hostname — `.mshome.net`
+  DNS names do NOT register for clones. The CLI transport dials the KVP-reported management
+  IPv4 (`Get-VMNetworkAdapter.IPAddresses`) with re-resolution before every connection
+  (§04's rule, generalized); `.mshome.net` remains the USER-facing form (ssh config blocks,
+  banner) with the IP fallback documented. `vm shell`/`vm run` launch (ssh.exe) dials the IP.
+- **§gateway (readiness probe)**: `ss -ltn 'sport = :3128'` output contains `*:3128` when squid
+  binds 0.0.0.0 — the check asserts "contains `:3128`" (the §gateway wording), no
+  word-boundary discipline. Also both the squid-active and deny-fires checks trim stdout
+  (systemctl/curl append `\n`).
+- **§create-pipeline (steps `gateway-network`/`sandbox-config`)**: ONE detached
+  `netplan apply` covers both pushed files on the gateway (privnet + egress; two back-to-back
+  applies race the udev renames). The route-settle poll waits for ALL expected static
+  addresses of the side (gateway: privnet AND egress; sandbox: privnet), bounded 60 s; the
+  management DHCP lease renews during the apply and every reconnect re-resolves via KVP.
+- **§create-pipeline (step `clone`)**: a prior interrupted create may leave clone VHDXs from a
+  DIFFERENT suffix; the create pre-cleans `sandbox.vhdx`/`gateway.vhdx` (template-parent-
+  guarded delete) before `create-vm.ps1` runs (New-VHD refuses existing files).
+- **§gateway (squid first start)**: after the CA install restart, the CLI verifies
+  `systemctl is-active squid` (bounded 30 s) before any `squid -k parse` — without a running
+  squid the pid-file-dependent `-k` commands fail. Failure carries `journalctl -u squid` tail.
+- **§guest-channel (exec argv join)**: `RunCaptured` renders argv as ONE guest-shell string;
+  elements with spaces/quotes ride POSIX single-quotes (bare tokens pass verbatim). The four
+  invocation shapes pass RAW inner strings and the join layer applies quoting EXACTLY ONCE
+  (double-quoting produces mangled far-side commands).
+- **§vm-factory (cloud-init wait)**: `cloud-init status --wait` can exit 1 while a run is
+  mid-flight (status-file race). The wait polls for a TERMINAL status (done|degraded|error)
+  and only then trusts the exit code (0 clean; 2 degraded → warn + continue; error → fail).
+- **§secrets (mount)**: `smbpasswd -s` reads TWO stdin lines (password + confirmation); the
+  staged file carries `pw\npw\n`. The mount flow ALWAYS re-applies smbpasswd (`-a` updates the
+  entry) so host-store and guest agree every mount (credential-store loss → regenerate).
+- **§12/§10 (workspace provision)**: `install-repo-bundle.sh` clones into a staging dir
+  (`/tmp/asb-clone-<hex>`) — the workspace dir already holds `agent-home/`, so an in-place
+  `git clone` fails "destination exists"; the staged tree is then moved into the workspace
+  (agent-home preserved, chown agent). The bundle carries a CLONEABLE ref set: the branch
+  (HEAD resolution on clone), HEAD, and the WIP snapshot ref.
+- **§12 (host export)**: `git add -A` on the temp index can fail on unreadable entries
+  (Windows device-name files such as `NUL`); the export falls back to `add -u` (tracked-only)
+  so the WIP still carries modifications of known files.
+- **§02/§10 (CA persistence)**: the CA material is written to `~/.asb/ca/<id>/` at create
+  (adoption reuses the on-disk material — the recreate path keeps the same CA).
+- **§10 (adoption sizing)**: explicit `--cpus/--memory/--disk/--workspace-disk` flags override
+  the persisted sizing on the ADOPT path too (not adoption-conditional).
+- **§13 (agent validation)**: the run shape requires `{agentHome}` only — `{workspace}` is
+  NOT required (§23's normative claude manifest carries none; the launch wrapper owns cwd).
+- **§23 (claude settings seed)**: when the agent's run shape references
+  `{agentHome}/settings.json` and the agent config/ is empty, the CLI materializes a minimal
+  settings.json at workspace provision so the first launch works.
+- **Environment deviation (NOT a spec change)**: the Win11 build under test refuses outbound
+  SMB client connections to VMnet targets (raw TCP 445 + guest-side smbclient auth verified
+  working; net use/New-SmbMapping/MPR all send zero packets). `vm mount`'s host side is
+  implemented per §16 (MPR) and will work on hosts whose SMB client allows it; the guest side
+  (smbpasswd two-line, smbd enable, share) is validated.
+- **pwsh runner**: pwsh 7.x is the runner binary (no probe/fallback). The §cli escaper's
+  bareword charset is a strict subset of the trigger list `[A-Za-z0-9._\-\/:]` — every other
+  character (including `#`,`|`,`(`,`)`,`=`) triggers quoting; verified against real pwsh
+  re-lexing.
