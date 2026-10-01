@@ -148,7 +148,12 @@ func runTTY(name string, args ...string) int {
 
 func verbGateway(env *app.Env, args []string) int {
 	c := env.Console
-	pos, _, _ := splitFlags(args)
+	// subverb grammar: `asb vm gateway logs [<id>]` (§17)
+	if len(args) == 0 || args[0] != "logs" {
+		c.WriteError("usage: asb vm gateway logs [<id>]")
+		return cli.ExitUsage
+	}
+	pos, _, _ := splitFlags(args[1:])
 	id := ""
 	if len(pos) > 0 {
 		id = pos[0]
@@ -167,7 +172,7 @@ func verbGateway(env *app.Env, args []string) int {
 		c.WriteError("sandbox '%s' has no VM record", id)
 		return cli.ExitFailure
 	}
-	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env)}
+	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
 	color := !c.NoColor
 	_, err = g.Stream(ctxOf(),
 		"sudo tail -F -n 100 /var/log/squid/access.log",
