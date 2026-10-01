@@ -1,0 +1,411 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"asb/internal/app"
+	"asb/internal/cli"
+	"asb/internal/guest"
+	"asb/internal/secrets"
+	"asb/internal/state"
+)
+
+// ---- vm ssh / code / shell / exec (§15) ----
+
+func verbInteractive(env *app.Env, verb string, args []string) int {
+	c := env.Console
+	_, flags, flagSet := splitFlags(args)
+	wsName := flagOrEmpty(flags, "w")
+	if wsName == "" {
+		wsName = "default"
+	}
+	id, err := resolveExistingID(env, args)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if st.VMS == nil {
+		c.WriteError("sandbox '%s' has no VM record — recreate with 'asb vm new'", id)
+		return cli.ExitFailure
+	}
+	ws := st.WorkspaceByName(wsName)
+	if ws == nil {
+		c.WriteError("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first", wsName, id, wsName)
+		return cli.ExitFailure
+	}
+	keyPath := keyPathOf(env)
+	alias := "asb-" + st.VMS.Sandbox.Name
+	switch verb {
+	case "ssh":
+		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)
+		if hasFlag(flagSet, "write") {
+			cfgPath := sshConfigPath()
+			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
+				c.WriteError("%v", err)
+				return cli.ExitFailure
+			}
+			c.Success("ssh config block written to %s", cfgPath)
+			return cli.ExitOK
+		}
+		fmt.Fprintln(c.Out, block)
+		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name))
+		return cli.ExitOK
+	case "code":
+		// ensure ssh block → launch code --remote ssh-remote+<alias> (§15)
+		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		if _, err := os.Stat(codePath()); err != nil {
+			c.WriteError("the VS Code CLI ('code') was not found on PATH")
+			return cli.ExitFailure
+		}
+		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
+	case "shell":
+		// ssh -t <alias> direct login shell as agent (§15; no fallback)
+		inner := fmt.Sprintf("cd %s && exec bash -l", guest.POSIXSingleQuote(ws.InVmPath))
+		return runSSHInteractive(keyPath, st.VMS.Sandbox.Name, inner)
+	case "exec":
+		// captured exec as agent (shape 2); no command → exit 2 (§15)
+		pos, _, _ := splitFlags(args)
+		if len(pos) == 0 {
+			c.WriteError("vm exec requires a command after '--'")
+			return cli.ExitUsage
+		}
+		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env)}
+		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(pos, " "))
+		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		fmt.Fprint(os.Stdout, stdout)
+		fmt.Fprint(os.Stderr, stderr)
+		return exit
+	}
+	c.WriteError("unreachable verb %q", verb)
+	return cli.ExitFailure
+}
+
+func sshConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".ssh", "config")
+}
+
+func codePath() string {
+	return filepath.Join("C:", "Program Files", "Microsoft VS Code", "bin", "code.cmd")
+}
+
+// runSSHInteractive launches ssh.exe with a forced PTY (§09: ssh.exe
+// subprocess for interactive TTY only; exit code propagated).
+func runSSHInteractive(keyPath, vmName, inner string) int {
+	ssh := findSSH()
+	cmd := execCmd(ssh, "-t", "-i", keyPath,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"agent@"+vmName+".mshome.net", "bash -lc "+guest.POSIXSingleQuote(inner))
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(interface{ ExitCode() int }); ok {
+			return ee.ExitCode()
+		}
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// runTTY launches a host-side TTY program with stdio inherited.
+func runTTY(name string, args ...string) int {
+	cmd := execCmd(name, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(interface{ ExitCode() int }); ok {
+			return ee.ExitCode()
+		}
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// ---- vm gateway logs (§15; ssh.exe streaming, colour-coded) ----
+
+func verbGateway(env *app.Env, args []string) int {
+	c := env.Console
+	pos, _, _ := splitFlags(args)
+	id := ""
+	if len(pos) > 0 {
+		id = pos[0]
+	}
+	id, err := cli.ResolveID(id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		c.WriteError("no state for sandbox '%s'", id)
+		return cli.ExitFailure
+	}
+	if st.VMS == nil {
+		c.WriteError("sandbox '%s' has no VM record", id)
+		return cli.ExitFailure
+	}
+	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env)}
+	color := !c.NoColor
+	_, err = g.Stream(ctxOf(),
+		"sudo tail -F -n 100 /var/log/squid/access.log",
+		func(line string) {
+			fmt.Fprintln(os.Stdout, app.ColorAccessLine(line, color))
+		})
+	if err != nil {
+		c.WriteError("log stream: %v", err)
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// ---- vm secret (§14) ----
+
+func verbSecret(env *app.Env, args []string) int {
+	c := env.Console
+	if len(args) == 0 {
+		c.WriteError("usage: asb vm secret add|list|remove …")
+		return cli.ExitUsage
+	}
+	sub, rest := args[0], args[1:]
+	store := secrets.NewStore(env.StateRoot)
+	switch sub {
+	case "add":
+		return secretAdd(env, store, rest)
+	case "list":
+		scope := scopeOf(rest)
+		bindings, err := store.List(scope)
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		if hasFlag(flagSetOf(rest), "json") {
+			type jsonBinding struct {
+				TargetHostPattern string `json:"targetHostPattern"`
+				HeaderName        string `json:"headerName"`
+				Scheme            string `json:"scheme"`
+				BasicUsername     string `json:"basicUsername,omitempty"`
+			}
+			type jsonSecret struct {
+				LogicalName string        `json:"logicalName"`
+				Bindings    []jsonBinding `json:"bindings"`
+			}
+			out := map[string]any{"scope": scopeName(scope), "secrets": []jsonSecret{}}
+			seen := map[string]*jsonSecret{}
+			for _, b := range bindings {
+				js, ok := seen[b.LogicalName]
+				if !ok {
+					js = &jsonSecret{LogicalName: b.LogicalName}
+					seen[b.LogicalName] = js
+					out["secrets"] = append(out["secrets"].([]jsonSecret), *js)
+				}
+				js.Bindings = append(js.Bindings, jsonBinding{
+					TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
+					Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+				})
+			}
+			fmt.Fprintln(c.Out, jsonOut(out))
+			return cli.ExitOK
+		}
+		byLogical := map[string][]state.BindingRecord{}
+		for _, b := range bindings {
+			byLogical[b.LogicalName] = append(byLogical[b.LogicalName], b)
+		}
+		for name, bs := range byLogical {
+			c.WriteLine("%s (%d bindings)", name, len(bs))
+			for _, b := range bs {
+				c.WriteLine("  %s → %s [%s]", b.HeaderName, b.TargetHostPattern, b.Scheme)
+			}
+		}
+		return cli.ExitOK
+	case "remove":
+		pos, _, _ := splitFlags(rest)
+		if len(pos) < 2 {
+			c.WriteError("usage: asb vm secret remove <scope> <name>")
+			return cli.ExitUsage
+		}
+		if err := store.Remove(scopeToken(pos[0]), pos[1]); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		c.Success("secret '%s' removed from %s", pos[1], pos[0])
+		return cli.ExitOK
+	}
+	c.WriteError("unknown secret subverb %q", sub)
+	return cli.ExitUsage
+}
+
+func scopeOf(args []string) string {
+	pos, _, _ := splitFlags(args)
+	if len(pos) > 0 && pos[0] != "global" && pos[0] != "claude" && pos[0] != "gh" {
+		return pos[0]
+	}
+	return secrets.GlobalScope
+}
+
+func scopeToken(s string) string {
+	if s == "global" {
+		return secrets.GlobalScope
+	}
+	return s
+}
+
+func scopeName(scope string) string { return scope }
+
+// secretAdd handles presets (claude/gh → global only) + the generic form.
+func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
+	c := env.Console
+	pos, _, _ := splitFlags(args)
+	if len(pos) == 0 {
+		c.WriteError("usage: asb vm secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
+		return cli.ExitUsage
+	}
+	// presets: global scope only (§14)
+	switch pos[0] {
+	case "claude", "gh":
+		value, err := readSecretValue()
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
+		var logical string
+		var bindings []state.BindingRecord
+		if pos[0] == "claude" {
+			logical, bindings = secrets.PresetClaude()
+		} else {
+			logical, bindings = secrets.PresetGH()
+		}
+		if err := store.Set(secrets.GlobalScope, logical, secrets.NewSecret(value), bindings); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		c.Success("secret '%s' stored (applies to every sandbox on next run/new)", logical)
+		return cli.ExitOK
+	}
+	// generic form
+	scope := pos[0]
+	logical := pos[1]
+	host := flagOrEmpty(flagMapOf(args), "host")
+	if host == "" {
+		c.WriteError("--host is required (or use the claude/gh presets)")
+		return cli.ExitUsage
+	}
+	header := flagOrEmpty(flagMapOf(args), "header")
+	if header == "" {
+		header = "Authorization"
+	}
+	scheme := flagOrEmpty(flagMapOf(args), "scheme")
+	if scheme == "" {
+		scheme = "bearer"
+	}
+	port := int(parseI64(flagOrEmpty(flagMapOf(args), "port")))
+	binding := state.BindingRecord{
+		LogicalName: logical, HeaderName: header,
+		TargetHostPattern: host, TargetPort: port, Scheme: scheme,
+		BasicUsername: flagOrEmpty(flagMapOf(args), "username"),
+	}
+	value, err := readSecretValue()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	if err := store.Set(scope, logical, secrets.NewSecret(value), []state.BindingRecord{binding}); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.Success("secret '%s' stored in scope '%s' (takes effect on next run/new)", logical, scope)
+	return cli.ExitOK
+}
+
+func flagMapOf(args []string) map[string]string {
+	_, flags, _ := splitFlags(args)
+	return flags
+}
+
+// readSecretValue reads the value from stdin (never argv; §14 UX).
+func readSecretValue() (string, error) {
+	fi, err := os.Stdin.Stat()
+	if err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+		// hidden prompt fallback via stdlib (term.ReadPassword without x/term)
+		fmt.Fprint(os.Stderr, "secret value: ")
+		reader := bufio.NewReader(os.Stdin)
+		line, err := reader.ReadString('\n')
+		if err != nil && line == "" {
+			return "", err
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(raw), "\r\n"), nil
+}
+
+// ---- vm mount / unmount (§16) — wired via internal/smbmount ----
+
+func verbMount(env *app.Env, verb string, args []string) int {
+	c := env.Console
+	id, err := resolveExistingID(env, args)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if st.VMS == nil {
+		c.WriteError("sandbox '%s' has no VM record", id)
+		return cli.ExitFailure
+	}
+	_, flags, _ := splitFlags(args)
+	drive := flagOrEmpty(flags, "drive")
+	if verb == "mount" {
+		if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		c.WriteLine("heavy IO guidance: builds/npm installs are faster in-VM ('asb vm code' / 'asb vm shell'); 'asb vm mount' is for host-editor/browse.")
+		return cli.ExitOK
+	}
+	if err := app.UnmountSandbox(ctxOf(), env, st, drive); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+var _ = time.Second
+
+// findSSH / execCmd / jsonOut helpers (ssh.exe locator per §09).
+func findSSH() string { return app.FindSSH() }
+
+func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
+
+func jsonOut(v any) string {
+	raw, _ := json.MarshalIndent(v, "", "  ")
+	return string(raw)
+}

@@ -217,3 +217,19 @@ func (s *Service) ConnectNic(ctx context.Context, vm, switchName string) error {
 
 // Runner exposes the underlying runner (for vmfactory orchestration).
 func (s *Service) Runner() *Runner { return s.runner }
+
+// ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing;
+// Stopped-only enforced at the CLI layer).
+func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes int64, vhdxPath string, diskBytes int64) error {
+	script := fmt.Sprintf(
+		"Set-VMProcessor -VMName %s -Count %d; Set-VMMemory -VMName %s -DynamicMemoryEnabled $false -StartupBytes %d; Resize-VHD -Path %s -SizeBytes %d",
+		psSingleQuote(vm), cpus, psSingleQuote(vm), memoryBytes, psSingleQuote(vhdxPath), diskBytes)
+	_, err := s.runner.Run(ctx, script)
+	return err
+}
+
+// ResizeVHD grows one VHDX (grow-only enforced by callers).
+func (s *Service) ResizeVHD(ctx context.Context, vhdxPath string, sizeBytes int64) error {
+	_, err := s.runner.Run(ctx, fmt.Sprintf("Resize-VHD -Path %s -SizeBytes %d", psSingleQuote(vhdxPath), sizeBytes))
+	return err
+}

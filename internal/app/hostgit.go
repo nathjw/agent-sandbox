@@ -1,0 +1,313 @@
+//go:build windows
+
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"asb/internal/guest"
+	"asb/internal/state"
+)
+
+// Host-side git + sync plumbing (Windows build; §12 host bundle service).
+
+// probeGit reads user.name/email from the repo dir's git config.
+func probeGit(dir string) (name, email string) {
+	name = gitOut(dir, "user.name")
+	email = gitOut(dir, "user.email")
+	return name, email
+}
+
+func gitOut(dir, key string) string {
+	out, err := exec.Command("git", "-C", dir, "config", "--get", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// inspectHostRepo runs the host-side inspect (mirrors inspect-repo.sh, §12).
+func inspectHostRepo(dir string) *hostRepoMeta {
+	m := &hostRepoMeta{}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return m
+	}
+	m.isGitRepo = true
+	m.branch = gitOut(dir, "branch") // via rev-parse below
+	if b := gitOutDir(dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "" {
+		m.branch = b
+	}
+	m.head = gitOutDir(dir, "rev-parse", "HEAD")
+	m.origin = gitOutDir(dir, "config", "--get", "remote.origin.url")
+	if out := gitOutDir(dir, "status", "--porcelain"); out != "" {
+		m.dirty = true
+	}
+	return m
+}
+
+type hostRepoMeta struct {
+	isGitRepo bool
+	dirty     bool
+	branch    string
+	head      string
+	origin    string
+	hasWIP    bool
+}
+
+func (m *hostRepoMeta) IsGitRepo() bool { return m.isGitRepo }
+func (m *hostRepoMeta) IsDirty() bool   { return m.dirty }
+func (m *hostRepoMeta) Branch() string  { return m.branch }
+func (m *hostRepoMeta) Head() string    { return m.head }
+func (m *hostRepoMeta) Origin() string  { return m.origin }
+
+func gitOutDir(dir string, args ...string) string {
+	full := append([]string{"-C", dir}, args...)
+	out, err := exec.Command("git", full...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// exportHostBundle exports the host repo state per §12 host export:
+// temp index (GIT_INDEX_FILE) + add -A + write-tree + commit-tree on
+// refs/asb/sync + bundle create.
+func exportHostBundle(hostPath string) (bundlePath string, meta map[string]string, err error) {
+	tmp := tempPath("asb-sync-host.bundle")
+	meta = map[string]string{}
+	meta["branch"] = gitOutDir(hostPath, "rev-parse", "--abbrev-ref", "HEAD")
+	meta["head"] = gitOutDir(hostPath, "rev-parse", "HEAD")
+	meta["origin"] = gitOutDir(hostPath, "config", "--get", "remote.origin.url")
+
+	// WIP snapshot on a temp index (skips gitignored via add -A semantics)
+	idx := tempPath("asb-sync-index")
+	defer func() { _ = os.Remove(idx) }()
+	snap := hostSnapshotCommit(hostPath, idx)
+	meta["snapshot"] = snap
+
+	peer := ""
+	if meta["head"] != "" {
+		peer = meta["head"]
+	}
+	args := []string{"-C", hostPath, "bundle", "create", tmp}
+	if peer != "" {
+		args = append(args, peer)
+	}
+	args = append(args, "refs/asb/sync")
+	cmd := exec.Command("git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		// no WIP: bundle just the head
+		args = []string{"-C", hostPath, "bundle", "create", tmp, meta["head"]}
+		cmd2 := exec.Command("git", args...)
+		cmd2.Stderr = &stderr
+		if err2 := cmd2.Run(); err2 != nil {
+			return "", meta, fmt.Errorf("git bundle create: %v: %s", err2, strings.TrimSpace(stderr.String()))
+		}
+	}
+	meta["repo"] = filepath.Base(hostPath)
+	return tmp, meta, nil
+}
+
+// hostSnapshotCommit creates the WIP snapshot commit on refs/asb/sync.
+func hostSnapshotCommit(hostPath, indexFile string) string {
+	// copy index; add -A into it; write-tree; commit-tree
+	if b, err := os.ReadFile(filepath.Join(hostPath, ".git", "index")); err == nil {
+		_ = os.WriteFile(indexFile, b, 0o600)
+	} else {
+		_ = os.Remove(indexFile)
+	}
+	env := append(os.Environ(), "GIT_INDEX_FILE="+indexFile)
+	do := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", hostPath}, args...)...)
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	_ = do("read-tree", "HEAD")
+	do("add", "-A")
+	tree := do("write-tree")
+	if tree == "" {
+		return ""
+	}
+	commit := do("commit-tree", tree, "-p", "HEAD",
+		"-m", "asb provisioning snapshot")
+	if commit == "" {
+		return ""
+	}
+	_ = do("update-ref", "refs/asb/sync", commit)
+	return commit
+}
+
+// installHostBundle applies a pulled bundle into the host dir (§12 host pull
+// path: clone bundle → re-point origin → checkout -B → replay WIP → swap).
+func installHostBundle(bundlePath, hostPath string, meta map[string]string) error {
+	if err := os.MkdirAll(hostPath, 0o755); err != nil {
+		return err
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", hostPath}, args...)...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), orErr(err, stderr)
+	}
+	if _, err := run("fetch", bundlePath, "refs/asb/sync:refs/asb/sync", meta["head"]+":refs/heads/asb-pull"); err != nil {
+		return fmt.Errorf("bundle fetch: %w", err)
+	}
+	if meta["branch"] != "" && meta["branch"] != "HEAD" {
+		_, _ = run("checkout", "-B", meta["branch"], meta["head"])
+	} else if meta["head"] != "" {
+		_, _ = run("checkout", "--force", meta["head"])
+	}
+	// replay the WIP snapshot as uncommitted changes (checkout the snapshot tree)
+	if snap := meta["snapshot"]; snap != "" {
+		_, _ = run("checkout", snap, "--", ".")
+	}
+	_, _ = run("update-ref", "-d", "refs/asb/sync")
+	_, _ = run("branch", "-D", "asb-pull")
+	// post-mirror best-effort fetch (non-throwing; offline-safe, §12 step 7)
+	_, _ = run("fetch", "origin")
+	return nil
+}
+
+// hostStash stashes the destination prior state (recoverable via stash list).
+func hostStash(dir string) error {
+	cmd := exec.Command("git", "-C", dir, "stash", "push", "--include-untracked", "-m", "asb sync pre-push")
+	return cmd.Run()
+}
+
+func orErr(err error, stderr bytes.Buffer) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+}
+
+func tempPath(name string) string {
+	dir := os.TempDir()
+	return filepath.Join(dir, name)
+}
+
+func osRemove(p string) error {
+	err := os.Remove(p)
+	if err != nil && os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// ---- guest-side counterparts on the adapter ----
+
+// Reach probes SSH reachability (§12 step 1).
+func (g *GuestAdapter) Reach(ctx context.Context) error {
+	c, err := g.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.Reachable(ctx)
+}
+
+// PushBundle SFTPs a host bundle to the guest (staged; §12).
+func (g *GuestAdapter) PushBundle(ctx context.Context, hostPath, guestPath string) error {
+	raw, err := os.ReadFile(hostPath)
+	if err != nil {
+		return err
+	}
+	return g.pushText(ctx, raw, guestPath, "0644", "agent:agent")
+}
+
+// InspectRepo runs inspect-repo.sh in-guest (shape 2, agent user, §12/M17).
+func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncMetadata, error) {
+	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/inspect-repo.sh", inVmPath)
+	if err != nil {
+		return nil, err
+	}
+	if exit != 0 {
+		return nil, fmt.Errorf("inspect-repo exit %d: %s", exit, stderr)
+	}
+	return parseSyncMetadata(stdout), nil
+}
+
+// ExportBundle runs export-repo-bundle.sh in-guest and returns the metadata.
+func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath string) (string, map[string]string, error) {
+	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/export-repo-bundle.sh", inVmPath)
+	if err != nil {
+		return "", nil, err
+	}
+	if exit != 0 {
+		return "", nil, fmt.Errorf("export-repo-bundle exit %d: %s", exit, stderr)
+	}
+	meta := map[string]string{}
+	for _, line := range strings.Split(stdout, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k != "" && !strings.Contains(k, " ") {
+			meta[k] = v
+		}
+	}
+	return tempPath("asb-sync.bundle"), meta, nil
+}
+
+// GuestStash stashes the guest destination (§12 step 5).
+func (g *GuestAdapter) GuestStash(ctx context.Context, inVmPath string) error {
+	inner := fmt.Sprintf("cd %s && git stash push --include-untracked -m 'asb sync pre-push' || true",
+		guest.POSIXSingleQuote(inVmPath))
+	_, _, _, err := g.execRoot(ctx, guest.DirectAgentArgs(inner), 60*time.Second)
+	return err
+}
+
+// ExecCaptured exposes the captured exec to verbs (0 = unbounded, §09).
+func (g *GuestAdapter) ExecCaptured(ctx context.Context, argv []string, timeoutSecs int64) (int, string, string, error) {
+	var d time.Duration
+	if timeoutSecs > 0 {
+		d = time.Duration(timeoutSecs) * time.Second
+	}
+	return g.execRoot(ctx, argv, d)
+}
+
+// Stream tails a log in-process (§15 vm gateway logs).
+func (g *GuestAdapter) Stream(ctx context.Context, command string, onLine func(string)) (int, error) {
+	return g.RunStreaming(ctx, command, onLine)
+}
+
+// RunCheck exposes one readiness check execution to the status verb.
+func (g *GatewayAdapter) RunCheck(ctx context.Context, check readinessCheckAlias) (int, string, string, error) {
+	return g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("readiness", check.Cmd), 15*time.Second)
+}
+
+// ---- sizing application (§03 vm resize) ----
+
+// StopAll stops sandbox then gateway (§11 vm stop order).
+func (f *RunFlow) StopAll(ctx context.Context, st *state.State) error {
+	if st.VMS == nil {
+		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
+	}
+	if err := f.Hyperv.StopVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		return err
+	}
+	return f.Hyperv.StopVM(ctx, st.VMS.Gateway.Name)
+}
+
+// LoadState re-exports state loading for the verbs.
+func (f *RunFlow) LoadState(id string) (*state.State, error) { return f.loadState(id) }
+
+// MountSandbox / UnmountSandbox wire the SMB mount (§16) — implemented over
+// internal/smbmount (deferred to the mount slice).
+func MountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
+	return mountSandbox(ctx, env, st, drive)
+}
+
+func UnmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
+	return unmountSandbox(ctx, env, st, drive)
+}

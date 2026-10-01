@@ -61,10 +61,16 @@ func (c *Console) WriteLine(format string, args ...any) {
 	fmt.Fprintf(c.Out, strings.TrimSuffix(format, "\n")+"\n", args...)
 }
 
+// Info aliases WriteLine (the orchestrator surface name).
+func (c *Console) Info(format string, args ...any) { c.WriteLine(format, args...) }
+
 // WriteWarning writes a yellow warning (stderr, §cli).
 func (c *Console) WriteWarning(format string, args ...any) {
 	fmt.Fprintf(c.Err, "%s\n", c.color(ansiYellow, "warning: "+fmt.Sprintf(format, args...)))
 }
+
+// Warn aliases WriteWarning (the orchestrator surface name).
+func (c *Console) Warn(format string, args ...any) { c.WriteWarning(format, args...) }
 
 // WriteError writes a red error (stderr, §cli).
 func (c *Console) WriteError(format string, args ...any) {

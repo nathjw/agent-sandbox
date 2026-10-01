@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -125,4 +126,39 @@ func (v *vmfactoryAlias) sandboxHash() (string, error) {
 	b := &vmfactory.Builder{StateRoot: v.env.StateRoot}
 	hashes := b.TemplateHashes()
 	return hashes["sandbox"], nil
+}
+
+// ProbeGitConfig reads user.name/email from the repo dir's git config.
+func ProbeGitConfig(dir string) (name, email string) {
+	return probeGit(dir)
+}
+
+// LoadGitIdentity / SaveGitIdentity re-exported at package level.
+func LoadGitIdentity(stateRoot string) (*state.GitIdentity, error) { return loadGitIdentity(stateRoot) }
+func SaveGitIdentity(stateRoot string, id *state.GitIdentity) error {
+	return saveGitIdentity(stateRoot, id)
+}
+
+// DriftAdvisories surfaces the §11 drift warnings for status/start.
+func DriftAdvisories(ctx context.Context, env *Env, st *state.State) []string {
+	r := &RunFlow{Env: env, Console: nopConsole()}
+	// reuse the drift path via a warn collector
+	var out []string
+	r.Console = collectorConsole{f: func(format string, args ...any) {
+		out = append(out, sprintf(format, args...))
+	}}
+	r.driftAdvisories(ctx, st)
+	return out
+}
+
+func nopConsole() ConsoleI { return collectorConsole{f: func(string, ...any) {}} }
+
+type collectorConsole struct{ f func(string, ...any) }
+
+func (c collectorConsole) Step(id, d string)       {}
+func (c collectorConsole) Info(f string, a ...any) {}
+func (c collectorConsole) Warn(f string, a ...any) { c.f(f, a...) }
+
+func sprintf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
 }

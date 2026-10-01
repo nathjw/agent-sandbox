@@ -1,0 +1,420 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"asb/internal/agents"
+	"asb/internal/config"
+	"asb/internal/create"
+	"asb/internal/gateway"
+	"asb/internal/guest"
+	"asb/internal/hyperv"
+	"asb/internal/network"
+	"asb/internal/state"
+	"asb/internal/vmfactory"
+)
+
+// ---- delete (§15: teardown → preserve state → prune ssh block) ----
+
+// DeleteOptions carries the delete flags.
+type DeleteOptions struct {
+	Force      bool
+	Forget     bool
+	DeleteDisk bool
+}
+
+// DeleteSandbox implements §15 vm delete: teardown-sandbox.ps1 (both VMs +
+// private vSwitch) + CLI-side clone VHDX deletion (template-parent guard);
+// PRESERVE state.json/CA/secrets/workspace VHDX by default; --forget deletes
+// state.json + CA + sandbox secrets; prune the ssh config block.
+func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions) error {
+	store := state.NewStore(env.SandboxDir(id))
+	var st *state.State
+	if store.Exists() {
+		s, err := store.Load()
+		if err == nil {
+			st = s
+		}
+	}
+	svc := NewService(env)
+	if st != nil && st.VMS != nil {
+		if err := svc.TeardownSandbox(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name, st.VMS.VSwitch, 120); err != nil && !opts.Force {
+			return fmt.Errorf("teardown: %w", err)
+		}
+		// clone VHDXs (template-parent guarded)
+		f := &vmfactory.Builder{StateRoot: env.StateRoot}
+		for _, vhdx := range []string{"sandbox.vhdx", "gateway.vhdx"} {
+			p := filepath.Join(env.SandboxDir(id), vhdx)
+			if err := f.DeleteCloneVhdx(ctx, p); err != nil && !opts.Force {
+				return fmt.Errorf("delete %s: %w", vhdx, err)
+			}
+		}
+		// prune the ssh config block (§09)
+		_ = guest.PruneSSHBlock(sshConfigPath(), "asb-"+st.VMS.Sandbox.Name)
+	}
+	if opts.Forget {
+		// delete state.json + CA + sandbox secrets (§15)
+		_ = os.RemoveAll(env.SandboxDir(id))
+		_ = os.RemoveAll(env.CADir(id))
+		_ = os.RemoveAll(filepath.Join(env.StateRoot, "secrets", id))
+		return nil
+	}
+	// default: PRESERVE state (+ workspace VHDX unless --delete-disk)
+	if opts.DeleteDisk && st != nil {
+		// refuses if attached to a live VM; orphan check by name (§15)
+		if st.VMS != nil {
+			if ok, _ := svc.VMExists(ctx, st.VMS.Sandbox.Name); ok {
+				return fmt.Errorf("workspace disk is attached to a live VM; stop the sandbox first")
+			}
+		}
+		if st.WorkspaceDisk != nil {
+			if err := os.Remove(st.WorkspaceDisk.Path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func sshConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".ssh", "config")
+}
+
+// ---- resize (§15/§03: Stopped-only; grow-only; persist) ----
+
+// ResizeSandbox applies cpu/memory/disk/workspace-disk changes.
+func ResizeSandbox(ctx context.Context, env *Env, args []string, cpus int64, mem, disk, wsd string) error {
+	id, err := resolveIDFrom(args)
+	if err != nil {
+		return err
+	}
+	store := state.NewStore(env.SandboxDir(id))
+	st, err := store.Load()
+	if err != nil {
+		return err
+	}
+	if st.VMS == nil {
+		return fmt.Errorf("sandbox '%s' has no VM record", id)
+	}
+	svc := NewService(env)
+	// VM must be Stopped (§15)
+	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
+		s, err := svc.GetVMState(ctx, ref.Name)
+		if err != nil {
+			return err
+		}
+		if s == hyperv.VMRunning || s == hyperv.VMPaused || s == hyperv.VMSaved {
+			return fmt.Errorf("VM must be stopped to resize ('asb vm stop %s' first)", id)
+		}
+	}
+	// resolve new sizing (grow-only vs persisted, §03)
+	newSizing, err := vmfactory.ResolveSizing(cpus, mem, disk, &vmfactory.Sizing{
+		CPUs:               st.Config.Sizing.CPUs,
+		MemoryBytes:        st.Config.Sizing.MemoryBytes,
+		DiskBytes:          st.Config.Sizing.DiskBytes,
+		WorkspaceDiskBytes: st.Config.Sizing.WorkspaceDiskBytes,
+	})
+	if err != nil {
+		return err
+	}
+	if newSizing.MemoryBytes < st.Config.Sizing.MemoryBytes || newSizing.DiskBytes < st.Config.Sizing.DiskBytes {
+		return fmt.Errorf("resize is grow-only (current memory=%d disk=%d; requested memory=%d disk=%d)",
+			st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, newSizing.MemoryBytes, newSizing.DiskBytes)
+	}
+	if newSizing.WorkspaceDiskBytes < st.Config.Sizing.WorkspaceDiskBytes {
+		return fmt.Errorf("workspace disk resize is grow-only (current=%d)", st.Config.Sizing.WorkspaceDiskBytes)
+	}
+	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing)
+	sbxVhdx := filepath.Join(env.SandboxDir(id), "sandbox.vhdx")
+	if err := svc.ApplySizing(ctx, st.VMS.Sandbox.Name, newSizing.CPUs, newSizing.MemoryBytes, sbxVhdx, newSizing.DiskBytes); err != nil {
+		return err
+	}
+	// workspace disk (Resize-VHD; guest ext4 expands on next boot via prep)
+	if wsd != "" || newSizing.WorkspaceDiskBytes != st.Config.Sizing.WorkspaceDiskBytes {
+		diskPath := env.WorkspaceVHDX(id)
+		if st.WorkspaceDisk != nil && st.WorkspaceDisk.Path != "" {
+			diskPath = st.WorkspaceDisk.Path
+		}
+		if err := svc.ResizeVHD(ctx, diskPath, newSizing.WorkspaceDiskBytes); err != nil {
+			return err
+		}
+		if st.WorkspaceDisk != nil {
+			st.WorkspaceDisk.SizeBytes = newSizing.WorkspaceDiskBytes
+		}
+	}
+	// persist the APPLIED values (§03)
+	st.Config.Sizing.CPUs = newSizing.CPUs
+	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes
+	st.Config.Sizing.DiskBytes = newSizing.DiskBytes
+	st.Config.Sizing.WorkspaceDiskBytes = newSizing.WorkspaceDiskBytes
+	return store.Save(st)
+}
+
+func resolveIDFrom(args []string) (string, error) {
+	pos, _, _ := splitArgs(args)
+	return cliResolveID(posFirst(pos))
+}
+
+func posFirst(pos []string) string {
+	if len(pos) > 0 {
+		return pos[0]
+	}
+	return ""
+}
+
+// ---- workspace new / delete (§12 provision procedure) ----
+
+// WorkspaceNew provisions a workspace (mkdir + agent-home + implicit repo +
+// config seed; install+health deferred to the first vm run) and records it.
+func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPath *string) error {
+	store := state.NewStore(env.SandboxDir(id))
+	st, err := store.Load()
+	if err != nil {
+		return err
+	}
+	if st.WorkspaceByName(name) != nil {
+		return fmt.Errorf("workspace '%s' already exists", name)
+	}
+	if _, _, err := agents.Load(env.StateRoot, agent); err != nil {
+		return err
+	}
+	if st.Status != state.StatusReady {
+		return fmt.Errorf("sandbox '%s' is %s — workspace provisioning needs a Ready sandbox", id, st.Status)
+	}
+	inVmPath := "/data/workspace/" + name
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	// mkdir + agent-home
+	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-mkdir",
+		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s",
+			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(inVmPath+"/agent-home"),
+			guest.POSIXSingleQuote(inVmPath))), 30*time.Second); err != nil {
+		return fmt.Errorf("workspace mkdir: %w", err)
+	}
+	// implicit repo source: cwd git repo → bundle-push into inVmPath (§12)
+	if syncDeps := NewSyncDeps(env, st); syncDeps != nil {
+		if err := syncDeps.ProvisionWorkspaceRepo(ctx, inVmPath, hostPath); err != nil {
+			return err
+		}
+	}
+	// agent config seed into agent-home/
+	if err := appSeedAgentConfig(env, agent, inVmPath+"/agent-home", sb); err != nil {
+		return err
+	}
+	// record (§12 tuple)
+	now := time.Now().UTC().Truncate(time.Second)
+	st.Workspaces = append(st.Workspaces, state.Workspace{
+		Name: name, InVmPath: inVmPath, HostPath: hostPath, Agent: agent, CreatedAt: now,
+	})
+	return store.Save(st)
+}
+
+// WorkspaceDelete removes <inVmPath> incl. agent-home + the state record
+// (workspace VHDX untouched; §15).
+func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
+	store := state.NewStore(env.SandboxDir(id))
+	st, err := store.Load()
+	if err != nil {
+		return err
+	}
+	ws := st.WorkspaceByName(name)
+	if ws == nil {
+		return fmt.Errorf("workspace '%s' does not exist", name)
+	}
+	if name == "default" {
+		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
+	}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-rm",
+		fmt.Sprintf("sudo rm -rf %s", guest.POSIXSingleQuote(ws.InVmPath))), 60*time.Second); err != nil {
+		return fmt.Errorf("workspace removal: %w", err)
+	}
+	// drop the record
+	var kept []state.Workspace
+	for _, w := range st.Workspaces {
+		if w.Name != name {
+			kept = append(kept, w)
+		}
+	}
+	st.Workspaces = kept
+	return store.Save(st)
+}
+
+// appSeedAgentConfig seeds the agent config/ into the workspace agent home.
+func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) error {
+	_, dir, err := agents.Load(env.StateRoot, agent)
+	if err != nil {
+		return err
+	}
+	// copy the config/ files over SSH (empty config → mkdir only)
+	entries, err := os.ReadDir(filepath.Join(dir, "config"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "config", e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := sb.pushText(context.Background(), raw, agentHome+"/"+e.Name(), "0644", "agent:agent"); err != nil {
+			return err
+		}
+	}
+	// ensure the agent-home dir exists even with an empty config
+	if len(entries) == 0 {
+		_, _, _, err := sb.execRoot(context.Background(), guest.RootBashScriptInvocation("agent-home",
+			fmt.Sprintf("sudo mkdir -p %s && sudo chown agent:agent %s",
+				guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 30*time.Second)
+		return err
+	}
+	return nil
+}
+
+// ---- interactive launch via ssh.exe (§11 Claude launch) ----
+
+// LaunchAgentTTY launches the workspace's recorded agent through ssh.exe
+// (login shell env is deliberate; exit code propagated).
+func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string) int {
+	manifest, _, err := agents.Load(env.StateRoot, ws.Agent)
+	if err != nil {
+		return 1
+	}
+	agentHome := ws.InVmPath + "/agent-home"
+	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
+	inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), runShape)
+	ssh := findSSHExe()
+	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
+	cmd := exec.Command(ssh, "-t", "-i", keyPath,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"agent@"+st.VMS.Sandbox.Name+".mshome.net",
+		"bash", "-lc", guest.POSIXSingleQuote(inner))
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func findSSHExe() string {
+	for _, p := range []string{"ssh", `C:\Windows\System32\OpenSSH\ssh.exe`} {
+		if p == "ssh" {
+			if _, err := exec.LookPath("ssh"); err == nil {
+				return "ssh"
+			}
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "ssh"
+}
+
+// splitArgs is the CLI-side flag splitter (mirrors cmd/asb; kept here for the
+// app-level entry points above).
+func splitArgs(args []string) (pos []string, flags map[string]string, flagSet map[string]bool) {
+	flags = map[string]string{}
+	flagSet = map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			return pos, flags, flagSet
+		}
+		if strings.HasPrefix(a, "--") || (strings.HasPrefix(a, "-") && len(a) == 2) {
+			name := strings.TrimLeft(a, "-")
+			flagSet[name] = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flags[name] = args[i+1]
+				i++
+			} else {
+				flags[name] = ""
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return pos, flags, flagSet
+}
+
+// ---- templates guest deps (vm build needs the live channel) ----
+
+// TemplateGuestDeps implements vmfactory.GuestDeps for template builds.
+type TemplateGuestDeps struct{ Env *Env }
+
+func (t *TemplateGuestDeps) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
+	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
+	return g.WaitSSH(ctx, vmName, timeout)
+}
+func (t *TemplateGuestDeps) WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (bool, bool, string, error) {
+	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
+	return g.WaitCloudInit(ctx, vmName, timeout)
+}
+func (t *TemplateGuestDeps) FinalizeTemplate(ctx context.Context, vmName string) error {
+	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
+	return g.FinalizeTemplate(ctx, vmName)
+}
+
+// ---- misc wiring helpers ----
+
+// ElevationRequired maps to exit 5 (§11 step 2.5 unelevated path).
+type ElevationRequired struct{ Remediation string }
+
+func (e *ElevationRequired) Error() string { return e.Remediation }
+
+// NewSyncDeps wires the sync coordinator (nil-safe until internal/sync lands).
+func NewSyncDeps(env *Env, st *state.State) create.SyncDeps {
+	return newSyncDeps(env, st)
+}
+
+// ColorAccessLine colours a squid access line (§15 verdict colouring: 2xx/3xx
+// green; TCP_DENIED/403 or failing NONE_NONE red + BLOCKED; other red).
+func ColorAccessLine(line string, color bool) string {
+	if !color {
+		return line
+	}
+	denied := strings.Contains(line, "TCP_DENIED") || strings.Contains(line, " 403 ") ||
+		strings.Contains(line, "NONE_NONE/4") || strings.Contains(line, "NONE_NONE/5")
+	ok := strings.Contains(line, " 200 ") || strings.Contains(line, " 30") ||
+		strings.Contains(line, "NONE_NONE/200")
+	switch {
+	case denied:
+		return "\x1b[31m" + line + " [BLOCKED]\x1b[0m"
+	case ok:
+		return "\x1b[32m" + line + "\x1b[0m"
+	default:
+		return line
+	}
+}
+
+// gwAllowlistDefaultHosts is referenced by the allowlist union path.
+var _ = gateway.HostServicesHostname
+var _ = network.AllocateOctet
+var _ = config.Load
+
+// FindSSH locates the in-box ssh.exe (§09 ssh.exe-subprocess transports).
+func FindSSH() string { return findSSHExe() }
+
+// mountSandbox / unmountSandbox: the §16 SMB flow lands with internal/smbmount;
+// failing loudly until then keeps the verb surface honest.
+func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
+	return fmt.Errorf("vm mount is not wired yet (internal/smbmount pending)")
+}
+
+func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
+	return fmt.Errorf("vm unmount is not wired yet (internal/smbmount pending)")
+}

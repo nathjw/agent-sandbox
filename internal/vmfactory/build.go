@@ -255,3 +255,11 @@ func (b *Builder) TemplateVhdx(key string) string {
 	}
 	return p
 }
+
+// BuildWithGuests is Build with an explicit guest-deps wiring (vm build verb).
+func (b *Builder) BuildWithGuests(ctx context.Context, opts BuildOptions, deps GuestDeps) (map[string]string, error) {
+	prev := b.SSHKey
+	b.SSHKey = deps
+	defer func() { b.SSHKey = prev }()
+	return b.Build(ctx, opts)
+}

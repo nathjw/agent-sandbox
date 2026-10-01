@@ -4,13 +4,20 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
+	asb "asb"
 	"asb/internal/cli"
+	"asb/internal/firstrun"
+	"asb/internal/guest"
+	"asb/internal/hyperv"
 )
 
 // Env is the resolved per-invocation environment.
@@ -76,3 +83,43 @@ func (e *Env) ListSandboxIDs() ([]string, error) {
 // Elevated reports the Windows elevated token (§cli: OpenProcessToken +
 // TokenElevation). Non-Windows returns false.
 func Elevated() bool { return elevatedToken() }
+
+// ProbeHyperV is the availability probe on the Env (exit 4 when unavailable).
+func (e *Env) ProbeHyperV() error {
+	return NewService(e).ProbeHyperV(context.Background())
+}
+
+// EnsureFirstRun performs the implicit first-run seeding (§23).
+func (e *Env) EnsureFirstRun() error {
+	return firstrun.Ensure(e.StateRoot, asbArtifacts())
+}
+
+// NewService wires the Hyper-V service + runner for this env.
+func NewService(e *Env) *hyperv.Service {
+	hyperv.SetLoader(func(name string) ([]byte, error) {
+		return fs.ReadFile(asbArtifacts(), name)
+	})
+	return hyperv.NewService(hyperv.NewRunner())
+}
+
+// asbArtifacts returns the embedded artifact tree (wired once).
+var artifactsOnce sync.Once
+
+func asbArtifacts() fs.FS {
+	artifactsOnce.Do(func() { wiredFS = asb.ArtifactFS() })
+	return wiredFS
+}
+
+var wiredFS fs.FS
+
+// NewHyperVService is the env-scoped service (renamed wiring helper).
+func (e *Env) NewHyperVService() *hyperv.Service { return NewService(e) }
+
+// Artifacts exposes the embedded tree.
+func Artifacts() fs.FS { return asbArtifacts() }
+
+// EnsureHostKeyWired generates the CLI-managed key if absent (verb pre-step).
+func (e *Env) EnsureHostKeyWired() error {
+	_, err := guest.EnsureHostKey(e.StateRoot)
+	return err
+}
