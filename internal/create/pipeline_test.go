@@ -1,0 +1,304 @@
+package create
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Fake deps recording calls (order + content assertions, §22 tier 1).
+type fakeDeps struct {
+	calls []string
+	fail  map[string]error // step id → error injected at the dep layer
+}
+
+func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
+
+type fakeHyperv struct{ f *fakeDeps }
+
+func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d, e string) error {
+	h.f.log("ensure-network")
+	return nil
+}
+func (h *fakeHyperv) CloneSandbox(ctx context.Context) error { h.f.log("clone-sbx"); return nil }
+func (h *fakeHyperv) CloneGateway(ctx context.Context) error { h.f.log("clone-gw"); return nil }
+func (h *fakeHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
+	h.f.log("firewall")
+	return nil
+}
+func (h *fakeHyperv) WaitVMRunning(ctx context.Context, vm string) error { return nil }
+func (h *fakeHyperv) GetNicMac(ctx context.Context, vm, sw string) (string, error) {
+	return "00155D012345", nil
+}
+func (h *fakeHyperv) GetVMIP(ctx context.Context, vm string) (string, error) {
+	return "10.42.5.10", nil
+}
+func (h *fakeHyperv) StopVM(ctx context.Context, vm string) error { return nil }
+func (h *fakeHyperv) Teardown(ctx context.Context) error          { return nil }
+
+type fakeGuest struct{ f *fakeDeps }
+
+func (g *fakeGuest) GatewayExec(ctx context.Context, argv []string, t time.Duration) (ExecResult, error) {
+	g.f.log("gw-exec")
+	return ExecResult{ExitCode: 0, Stdout: "status: disabled"}, nil
+}
+func (g *fakeGuest) SandboxExec(ctx context.Context, argv []string, t time.Duration) (ExecResult, error) {
+	g.f.log("sbx-exec")
+	return ExecResult{ExitCode: 0}, nil
+}
+func (g *fakeGuest) GatewayPushText(ctx context.Context, c []byte, p, m, o string) error {
+	g.f.log("gw-push:" + p)
+	return nil
+}
+func (g *fakeGuest) SandboxPushText(ctx context.Context, c []byte, p, m, o string) error {
+	g.f.log("sbx-push:" + p)
+	return nil
+}
+func (g *fakeGuest) GatewayPushScript(ctx context.Context, n string, a ...string) (ExecResult, error) {
+	g.f.log("gw-script:" + n)
+	return ExecResult{ExitCode: 0}, nil
+}
+func (g *fakeGuest) SandboxPushScript(ctx context.Context, n string, a ...string) (ExecResult, error) {
+	g.f.log("sbx-script:" + n)
+	return ExecResult{ExitCode: 0}, nil
+}
+func (g *fakeGuest) InstallAuthorizedKeys(ctx context.Context, vm string) error {
+	g.f.log("auth-keys")
+	return nil
+}
+func (g *fakeGuest) EnsureSSHConfigBlock() error                                   { g.f.log("ssh-config"); return nil }
+func (g *fakeGuest) WaitSSH(ctx context.Context, vm string, t time.Duration) error { return nil }
+func (g *fakeGuest) WaitCloudInit(ctx context.Context, vm string, t time.Duration) (bool, bool, string, error) {
+	return true, false, "", nil
+}
+func (g *fakeGuest) FinalizeTemplate(ctx context.Context, vm string) error { return nil }
+
+type fakeGateway struct{ f *fakeDeps }
+
+func (g *fakeGateway) RenderAllowlist(entries []string) (string, error) {
+	g.f.log("render-allowlist")
+	return "allowlist-body", nil
+}
+func (g *fakeGateway) RenderSecretInclude(b []SecretBindingSource, ip string) (string, []string, error) {
+	g.f.log("render-secrets")
+	return "secret-body", nil, nil
+}
+func (g *fakeGateway) PushAllowlistInclude(ctx context.Context, body string) error {
+	g.f.log("push-allowlist")
+	return nil
+}
+func (g *fakeGateway) PushSecretInclude(ctx context.Context, body string) error {
+	g.f.log("push-secrets")
+	return nil
+}
+func (g *fakeGateway) ReadinessProbe(ctx context.Context) error { g.f.log("readiness"); return nil }
+func (g *fakeGateway) InstallCA(ctx context.Context) error      { g.f.log("gw-ca"); return nil }
+func (g *fakeGateway) InstallSandboxCA(ctx context.Context) error {
+	g.f.log("sbx-ca")
+	return nil
+}
+
+type fakeSandbox struct{ f *fakeDeps }
+
+func (s *fakeSandbox) PushProxyEnvFiles(ctx context.Context) error { s.f.log("proxy-env"); return nil }
+func (s *fakeSandbox) PushCAAndTrust(ctx context.Context) error    { s.f.log("ca-trust"); return nil }
+func (s *fakeSandbox) PrepWorkspaceDisk(ctx context.Context) error { s.f.log("disk-prep"); return nil }
+func (s *fakeSandbox) ApplyGitIdentity(ctx context.Context, n, e string) error {
+	s.f.log("git-identity")
+	return nil
+}
+
+type fakeSync struct{ f *fakeDeps }
+
+func (s *fakeSync) ProvisionWorkspaceRepo(ctx context.Context, p string, h *string) error {
+	s.f.log("repo")
+	return nil
+}
+
+type fakeAgents struct{ f *fakeDeps }
+
+func (a *fakeAgents) SeedConfig(ctx context.Context, agent, home string) error {
+	a.f.log("agent-seed")
+	return nil
+}
+
+type fakeConsole struct{ steps []string }
+
+func (c *fakeConsole) Step(id, d string)       { c.steps = append(c.steps, id) }
+func (c *fakeConsole) Info(f string, a ...any) {}
+func (c *fakeConsole) Warn(f string, a ...any) {}
+
+type fakeStore struct {
+	saves int
+	last  *StateRecord
+}
+
+func (s *fakeStore) Load() (*StateRecord, error) { return s.last, nil }
+func (s *fakeStore) Save(r *StateRecord) error   { s.saves++; s.last = r; return nil }
+func (s *fakeStore) Exists() bool                { return s.last != nil }
+
+func newTestContext(f *fakeDeps) (*Context, *fakeStore) {
+	host := "C:\\repos\\x"
+	return &Context{
+		Store:            &fakeStore{},
+		Hyperv:           &fakeHyperv{f},
+		Guest:            &fakeGuest{f},
+		Gateway:          &fakeGateway{f},
+		Sandbox:          &fakeSandbox{f},
+		Sync:             &fakeSync{f},
+		Agents:           &fakeAgents{f},
+		Console:          &fakeConsole{},
+		Input:            Input{ID: "x", Profile: &ProfileManifest{Name: "default", InjectGitCredentials: true, HostServices: []HostServiceRef{{Name: "litellm", Port: 4000}}}, Agent: "claude", HostPath: &host},
+		VMNames:          VMNames{SandboxVM: "asb-sbx-x-abc123", GatewayVM: "asb-gw-x-abc123", PrivateSw: "asb-net-x", EgressSw: "asb-egress"},
+		Octet:            5,
+		GatewayIP:        "10.42.5.2",
+		SandboxIP:        "10.42.5.10",
+		HostIP:           "192.168.63.1",
+		CAMaterial:       CaMaterial{CertPEM: "CERT", KeyPEM: "KEY", Fingerprint: "fp", MaterialHash: "mh"},
+		TemplateHashes:   map[string]string{"sandbox": "h1", "gateway": "h2"},
+		TemplateVhdxSbx:  "sbx.vhdx",
+		TemplateVhdxGw:   "gw.vhdx",
+		GitIdentity:      GitIdentity{Name: "N", Email: "E"},
+		State:            &StateRecord{ID: "x", Status: "Provisioning"},
+		allowlistEntries: []string{"api.anthropic.com"},
+		secretSources:    []SecretBindingSource{{LogicalName: "l", HeaderName: "H", TargetHostPattern: "t", Scheme: "raw", Value: "v"}},
+	}, nil
+}
+
+// Step order + per-step checkpoints (§10 run order).
+func TestPipelineOrder(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	p := NewPipeline()
+	p.Console = c.Console.(*fakeConsole)
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	// §10 order
+	want := []string{
+		"ensure-network", "clone-gw", "clone-sbx",
+		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
+		"gw-exec", // detached netplan apply
+		"gw-script:scripts/guest/apply-egress-masquerade.sh",
+		"gw-ca", "render-allowlist", "push-allowlist", "render-secrets", "push-secrets", "readiness",
+		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "proxy-env", "ca-trust",
+		"git-identity", "firewall",
+		"disk-prep", "auth-keys", "ssh-config", "repo", "agent-seed",
+	}
+	if len(f.calls) < len(want) {
+		t.Fatalf("calls too short: %v", f.calls)
+	}
+	for i, w := range want {
+		if f.calls[i] != w {
+			t.Errorf("call[%d] = %q, want %q\nall: %v", i, f.calls[i], w, f.calls)
+		}
+	}
+	// step header order matches StepOrder
+	for i, id := range StepOrder {
+		if p.Console.(*fakeConsole).steps[i] != id {
+			t.Errorf("step header[%d] = %s, want %s", i, p.Console.(*fakeConsole).steps[i], id)
+		}
+	}
+	// final state Ready
+	if c.State.Status != "Ready" {
+		t.Errorf("status = %s", c.State.Status)
+	}
+}
+
+// firewall comes AFTER bootstrap/workspace content (§10 ordering note).
+func TestFirewallAfterBootstrap(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	p := NewPipeline()
+	p.Console = c.Console.(*fakeConsole)
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	fi, gi := -1, -1
+	for i, call := range f.calls {
+		if call == "git-identity" && gi < 0 {
+			gi = i
+		}
+		if call == "firewall" {
+			fi = i
+		}
+	}
+	if fi < 0 || gi < 0 || fi < gi {
+		t.Errorf("firewall(%d) must come after git-identity(%d)", fi, gi)
+	}
+}
+
+// Step failure is typed + carries the step ID.
+func TestStepErrorTyped(t *testing.T) {
+	c, _ := newTestContext(&fakeDeps{})
+	// break the templates step (no hashes)
+	c.TemplateHashes = nil
+	p := NewPipeline()
+	p.Console = c.Console.(*fakeConsole)
+	err := p.Run(context.Background(), c)
+	var se *StepError
+	if !errors.As(err, &se) {
+		t.Fatalf("typed StepError expected, got %T: %v", err, err)
+	}
+	if se.ID != StepTemplates {
+		t.Errorf("step id = %s", se.ID)
+	}
+	if !strings.Contains(err.Error(), "templates") {
+		t.Errorf("message: %v", err)
+	}
+}
+
+// Checkpoints: a save happens after every step (11 steps with content + ready).
+func TestCheckpoints(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	p := NewPipeline()
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Store.(*fakeStore).saves != len(StepOrder) {
+		t.Errorf("saves = %d, want %d (one checkpoint per step)", c.Store.(*fakeStore).saves, len(StepOrder))
+	}
+}
+
+// Console password grammar: 24 chars from [A-Za-z0-9-_=+.].
+func TestNewConsolePassword(t *testing.T) {
+	pw, err := NewConsolePassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pw) != 24 {
+		t.Fatalf("len = %d", len(pw))
+	}
+	for _, r := range pw {
+		ok := r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' ||
+			r == '-' || r == '_' || r == '=' || r == '+' || r == '.'
+		if !ok {
+			t.Fatalf("charset violation: %q", pw)
+		}
+	}
+}
+
+// Netplan bodies byte-exact through the pipeline helpers (§04).
+func TestPipelineNetplanBodies(t *testing.T) {
+	c, _ := newTestContext(&fakeDeps{})
+	c.SetGatewayMAC("00155D012345")
+	gw := c.PrivnetNetplanGateway()
+	if !strings.Contains(gw, "macaddress: 00:15:5d:01:23:45") || strings.Contains(gw, "routes:") {
+		t.Errorf("gateway privnet shape: %s", gw)
+	}
+	sb := c.PrivnetNetplanSandbox("00155D012345")
+	for _, want := range []string{"addresses: [10.42.5.10/24]", "via: 10.42.5.2", "addresses: [10.42.5.2]"} {
+		if !strings.Contains(sb, want) {
+			t.Errorf("sandbox privnet missing %q:\n%s", want, sb)
+		}
+	}
+	eg := c.EgressNetplan("00155D012345")
+	for _, want := range []string{"mtu: 1360", "addresses: [192.168.63.5/24]", "metric: 50", "addresses: [1.1.1.1, 8.8.8.8]"} {
+		if !strings.Contains(eg, want) {
+			t.Errorf("egress missing %q:\n%s", want, eg)
+		}
+	}
+}

@@ -1,0 +1,278 @@
+// Package create: the `vm new` pipeline (ASB-SPEC §create-pipeline) —
+// stable step IDs, idempotent-by-rerun steps, per-step state checkpoints.
+package create
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// Step IDs (§10; NEVER renumbered — logs, state, docs reference them).
+const (
+	StepTemplates      = "templates"
+	StepNetwork        = "network"
+	StepCA             = "ca"
+	StepClone          = "clone"
+	StepGatewayNetwork = "gateway-network"
+	StepGatewayProxy   = "gateway-proxy"
+	StepSandboxConfig  = "sandbox-config"
+	StepBootstrap      = "bootstrap"
+	StepFirewall       = "firewall"
+	StepWorkspace      = "workspace"
+	StepReady          = "ready"
+)
+
+// StepOrder is the defined run order (§10).
+var StepOrder = []string{
+	StepTemplates, StepNetwork, StepCA, StepClone,
+	StepGatewayNetwork, StepGatewayProxy, StepSandboxConfig,
+	StepBootstrap, StepFirewall, StepWorkspace, StepReady,
+}
+
+// Input is the resolved CLI input (§10 create context, immutable).
+type Input struct {
+	ID                string
+	Profile           *ProfileManifest
+	Agent             string
+	CPUsFlag          int64
+	MemoryFlag        string
+	DiskFlag          string
+	WorkspaceDiskFlag string
+	ConsolePassword   string  // reused on adopt; generated when empty
+	HostPath          *string // cwd repo dir when invoked from one (§12)
+}
+
+// ProfileManifest carries the loaded profile (kept as an interface to avoid
+// import coupling; the CLI passes *config.Profile converted).
+type ProfileManifest struct {
+	Name                 string
+	InjectGitCredentials bool
+	HostServices         []HostServiceRef
+	NetworkAllow         map[string][]string
+}
+
+// HostServiceRef mirrors config.HostService (name+port).
+type HostServiceRef struct {
+	Name string
+	Port int
+}
+
+// GitIdentity (§10 preflight 5): host git config → persisted → interactive.
+type GitIdentity struct {
+	Name  string
+	Email string
+}
+
+// Context is the mutable struct threaded through steps (§10 create context).
+type Context struct {
+	Store           StateStore
+	Hyperv          HypervDeps
+	Guest           GuestDeps
+	Gateway         GatewayDeps
+	Sandbox         SandboxDeps
+	Sync            SyncDeps
+	Agents          AgentDeps
+	State           *StateRecord
+	Input           Input
+	VMNames         VMNames
+	Octet           int
+	GatewayIP       string
+	SandboxIP       string
+	EgressIP        string
+	HostIP          string
+	CAMaterial      CaMaterial
+	HostServices    []HostServiceRef
+	TemplateHashes  map[string]string
+	TemplateVhdxSbx string
+	TemplateVhdxGw  string
+	GitIdentity     GitIdentity
+	Console         ConsoleDeps
+
+	// stamped by the wiring for the step implementations:
+	allowlistEntries []string
+	secretSources    []SecretBindingSource
+	gatewayMAC       string
+}
+
+// VMNames seeds state.vms (§10).
+type VMNames struct {
+	SandboxVM string
+	GatewayVM string
+	PrivateSw string
+	EgressSw  string
+}
+
+// CaMaterial is the generated per-sandbox CA (§gateway).
+type CaMaterial struct {
+	CertPEM      string
+	KeyPEM       string
+	Fingerprint  string
+	MaterialHash string
+}
+
+// StateRecord is the state.json shape the pipeline mutates (converted to the
+// real state.State by the CLI wiring; interface avoids an import cycle).
+type StateRecord struct {
+	ID     string
+	Status string
+	Raw    []byte // opaque serialized form owned by the state store
+}
+
+// ---- dependency interfaces (wired by cmd/ with concrete packages) ----
+
+// StateStore persists the state record after each step (checkpoint, §10).
+type StateStore interface {
+	Load() (*StateRecord, error)
+	Save(*StateRecord) error
+	Exists() bool
+}
+
+// HypervDeps is the Hyper-V surface the pipeline drives.
+type HypervDeps interface {
+	EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, natName string) error
+	CloneSandbox(ctx context.Context) error
+	CloneGateway(ctx context.Context) error
+	ApplyFirewall(ctx context.Context, ports []int) error
+	WaitVMRunning(ctx context.Context, vm string) error
+	GetNicMac(ctx context.Context, vm, sw string) (string, error)
+	GetVMIP(ctx context.Context, vm string) (string, error)
+	StopVM(ctx context.Context, vm string) error
+	Teardown(ctx context.Context) error
+}
+
+// GuestDeps is the SSH/SFTP surface (§09).
+type GuestDeps interface {
+	// Gateway SSH
+	GatewayExec(ctx context.Context, argv []string, timeout time.Duration) (ExecResult, error)
+	GatewayPushText(ctx context.Context, content []byte, finalPath, mode, owner string) error
+	SandboxExec(ctx context.Context, argv []string, timeout time.Duration) (ExecResult, error)
+	SandboxPushText(ctx context.Context, content []byte, finalPath, mode, owner string) error
+	SandboxPushScript(ctx context.Context, scriptName string, args ...string) (ExecResult, error)
+	GatewayPushScript(ctx context.Context, scriptName string, args ...string) (ExecResult, error)
+	InstallAuthorizedKeys(ctx context.Context, vm string) error
+	EnsureSSHConfigBlock() error
+	WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error
+	WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (bool, bool, string, error)
+	FinalizeTemplate(ctx context.Context, vmName string) error
+}
+
+// ExecResult is the captured exec contract.
+type ExecResult struct {
+	ExitCode int
+	Stdout   string
+	Stderr   string
+}
+
+// GatewayDeps configures the gateway VM (§07/§08).
+type GatewayDeps interface {
+	RenderAllowlist(entries []string) (string, error)
+	RenderSecretInclude(bindings []SecretBindingSource, sandboxIP string) (string, []string, error)
+	PushAllowlistInclude(ctx context.Context, body string) error
+	PushSecretInclude(ctx context.Context, body string) error
+	ReadinessProbe(ctx context.Context) error
+	InstallCA(ctx context.Context) error
+	InstallSandboxCA(ctx context.Context) error
+}
+
+// SecretBindingSource mirrors gateway.SecretSource.
+type SecretBindingSource struct {
+	LogicalName       string
+	HeaderName        string
+	TargetHostPattern string
+	TargetPort        int
+	Scheme            string
+	BasicUsername     string
+	Value             string
+	Missing           bool
+}
+
+// SandboxDeps configures the sandbox VM (§08).
+type SandboxDeps interface {
+	PushProxyEnvFiles(ctx context.Context) error
+	PushCAAndTrust(ctx context.Context) error
+	PrepWorkspaceDisk(ctx context.Context) error
+	ApplyGitIdentity(ctx context.Context, name, email string) error
+}
+
+// SyncDeps provisions the workspace repo (§12 implicit source).
+type SyncDeps interface {
+	ProvisionWorkspaceRepo(ctx context.Context, inVmPath string, hostPath *string) error
+}
+
+// AgentDeps seeds agent config (§12: install+health deferred to first run).
+type AgentDeps interface {
+	SeedConfig(ctx context.Context, agent string, agentHome string) error
+}
+
+// ConsoleDeps is the step-reporting surface ([step-id] lines + spinner).
+type ConsoleDeps interface {
+	Step(id, description string)
+	Info(format string, args ...any)
+	Warn(format string, args ...any)
+}
+
+// StepFunc is one pipeline step's action.
+type StepFunc func(ctx context.Context, c *Context) error
+
+// Pipeline runs the ordered steps with per-step checkpoints.
+type Pipeline struct {
+	Steps   map[string]StepFunc
+	Console ConsoleDeps
+}
+
+// Run executes the pipeline in StepOrder, checkpointing after each step.
+func (p *Pipeline) Run(ctx context.Context, c *Context) error {
+	for _, id := range StepOrder {
+		fn, ok := p.Steps[id]
+		if !ok {
+			return fmt.Errorf("step %q has no action registered", id)
+		}
+		if p.Console != nil {
+			p.Console.Step(id, stepDescriptions[id])
+		}
+		if err := fn(ctx, c); err != nil {
+			return &StepError{ID: id, Err: err}
+		}
+		// checkpoint: persist the running state record after the step (§10)
+		if c.State != nil {
+			if err := c.Store.Save(c.State); err != nil {
+				return &StepError{ID: id, Err: fmt.Errorf("checkpoint: %w", err)}
+			}
+		}
+	}
+	return nil
+}
+
+// StepError is the typed step failure (§10 error envelope).
+type StepError struct {
+	ID  string
+	Err error
+}
+
+func (e *StepError) Error() string { return fmt.Sprintf("create step %q failed: %v", e.ID, e.Err) }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// stepDescriptions are the console descriptions ([step-id] <description>).
+var stepDescriptions = map[string]string{
+	StepTemplates:      "Ensuring template images are fresh",
+	StepNetwork:        "Setting up network",
+	StepCA:             "Generating certificate authority",
+	StepClone:          "Cloning the VM pair",
+	StepGatewayNetwork: "Configuring the gateway network",
+	StepGatewayProxy:   "Configuring the gateway",
+	StepSandboxConfig:  "Configuring the sandbox",
+	StepBootstrap:      "Applying bootstrap",
+	StepFirewall:       "Applying firewall",
+	StepWorkspace:      "Provisioning the default workspace",
+	StepReady:          "Saving sandbox state",
+}
+
+// SetAllowlist stamps the merged allowlist entries (wiring).
+func (c *Context) SetAllowlist(entries []string) { c.allowlistEntries = entries }
+
+// SetSecrets stamps the merged secret sources (wiring).
+func (c *Context) SetSecrets(src []SecretBindingSource) { c.secretSources = src }
+
+// SetGatewayMAC stamps the gateway egress NIC MAC (wiring, post-clone).
+func (c *Context) SetGatewayMAC(mac string) { c.gatewayMAC = mac }
