@@ -1,0 +1,144 @@
+// Package sandbox: per-sandbox files pushed to the sandbox VM over SSH
+// (ASB-SPEC §sandbox-config): proxy env files, htpdate unit, CA trust,
+// workspace disk prep invocation.
+package sandbox
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Configurator pushes §08 files via the guest channel.
+type Configurator struct {
+	GatewayIP string
+	Guest     Pusher
+}
+
+// Pusher is the sandbox-side guest channel surface (wired from internal/guest).
+type Pusher interface {
+	PushText(ctx context.Context, content []byte, finalPath, mode, owner string) error
+	Exec(ctx context.Context, argv []string, timeout timeoutDur) (exit int, stdout, stderr string, err error)
+	PushScript(ctx context.Context, scriptName string, args ...string) (exit int, stdout, stderr string, err error)
+}
+
+// timeoutDur aliases time.Duration without importing time here.
+type timeoutDur = int64
+
+// ProxyEnvFiles renders the §08 table (NO_PROXY fixed localhost,127.0.0.1).
+func (c *Configurator) proxyEnvFiles() []pushFile {
+	gw := c.GatewayIP
+	proxy := "http://" + gw + ":3128"
+	ca := "/usr/local/share/ca-certificates/asb-ca.crt"
+	return []pushFile{
+		{path: "/etc/environment", mode: "0644", owner: "root:root", body: fmt.Sprintf(
+			"HTTP_PROXY=%s\nHTTPS_PROXY=%s\nNO_PROXY=localhost,127.0.0.1\n", proxy, proxy)},
+		{path: "/etc/profile.d/proxy.sh", mode: "0755", owner: "root:root", body: fmt.Sprintf(
+			"export HTTP_PROXY=%s\nexport HTTPS_PROXY=%s\nexport NO_PROXY=localhost,127.0.0.1\n", proxy, proxy)},
+		{path: "/etc/apt/apt.conf.d/95proxy", mode: "0644", owner: "root:root", body: fmt.Sprintf(
+			"Acquire::http::Proxy \"%s\";\nAcquire::https::Proxy \"%s\";\n", proxy, proxy)},
+		{path: "/etc/skel/.npmrc", mode: "0644", owner: "root:root", body: fmt.Sprintf(
+			"proxy=%s\nhttps-proxy=%s\ncafile=%s\n", proxy, proxy, ca)},
+		{path: "/etc/pip.conf", mode: "0644", owner: "root:root", body: fmt.Sprintf(
+			"[global]\nproxy = %s\n", proxy)},
+		{path: "/etc/systemd/system/docker.service.d/proxy.conf", mode: "0644", owner: "root:root", body: fmt.Sprintf(
+			"[Service]\nEnvironment=\"HTTP_PROXY=%s\"\nEnvironment=\"HTTPS_PROXY=%s\"\nEnvironment=\"NO_PROXY=localhost,127.0.0.1\"\n", proxy, proxy)},
+		{path: "/home/agent/.docker/config.json", mode: "0644", owner: "agent:agent", body: fmt.Sprintf(
+			`{"proxies":{"default":{"httpProxy":"%s","httpsProxy":"%s","noProxy":"localhost,127.0.0.1"}}}`+"\n", proxy, proxy)},
+		{path: "/etc/systemd/system/asb-htpdate.service", mode: "0644", owner: "root:root", body: c.htpdateUnit()},
+	}
+}
+
+type pushFile struct {
+	path, mode, owner, body string
+}
+
+// htpdateUnit is the EXACT unit (§08: hardware-validated flags; do not change
+// without re-validation).
+func (c *Configurator) htpdateUnit() string {
+	return fmt.Sprintf(`[Unit]
+Description=asb HTTP time synchronisation (via egress gateway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/htpdate -F -l -s -m 300 -M 900 -P http://%s:3128 https://api.anthropic.com https://github.com https://mcr.microsoft.com
+Restart=always
+RestartSec=30
+RuntimeMaxSec=900
+
+[Install]
+WantedBy=multi-user.target
+`, c.GatewayIP)
+}
+
+// Apply pushes all §08 files in the INSTALL ORDER (§08: mkdirs FIRST → files
+// → daemon-reload (one reload covers both units) → enable --now htpdate
+// (best-effort) → RestartUnitIfPresent docker).
+func (c *Configurator) Apply(ctx context.Context) error {
+	files := c.proxyEnvFiles()
+	// mkdirs FIRST (§08)
+	mkdir := "sudo mkdir -p /etc/systemd/system/docker.service.d && sudo mkdir -p /home/agent/.docker && sudo chown agent:agent /home/agent/.docker && sudo chmod 0700 /home/agent/.docker"
+	if _, _, _, err := c.Guest.Exec(ctx, rootBash(mkdir), 0); err != nil {
+		return fmt.Errorf("proxy env mkdirs: %w", err)
+	}
+	for _, f := range files {
+		if err := c.Guest.PushText(ctx, []byte(f.body), f.path, f.mode, f.owner); err != nil {
+			return fmt.Errorf("push %s: %w", f.path, err)
+		}
+	}
+	// one daemon-reload covers both units (§08)
+	if _, _, _, err := c.Guest.Exec(ctx, rootBash("sudo systemctl daemon-reload"), 0); err != nil {
+		return err
+	}
+	// enable --now htpdate (best-effort: warn + continue, §08)
+	if _, _, _, err := c.Guest.Exec(ctx, rootBash(
+		"sudo systemctl enable --now asb-htpdate.service || true"), 0); err != nil {
+		return fmt.Errorf("htpdate enable: %w", err)
+	}
+	// RestartUnitIfPresent docker (presence check first, §09)
+	if _, _, _, err := c.Guest.Exec(ctx, rootBash(
+		"systemctl list-unit-files docker.service --no-legend --no-pager | grep -q docker && sudo systemctl restart docker || true"), 0); err != nil {
+		return fmt.Errorf("docker restart: %w", err)
+	}
+	return nil
+}
+
+// ApplyCATrust pushes the CA cert + update-ca-certificates (§gateway: mode
+// 0444).
+func (c *Configurator) ApplyCATrust(ctx context.Context, certPEM string) error {
+	if err := c.Guest.PushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
+		return fmt.Errorf("push CA: %w", err)
+	}
+	_, _, _, err := c.Guest.Exec(ctx, rootBash("sudo update-ca-certificates"), 0)
+	return err
+}
+
+// PrepWorkspaceDisk runs prepare-workspace-disk.sh as root with the 5
+// positional args (§08: label/mount/fstab/workspace_dir/owner).
+func (c *Configurator) PrepWorkspaceDisk(ctx context.Context) error {
+	exit, _, stderr, err := c.Guest.PushScript(ctx, "scripts/guest/prepare-workspace-disk.sh",
+		"asb-data", "/data", "/etc/fstab", "/data/workspace", "agent:agent")
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return fmt.Errorf("prepare-workspace-disk exit %d: %s", exit, stderr)
+	}
+	return nil
+}
+
+// rootBash builds the shape-1 root argv (sudo bash -c <body> <name>).
+func rootBash(body string) []string {
+	return []string{"sudo", "bash", "-c", body, "asb-sandbox-config"}
+}
+
+// Summary renders the file table for debug output (never secrets here).
+func (c *Configurator) Summary() string {
+	var b strings.Builder
+	for _, f := range c.proxyEnvFiles() {
+		b.WriteString(f.path + "\n")
+	}
+	return b.String()
+}
