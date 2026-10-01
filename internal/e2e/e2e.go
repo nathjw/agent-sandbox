@@ -1,0 +1,348 @@
+// Package e2e implements the §22 tier-3 harness: a suite-scoped fixture
+// (vm new ONCE per suite), the real asb binary driven via asb-invocation
+// runner with logging, and assertion helpers.
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Options configures one harness run.
+type Options struct {
+	Suite string // core|network|sync|lifecycle|secrets|mount|full
+	Keep  bool   // retain fixtures for debugging
+	VV    bool   // stream asb output to stderr
+	Asb   string // binary under test ("" = build a fresh one)
+	Root  string // per-fixture ASB_STATE_ROOT ("" = temp dir)
+}
+
+// Harness is one suite run.
+type Harness struct {
+	Opts      Options
+	Root      string // ASB_STATE_ROOT in effect
+	FixtureID string
+	KeyPath   string
+	logDir    string
+	failures  []string
+	started   time.Time
+}
+
+// New builds a fresh asb.exe under the harness temp dir (unless -asb given).
+func New(opts Options) (*Harness, error) {
+	h := &Harness{Opts: opts, started: time.Now()}
+	if opts.Root != "" {
+		h.Root = opts.Root
+	} else {
+		// under the repo (NOT the process temp): the harness commonly runs
+		// elevated (sudo) whose temp is a different profile; a repo-local
+		// root is easy to locate, inspect and clean.
+		root := filepath.Join(repoRoot(), ".e2e-state")
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return nil, err
+		}
+		h.Root = root
+	}
+	if err := h.wireTemplateCache(); err != nil {
+		return nil, err
+	}
+	if opts.Asb == "" {
+		bin := filepath.Join(h.Root, "asb.exe")
+		build := exec.Command("go", "build", "-o", bin, "./cmd/asb")
+		build.Dir = repoRoot()
+		out, err := build.CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("build asb: %v: %s", err, out)
+		}
+		h.Opts.Asb = bin
+	}
+	h.logDir = filepath.Join(h.Root, "e2e-logs")
+	_ = os.MkdirAll(h.logDir, 0o755)
+	return h, nil
+}
+
+// repoRoot walks up to the directory containing go.mod.
+func repoRoot() string {
+	dir, _ := os.Getwd()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "."
+		}
+		dir = parent
+	}
+}
+
+// RunResult captures one asb invocation.
+type RunResult struct {
+	Exit    int
+	Stdout  string
+	Stderr  string
+	Elapsed time.Duration
+}
+
+// Run executes the asb binary with args (cwd = workDir when given) and logs
+// argv+exit+duration to <root>/e2e-logs/<name>.log (§22 conventions).
+func (h *Harness) Run(name, workDir string, args ...string) RunResult {
+	start := time.Now()
+	cmd := exec.Command(h.Opts.Asb, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if h.Opts.VV {
+		fmt.Fprintf(os.Stderr, "[e2e] asb %s\n", strings.Join(args, " "))
+	}
+	err := cmd.Run()
+	res := RunResult{
+		Stdout:  stdout.String(),
+		Stderr:  stderr.String(),
+		Elapsed: time.Since(start),
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		res.Exit = ee.ExitCode()
+	} else if err != nil {
+		res.Exit = -1
+		res.Stderr += fmt.Sprintf("\nharness exec error: %v", err)
+	}
+	logName := strings.ReplaceAll(name, " ", "_") + ".log"
+	_ = os.WriteFile(filepath.Join(h.logDir, logName), []byte(fmt.Sprintf(
+		"argv: asb %s\nexit: %d\nduration: %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n",
+		strings.Join(args, " "), res.Exit, res.Elapsed, res.Stdout, res.Stderr)), 0o600)
+	return res
+}
+
+// Failf records a failure (suites continue; the harness reports at the end).
+func (h *Harness) Failf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	h.failures = append(h.failures, msg)
+	fmt.Fprintf(os.Stderr, "FAIL: %s\n", msg)
+}
+
+// Failures returns the collected failure list.
+func (h *Harness) Failures() []string { return h.failures }
+
+// Fatalf records + panics (setup-only failures).
+func (h *Harness) Fatalf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	panic("e2e setup failed: " + msg)
+}
+
+// ExpectExit asserts the exit code.
+func (h *Harness) ExpectExit(res RunResult, want int, what string) RunResult {
+	if res.Exit != want {
+		h.Failf("%s: exit %d, want %d (stderr: %s)", what, res.Exit, want, oneLine(res.Stderr))
+	}
+	return res
+}
+
+// ExpectOut asserts stdout contains a substring.
+func (h *Harness) ExpectOut(res RunResult, substr, what string) RunResult {
+	if !strings.Contains(res.Stdout, substr) {
+		h.Failf("%s: stdout missing %q (got: %s)", what, substr, oneLine(res.Stdout))
+	}
+	return res
+}
+
+// ExpectErr asserts stderr contains a substring.
+func (h *Harness) ExpectErr(res RunResult, substr, what string) RunResult {
+	if !strings.Contains(res.Stderr, substr) {
+		h.Failf("%s: stderr missing %q (got: %s)", what, substr, oneLine(res.Stderr))
+	}
+	return res
+}
+
+func oneLine(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return strings.ReplaceAll(s, "\n", " | ")
+}
+
+// Fixture creates the suite sandbox (vm new ONCE per suite, §22).
+func (h *Harness) Fixture() {
+	id := "asb-e2e-" + h.Opts.Suite + "-" + fmt.Sprintf("%d", time.Now().Unix()%100000)
+	h.FixtureID = id
+	h.cleanOrphanVMs(id)
+	// fixture-local profile/agent are seeded by first-run (default/claude);
+	// the harness passes them explicitly (§22 fixture contract). 2G keeps the
+	// fixture inside a shared host's RAM budget (§01 template sizing floor).
+	// RAM-failure retry: the host may be running other suites' VMs; one
+	// retry after cleanup gives a clean window.
+	res := h.Run("fixture-new", "", "vm", "new", "--profile", "default", "--agent", "claude",
+		"--name", id, "--memory", "2G")
+	if res.Exit != 0 && strings.Contains(res.Stderr, "Insufficient system resources") {
+		fmt.Fprintf(os.Stderr, "[e2e] fixture create hit RAM limits; cleaning orphans + retrying once\n")
+		h.cleanOrphanVMs(id)
+		time.Sleep(10 * time.Second)
+		res = h.Run("fixture-new-retry", "", "vm", "new", "--profile", "default", "--agent", "claude",
+			"--name", id, "--memory", "2G")
+	}
+	if res.Exit != 0 {
+		h.TeardownVMs()
+		h.Fatalf("fixture vm new %s failed (exit %d): %s", id, res.Exit, oneLine(res.Stderr))
+	}
+}
+
+// cleanOrphanVMs removes any Hyper-V VMs left by a previous crashed harness
+// run for this fixture id (name-scoped; never touches other sandboxes).
+func (h *Harness) cleanOrphanVMs(id string) {
+	script := fmt.Sprintf(
+		"Get-VM -Name 'asb-sbx-%s-*','asb-gw-%s-*' -ErrorAction SilentlyContinue | ForEach-Object { Stop-VM -Name $_.Name -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name $_.Name -Force -ErrorAction SilentlyContinue }",
+		id, id)
+	_ = exec.Command("pwsh", "-NoProfile", "-Command", script).Run()
+}
+
+// TeardownVMs removes the fixture's VM pair (used before Fatalf so a failed
+// setup does not leave orphans).
+func (h *Harness) TeardownVMs() {
+	if h.FixtureID == "" {
+		return
+	}
+	h.Run("fixture-teardown-vms", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
+}
+
+// Teardown removes the fixture (delete --force --delete-disk unless -keep).
+func (h *Harness) Teardown() {
+	if h.FixtureID == "" {
+		return
+	}
+	if h.Opts.Keep {
+		fmt.Fprintf(os.Stderr, "[e2e] -keep: fixture %s retained (state root %s)\n", h.FixtureID, h.Root)
+		return
+	}
+	h.Run("fixture-delete", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
+	if h.Opts.Root == "" {
+		_ = os.RemoveAll(h.Root)
+	}
+}
+
+// ExecIn runs a captured command in the fixture's sandbox via `vm exec`
+// (workspace default). Returns the RunResult.
+func (h *Harness) ExecIn(cmdline string) RunResult {
+	return h.Run("exec", "", "vm", "exec", h.FixtureID, "--", cmdline)
+}
+
+// StateJSON reads the fixture's state.json (raw).
+func (h *Harness) StateJSON() []byte {
+	raw, err := os.ReadFile(filepath.Join(h.Root, "sandboxes", h.FixtureID, "state.json"))
+	if err != nil {
+		h.Failf("read state.json: %v", err)
+		return nil
+	}
+	return raw
+}
+
+// SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 via Hyper-V KVP
+// (pwsh, elevated context inherited from the harness process).
+func (h *Harness) SandboxMgmtIP() string {
+	out, err := exec.Command("pwsh", "-NoProfile", "-Command",
+		fmt.Sprintf("(Get-VMNetworkAdapter asb-sbx-%s-*)[0].IPAddresses[0]", h.FixtureID)).Output()
+	if err != nil {
+		h.Failf("resolve sandbox mgmt IP: %v", err)
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// SleepCtx is a bounded sleep respecting the harness lifetime.
+func SleepCtx(d time.Duration) {
+	time.Sleep(d)
+}
+
+var _ = context.Background
+
+// wireTemplateCache shares the template cache with the fixture state root
+// (§22: the harness must NOT rebuild templates per suite). From the cache
+// root (E2E_TEMPLATE_CACHE, default ~/.asb): base/ (the converted cloud
+// image), .build-info.json, sandboxes/.templates/*, and the CLI-managed SSH
+// key. Template VHDXs are referenced by build-info paths — copy the FILES so
+// the fixture root is self-consistent; the template VMs themselves are
+// host-global Hyper-V objects referenced by name.
+func (h *Harness) wireTemplateCache() error {
+	cache := os.Getenv("E2E_TEMPLATE_CACHE")
+	if cache == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		cache = filepath.Join(home, ".asb")
+	}
+	if cache == h.Root {
+		return nil // same root; nothing to share
+	}
+	// base image
+	if err := copyTree(filepath.Join(cache, "base"), filepath.Join(h.Root, "base")); err != nil {
+		return fmt.Errorf("share base image: %w", err)
+	}
+	// build-info
+	if err := copyTree(filepath.Join(cache, ".build-info.json"), filepath.Join(h.Root, ".build-info.json")); err != nil {
+		return fmt.Errorf("share build-info: %w", err)
+	}
+	// template VHDXs + seed ISOs
+	if err := copyTree(filepath.Join(cache, "sandboxes", ".templates"), filepath.Join(h.Root, "sandboxes", ".templates")); err != nil {
+		return fmt.Errorf("share templates: %w", err)
+	}
+	// CLI-managed SSH key (the templates' authorized_keys was rendered from
+	// THIS pubkey — the fixture must present the same key)
+	if err := copyTree(filepath.Join(cache, "ssh"), filepath.Join(h.Root, "ssh")); err != nil {
+		return fmt.Errorf("share ssh key: %w", err)
+	}
+	return nil
+}
+
+// copyTree copies one file or a directory tree (dst created; best-effort
+// permissions preserved via os.Create mode propagation).
+func copyTree(src, dst string) error {
+	info, err := os.Stat(src)
+	if os.IsNotExist(err) {
+		return fmt.Errorf("%s missing from the template cache (run 'asb vm build' once in ~/.asb first)", src)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, raw, info.Mode().Perm())
+	}
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, info.Mode().Perm())
+	})
+}

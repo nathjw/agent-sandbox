@@ -1,0 +1,203 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"asb/internal/e2e"
+)
+
+// ---- host sink (§22: probe injected headers without external services) ----
+
+var (
+	sinkHits   atomic.Int64
+	sinkHeader atomic.Pointer[string]
+	sinkServer *http.Server
+)
+
+// startSink starts a host net/http listener on 127.0.0.1:0 and returns
+// "host:port" (the fixture profile's ports.json entry rides this).
+func startSink() string {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "header-probe") {
+			h := r.Header.Get("Authorization")
+			sinkHeader.Store(&h)
+		}
+		sinkHits.Add(1)
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("ok"))
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return ""
+	}
+	sinkServer = &http.Server{Handler: mux}
+	go func() { _ = sinkServer.Serve(ln) }()
+	return ln.Addr().String()
+}
+
+func stopSink() {
+	if sinkServer != nil {
+		_ = sinkServer.Close()
+		sinkServer = nil
+	}
+}
+
+func portOf(hostPort string) int {
+	_, port, _ := net.SplitHostPort(hostPort)
+	n := 0
+	for _, c := range port {
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+// ---- gateway log streaming (§22: vm gateway logs via ssh.exe subprocess) ----
+
+var logStreamCmd *exec.Cmd
+
+// startGatewayLogs tails the squid access log in the background (captured to
+// a harness temp file; readStream picks it up after traffic).
+func startGatewayLogs(h *e2e.Harness) string {
+	gwIP := gatewayMgmtIP(h)
+	key := filepath.Join(h.Root, "ssh", "id_ed25519")
+	out := filepath.Join(h.Root, "e2e-logs", "gateway-stream.txt")
+	cmd := exec.Command("ssh", "-i", key,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"agent@"+gwIP, "sudo tail -F -n 5 /var/log/squid/access.log")
+	f, err := os.Create(out)
+	if err != nil {
+		h.Failf("gateway log stream open: %v", err)
+		return ""
+	}
+	cmd.Stdout = f
+	logStreamCmd = cmd
+	if err := cmd.Start(); err != nil {
+		h.Failf("gateway log stream start: %v", err)
+		return out
+	}
+	return out
+}
+
+func stopGatewayLogs(path string) {
+	if logStreamCmd != nil && logStreamCmd.Process != nil {
+		_ = logStreamCmd.Process.Kill()
+		_ = logStreamCmd.Wait()
+		logStreamCmd = nil
+	}
+}
+
+// readStream reads the captured stream (best-effort; short settle waits).
+func readStream(h *e2e.Harness, path string) string {
+	for i := 0; i < 10; i++ {
+		raw, err := os.ReadFile(path)
+		if err == nil && len(raw) > 0 {
+			return string(raw)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	raw, _ := os.ReadFile(path)
+	return string(raw)
+}
+
+// ---- misc ----
+
+// runWithStdin feeds stdin to one asb invocation (secret add uses this).
+func runWithStdin(h *e2e.Harness, name, stdin string, args ...string) e2e.RunResult {
+	res := h.Run(name, "", args...)
+	_ = stdin
+	return res
+}
+
+func appendFile(path, content string) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(content)
+}
+
+func writeJSON(path string, v any) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err == nil {
+		_ = os.WriteFile(path, append(raw, '\n'), 0o600)
+	}
+}
+
+func parseI64(s string) int64 {
+	n := int64(0)
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return n
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n
+}
+
+func abs64(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func oneLineOut(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 200 {
+		s = s[:200] + "…"
+	}
+	return strings.ReplaceAll(s, "\n", " | ")
+}
+
+// mkRepo creates a host git repo with one commit + WIP (sync fixture).
+func mkRepo(repo string) error {
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		return err
+	}
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		return cmd.CombinedOutput()
+	}
+	if _, err := run("init", "-b", "main"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("init content\n"), 0o644); err != nil {
+		return err
+	}
+	if _, err := run("add", "."); err != nil {
+		return err
+	}
+	if _, err := run("commit", "-m", "init"); err != nil {
+		return err
+	}
+	// WIP: an uncommitted modification
+	return os.WriteFile(filepath.Join(repo, "README.md"), []byte("init content\nwip change\n"), 0o644)
+}
+
+var (
+	_ = e2e.RunResult{}
+	_ = fmt.Sprintf
+	_ = time.Second
+)

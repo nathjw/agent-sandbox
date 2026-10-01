@@ -1,0 +1,328 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"asb/internal/e2e"
+)
+
+// runCore covers the §22 core suite: template+create+run.
+func runCore(h *e2e.Harness) {
+	// --- vm build idempotency (templates fresh; 2nd run = no rebuild) ---
+	r1 := h.Run("core-build-1", "", "vm", "build")
+	h.ExpectExit(r1, 0, "vm build (1st)")
+	r2 := h.Run("core-build-2", "", "vm", "build")
+	h.ExpectExit(r2, 0, "vm build (2nd)")
+	if r2.Elapsed > 30e9 {
+		h.Failf("vm build 2nd run took %s — hash gate should skip rebuilding (evidence: timing)", r2.Elapsed)
+	}
+
+	// --- the fixture create already ran (banner + step lines) ---
+	// assert via a fresh state read: groups per §02
+	st := h.StateJSON()
+	var state struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		ID            string `json:"id"`
+		Status        string `json:"status"`
+		VMS           struct {
+			Sandbox   map[string]string `json:"sandbox"`
+			Gateway   map[string]string `json:"gateway"`
+			VSwitch   string            `json:"vSwitch"`
+			CIDROctet int               `json:"cidrOctet"`
+		} `json:"vms"`
+		Config struct {
+			ProfileName     string           `json:"profileName"`
+			Sizing          map[string]int64 `json:"sizing"`
+			ConsolePassword string           `json:"consolePassword"`
+		} `json:"config"`
+		WorkspaceDisk map[string]any `json:"workspaceDisk"`
+		Security      map[string]any `json:"security"`
+		Workspaces    []struct {
+			Name     string `json:"name"`
+			InVmPath string `json:"inVmPath"`
+			Agent    string `json:"agent"`
+		} `json:"workspaces"`
+		Refresh map[string]string `json:"refresh"`
+	}
+	if err := json.Unmarshal(st, &state); err != nil {
+		h.Failf("state.json parse: %v", err)
+		return
+	}
+	if state.Status != "Ready" {
+		h.Failf("state.status = %s, want Ready", state.Status)
+	}
+	if state.VMS.Sandbox["name"] == "" || state.VMS.Gateway["name"] == "" || state.VMS.CIDROctet < 2 || state.VMS.CIDROctet > 254 {
+		h.Failf("vms group incomplete: %+v", state.VMS)
+	}
+	if !strings.HasSuffix(state.VMS.Sandbox["name"], "-"+strings.Split(state.VMS.Sandbox["name"], "-")[len(strings.Split(state.VMS.Sandbox["name"], "-"))-1]) {
+		h.Failf("sandbox VM name lacks suffix: %s", state.VMS.Sandbox["name"])
+	}
+	if state.Config.Sizing["memoryBytes"] <= 0 || state.Config.Sizing["diskBytes"] <= 0 {
+		h.Failf("config.sizing: %+v", state.Config.Sizing)
+	}
+	if state.Config.ConsolePassword == "" {
+		h.Failf("consolePassword not set")
+	}
+	if state.WorkspaceDisk["path"] == nil || state.WorkspaceDisk["sizeBytes"].(float64) <= 0 {
+		h.Failf("workspaceDisk: %+v", state.WorkspaceDisk)
+	}
+	if state.Security["caFingerprint"] == "" || state.Security["caMaterialHash"] == "" {
+		h.Failf("security group: %+v", state.Security)
+	}
+	if len(state.Workspaces) == 0 || state.Workspaces[0].Name != "default" || state.Workspaces[0].Agent != "claude" {
+		h.Failf("workspaces[0]: %+v", state.Workspaces)
+	}
+	if state.Refresh["templateImageHash"] == "" {
+		h.Failf("refresh.templateImageHash not stamped")
+	}
+
+	// --- vm list shows it ---
+	lr := h.Run("core-list", "", "vm", "list")
+	h.ExpectExit(lr, 0, "vm list")
+	h.ExpectOut(lr, h.FixtureID, "vm list shows fixture")
+
+	// --- list --json shape (§23) ---
+	lj := h.Run("core-list-json", "", "vm", "list", "--json")
+	h.ExpectExit(lj, 0, "vm list --json")
+	var listDoc struct {
+		Sandboxes []struct {
+			ID      string            `json:"id"`
+			Status  string            `json:"status"`
+			VMs     map[string]string `json:"vms"`
+			Network string            `json:"network"`
+		} `json:"sandboxes"`
+	}
+	if err := json.Unmarshal([]byte(lj.Stdout), &listDoc); err != nil {
+		h.Failf("list --json parse: %v", err)
+	} else {
+		found := false
+		for _, s := range listDoc.Sandboxes {
+			if s.ID == h.FixtureID {
+				found = true
+				if s.Network != "nat" {
+					h.Failf("list --json network = %q, want nat (§23 constant)", s.Network)
+				}
+				if s.VMs["sandbox"] != "Running" {
+					h.Failf("list --json vms.sandbox = %q", s.VMs["sandbox"])
+				}
+			}
+		}
+		if !found {
+			h.Failf("list --json missing fixture")
+		}
+	}
+
+	// --- usage exits (§10/§23) ---
+	h.ExpectExit(h.Run("core-new-noprofile", "", "vm", "new", "--agent", "claude"), 2, "new without --profile")
+	h.ExpectExit(h.Run("core-new-noagent", "", "vm", "new", "--profile", "default"), 2, "new without --agent")
+	h.ExpectExit(h.Run("core-new-w", "", "vm", "new", "--profile", "default", "--agent", "claude", "-w", "x"), 2, "new with -w")
+	h.ExpectExit(h.Run("core-new-live", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID), 1, "new on LIVE sandbox refuses")
+
+	// --- in-guest checks: cloud-init disabled + empty instances ---
+	sbxIP := h.SandboxMgmtIP()
+	guest := func(body string) (int, string) {
+		res := sshGuest(h, sbxIP, body)
+		return res.Exit, res.Stdout
+	}
+	exit, out := guest("cloud-init status | head -1; ls /var/lib/cloud/instances 2>/dev/null | wc -l")
+	if exit != 0 || !strings.Contains(out, "disabled") {
+		h.Failf("cloud-init on clone: rc=%d out=%q (want disabled)", exit, oneLineOut(out))
+	}
+
+	// --- toolchain health (§22 core list) ---
+	_, out = guest(`docker --version >/dev/null 2>&1 && echo docker-ok;
+		docker image inspect mcr.microsoft.com/mssql/server:2022-latest >/dev/null 2>&1 && echo sql-image-ok;
+		claude --version >/dev/null 2>&1 && echo claude-ok;
+		dotnet --version >/dev/null 2>&1 && echo dotnet-ok;
+		node --version >/dev/null 2>&1 && echo node-ok;
+		terraform -version >/dev/null 2>&1 && echo terraform-ok;
+		gh --version >/dev/null 2>&1 && echo gh-ok;
+		pnpm --version >/dev/null 2>&1 && echo pnpm-ok;
+		uv --version >/dev/null 2>&1 && echo uv-ok;
+		pwsh --version >/dev/null 2>&1 && echo pwsh-ok;
+		csharpier --version >/dev/null 2>&1 && echo csharpier-ok`)
+	for _, mark := range []string{"docker-ok", "sql-image-ok", "claude-ok", "dotnet-ok", "node-ok",
+		"terraform-ok", "gh-ok", "pnpm-ok", "uv-ok", "pwsh-ok", "csharpier-ok"} {
+		if !strings.Contains(out, mark) {
+			h.Failf("toolchain missing %s (out: %s)", mark, oneLineOut(out))
+		}
+	}
+
+	// --- console password: sshd drop-in (§10) ---
+	_, out = guest("sudo grep -r PasswordAuthentication /etc/ssh/sshd_config.d/99-asb-no-password-auth.conf")
+	if !strings.Contains(out, "PasswordAuthentication no") {
+		h.Failf("sshd drop-in missing: %q", oneLineOut(out))
+	}
+
+	// --- vm exec: echo + exit code + no-args→2 ---
+	er := h.ExecIn("echo e2e-marker-123")
+	h.ExpectExit(er, 0, "vm exec echo")
+	h.ExpectOut(er, "e2e-marker-123", "vm exec echo output")
+	er = h.ExecIn("exit 7")
+	if er.Exit != 7 {
+		h.Failf("vm exec exit propagation: got %d, want 7", er.Exit)
+	}
+	h.ExpectExit(h.Run("core-exec-noargs", "", "vm", "exec", h.FixtureID), 2, "vm exec no command")
+
+	// --- vm run: agent health + launch (claude --version then run shape) ---
+	// the agent run is interactive; verify via a direct in-guest health probe
+	// (§22 core asserts the run path — use `vm run` with an immediate-exit arg)
+	rr := h.Run("core-run-agent", "", "vm", "run", h.FixtureID, "--", "--version")
+	if rr.Exit != 0 {
+		h.Failf("vm run --version exit %d (stderr: %s)", rr.Exit, oneLineOut(rr.Stderr))
+	}
+	h.ExpectOut(rr, "claude", "vm run prints claude version")
+
+	// run -w missing → clear error (run cannot create, §12)
+	er2 := h.Run("core-run-missing-ws", "", "vm", "run", h.FixtureID, "-w", "nope")
+	if er2.Exit == 0 || !strings.Contains(er2.Stderr+er2.Stdout, "does not exist") {
+		h.Failf("vm run -w missing: exit %d (want non-zero + 'does not exist')", er2.Exit)
+	}
+
+	// --- warm run gates: 2nd run re-pushes nothing ---
+	// fingerprint the secret include mtime + allowlist mtime on the gateway
+	gwIP := gatewayMgmtIP(h)
+	gw := func(body string) (int, string) {
+		res := sshGuest(h, gwIP, body)
+		return res.Exit, res.Stdout
+	}
+	_, secretM1 := gw("sudo stat -c %Y /etc/squid/secret.conf")
+	_, allowM1 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
+	w1 := h.Run("core-warm-run-1", "", "vm", "run", h.FixtureID, "--", "--version")
+	h.ExpectExit(w1, 0, "warm run 1")
+	_, secretM2 := gw("sudo stat -c %Y /etc/squid/secret.conf")
+	_, allowM2 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
+	w2 := h.Run("core-warm-run-2", "", "vm", "run", h.FixtureID, "--", "--version")
+	h.ExpectExit(w2, 0, "warm run 2")
+	_, secretM3 := gw("sudo stat -c %Y /etc/squid/secret.conf")
+	_, allowM3 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
+	if secretM1 != secretM2 && secretM2 != secretM3 {
+		h.Failf("secret.conf mtime changed on every run (%s→%s→%s) — hash gates should skip", secretM1, secretM2, secretM3)
+	}
+	if allowM1 == allowM2 || allowM2 == allowM3 {
+		h.Failf("allowlist.conf mtime NOT refreshed per run (%s,%s,%s) — re-pushed every run", allowM1, allowM2, allowM3)
+	}
+
+	// --- vm ssh: block print + --write idempotent ---
+	sr := h.Run("core-ssh-print", "", "vm", "ssh", h.FixtureID)
+	h.ExpectExit(sr, 0, "vm ssh print")
+	h.ExpectOut(sr, "mshome.net", "vm ssh one-liner")
+	h.Run("core-ssh-write", "", "vm", "ssh", h.FixtureID, "--write")
+	before := sshConfigCount()
+	h.Run("core-ssh-write-2", "", "vm", "ssh", h.FixtureID, "--write")
+	if sshConfigCount() != before {
+		h.Failf("vm ssh --write not idempotent (blocks: %d → %d)", before, sshConfigCount())
+	}
+
+	// --- vm code (stub on PATH) ---
+	h.ExpectExit(h.Run("core-code-missing", "", "vm", "code", h.FixtureID), 1, "vm code without code CLI")
+
+	// --- vm resize: running→refuse; stopped→apply ---
+	rrz := h.Run("core-resize-running", "", "vm", "resize", h.FixtureID, "--workspace-disk", "60G")
+	if rrz.Exit == 0 {
+		h.Failf("resize while running must fail (exit 0)")
+	}
+	h.ExpectExit(h.Run("core-resize-stop", "", "vm", "stop", h.FixtureID), 0, "stop for resize")
+	h.ExpectExit(h.Run("core-resize-apply", "", "vm", "resize", h.FixtureID, "--workspace-disk", "60G"), 0, "resize --workspace-disk")
+	h.ExpectExit(h.Run("core-resize-start", "", "vm", "start", h.FixtureID), 0, "start after resize")
+
+	// --- delete→new recreate (state survives; fresh suffix; /data survives) ---
+	_, marker := guest("echo e2e-data-marker-$$ > /data/workspace/default/e2e-marker.txt; cat /data/workspace/default/e2e-marker.txt")
+	if !strings.Contains(marker, "e2e-data-marker") {
+		h.Failf("marker write on /data failed: %q", oneLineOut(marker))
+	}
+	suffixBefore := vmSuffix(h)
+	h.ExpectExit(h.Run("core-delete", "", "vm", "delete", h.FixtureID, "--force"), 0, "delete (preserve)")
+	h.ExpectExit(h.Run("core-new-recreate", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID, "--memory", "2G"), 0, "new (adopt)")
+	suffixAfter := vmSuffix(h)
+	if suffixBefore == "" || suffixBefore == suffixAfter {
+		h.Failf("recreate must use a FRESH suffix (%q → %q)", suffixBefore, suffixAfter)
+	}
+	_, marker2 := guest("cat /data/workspace/default/e2e-marker.txt 2>/dev/null")
+	if !strings.Contains(marker2, "e2e-data-marker") {
+		h.Failf("/data marker did not survive recreate: %q", oneLineOut(marker2))
+	}
+	h.ExpectExit(h.Run("core-status-after-recreate", "", "vm", "status", h.FixtureID), 0, "status after recreate")
+
+	// --- throwaway: delete --forget vs default + --delete-disk ---
+	h.ExpectExit(h.Run("core-delete-forget", "", "vm", "delete", h.FixtureID, "--force", "--forget"), 0, "delete --forget")
+	if _, err := os.Stat(filepath.Join(h.Root, "sandboxes", h.FixtureID, "state.json")); !os.IsNotExist(err) {
+		h.Failf("--forget must remove state.json")
+	}
+	if _, err := os.Stat(filepath.Join(h.Root, "ca", h.FixtureID)); !os.IsNotExist(err) {
+		h.Failf("--forget must remove the CA dir")
+	}
+	h.ExpectExit(h.Run("core-new-throwaway", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID, "--memory", "2G"), 0, "throwaway create")
+	h.ExpectExit(h.Run("core-delete-disk", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk"), 0, "delete --delete-disk")
+	if _, err := os.Stat(filepath.Join(h.Root, "workspaces", h.FixtureID+".vhdx")); !os.IsNotExist(err) {
+		h.Failf("--delete-disk must remove the workspace VHDX")
+	}
+}
+
+// sshGuest runs one captured SSH exec against a guest IP (in-box ssh.exe;
+// the harness talks directly — vm exec rides the default workspace).
+func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
+	key := filepath.Join(h.Root, "ssh", "id_ed25519")
+	cmd := exec.Command("ssh", "-i", key,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "ConnectTimeout=20",
+		"agent@"+ip, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	res := e2e.RunResult{Stdout: out.String()}
+	if ee, ok := err.(*exec.ExitError); ok {
+		res.Exit = ee.ExitCode()
+	} else if err != nil {
+		res.Exit = -1
+		res.Stderr = err.Error()
+	}
+	return res
+}
+
+// gatewayMgmtIP resolves the gateway's mgmt IPv4.
+func gatewayMgmtIP(h *e2e.Harness) string {
+	out, err := exec.Command("pwsh", "-NoProfile", "-Command",
+		fmt.Sprintf("(Get-VMNetworkAdapter asb-gw-%s-*)[0].IPAddresses[0]", h.FixtureID)).Output()
+	if err != nil {
+		h.Failf("resolve gateway mgmt IP: %v", err)
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// vmSuffix returns the current VM-name suffix from state.
+func vmSuffix(h *e2e.Harness) string {
+	raw := h.StateJSON()
+	var s struct {
+		VMS struct {
+			Sandbox struct {
+				Name string `json:"name"`
+			} `json:"sandbox"`
+		} `json:"vms"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return ""
+	}
+	parts := strings.Split(s.VMS.Sandbox.Name, "-")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-1]
+}
+
+// sshConfigCount counts asb marker blocks in ~/.ssh/config.
+func sshConfigCount() int {
+	home, _ := os.UserHomeDir()
+	raw, err := os.ReadFile(filepath.Join(home, ".ssh", "config"))
+	if err != nil {
+		return 0
+	}
+	return strings.Count(string(raw), "# Generated by asb")
+}

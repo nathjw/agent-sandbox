@@ -27,7 +27,7 @@ func verbBuild(env *app.Env, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm build requires an elevated shell (Hyper-V cmdlets need administrator privileges).")
+		c.WriteError("asb vm build requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
 	_, flags, _ := splitFlags(args)
@@ -233,7 +233,7 @@ func verbDelete(env *app.Env, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm delete requires an elevated shell (Hyper-V cmdlets need administrator privileges).")
+		c.WriteError("asb vm delete requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
 	_, _, flagSet := splitFlags(args)
@@ -331,7 +331,7 @@ func verbResize(env *app.Env, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm resize requires an elevated shell (Hyper-V cmdlets need administrator privileges).")
+		c.WriteError("asb vm resize requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
 	_, flags, _ := splitFlags(args)

@@ -76,7 +76,7 @@ func verbNew(env *app.Env, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm new requires an elevated shell. Hyper-V cmdlets need administrator privileges. Re-run from an elevated terminal. (Read-only verbs need no elevation.)")
+		c.WriteError("asb vm new requires Hyper-V administration privileges: run from an elevated shell OR add your user to the Hyper-V Administrators group (then re-login). (Read-only verbs need no elevation.)")
 		return cli.ExitNotElevated
 	}
 	id, err := cli.ResolveID(flagOrEmpty(flags, "name"))
