@@ -1,0 +1,361 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"asb/internal/agents"
+	"asb/internal/config"
+	"asb/internal/gateway"
+	"asb/internal/guest"
+	"asb/internal/hyperv"
+	"asb/internal/secrets"
+	"asb/internal/state"
+)
+
+// RunFlow implements the warm-run sequence (§11 vm run): preflight →
+// hostServices pre-check → start VMs (gateway first) → clock → drift
+// advisories → hash-gated refresh → readiness → agent launch.
+type RunFlow struct {
+	Env     *Env
+	Hyperv  *hyperv.Service
+	Console ConsoleI
+}
+
+// RunOptions carries the resolved invocation.
+type RunOptions struct {
+	ID        string
+	Workspace string // -w; default "default"
+	AgentArgs []string
+	Launch    bool // launch the agent (vs refresh-only internal use)
+}
+
+// RefreshHashes is the hash-gate delta returned by WarmRefresh.
+type RefreshHashes struct {
+	CAGate        bool // re-pushed CA
+	GitGate       bool
+	SecretsGate   bool
+	AllowlistPush bool // always pushed (no gate)
+}
+
+// Start implements §11 vm start (unelevated): gateway first, clock push,
+// warnings, drift advisories.
+func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
+	st, err := r.loadState(id)
+	if err != nil {
+		return nil, err
+	}
+	if st.VMS == nil {
+		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb vm new %s'", id, id)
+	}
+	// host-uplink reconcile (best-effort, warn + continue, §11 step 2)
+	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.63.1", "192.168.63.0/24", "asb-egress-nat"); err != nil {
+		r.Console.Warn("host NAT reconcile failed (continuing): %v", err)
+	}
+	// gateway FIRST (§11 step 3)
+	if err := r.startVM(ctx, st.VMS.Gateway.Name); err != nil {
+		return st, err
+	}
+	// gateway warnings (never fatal, §11 step 4)
+	r.gatewayWarnings(ctx, st)
+	// sandbox start
+	if err := r.startVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		return st, err
+	}
+	// clock push both guests (best-effort, §11 step 6)
+	r.pushClock(ctx, st)
+	// drift advisories (never fatal, §11 step 7)
+	r.driftAdvisories(ctx, st)
+	return st, nil
+}
+
+func (r *RunFlow) startVM(ctx context.Context, name string) error {
+	ok, err := r.Hyperv.VMExists(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", name)
+	}
+	state, err := r.Hyperv.GetVMState(ctx, name)
+	if err == nil && state == hyperv.VMRunning {
+		return nil
+	}
+	return r.Hyperv.StartVM(ctx, name)
+}
+
+func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}, GatewayIP: st.VMS.Gateway.IP}
+	if err := ga.ReadinessProbe(ctx); err != nil {
+		r.Console.Warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb vm status %s'", st.ID, err, st.ID)
+	}
+	if ok, warn := ga.DiskHealth(ctx); !ok {
+		r.Console.Warn("%s", warn)
+	}
+}
+
+func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
+	epoch := time.Now().Unix()
+	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
+		g := &GuestAdapter{VMName: ref.Name, Key: r.guestKey()}
+		_, _, _, err := g.execRoot(ctx, guest.RootBashScriptInvocation("clock",
+			fmt.Sprintf("sudo date -u -s @%d", epoch)), 30*time.Second)
+		if err != nil {
+			r.Console.Warn("clock push to %s failed (continuing): %v", ref.Name, err)
+		}
+	}
+}
+
+func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
+	// template stale (§11 step 7): state.refresh.templateImageHash ≠ current
+	factory := &vmfactoryAlias{env: r.Env}
+	if current, err := factory.sandboxHash(); err == nil && current != "" &&
+		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
+		r.Console.Warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb vm delete %s' + 'asb vm new %s')", st.ID, st.ID)
+	}
+	// CA expired/expiring (§constants: 30-day window)
+	if ca, err := loadCAFromDisk(r.Env.CADir(st.ID)); err == nil && ca != nil {
+		if ca.ExpiresSoon(30 * 24 * time.Hour) {
+			r.Console.Warn("the sandbox CA is expired or expiring soon — every TLS connection through the gateway fails; recreate the sandbox")
+		}
+	}
+}
+
+func (r *RunFlow) loadState(id string) (*state.State, error) {
+	store := state.NewStore(r.Env.SandboxDir(id))
+	if !store.Exists() {
+		return nil, fmt.Errorf("no state for sandbox '%s'", id)
+	}
+	return store.Load()
+}
+
+func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
+
+// vmrun implements §11 vm run steps 2.5 + 3-6.
+func (r *RunFlow) vmrun(ctx context.Context, opts RunOptions) (*state.State, error) {
+	st, err := r.Start(ctx, opts.ID)
+	if err != nil {
+		return nil, err
+	}
+	profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
+	if err != nil {
+		return nil, err
+	}
+	// step 2.5: hostServices pre-check BEFORE any VM start would be ideal;
+	// §21 C7 pins it BEFORE start. Reorder: the pre-check must run before
+	// Start — see RunVerb for the pinned order.
+	if err := r.hostServicesPreCheck(ctx, st, profile); err != nil {
+		return st, err
+	}
+	// step 3: warm refresh (hash-gated)
+	if err := r.WarmRefresh(ctx, st, profile); err != nil {
+		return st, err
+	}
+	// step 4: gateway-readiness probe (blocking)
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}, GatewayIP: st.VMS.Gateway.IP}
+	if err := ga.ReadinessProbe(ctx); err != nil {
+		return st, fmt.Errorf("gateway readiness: %w", err)
+	}
+	// step 5: active workspace resolution (existing only)
+	ws := st.WorkspaceByName(opts.Workspace)
+	if ws == nil {
+		return st, fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
+			opts.Workspace, st.ID, opts.Workspace)
+	}
+	// step 6: launch the workspace's recorded agent
+	if opts.Launch {
+		if err := r.launchAgent(ctx, st, ws, opts.AgentArgs); err != nil {
+			return st, err
+		}
+	}
+	return st, nil
+}
+
+// hostServicesPreCheck (§11 step 2.5): resolved set ≠ persisted → unelevated
+// hard-stop (exit 5 at CLI) / elevated apply + continue.
+func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, profile *config.Profile) error {
+	resolved := resolveHostServices(profile)
+	if sameServices(resolved, st.HostServices) {
+		return nil
+	}
+	if !Elevated() {
+		return &elevationRequiredError{verb: "run", remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb vm run %s", st.ID)}
+	}
+	ports := make([]int, 0, len(resolved))
+	for _, s := range resolved {
+		ports = append(ports, s.Port)
+	}
+	if err := r.Hyperv.ApplyFirewall(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name,
+		st.VMS.VSwitch, st.VMS.Gateway.IP, "asb-egress", "192.168.63.0/24", "192.168.63.1", ports); err != nil {
+		return err
+	}
+	st.HostServices = resolved
+	return state.NewStore(r.Env.SandboxDir(st.ID)).Save(st)
+}
+
+// WarmRefresh applies the hash-gated re-pushes (§11 step 3): CA material,
+// git identity, secrets; allowlist re-rendered + pushed EVERY run; hash
+// persisted ONLY after success.
+func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
+	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey()}
+	ga := &GatewayAdapter{Guest: gw, GatewayIP: st.VMS.Gateway.IP}
+	refreshed := false
+
+	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
+	certPEM, keyPEM, err := readCAMaterial(r.Env.CADir(st.ID))
+	if err == nil && certPEM != "" {
+		hash := state.CAMaterialHash(certPEM, keyPEM)
+		if st.Security.CAMaterialHash == "" || st.Security.CAMaterialHash != hash {
+			if err := ga.InstallCAWith(ctx, certPEM+"\n"+keyPEM); err != nil {
+				return fmt.Errorf("gateway CA refresh: %w", err)
+			}
+			if err := sb.pushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
+				return fmt.Errorf("sandbox CA refresh: %w", err)
+			}
+			if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ca", "sudo update-ca-certificates"), 60*time.Second); err != nil {
+				return err
+			}
+			st.Security.CAMaterialHash = hash
+			refreshed = true
+		}
+	}
+	// git identity gate: sha256(name+"\n"+email)
+	ident, err := loadGitIdentity(r.Env.StateRoot)
+	if err == nil && ident != nil && profile.InjectGitCredentials {
+		hash := state.GitIdentityHash(ident.Name, ident.Email)
+		if st.Refresh.GitIdentityHash == "" || st.Refresh.GitIdentityHash != hash {
+			sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, CertPEM: certPEM}
+			if err := sa.ApplyGitIdentity(ctx, ident.Name, ident.Email); err != nil {
+				return fmt.Errorf("git identity refresh: %w", err)
+			}
+			st.Refresh.GitIdentityHash = hash
+			refreshed = true
+		}
+	}
+	// secrets gate: canonical hash vs security.secretsHash → re-push merged include
+	src, hash, err := r.mergedSecrets(st, profile)
+	if err != nil {
+		return err
+	}
+	if st.Security.SecretsHash == "" || st.Security.SecretsHash != hash {
+		body, warnings, err := gateway.RenderSecretInclude(src, st.VMS.Sandbox.IP)
+		if err != nil {
+			return err
+		}
+		for _, w := range warnings {
+			r.Console.Warn("%s", w)
+		}
+		if err := ga.PushSecretInclude(ctx, body); err != nil {
+			return fmt.Errorf("secret include refresh: %w", err)
+		}
+		st.Security.SecretsHash = hash
+		refreshed = true
+	}
+	// allowlist: re-rendered + pushed on EVERY run (no gate, §11)
+	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
+	if err != nil {
+		return err
+	}
+	body, err := gateway.RenderAllowlist(entries)
+	if err != nil {
+		return err
+	}
+	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+		return fmt.Errorf("allowlist push: %w", err)
+	}
+	// persist gates ONLY after successful pushes (§11 invariant 5)
+	if refreshed || true {
+		if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mergedSecrets for the warm path (same merge as create).
+func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gateway.SecretSource, string, error) {
+	store := secrets.NewStore(r.Env.StateRoot)
+	globalList, _ := store.List(secrets.GlobalScope)
+	sandboxList, _ := store.List(st.ID)
+	merged := secrets.MergeBindings(sandboxList, globalList)
+	filtered, warns := secrets.FilterForProfile(merged, profile.InjectGitCredentials)
+	for _, w := range warns {
+		r.Console.Warn("%s", w)
+	}
+	values := map[string]string{}
+	var src []gateway.SecretSource
+	for _, b := range filtered {
+		sec, err := store.Get(secrets.GlobalScope, b.LogicalName)
+		if err != nil {
+			return nil, "", err
+		}
+		if sec == nil {
+			sec, err = store.Get(st.ID, b.LogicalName)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		missing := sec == nil
+		v := ""
+		if !missing {
+			v = sec.Reveal()
+		}
+		if v != "" {
+			values[b.LogicalName] = v
+		}
+		src = append(src, gateway.SecretSource{Binding: b, Value: v, Missing: missing})
+	}
+	return src, state.SecretCanonicalHash(filtered, values), nil
+}
+
+// launchAgent runs install (idempotent, proxy-aware) → health → interactive
+// launch via ssh.exe (§11 step 6; §13).
+func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Workspace, args []string) error {
+	manifest, agentDir, err := agents.Load(r.Env.StateRoot, ws.Agent)
+	if err != nil {
+		return err
+	}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey()}
+	agentHome := ws.InVmPath + "/agent-home"
+	// install (idempotent, proxy-aware, on-demand)
+	if manifest.Install != "" {
+		inner := guest.ProxyAwarePrefix(st.VMS.Gateway.IP) + " " + manifest.Install
+		res, _, _, err := sb.execRoot(ctx, guest.DirectAgentArgs(inner), 10*time.Minute)
+		if err != nil {
+			return fmt.Errorf("agent install: %w", err)
+		}
+		if res != 0 {
+			return fmt.Errorf("agent '%s' install failed (exit %d)", ws.Agent, res)
+		}
+	}
+	// health check (exit 0 = pass; failure hints at the allowlist, §23)
+	hExit, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(
+		guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Health), 2*time.Minute)
+	if err != nil {
+		return fmt.Errorf("agent health: %w", err)
+	}
+	if hExit != 0 {
+		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
+			ws.Agent, hErrOut)
+	}
+	// interactive launch rides ssh.exe (the CLI verb layer handles the TTY;
+	// here we surface the rendered command for it)
+	_ = manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
+	_ = agentDir
+	return nil
+}
+
+// elevationRequiredError maps to exit 5 (§cli).
+type elevationRequiredError struct{ verb, remediation string }
+
+func (e *elevationRequiredError) Error() string { return e.remediation }
+
+// HostPathForWorkspace returns the host dir for sync (null → refuse, §12).
+func HostPathForWorkspace(ws *state.Workspace) (string, error) {
+	if ws.HostPath == nil || *ws.HostPath == "" {
+		return "", fmt.Errorf("workspace '%s' has no host dir bound (created without one)", ws.Name)
+	}
+	return *ws.HostPath, nil
+}

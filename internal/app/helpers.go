@@ -1,0 +1,128 @@
+package app
+
+import (
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"asb/internal/config"
+	"asb/internal/gateway"
+	"asb/internal/state"
+	"asb/internal/vmfactory"
+)
+
+// Small host-side helpers shared by the flows.
+
+// loadGuestKey reads the CLI-managed private key (EnsureHostKey already ran).
+func loadGuestKey(e *Env) []byte {
+	raw, err := os.ReadFile(filepath.Join(e.StateRoot, "ssh", "id_ed25519"))
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// readCAMaterial loads cert + key PEM from the CA dir.
+func readCAMaterial(dir string) (string, string, error) {
+	cRaw, err := os.ReadFile(filepath.Join(dir, "asb-ca.crt"))
+	if err != nil {
+		return "", "", err
+	}
+	kRaw, err := os.ReadFile(filepath.Join(dir, "asb-ca.key"))
+	if err != nil {
+		return "", "", err
+	}
+	return string(cRaw), string(kRaw), nil
+}
+
+// loadCAFromDisk parses the CA cert (drift advisories).
+func loadCAFromDisk(dir string) (*gateway.CA, error) {
+	cRaw, err := os.ReadFile(filepath.Join(dir, "asb-ca.crt"))
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(cRaw)
+	if block == nil {
+		return nil, fmt.Errorf("CA cert not PEM")
+	}
+	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+		return nil, err
+	}
+	return &gateway.CA{CertDER: block.Bytes, CertPEM: string(cRaw)}, nil
+}
+
+// loadGitIdentity reads ~/.asb/git-identity.json (§10 preflight 5).
+func loadGitIdentity(stateRoot string) (*state.GitIdentity, error) {
+	raw, err := os.ReadFile(filepath.Join(stateRoot, "git-identity.json"))
+	if err != nil {
+		return nil, err
+	}
+	var id state.GitIdentity
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// saveGitIdentity persists the identity (interactive prompt result).
+func saveGitIdentity(stateRoot string, id *state.GitIdentity) error {
+	raw, err := json.MarshalIndent(id, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stateRoot, "git-identity.json"), append(raw, '\n'), 0o600)
+}
+
+// resolveHostServices maps the profile services to the state snapshot shape.
+func resolveHostServices(p *config.Profile) []state.HostService {
+	out := make([]state.HostService, 0, len(p.HostServices))
+	for _, s := range p.HostServices {
+		out = append(out, state.HostService{Name: s.Name, Port: s.Port})
+	}
+	return out
+}
+
+// sameServices compares resolved vs persisted (order-insensitive on name+port).
+func sameServices(a, b []state.HostService) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(s state.HostService) string { return s.Name + ":" + itoa(s.Port) }
+	ma := map[string]bool{}
+	for _, s := range a {
+		ma[key(s)] = true
+	}
+	for _, s := range b {
+		if !ma[key(s)] {
+			return false
+		}
+	}
+	return true
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [12]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+// vmfactoryAlias computes template hashes for drift advisories without
+// importing guest deps.
+type vmfactoryAlias struct{ env *Env }
+
+func (v *vmfactoryAlias) sandboxHash() (string, error) {
+	b := &vmfactory.Builder{StateRoot: v.env.StateRoot}
+	hashes := b.TemplateHashes()
+	return hashes["sandbox"], nil
+}
