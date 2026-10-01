@@ -1,0 +1,169 @@
+package gateway
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+
+	"asb/internal/state"
+)
+
+func b(logical, header, target, scheme string) state.BindingRecord {
+	return state.BindingRecord{LogicalName: logical, HeaderName: header, TargetHostPattern: target, Scheme: scheme}
+}
+
+func TestRenderSecretIncludeSchemes(t *testing.T) {
+	src := []SecretSource{
+		{Binding: b("a-raw", "X-Raw", "raw.example.com", SchemeRaw), Value: "vraw"},
+		{Binding: b("b-bearer", "Authorization", "bearer.example.com", SchemeBearer), Value: "tok"},
+		{Binding: b("c-token", "Authorization", "token.example.com", SchemeToken), Value: "pat"},
+		{Binding: b("d-basic", "Authorization", "basic.example.com", SchemeBasic), Value: "sec"},
+	}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("warnings: %v", warns)
+	}
+	if !strings.Contains(out, `acl asb_src src 10.42.5.10`) {
+		t.Errorf("src ACL missing:\n%s", out)
+	}
+	// asb_src must appear before the first request_header_add
+	firstAdd := strings.Index(out, "request_header_add")
+	srcPos := strings.Index(out, "acl asb_src")
+	if srcPos > firstAdd {
+		t.Errorf("asb_src must precede first injection:\n%s", out)
+	}
+	if !strings.Contains(out, `request_header_add X-Raw "vraw"`) {
+		t.Errorf("raw scheme:\n%s", out)
+	}
+	if !strings.Contains(out, `request_header_add Authorization "Bearer tok"`) {
+		t.Errorf("bearer scheme:\n%s", out)
+	}
+	if !strings.Contains(out, `request_header_add Authorization "token pat"`) {
+		t.Errorf("token scheme:\n%s", out)
+	}
+	// basic: base64(x-access-token:sec)
+	want := "Basic " + b64("x-access-token:sec")
+	if !strings.Contains(out, `request_header_add Authorization "`+want+`"`) {
+		t.Errorf("basic scheme (default user):\n%s", out)
+	}
+	// every request_header_add line ends with asb_src
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "request_header_add") && !strings.HasSuffix(line, "asb_src") {
+			t.Errorf("injection not source-scoped: %s", line)
+		}
+	}
+	// strip-before-add ordering per binding
+	if strings.Count(out, "request_header_access") != 4 {
+		t.Errorf("expected 4 deny lines:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludePortScoped(t *testing.T) {
+	bind := b("svc", "Authorization", "host.agent-sbx.internal", SchemeToken)
+	bind.TargetPort = 4000
+	out, _, err := RenderSecretInclude([]SecretSource{{Binding: bind, Value: "v"}}, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "port 4000") {
+		t.Errorf("port ACL missing:\n%s", out)
+	}
+	if !strings.Contains(out, "dstdomain host.agent-sbx.internal:4000") {
+		t.Errorf("target with port:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeMissingValueSkipped(t *testing.T) {
+	src := []SecretSource{
+		{Binding: b("gone", "Authorization", "x.com", SchemeToken), Missing: true},
+		{Binding: b("here", "Authorization", "y.com", SchemeToken), Value: "v"},
+	}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "sha256_8=") {
+		t.Errorf("warnings: %v", warns)
+	}
+	if strings.Contains(out, "x.com") {
+		t.Errorf("missing-value binding must be skipped:\n%s", out)
+	}
+	if !strings.Contains(out, "y.com") {
+		t.Errorf("present binding lost:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeNameSanitisation(t *testing.T) {
+	bind := b("n", "Authorization", "Target.Host-Example.com", SchemeRaw)
+	out, _, err := RenderSecretInclude([]SecretSource{{Binding: bind, Value: "v"}}, "1.2.3.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// [A-Za-z0-9_] only; others → _; deterministic _<seq> suffix
+	if !strings.Contains(out, "acl inject_target_host_example_com_authorization_0 dstdomain Target.Host-Example.com") {
+		t.Errorf("sanitised ACL name:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeRequiresSandboxIP(t *testing.T) {
+	if _, _, err := RenderSecretInclude(nil, ""); err == nil {
+		t.Error("sandbox IP required for source-scoped injection")
+	}
+}
+
+func TestRenderHeaderValueErrors(t *testing.T) {
+	if _, err := RenderHeaderValue("weird", "", "v"); err == nil {
+		t.Error("unknown scheme must error")
+	}
+}
+
+func TestDiskHealth(t *testing.T) {
+	ok, warn := DiskHealth("/dev/sda1      7968M  6000M  1968M  76% /")
+	if !ok || warn != "" {
+		t.Errorf("76%% must be ok: %v %q", ok, warn)
+	}
+	ok, warn = DiskHealth("/dev/sda1      7968M  7000M  968M  88% /")
+	if ok || !strings.Contains(warn, "88% full") || !strings.Contains(warn, "Squid aborts") {
+		t.Errorf("88%% must warn: %v %q", ok, warn)
+	}
+}
+
+func TestReadinessChecklistOrder(t *testing.T) {
+	checks := ReadinessChecklist("10.42.5.2")
+	if len(checks) != 4 {
+		t.Fatalf("want 4 checks")
+	}
+	if checks[0].Name != "squid-active" || checks[3].Name != "deny-fires" {
+		t.Errorf("check order: %v", checks)
+	}
+	// deny-fires trusts the CA (hardware-validated)
+	if !strings.Contains(checks[3].Cmd, "--cacert /etc/squid/ssl_cert/asb-ca.pem") {
+		t.Errorf("deny probe must trust the CA: %s", checks[3].Cmd)
+	}
+	// short-circuit: first failure wins
+	verdicts := []ReadinessVerdict{
+		{Name: "a", Pass: true},
+		{Name: "b", Pass: false},
+		{Name: "c", Pass: false},
+	}
+	if sc := ShortCircuitVerdict(verdicts); sc == nil || sc.Name != "b" {
+		t.Errorf("short-circuit: %+v", sc)
+	}
+	if sc := ShortCircuitVerdict([]ReadinessVerdict{{Pass: true}}); sc != nil {
+		t.Errorf("all-pass: %+v", sc)
+	}
+}
+
+func b64(s string) string {
+	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	// small base64 helper without importing encoding/base64 twice
+	return stdBase64(s)
+}
+
+func stdBase64(s string) string {
+	// use encoding/base64 directly
+	return base64.StdEncoding.EncodeToString([]byte(s))
+}
