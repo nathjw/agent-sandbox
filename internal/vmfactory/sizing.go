@@ -1,0 +1,139 @@
+// Package vmfactory: base image acquisition, template build, clone creation,
+// sizing (ASB-SPEC §vm-factory).
+package vmfactory
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Template baselines (§constants VM defaults).
+const (
+	TemplateSandboxDiskBytes = 15 << 30 // 15 GiB grow-only baseline
+	TemplateGatewayDiskBytes = 8 << 30
+	TemplateMemoryBytes      = 2 << 30
+	TemplateCPUs             = 2
+
+	DefaultWorkspaceDiskSizeBytes = 50 << 30
+	DefaultSandboxCPUs            = 8
+	DefaultSandboxMemoryBytes     = 16 << 30
+	DefaultSandboxDiskBytes       = 50 << 30
+)
+
+// ParseSize implements the §constants size-string grammar: trailing
+// K/M/G/T (case-insensitive) → IEC binary; bare integer = bytes; numeric ≤ 0
+// or non-integer → invalid.
+func ParseSize(s string) (int64, error) {
+	v := strings.TrimSpace(s)
+	if v == "" {
+		return 0, fmt.Errorf("empty size")
+	}
+	mult := int64(1)
+	last := v[len(v)-1]
+	switch last | 0x20 { // lowercase fold for ASCII letters
+	case 'k':
+		mult, v = 1<<10, v[:len(v)-1]
+	case 'm':
+		mult, v = 1<<20, v[:len(v)-1]
+	case 'g':
+		mult, v = 1<<30, v[:len(v)-1]
+	case 't':
+		mult, v = 1<<40, v[:len(v)-1]
+	}
+	var n int64
+	neg := false
+	if strings.HasPrefix(v, "-") {
+		neg = true
+		v = v[1:]
+	}
+	if v == "" {
+		return 0, fmt.Errorf("size %q is not a number", s)
+	}
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return 0, fmt.Errorf("size %q is not a valid byte count", s)
+		}
+		n = n*10 + int64(c-'0')
+		if n < 0 {
+			return 0, fmt.Errorf("size %q overflows", s)
+		}
+	}
+	if neg {
+		n = -n
+	}
+	n *= mult
+	if n <= 0 {
+		return 0, fmt.Errorf("size %q must be > 0", s)
+	}
+	return n, nil
+}
+
+// ResolveSizing resolves the create sizing from flags + persisted state
+// (§create-pipeline preflight 7 + §21: absent flags → persisted values;
+// explicit flags override; grow-only vs the 15G template baseline).
+func ResolveSizing(cpusFlag int64, memFlag, diskFlag string, persisted *Sizing) (Sizing, error) {
+	out := Sizing{
+		CPUs:               DefaultSandboxCPUs,
+		MemoryBytes:        DefaultSandboxMemoryBytes,
+		DiskBytes:          DefaultSandboxDiskBytes,
+		WorkspaceDiskBytes: DefaultWorkspaceDiskSizeBytes,
+	}
+	if persisted != nil {
+		if persisted.CPUs > 0 {
+			out.CPUs = persisted.CPUs
+		}
+		if persisted.MemoryBytes > 0 {
+			out.MemoryBytes = persisted.MemoryBytes
+		}
+		if persisted.DiskBytes > 0 {
+			out.DiskBytes = persisted.DiskBytes
+		}
+		if persisted.WorkspaceDiskBytes > 0 {
+			out.WorkspaceDiskBytes = persisted.WorkspaceDiskBytes
+		}
+	}
+	if cpusFlag > 0 {
+		out.CPUs = cpusFlag
+	}
+	if memFlag != "" {
+		n, err := ParseSize(memFlag)
+		if err != nil {
+			return out, fmt.Errorf("--memory: %w", err)
+		}
+		out.MemoryBytes = n
+	}
+	if diskFlag != "" {
+		n, err := ParseSize(diskFlag)
+		if err != nil {
+			return out, fmt.Errorf("--disk: %w", err)
+		}
+		if n < TemplateSandboxDiskBytes {
+			return out, fmt.Errorf("--disk %d bytes (%s) is below the sandbox template disk baseline of %d bytes (15G) — disks are grow-only",
+				n, diskFlag, TemplateSandboxDiskBytes)
+		}
+		out.DiskBytes = n
+	}
+	return out, nil
+}
+
+// ResolveWorkspaceDiskSize resolves --workspace-disk; unparseable falls back
+// to the 50 GiB default and never blocks create (§constants grammar note).
+func ResolveWorkspaceDiskSize(flag string) int64 {
+	if flag == "" {
+		return DefaultWorkspaceDiskSizeBytes
+	}
+	n, err := ParseSize(flag)
+	if err != nil {
+		return DefaultWorkspaceDiskSizeBytes
+	}
+	return n
+}
+
+// Sizing mirrors state.config.sizing (kept local to avoid an import cycle
+// with internal/state at this layer; the create pipeline converts).
+type Sizing struct {
+	CPUs               int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	WorkspaceDiskBytes int64
+}

@@ -1,0 +1,228 @@
+package vmfactory
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"asb/internal/hyperv"
+	"asb/internal/state"
+)
+
+// Image spec table (§06): two templates.
+var imageTemplates = map[string]string{
+	state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
+	state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
+}
+
+// imageBaseNames maps image key → VM base name (§constants).
+var imageBaseNames = map[string]string{
+	state.ImageKeySandbox: TemplateSandboxBaseName,
+	state.ImageKeyGateway: TemplateGatewayBaseName,
+}
+
+// imageSizing maps image key → template sizing (§constants).
+func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
+	if key == state.ImageKeySandbox {
+		return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	}
+	return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
+}
+
+// BuildOptions control one vm build.
+type BuildOptions struct {
+	Force  bool
+	Images []string // keys; nil = both
+}
+
+// Build runs the template build sequence per selected image (§vm-factory).
+// Persisted entries for unselected keys are preserved (selective rebuild).
+func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]string, error) {
+	if b.SSHKey == nil {
+		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
+	}
+	keys := opts.Images
+	if len(keys) == 0 {
+		keys = []string{state.ImageKeySandbox, state.ImageKeyGateway}
+	}
+	bi, err := LoadBuildInfo(b.StateRoot)
+	if err != nil {
+		return nil, err
+	}
+	hashes := map[string]string{}
+	for _, key := range keys {
+		tplFile, ok := imageTemplates[key]
+		if !ok {
+			return nil, fmt.Errorf("unknown image key %q (valid: sandbox, gateway)", key)
+		}
+		rendered, hash, err := ExpandTemplate(b.ArtifactsFS, key, tplFile, b.HostPubkey)
+		if err != nil {
+			return nil, err
+		}
+		hashes[key] = hash
+		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force {
+			continue // up to date
+		}
+		if err := b.buildOne(ctx, key, rendered, hash, bi); err != nil {
+			return nil, err
+		}
+	}
+	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
+		return nil, err
+	}
+	return hashes, nil
+}
+
+// buildOne builds ONE template (§vm-factory 3 render→…→stop + build-info).
+func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *state.BuildInfo) error {
+	liveName := imageBaseNames[key] + "-" + NewSuffix()
+	tplDir := TemplateDir(b.StateRoot)
+	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
+	isoPath := filepath.Join(tplDir, liveName+"-seed.iso")
+	sizeBytes, memoryBytes, cpus := imageSizing(key)
+
+	// render
+	if err := WriteSeedISO(isoPath, liveName, rendered); err != nil {
+		return fmt.Errorf("write seed ISO: %w", err)
+	}
+	// disk + machine + boot (one invocation; build-template.ps1 owns VHDX creation)
+	script, err := hyperv.LoadScript("scripts/hyperv/build-template.ps1")
+	if err != nil {
+		return err
+	}
+	if _, err := b.Hyperv.Runner().Run(ctx, script,
+		liveName,
+		b.BaseVhdxPath,
+		vhdxPath,
+		fmt.Sprintf("%d", sizeBytes),
+		fmt.Sprintf("%d", memoryBytes),
+		fmt.Sprintf("%d", cpus),
+		isoPath,
+	); err != nil {
+		return fmt.Errorf("build-template %s: %w", key, err)
+	}
+	// ssh-wait (§03 3d: InsecureIgnoreHostKey scoped to this connection;
+	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet)
+	if err := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err != nil {
+		return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w", err))
+	}
+	// cloud-init wait (§03 3e)
+	clean, degraded, diag, err := b.SSHKey.WaitCloudInit(ctx, liveName, 1800*time.Second)
+	if err != nil {
+		return b.failTemplate(key, liveName, fmt.Errorf("cloud-init: %w\n%s", err, diag))
+	}
+	if degraded {
+		_ = diag // warn at console layer; continue per §03 3e
+	}
+	_ = clean
+	// host-IP gate (§03 3f): KVP-reported Default-Switch IPv4, bounded 60 s
+	if err := b.waitVMIP(ctx, liveName, 60*time.Second); err != nil {
+		return b.failTemplate(key, liveName, err)
+	}
+	// finalize (§03 3g)
+	if err := b.SSHKey.FinalizeTemplate(ctx, liveName); err != nil {
+		return b.failTemplate(key, liveName, fmt.Errorf("finalize: %w", err))
+	}
+	// stop (§03 3h: graceful; template VMs always left Stopped)
+	if err := b.Hyperv.StopVM(ctx, liveName); err != nil {
+		return b.failTemplate(key, liveName, fmt.Errorf("stop: %w", err))
+	}
+	// build-info: fresh suffixed name; delete the PREVIOUS template by its
+	// previously-persisted suffixed name (never the base name, §host-layout)
+	if prev := bi.Get(key); prev != nil && prev.TemplateVmName != "" {
+		_ = b.deleteTemplateVM(ctx, prev.TemplateVmName)
+	}
+	bi.Set(key, &state.TemplateBuildInfo{
+		TemplateVmName: liveName,
+		ContentHash:    hash,
+		BuiltAt:        time.Now().UTC(),
+		AsbVersion:     b.Version,
+	})
+	return nil
+}
+
+// failTemplate raises TemplateBuildFailed after best-effort cleanup (§03 3e:
+// Stop-VM -TurnOff + delete VHDX + VM).
+func (b *Builder) failTemplate(key, liveName string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	_, _ = b.Hyperv.Runner().Run(ctx, fmt.Sprintf(
+		"Stop-VM -Name %s -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name %s -Force -ErrorAction SilentlyContinue",
+		psQuote(liveName), psQuote(liveName)))
+	_ = RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
+	return &TemplateBuildFailed{Role: key, LiveName: liveName, Cause: cause}
+}
+
+// TemplateBuildFailed is the typed per-VM build error (§10 error envelope).
+type TemplateBuildFailed struct {
+	Role     string
+	LiveName string
+	Cause    error
+}
+
+func (e *TemplateBuildFailed) Error() string {
+	return fmt.Sprintf("template build failed for %s (%s): %v", e.Role, e.LiveName, e.Cause)
+}
+
+func (e *TemplateBuildFailed) Unwrap() error { return e.Cause }
+
+// deleteTemplateVM removes a template VM + VHDX by its SUFFIXED name.
+func (b *Builder) deleteTemplateVM(ctx context.Context, liveName string) error {
+	_, runErr := b.Hyperv.Runner().Run(ctx, fmt.Sprintf(
+		"Stop-VM -Name %s -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name %s -Force -ErrorAction SilentlyContinue",
+		psQuote(liveName), psQuote(liveName)))
+	if runErr != nil {
+		return runErr
+	}
+	return RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
+}
+
+// waitVMIP polls Get-VMNetworkAdapter.IPAddresses for an IPv4 (§03 3f).
+func (b *Builder) waitVMIP(ctx context.Context, liveName string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		ip, err := b.Hyperv.GetVMIP(ctx, liveName)
+		if err == nil && ip != "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("template %s reported no Default-Switch IPv4 within %s (KVP daemon or Default Switch unhealthy)", liveName, timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func psQuote(s string) string {
+	return "'" + replaceAllSingle(s) + "'"
+}
+
+func replaceAllSingle(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r == '\'' {
+			out = append(out, '\'', '\'')
+		} else {
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+
+// RemoveFile removes dir/name if present (best-effort helper).
+func RemoveFile(dir, name string) error {
+	return remove(filepath.Join(dir, name))
+}
+
+func remove(p string) error {
+	err := os.Remove(p)
+	if err != nil && os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}

@@ -1,0 +1,155 @@
+package vmfactory
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"asb/internal/artifacts"
+	"asb/internal/hyperv"
+	"asb/internal/iso9660"
+	"asb/internal/state"
+)
+
+// Template names + paths (§constants, §host-layout).
+const (
+	TemplateSandboxBaseName = "asb-sbx-template"
+	TemplateGatewayBaseName = "asb-gw-template"
+
+	BaseImageName = "noble-server-cloudimg-amd64.vhdx"
+)
+
+// Builder performs the template build sequence (§vm-factory build):
+// hash → skip-if-fresh → render ISO → build-template.ps1 → ssh-wait →
+// cloud-init wait → host-IP gate → finalize → graceful stop → build-info.
+type Builder struct {
+	Hyperv       *hyperv.Service
+	StateRoot    string
+	ArtifactsFS  fs.FS
+	Version      string
+	SSHKey       GuestDeps // guest channel dependency surface (below)
+	HostPubkey   string    // CLI-managed ed25519 pubkey body (§06 token)
+	BaseVhdxPath string    // ~/.asb/base/noble-...vhdx
+}
+
+// GuestDeps is the guest-channel surface the builder needs (interface to keep
+// internal/vmfactory decoupled from internal/guest's concrete client).
+type GuestDeps interface {
+	// WaitSSH polls until the guest accepts SSH (template liveName; ~300 s).
+	WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error
+	// WaitCloudInit waits cloud-init terminal state (§03 3e): exit 0 = clean;
+	// exit 2 = degraded-done → warn + continue; else failure with diagnostics.
+	WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (clean bool, degraded bool, diagnostics string, err error)
+	// FinalizeTemplate uploads+runs finalize-template.sh as root (§03 3g).
+	FinalizeTemplate(ctx context.Context, vmName string) error
+}
+
+// suffixRandN is the 6-char [a-z0-9] suffix generator contract (§constants).
+var suffixRandN func() string // injected for tests; random default via cryptoRead
+
+func cryptoRead(b []byte) (int, error) { return rand.Read(b) }
+
+// NewSuffix returns a fresh 6-char [a-z0-9] crypto-random suffix.
+func NewSuffix() string {
+	if suffixRandN != nil {
+		return suffixRandN()
+	}
+	const cs = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 6)
+	_, _ = cryptoRead(b)
+	for i := range b {
+		b[i] = cs[int(b[i])%len(cs)]
+	}
+	return string(b)
+}
+
+// TemplatePaths are the on-disk template locations (§host-layout).
+type TemplatePaths struct {
+	Vhdx string
+	Iso  string
+}
+
+// TemplateDir is <stateRoot>/sandboxes/.templates.
+func TemplateDir(stateRoot string) string {
+	return filepath.Join(stateRoot, "sandboxes", ".templates")
+}
+
+// ExpandTemplate renders the template (§06 render sequence): load embedded →
+// expand includes → substitute pubkey → hash.
+func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey string) (rendered string, hash string, err error) {
+	raw, err := fs.ReadFile(artifactsFS, templateFile)
+	if err != nil {
+		return "", "", fmt.Errorf("load template %s: %w", templateFile, err)
+	}
+	rendered, err = artifacts.Render(string(raw), hostPubkey, artifactsFS)
+	if err != nil {
+		return "", "", fmt.Errorf("render %s: %w", templateFile, err)
+	}
+	hash = state.ContentHash(imageKey, rendered)
+	return rendered, hash, nil
+}
+
+// WriteSeedISO writes the cidata ISO (§vm-factory 3a): user-data + meta-data,
+// Rock Ridge names (plain 8.3 exposes user_dat — NoCloud cannot read it).
+// iso9660.File reads from host paths, so the payloads stage to temp files.
+func WriteSeedISO(isoPath, liveName, userData string) error {
+	meta := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", liveName, liveName)
+	dir := filepath.Dir(isoPath)
+	udPath := filepath.Join(dir, "user-data")
+	mdPath := filepath.Join(dir, "meta-data")
+	if err := os.WriteFile(udPath, []byte(userData), 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(udPath)
+	if err := os.WriteFile(mdPath, []byte(meta), 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(mdPath)
+	files := []iso9660.File{
+		{Name: "user-data", Path: udPath},
+		{Name: "meta-data", Path: mdPath},
+	}
+	f, err := os.Create(isoPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return iso9660.Build(files, iso9660.Options{RockRidge: true, Label: "cidata"}, f)
+}
+
+// BuildInfo paths
+func buildInfoPath(stateRoot string) string {
+	return filepath.Join(stateRoot, ".build-info.json")
+}
+
+// LoadBuildInfo loads .build-info.json (missing → empty).
+func LoadBuildInfo(stateRoot string) (*state.BuildInfo, error) {
+	bs := state.NewBuildInfoStore(stateRoot)
+	return bs.Load()
+}
+
+// hashFileSHA256 is a helper for base image verification.
+func hashFileSHA256(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// fileExists is a small stat helper.
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// TrimEL drops \r from script/template text (defensive vs CRLF worktrees).
+func TrimEL(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }

@@ -1,0 +1,219 @@
+// Package hyperv: the VM service + network service over the runner
+// (ASB-SPEC §vm-factory lifecycle + §network-model host scripts). Every
+// script invocation is one contract: LoadScript + Run with §constants values.
+package hyperv
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Service wraps the runner with Hyper-V verb implementations. All methods
+// require elevation at the CLI layer (§cli); this layer trusts the caller.
+type Service struct {
+	runner *Runner
+}
+
+// NewService wires the runner (pwsh, §cli).
+func NewService(r *Runner) *Service { return &Service{runner: r} }
+
+// VMState is the mapped display state (§vm-factory: Running/Stopped/Paused/Saved).
+type VMState string
+
+const (
+	VMRunning VMState = "Running"
+	VMStopped VMState = "Stopped"
+	VMPaused  VMState = "Paused"
+	VMSaved   VMState = "Saved"
+	VMUnknown VMState = "Unknown"
+)
+
+// mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
+func mapVMState(raw string) VMState {
+	switch strings.TrimSpace(raw) {
+	case "Running":
+		return VMRunning
+	case "Off":
+		return VMStopped
+	case "Paused":
+		return VMPaused
+	case "Saved":
+		return VMSaved
+	default:
+		return VMUnknown
+	}
+}
+
+// GetVMState returns the live VM state (30 s probe budget, §constants).
+func (s *Service) GetVMState(ctx context.Context, name string) (VMState, error) {
+	script := fmt.Sprintf("$vm = Get-VM -Name %s -ErrorAction SilentlyContinue; if ($vm) { $vm.State } else { 'NotFound' }", psSingleQuote(name))
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return "", err
+	}
+	raw := strings.TrimSpace(out)
+	if raw == "NotFound" {
+		return "", fmt.Errorf("VM %q not found", name)
+	}
+	return mapVMState(raw), nil
+}
+
+// VMExists reports VM presence (availability probe shape, §vm-factory).
+func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
+	script := fmt.Sprintf("if (Get-VM -Name %s -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }", psSingleQuote(name))
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "yes", nil
+}
+
+// ProbeHyperV is the availability probe (§vm-factory): Get-VM presence on a
+// probe query; a failed probe → exit 4 at the CLI layer.
+func (s *Service) ProbeHyperV(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	script := "if (Get-Command Get-VM -ErrorAction SilentlyContinue) { 'ok' } else { throw 'Get-VM not available' }"
+	if _, err := s.runner.Run(ctx, script); err != nil {
+		return fmt.Errorf("Hyper-V is not available: %w", err)
+	}
+	return nil
+}
+
+// StartVM waits Running (300 s, §constants).
+func (s *Service) StartVM(ctx context.Context, name string) error {
+	script := fmt.Sprintf("Start-VM -Name %s; $deadline = (Get-Date).AddSeconds(300); while ((Get-VM -Name %s).State -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Running') { throw 'VM did not reach Running within 300 s' }",
+		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
+	_, err := s.runner.Run(ctx, script)
+	return err
+}
+
+// StopVM stops gracefully then force (120 s, §vm-factory).
+func (s *Service) StopVM(ctx context.Context, name string) error {
+	script := fmt.Sprintf("$vm = Get-VM -Name %s -ErrorAction SilentlyContinue; if ($vm -and $vm.State -ne 'Off') { Stop-VM -Name %s -ErrorAction SilentlyContinue; $deadline = (Get-Date).AddSeconds(110); while ((Get-VM -Name %s).State -ne 'Off' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Off') { Stop-VM -Name %s -TurnOff -Force } }",
+		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
+	_, err := s.runner.Run(ctx, script)
+	return err
+}
+
+// psSingleQuote is the PowerShell single-quote used for inline name literals
+// (script-body-level; distinct from the argv escaper).
+func psSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// GetVMIP returns the first IPv4 from Get-VMNetworkAdapter.IPAddresses (KVP).
+func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
+	script := fmt.Sprintf("$ip = (Get-VMNetworkAdapter -VMName %s | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\\d+\\.\\d+\\.\\d+\\.\\d+' } | Select-Object -First 1); if ($ip) { $ip } else { '' }", psSingleQuote(name))
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return "", err
+	}
+	ip := strings.TrimSpace(out)
+	if ip == "" {
+		return "", fmt.Errorf("no IPv4 reported by Hyper-V for %q (KVP daemon not running?)", name)
+	}
+	return ip, nil
+}
+
+// ---- host-side network scripts (§network-model table) ----
+
+// EnsureNetwork runs ensure-network.ps1 (5 positional args).
+func (s *Service) EnsureNetwork(ctx context.Context, privateSwitch, egressSwitch, hostIP, cidr, natName string) error {
+	script, err := LoadScript("scripts/hyperv/ensure-network.ps1")
+	if err != nil {
+		return err
+	}
+	_, err = s.runner.Run(ctx, script, privateSwitch, egressSwitch, hostIP, cidr, natName)
+	return err
+}
+
+// ReconcileHostNAT runs reconcile-host-nat.ps1 (4 args — egress switch only).
+func (s *Service) ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr, natName string) error {
+	script, err := LoadScript("scripts/hyperv/reconcile-host-nat.ps1")
+	if err != nil {
+		return err
+	}
+	_, err = s.runner.Run(ctx, script, egressSwitch, hostIP, cidr, natName)
+	return err
+}
+
+// ApplyFirewall runs apply-firewall.ps1 (8 args, §hyperv-firewall).
+func (s *Service) ApplyFirewall(ctx context.Context, sandboxVM, gatewayVM, privateSwitch, gatewayIP, egressSwitch, egressPrefix, hostIP string, hostServicePorts []int) error {
+	script, err := LoadScript("scripts/hyperv/apply-firewall.ps1")
+	if err != nil {
+		return err
+	}
+	csv := ""
+	if len(hostServicePorts) > 0 {
+		parts := make([]string, len(hostServicePorts))
+		for i, p := range hostServicePorts {
+			parts[i] = strconv.Itoa(p)
+		}
+		csv = strings.Join(parts, ",")
+	}
+	_, err = s.runner.Run(ctx, script, sandboxVM, gatewayVM, privateSwitch, gatewayIP, egressSwitch, egressPrefix, hostIP, csv)
+	return err
+}
+
+// TeardownSandbox runs teardown-sandbox.ps1 (4 args).
+func (s *Service) TeardownSandbox(ctx context.Context, sandboxVM, gatewayVM, privateSwitch string, graceSeconds int) error {
+	script, err := LoadScript("scripts/hyperv/teardown-sandbox.ps1")
+	if err != nil {
+		return err
+	}
+	_, err = s.runner.Run(ctx, script, sandboxVM, gatewayVM, privateSwitch, strconv.Itoa(graceSeconds))
+	return err
+}
+
+// EnsureWorkspaceDisk runs ensure-workspace-disk.ps1 <vm> <vhdx> <sizeBytes>.
+func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, vhdx string, sizeBytes int64) error {
+	script, err := LoadScript("scripts/hyperv/ensure-workspace-disk.ps1")
+	if err != nil {
+		return err
+	}
+	_, err = s.runner.Run(ctx, script, vm, vhdx, strconv.FormatInt(sizeBytes, 10))
+	return err
+}
+
+// GetNicMacAddress runs get-nic-mac-address.ps1 (returns ” when none).
+func (s *Service) GetNicMacAddress(ctx context.Context, vm, switchName string) (string, error) {
+	script, err := LoadScript("scripts/hyperv/get-nic-mac-address.ps1")
+	if err != nil {
+		return "", err
+	}
+	out, err := s.runner.Run(ctx, script, vm, switchName)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// GetDefaultSwitchHostIP runs get-default-switch-host-ip.ps1.
+func (s *Service) GetDefaultSwitchHostIP(ctx context.Context) (string, error) {
+	script, err := LoadScript("scripts/hyperv/get-default-switch-host-ip.ps1")
+	if err != nil {
+		return "", err
+	}
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// ConnectNic runs connect-nic-to-switch.ps1 <vm> <switch> (single-use).
+func (s *Service) ConnectNic(ctx context.Context, vm, switchName string) error {
+	script, err := LoadScript("scripts/hyperv/connect-nic-to-switch.ps1")
+	if err != nil {
+		return err
+	}
+	_, err = s.runner.Run(ctx, script, vm, switchName)
+	return err
+}
+
+// Runner exposes the underlying runner (for vmfactory orchestration).
+func (s *Service) Runner() *Runner { return s.runner }
