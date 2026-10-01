@@ -271,6 +271,14 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			adopted.Config.Sizing.DiskBytes = sizing.DiskBytes
 			adopted.Config.Sizing.WorkspaceDiskBytes = sizing.WorkspaceDiskBytes
 		}
+		// the workspace-disk record must exist for delete --delete-disk + list
+		// (§10 clone step stamps it; older adopted states may lack it)
+		if adopted.WorkspaceDisk == nil {
+			adopted.WorkspaceDisk = &state.WorkspaceDisk{
+				Path:      o.Env.WorkspaceVHDX(in.ID),
+				SizeBytes: sizing.WorkspaceDiskBytes,
+			}
+		}
 		adopted.VMS = &state.VMS{
 			Sandbox:   state.VMRef{Name: names.SandboxVM, IP: network.SandboxIP(octet)},
 			Gateway:   state.VMRef{Name: names.GatewayVM, IP: network.GatewayIP(octet)},
@@ -300,6 +308,10 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			Gateway:   state.VMRef{Name: names.GatewayVM, IP: network.GatewayIP(octet)},
 			VSwitch:   names.PrivateSw,
 			CIDROctet: octet,
+		},
+		WorkspaceDisk: &state.WorkspaceDisk{
+			Path:      o.Env.WorkspaceVHDX(in.ID),
+			SizeBytes: sizing.WorkspaceDiskBytes,
 		},
 		Config: state.Config{
 			ProfileName: in.Profile.Name,

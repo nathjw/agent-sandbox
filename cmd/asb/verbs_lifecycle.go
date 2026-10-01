@@ -249,9 +249,12 @@ func verbDelete(env *app.Env, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if forget {
-		c.Success("deleted '%s' (state forgotten)", id)
-	} else {
+	switch {
+	case forget:
+		c.Success("deleted '%s' (state, CA and sandbox secrets forgotten)", id)
+	case deleteDisk:
+		c.Success("deleted '%s' (state, CA preserved; workspace disk deleted)", id)
+	default:
 		c.Success("deleted '%s' (state, CA and workspace disk preserved — 'asb vm new %s' rebuilds the VM pair)", id, id)
 	}
 	return cli.ExitOK
