@@ -262,7 +262,15 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 	octet int, sizing vmfactory.Sizing, ca *gateway.CA, consolePassword string) *state.State {
 	now := time.Now().UTC().Truncate(time.Second)
 	if adopted != nil {
-		// PRESERVE config/workspaces/workspaceDisk/security; replace vms (§10 pf 9)
+		// PRESERVE config/workspaces/workspaceDisk/security; replace vms (§10 pf 9).
+		// EXPLICIT sizing flags override the persisted config on adopt too
+		// (§21: "explicit flags override" is not adoption-conditional).
+		if in.CPUsFlag > 0 || in.MemoryFlag != "" || in.DiskFlag != "" || in.WorkspaceDiskFlag != "" {
+			adopted.Config.Sizing.CPUs = sizing.CPUs
+			adopted.Config.Sizing.MemoryBytes = sizing.MemoryBytes
+			adopted.Config.Sizing.DiskBytes = sizing.DiskBytes
+			adopted.Config.Sizing.WorkspaceDiskBytes = sizing.WorkspaceDiskBytes
+		}
 		adopted.VMS = &state.VMS{
 			Sandbox:   state.VMRef{Name: names.SandboxVM, IP: network.SandboxIP(octet)},
 			Gateway:   state.VMRef{Name: names.GatewayVM, IP: network.GatewayIP(octet)},
