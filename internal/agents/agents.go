@@ -19,8 +19,12 @@ type Manifest struct {
 	Health  string `json:"health"`
 }
 
-// Required tokens in the run shape (§13: {agentHome}/{workspace}/{args}).
-var runTokens = []string{"{agentHome}", "{workspace}"}
+// Required tokens in the run shape. §22 names {agentHome}/{workspace}/{args},
+// but §23's normative claude manifest carries NO {workspace}: the launch
+// wrapper handles cwd (`cd '{workspace}' && <run shape>`, §11). {agentHome}
+// is the one required token; {args} is optional-by-shape (dropped when empty).
+// (Spec correction queued for §21.)
+var runTokens = []string{"{agentHome}"}
 
 // Load reads + validates an agent definition from
 // <stateRoot>/agents/<name>/ (agent.json + optional config/).
