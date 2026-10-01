@@ -64,24 +64,34 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 	}
 	defer c.Close()
 	deadline := time.Now().Add(timeout)
+	// cloud-init status --wait can race the status file (exit 1 while a run
+	// is mid-flight); poll for a TERMINAL status (done|degraded|error) before
+	// trusting the exit code (§vm-factory 3e: exit 0 clean; exit 2 degraded →
+	// warn + continue; anything else = failure).
 	for {
-		res, err := c.RunCaptured(ctx, guest.RootBashScriptInvocation(
-			"cloud-init-wait", "sudo cloud-init status --wait"), timeout)
+		res, err := c.RunCaptured(ctx, guest.DirectAgentArgs(
+			"sudo cloud-init status --wait 2>&1; echo STATUS_MARKER_$?; sudo cloud-init status 2>&1 | head -2"), timeout)
 		if err == nil {
-			switch res.ExitCode {
-			case 0:
+			exitCode := parseStatusMarker(res.Stdout)
+			status := statusState(res.Stdout)
+			switch {
+			case status == "done" && exitCode == 0:
 				return true, false, "", nil
-			case 2:
-				// degraded-done → warn + continue (capture --long output)
+			case status == "done" && exitCode == 2:
 				long, _ := c.RunCaptured(ctx, guest.DirectAgentArgs("sudo cloud-init status --long"), 30*time.Second)
 				return true, true, long.Stdout, nil
-			default:
+			case status == "error":
 				diag := captureDiagnostics(c)
-				return false, false, diag, fmt.Errorf("cloud-init status exit %d", res.ExitCode)
+				return false, false, diag, fmt.Errorf("cloud-init finished with errors (exit %d)", exitCode)
 			}
+			// still running → keep polling
 		}
 		if time.Now().After(deadline) {
-			return false, false, "", fmt.Errorf("cloud-init wait timed out after %s", timeout)
+			diag := ""
+			if c != nil {
+				diag = captureDiagnostics(c)
+			}
+			return false, false, diag, fmt.Errorf("cloud-init wait timed out after %s", timeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -91,15 +101,70 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 	}
 }
 
-// captureDiagnostics grabs the last 100 lines of the cloud-init output log
-// (§vm-factory failure handling).
-func captureDiagnostics(c *guest.Client) string {
-	res, err := c.RunCaptured(context.Background(),
-		guest.DirectAgentArgs("sudo tail -n 100 /var/log/cloud-init-output.log 2>/dev/null || true"), 30*time.Second)
-	if err != nil {
-		return ""
+// parseStatusMarker extracts the `STATUS_MARKER_<n>` sentinel from combined
+// output (the --wait exit code, protected from interleaving).
+func parseStatusMarker(out string) int {
+	idx := strings.Index(out, "STATUS_MARKER_")
+	if idx < 0 {
+		return -1
 	}
-	return res.Stdout
+	rest := out[idx+len("STATUS_MARKER_"):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	n := 0
+	for i := 0; i < end; i++ {
+		n = n*10 + int(rest[i]-'0')
+	}
+	return n
+}
+
+// statusState maps the status output to done|degraded|error|running.
+func statusState(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "status:") {
+			v := strings.TrimSpace(strings.TrimPrefix(line, "status:"))
+			switch v {
+			case "done":
+				return "done"
+			case "error":
+				return "error"
+			case "degraded":
+				return "degraded"
+			}
+			return v
+		}
+		if strings.HasPrefix(line, "extended_status:") {
+			v := strings.TrimSpace(strings.TrimPrefix(line, "extended_status:"))
+			switch v {
+			case "done":
+				return "done"
+			case "error":
+				return "error"
+			case "degraded done":
+				return "degraded"
+			}
+		}
+	}
+	return "running"
+}
+
+// captureDiagnostics grabs the failure module + the last 100 lines of the
+// cloud-init output log (§vm-factory failure handling).
+func captureDiagnostics(c *guest.Client) string {
+	var b strings.Builder
+	if res, err := c.RunCaptured(context.Background(),
+		guest.DirectAgentArgs("sudo cloud-init status --long 2>&1 || true"), 30*time.Second); err == nil {
+		b.WriteString(res.Stdout)
+	}
+	b.WriteString("\n--- cloud-init-output.log (tail 100) ---\n")
+	if res, err := c.RunCaptured(context.Background(),
+		guest.DirectAgentArgs("sudo tail -n 100 /var/log/cloud-init-output.log 2>/dev/null || true"), 30*time.Second); err == nil {
+		b.WriteString(res.Stdout)
+	}
+	return b.String()
 }
 
 // FinalizeTemplate uploads+runs finalize-template.sh as root (§vm-factory 3g).
@@ -113,9 +178,10 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName string) erro
 	if err != nil {
 		return err
 	}
-	// root argv exec (shape 1) via base64 shield inside root bash
+	// root argv exec (shape 1): stage the script then run it under sudo
+	// (the client connects as agent; the finalizer asserts root, §03 3g)
 	argv := guest.RootBashScriptInvocation("finalize-template.sh",
-		"cat > /tmp/asb-finalize.sh <<'ASB_EOF'\n"+body+"\nASB_EOF\nbash /tmp/asb-finalize.sh && rm -f /tmp/asb-finalize.sh")
+		"cat > /tmp/asb-finalize.sh <<'ASB_EOF'\n"+body+"\nASB_EOF\nsudo bash /tmp/asb-finalize.sh && rm -f /tmp/asb-finalize.sh")
 	res, err := c.RunCaptured(ctx, argv, 120*time.Second)
 	if err != nil {
 		return err

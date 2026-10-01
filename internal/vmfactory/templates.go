@@ -102,6 +102,9 @@ func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey string
 func WriteSeedISO(isoPath, liveName, userData string) error {
 	meta := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", liveName, liveName)
 	dir := filepath.Dir(isoPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	udPath := filepath.Join(dir, "user-data")
 	mdPath := filepath.Join(dir, "meta-data")
 	if err := os.WriteFile(udPath, []byte(userData), 0o600); err != nil {
