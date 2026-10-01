@@ -1,8 +1,14 @@
 #cloud-config
 users:
+  # ssh_authorized_keys is INJECTED at template-build time by the CLI (the host's CLI-managed
+  # ed25519 public key) so the template build can SSH in for the cloud-init wait; clones
+  # inherit it, and per-sandbox create additionally runs the authorized_keys install
+  # (idempotent).
   - name: agent
     sudo: ALL=(ALL) NOPASSWD:ALL
-    groups: [sudo]   # docker group is created later by docker-ce install;
+    groups: [sudo]
+    ssh_authorized_keys:
+      - {{ASB_HOST_SSH_PUBKEY}}   # docker group is created later by docker-ce install;
                      # `usermod -aG docker agent` added in runcmd as belt-and-braces
                      # so we don't depend on cloud-init's user-vs-group ordering.
     shell: /bin/bash

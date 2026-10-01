@@ -85,3 +85,13 @@ if ($ExtraSwitchNames -ne '') {
 
 # --- 5. Integration services -----------------------------------------------------------------
 Enable-VMIntegrationService -VMName $VmName -TimeSync | Out-Null
+
+# --- 6. Start + wait Running (caller's overall deadline applies; this wait is bounded) --------
+Start-VM -Name $VmName | Out-Null
+$deadline = (Get-Date).AddSeconds(300)
+while ((Get-VM -Name $VmName).State -ne [Microsoft.HyperV.PowerShell.VMState]::Running -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 500
+}
+if ((Get-VM -Name $VmName).State -ne [Microsoft.HyperV.PowerShell.VMState]::Running) {
+    throw "VM '$VmName' did not reach Running within 300 s."
+}

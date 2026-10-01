@@ -77,11 +77,21 @@ For each of sandbox + gateway (in parallel):
    completed instance state and does nothing. **[POC]** (verify `cloud-init status` on first
    clone boot returns clean quickly without re-running modules.)
 
-Embedded scripts: `artifacts/scripts/hyperv/create-vm.ps1` (the whole clone sequence + start,
-one invocation), `build-template.ps1` (the whole template-build machine sequence, one
-invocation) and `teardown-sandbox.ps1` (delete flow VMs+switch). Clone VHDX deletion is
-CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template VHDX before
-`Remove-Item` (guard against deleting a template/base/workspace disk).
+Embedded scripts (full positional contracts — the CLI passes §constants values):
+- `create-vm.ps1 <VmName> <Differencing:true|false> <ParentVhdxPath> <VhdxPath> <SizeBytes>
+  <MemoryBytes> <CpuCount> <DefaultSwitchName> <InternalSwitchName> <ExtraSwitchNamesCsv>` —
+  the whole clone sequence + start in one invocation: differencing VHDX (size ≥ parent max
+  enforced), Gen-2 VM, fixed memory, cpus, Secure Boot Off, cold NICs (mgmt + privnet, plus
+  each CSV entry), TimeSync on, `Start-VM` + bounded wait-Running (300 s). Called ONCE per VM
+  (no existence guard — a name collision fails loudly).
+- `build-template.ps1 <LiveName> <BaseVhdx> <TemplateVhdx> <SizeBytes> <MemoryBytes> <CpuCount>
+  <SeedIsoPath>` — template-build `disk`+`machine`+`boot` in one invocation (§build sequence).
+- `teardown-sandbox.ps1 <SandboxVm> <GatewayVm> <PrivateSwitchName> <GraceSeconds>` — delete
+  flow VMs+switch in one invocation.
+- Clone VHDX deletion is CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template
+  VHDX before `Remove-Item` (guard against deleting a template/base/workspace disk).
+- §03's numbered build/clone sequences describe WHAT the scripts do (they are the narrative);
+  the scripts are authoritative for HOW.
 
 ## Sizing
 

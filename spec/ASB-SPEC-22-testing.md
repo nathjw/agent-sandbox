@@ -31,7 +31,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/secrets` bindings | preset builders (claude = 1 binding; gh = 3 bindings with exact hosts/schemes/username); merge (sandbox-over-global per triple); profile filter hard-block + warn |
 | `internal/sync` bundle logic | metadata block parser (marker position, missing marker → is_git_repo=false, partial keys → defaults); thin vs full bundle decision; gate evaluation table (dirty/diverged/origin-mismatch/not-ready × force/full) as pure decision functions |
 | `internal/vmfactory` sizing | size-string grammar (K/M/G/T/bare/≤0/invalid); workspace-size fallback to 50G; shrink detection vs template baseline (15G); grow-only arithmetic; state.config.sizing persistence + state-adoption reuse (absent flags → persisted values) |
-| `internal/hyperv` PowerShell arg builder | **the escaper table**: empty→`''`; bare passes; each of whitespace/'/"/`/,/; triggers quoting; embedded `'`→`''`; argv shape `[…,"& { script }","--",…]` (exact) |
+| `internal/hyperv` PowerShell arg builder | **the escaper table**: empty→`''`; bare passes; each of whitespace/`$`/'/"/`/,/; triggers quoting; embedded `'`→`''`; argv shape `[…,"& { script }","--",…]` (exact); positive test: a bareword containing `$(whoami)` arrives LITERAL |
 | `internal/hyperv` script loader | embedded logical names resolve; missing name → loud error |
 | `internal/guest` invocation shapes | all four shapes as pure string/argv builders: RootBashScriptInvocation argv, AgentExecArgs argv, base64 wrapper string (fixed input → fixed base64), Python-stdin form; POSIX SingleQuote table (`O'Brien` → `'O'\''Brien'`) |
 | `internal/guest` proxy-aware wrapper | env prefix composition (proxy URL, NO_PROXY list, CA path) |

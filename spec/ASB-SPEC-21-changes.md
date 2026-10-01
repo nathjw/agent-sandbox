@@ -477,3 +477,28 @@ New SPEC-23 closes the "build from specs alone" gaps a fresh-eyes builder would 
 - Artifact fix surfaced by the pass: prepare-workspace-disk.sh gains the grow-only `resize2fs`
   step (§08/§03 described it; the script didn't have it) + remaining history phrasing removed;
   bash -n clean.
+
+## 2025-10-01 — Audit fixes: all 7 critical findings (spec-audit/AUDIT.md)
+
+- **C1**: SPEC-06 was a byte-identical duplicate of SPEC-03 (consolidation accident) — restored
+  the real cloud-init template spec: two templates listed, `{{include:}}` expander contract
+  (regex/indent/empty-lines/trailing-drop/missing-include-error), `{{ASB_HOST_SSH_PUBKEY}}`
+  substitution contract, both template summaries, pentest-removed note, render sequence.
+  §00 map row corrected (two templates).
+- **C2**: sandbox template lacked `ssh_authorized_keys`/`{{ASB_HOST_SSH_PUBKEY}}` (only the
+  gateway template had it) — template-build SSH + the `sandbox-config` pushes (which precede
+  the `workspace` step's key install) could not authenticate. Added to the sandbox template.
+- **C3**: PowerShell escaper trigger set omitted `$` — real-pwsh-verified that
+  `C:\repos\asb$(whoami)` arrives variable-expanded. `$` added to the trigger set in §05/§17;
+  §22 escaper test gains a literal-`$(whoami)` positive case.
+- **C4**: create-vm.ps1 never started the VM though §03/§10 said "clone sequence + start" —
+  script now ends with `Start-VM` + bounded wait-Running (300 s). Parse-checked.
+- **C5**: PoC P2's 9-arg create-vm.ps1 invocation didn't match the 10-param contract (would
+  have silently taken the full-copy path with garbage bindings) — invocation fixed; §03 now
+  documents ALL script positional contracts (create-vm/build-template/teardown-sandbox) and
+  declares the scripts authoritative for HOW.
+- **C6**: §11 `vm start` step 2 required the abolished host-vNIC drift guard — removed (with an
+  explicit "there is NO drift guard" note); start is fully unelevated; steps renumbered.
+- **C7**: the elevated hostServices re-run inside `vm run` had no defined ordering/exit path —
+  pinned as warm-run step 2.5 BEFORE any VM starts (unelevated → remediation + exit 5;
+  elevated → apply + continue); §17 elevation matrix rewritten; §13 pointer aligned.

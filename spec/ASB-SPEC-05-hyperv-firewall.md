@@ -6,8 +6,9 @@ whole per-sandbox composition: `artifacts/scripts/hyperv/apply-firewall.ps1`.
 
 Invocation: PowerShell runner (§cli) — argv
 `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { <script> }" -- <escaped args…>`,
-escaper: empty→`''`; bare token (no whitespace `'` `"` `` ` `` `,` `;`)→verbatim; else `'…'` with
-`'`→`''`.
+escaper: empty→`''`; bare token (no whitespace/`$`/`'`/`"`/`` ` ``/`,`/`;`)→verbatim; else
+`'…'` with `'`→`''`. `$` MUST trigger quoting — PowerShell expands `$var`/`$(…)` in bareword
+arguments (verified on real pwsh).
 
 ## Rule discipline (normative)
 

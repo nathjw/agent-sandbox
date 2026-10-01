@@ -48,8 +48,10 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 ## P2 — Differencing clone is seedless-and-idempotent
 
 1. `Stop-VM poc-template` (wait Off).
-2. `create-vm.ps1 poc-clone <template.vhdx> <clone.vhdx> <size> 2G 2 "Default Switch" "" ""`
-   (no seed ISO — the exact clone shape).
+2. `create-vm.ps1 poc-clone true <template.vhdx> <clone.vhdx> <size> 2097152L 2 "Default Switch"
+   asb-net-poc ""` — the script's 10-position contract is
+   `VmName Differencing("true"/"false") ParentVhdxPath VhdxPath SizeBytes MemoryBytes CpuCount
+   DefaultSwitchName InternalSwitchName ExtraSwitchNames` (§vm-factory).
 3. **PASS** = clone boots to ssh < ~30 s; `cloud-init status` clean quickly WITHOUT re-running
    modules (`/var/lib/cloud/instance` semaphores unchanged; hostname stays the template's —
    acceptable, the CLI sets nothing per-clone via cloud-init); cold-attached NICs enumerate

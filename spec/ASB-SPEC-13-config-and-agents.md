@@ -58,8 +58,9 @@ the workspace's agent home on provision):
   Anything that can't traverse the proxy runs INSIDE the sandbox (e.g. the baked SQL Server
   container) — not on the host.
 - NO_PROXY is the fixed `localhost,127.0.0.1` (the `direct.` hostname does not exist).
-- Changes take effect next `vm run` (allowlist recompute + egress lockdown re-apply; elevated
-  pre-flight per §warm-run).
+- Changes take effect next `vm run`: the hostServices pre-check (§warm-run step 2.5) compares
+  the resolved set to the persisted one and re-runs `apply-firewall.ps1` (elevated) before the
+  VMs start; the allowlist include is re-pushed every run.
 
 ## profile.json (manifest)
 

@@ -29,9 +29,10 @@ feature on wrong host); 4 VM runtime unavailable; 5 not elevated.
 ## Elevation
 
 Check = Windows elevated token (`OpenProcessToken` + `TokenElevation`,
-`golang.org/x/sys/windows`). Elevated verbs: `new`, `delete`, `build`, and warm-path lockdown
-re-applies (guard pre-checks; `run`/`start` are normally unelevated and only hard-stop with
-exit 5 when an elevated repair is needed — message printed, no auto-elevation). Unelevated
+`golang.org/x/sys/windows`). Elevated verbs: `new`, `delete`, `build`. `run`/`start` are unelevated EXCEPT the hostServices
+pre-check: when the resolved set differs from the persisted one, an unelevated run hard-stops
+with exit 5 ("re-run elevated") BEFORE starting VMs; an elevated run applies and continues.
+No auto-elevation. Unelevated
 verbs: everything else (Get-VM reads, SSH, SFTP, SMB, config pushes).
 Message: "asb vm requires an elevated shell. Hyper-V cmdlets need administrator privileges…"
 + remediation + note that read-only verbs need no elevation.
@@ -56,8 +57,8 @@ new. Reserved id `_global` rejected. Sandbox id charset `[A-Za-z0-9._-]+`.
 argv = ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",
         "& { <scriptBody> }", "--", <escapedArg>…]
 binary = probe pwsh first ("$PSVersionTable.PSVersion" run), fallback powershell.exe; cache.
-escaper(arg): ""→"''"; token without whitespace/'/"/`/,/; → verbatim;
-              else "'" + arg.replace("'","''") + "'"
+escaper(arg): ""→"''"; token without whitespace/$/'/"/`/,/; → verbatim;
+              else "'" + arg.replace("'","''") + "'"   # $ MUST trigger quoting: pwsh expands $var/$(…) in barewords
 exit ≠ 0 → error naming script + stderr.
 ```
 Embed scripts via `go:embed` under the pinned logical names (§overview); loader = `fs.ReadFile`

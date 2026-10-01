@@ -52,7 +52,7 @@ passwordless sudo) on BOTH sandbox and gateway.
 | 03 | vm-factory | base image download, template build, NoCloud seed, differencing clones, sizing, lifecycle (the PoC-critical spec) |
 | 04 | network-model | vSwitches, subnets, addressing, netplan shapes, detached apply, MASQUERADE |
 | 05 | hyperv-firewall | the single apply-firewall.ps1 composition (ACL rule tables per NIC) |
-| 06 | cloud-init-templates | the three cloud-init templates: what's baked, include mechanism |
+| 06 | cloud-init-templates | the two cloud-init templates: substitution tokens, include mechanism, what's baked |
 | 07 | gateway | Squid config, allowlist include render, secret include render, CA, readiness probes, dnsmasq host records |
 | 08 | sandbox-config | proxy env files, htpdate, CA trust, workspace disk prep |
 | 09 | guest-channel | SSH/SFTP client contract, the four guest invocation shapes, file push patterns, timeouts |
