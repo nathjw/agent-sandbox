@@ -169,7 +169,8 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), orErr(err, stderr)
 	}
-	if _, err := run("fetch", bundlePath, "refs/asb/sync:refs/asb/sync", meta["head"]+":refs/heads/asb-pull"); err != nil {
+	// '+' forces the sync-ref update (a prior stale snapshot must not reject)
+	if _, err := run("fetch", bundlePath, "+refs/asb/sync:refs/asb/sync", "+refs/heads/*:refs/heads/asb-pull-*"); err != nil {
 		return fmt.Errorf("bundle fetch: %w", err)
 	}
 	if meta["branch"] != "" && meta["branch"] != "HEAD" {
@@ -177,12 +178,13 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 	} else if meta["head"] != "" {
 		_, _ = run("checkout", "--force", meta["head"])
 	}
-	// replay the WIP snapshot as uncommitted changes (checkout the snapshot tree)
+	// replay the WIP snapshot as uncommitted changes (checkout the snapshot
+	// tree over the worktree; deletions land via the index reset below)
 	if snap := meta["snapshot"]; snap != "" {
-		_, _ = run("checkout", snap, "--", ".")
+		_, _ = run("restore", "--source", snap, "--worktree", "--staged", "--", ".")
 	}
 	_, _ = run("update-ref", "-d", "refs/asb/sync")
-	_, _ = run("branch", "-D", "asb-pull")
+	_, _ = run("branch", "-D", "asb-pull-main", "asb-pull-master")
 	// post-mirror best-effort fetch (non-throwing; offline-safe, §12 step 7)
 	_, _ = run("fetch", "origin")
 	return nil
@@ -247,9 +249,25 @@ func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncM
 	return parseSyncMetadata(stdout), nil
 }
 
-// ExportBundle runs export-repo-bundle.sh in-guest and returns the metadata.
+// ExportBundle runs export-repo-bundle.sh in-guest (11-positional contract:
+// workspace_dir, bundle_path, temp_index, sync_ref, commit_message,
+// metadata_marker, author name/email, committer name/email, peer_head) and
+// returns the metadata.
 func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath string) (string, map[string]string, error) {
-	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/export-repo-bundle.sh", inVmPath)
+	args := []string{
+		inVmPath,               // $1 workspace_dir
+		"/tmp/asb-sync.bundle", // $2 bundle_path
+		"/tmp/asb-sync-index",  // $3 temp_index_path
+		"refs/asb/sync",        // $4 sync_ref
+		"asb sync snapshot",    // $5 commit_message
+		"ASB_SYNC_METADATA",    // $6 metadata_marker
+		"asb sync",             // $7 author_name
+		"sync@agent-sbx.local", // $8 author_email
+		"asb sync",             // $9 committer_name
+		"sync@agent-sbx.local", // ${10} committer_email
+		"",                     // ${11} peer_head (empty = complete bundle)
+	}
+	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/export-repo-bundle.sh", args...)
 	if err != nil {
 		return "", nil, err
 	}
