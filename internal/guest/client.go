@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -94,7 +93,7 @@ func (c *Client) RunCaptured(ctx context.Context, argv []string, timeout time.Du
 		sess.Stdout = &stdout
 		sess.Stderr = &stderr
 		code := 0
-		err := sess.Start(strings.Join(argv, " ")) // ssh exec: single command string
+		err := sess.Start(joinSSHCommand(argv)) // ssh exec: ONE string for the guest shell
 		if err != nil {
 			done <- outcome{err: fmt.Errorf("start %v on %s: %w", argv, c.addr, err)}
 			return

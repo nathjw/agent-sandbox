@@ -39,7 +39,7 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 		return err
 	}
 	defer func() { _ = osRemove(bundle) }()
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// SFTP push the bundle to /tmp/asb-sync.bundle
 	if err := sb.PushBundle(ctx, bundle, "/tmp/asb-sync.bundle"); err != nil {
 		return err
@@ -83,7 +83,7 @@ func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force,
 	if err != nil {
 		return err
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// reachability probe before any transfer (§12 step 1)
 	if err := sb.Reach(ctx); err != nil {
 		return fmt.Errorf("sandbox unreachable: %w", err)
@@ -159,3 +159,9 @@ func bundleHostPath() string {
 
 // ResolveID re-export for app-level callers.
 func cliResolveID(explicit string) (string, error) { return cli.ResolveID(explicit) }
+
+// NewCreateSyncDeps builds the create.SyncDeps bound to a specific sandbox
+// (called from the orchestrator once the state record exists).
+func NewCreateSyncDeps(env *Env, st *state.State) create.SyncDeps {
+	return &syncDepsImpl{env: env, st: st}
+}

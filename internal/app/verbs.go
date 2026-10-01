@@ -48,7 +48,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			return fmt.Errorf("teardown: %w", err)
 		}
 		// clone VHDXs (template-parent guarded)
-		f := &vmfactory.Builder{StateRoot: env.StateRoot}
+		f := &vmfactory.Builder{StateRoot: env.StateRoot, Hyperv: svc}
 		for _, vhdx := range []string{"sandbox.vhdx", "gateway.vhdx"} {
 			p := filepath.Join(env.SandboxDir(id), vhdx)
 			if err := f.DeleteCloneVhdx(ctx, p); err != nil && !opts.Force {
@@ -189,12 +189,12 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 		return fmt.Errorf("sandbox '%s' is %s — workspace provisioning needs a Ready sandbox", id, st.Status)
 	}
 	inVmPath := "/data/workspace/" + name
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// mkdir + agent-home
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-mkdir",
 		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s",
 			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(inVmPath+"/agent-home"),
-			guest.POSIXSingleQuote(inVmPath))), 30*time.Second); err != nil {
+			guest.POSIXSingleQuote(inVmPath))), 120*time.Second); err != nil {
 		return fmt.Errorf("workspace mkdir: %w", err)
 	}
 	// implicit repo source: cwd git repo → bundle-push into inVmPath (§12)
@@ -230,7 +230,7 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 	if name == "default" {
 		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env)}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-rm",
 		fmt.Sprintf("sudo rm -rf %s", guest.POSIXSingleQuote(ws.InVmPath))), 60*time.Second); err != nil {
 		return fmt.Errorf("workspace removal: %w", err)
@@ -273,7 +273,7 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 	if len(entries) == 0 {
 		_, _, _, err := sb.execRoot(context.Background(), guest.RootBashScriptInvocation("agent-home",
 			fmt.Sprintf("sudo mkdir -p %s && sudo chown agent:agent %s",
-				guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 30*time.Second)
+				guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 120*time.Second)
 		return err
 	}
 	return nil

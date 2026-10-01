@@ -17,17 +17,53 @@ type GuestAdapter struct {
 	VMName string
 	Key    []byte // host private key PEM
 	Warnf  func(format string, args ...any)
+
+	// ResolveIP returns the VM's management IPv4 from Hyper-V KVP
+	// (§04: after any detached netplan apply the management address must be
+	// re-resolved from Get-VMNetworkAdapter before every SSH attempt —
+	// seedless clones keep the template hostname, so the .mshome.net DNS
+	// name is NOT reliable for the CLI transport).
+	ResolveIP func(vm string) (string, error)
 }
 
-// Connect dials <vmName>.mshome.net:22 as agent (§09 connection target).
+// Connect dials the VM's management address (§09 user agent + §04 KVP
+// re-resolution): the KVP-reported IPv4 when a resolver is wired, else the
+// .mshome.net DNS name (template builds, where the hostname IS the VM name).
 func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
-	return guest.Dial(ctx, g.VMName+".mshome.net", 22, "agent", g.Key)
+	// The mgmt DHCP lease renews after netplan applies (§04); KVP may lag the
+	// change — retry the resolve+dial a few times before giving up.
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		host := g.VMName + ".mshome.net"
+		if g.ResolveIP != nil {
+			if ip, err := g.ResolveIP(g.VMName); err == nil && ip != "" {
+				host = ip
+			}
+		}
+		c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
+		if err == nil {
+			return c, nil
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return nil, lastErr
 }
 
 // WaitSSH polls until SSH answers (§09; template build + reconnects).
 func (g *GuestAdapter) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	addr := net.JoinHostPort(vmName+".mshome.net", "22")
+	host := vmName + ".mshome.net"
+	if g.ResolveIP != nil {
+		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
+			host = ip
+		}
+	}
+	addr := net.JoinHostPort(host, "22")
 	var lastErr error
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)

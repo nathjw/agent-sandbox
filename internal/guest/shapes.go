@@ -50,9 +50,10 @@ func PythonStdin(body string, args ...string) string {
 
 // DirectAgentArgs is the direct-ssh-as-agent variant of shape 2 (no
 // `sudo -iu agent` prefix — the in-process client connects as agent):
-// argv [bash, -lc, <SingleQuote(inner)>].
+// argv [bash, -lc, <inner>]. The inner string rides RAW here; the SSH join
+// layer (joinSSHCommand) owns the quoting so it is applied exactly once.
 func DirectAgentArgs(inner string) []string {
-	return []string{"bash", "-lc", POSIXSingleQuote(inner)}
+	return []string{"bash", "-lc", inner}
 }
 
 // POSIXSingleQuote: ' + value with ' → '\” + ' (guest-shell strings;
@@ -91,4 +92,32 @@ func (e *GuestCommandTimeoutError) Error() string {
 func HashPayload(b []byte) string {
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("len=%d sha256_8=%x", len(b), sum[:8])
+}
+
+// joinSSHCommand renders argv for the ssh exec channel: the far side parses
+// ONE string with the login shell, so elements with spaces/quotes must ride
+// POSIX single-quotes (bare tokens pass through). Without this, shape-1's
+// `bash -c <body> <name> <args…>` is re-split and the body's words become
+// separate commands.
+func joinSSHCommand(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = joinQuoteIfNeeded(a)
+	}
+	return strings.Join(parts, " ")
+}
+
+func joinQuoteIfNeeded(s string) string {
+	if s == "" {
+		return "''"
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-', r == '/', r == ':', r == '=', r == '@', r == '+', r == '%':
+		default:
+			return POSIXSingleQuote(s)
+		}
+	}
+	return s
 }

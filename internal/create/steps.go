@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -92,16 +94,24 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 		return fmt.Errorf("gateway clone cloud-init not disabled/done: exit %d stdout=%s stderr=%s",
 			res.ExitCode, res.Stdout, res.Stderr)
 	}
+	// read the privnet NIC MAC (Hyper-V; drives the privnet netplan match)
+	privMAC, err := c.Hyperv.GetNicMac(ctx, c.VMNames.GatewayVM, c.VMNames.PrivateSw)
+	if err != nil || privMAC == "" {
+		return fmt.Errorf("gateway privnet NIC MAC lookup failed: %v (mac=%q)", err, privMAC)
+	}
+	c.SetGatewayMAC(privMAC)
+	// push privnet netplan (no route/DNS, §04)
+	if err := c.Guest.GatewayPushText(ctx, []byte(c.PrivnetNetplanGateway()), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
+		return err
+	}
 	// read the egress NIC MAC (Hyper-V; MUST exist)
 	mac, err := c.Hyperv.GetNicMac(ctx, c.VMNames.GatewayVM, c.VMNames.EgressSw)
 	if err != nil || mac == "" {
 		return fmt.Errorf("gateway egress NIC MAC lookup failed: %v (mac=%q)", err, mac)
 	}
-	// push privnet netplan (no route/DNS, §04)
-	if err := c.Guest.GatewayPushText(ctx, []byte(c.PrivnetNetplanGateway()), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
-		return err
-	}
-	// push egress netplan (static shape; detached apply + route-settle poll)
+	// push egress netplan (static shape §04). ONE detached apply covers both
+	// pushed files (§10: the apply fires after the egress push; two back-to-
+	// back applies race the udev renames) + route-settle poll.
 	if err := c.Guest.GatewayPushText(ctx, []byte(c.EgressNetplan(mac)), "/etc/netplan/10-egress-nic.yaml", "0600", "root:root"); err != nil {
 		return err
 	}
@@ -115,9 +125,16 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	return nil
 }
 
-// probeCloudInitArgs is the shape-2 direct-agent cloud-init probe.
+// probeCloudInitArgs is the shape-2 direct-agent cloud-init probe (seedless
+// clones report "status: disabled"; §10 gateway-network pre-flight).
 func probeCloudInitArgs() []string {
-	return []string{"bash", "-lc", "'cloud-init status; test $(cloud-init status | grep -c disabled) -ge 1 || cloud-init status --long'"}
+	return DirectAgentProbe("cloud-init status")
+}
+
+// DirectAgentProbe is a minimal direct-agent probe argv (raw inner; the SSH
+// join layer owns quoting).
+func DirectAgentProbe(cmd string) []string {
+	return []string{"bash", "-lc", cmd}
 }
 
 func statusDisabledOrDone(out string) bool {
@@ -151,7 +168,9 @@ const (
 )
 
 // applyNetplanDetached pushes the detached apply command + route-settle poll
-// (§04: DETACHED — a sync apply kills the control channel).
+// (§04: DETACHED — a sync apply kills the control channel; the poll waits for
+// the expected static addresses before the pipeline reconnects; the mgmt DHCP
+// lease may renew during the apply — reconnects re-resolve via KVP).
 func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	cmd := "sudo systemd-run --collect --quiet --no-block --unit=asb-netplan-apply netplan apply"
 	var run func(ctx context.Context, argv []string, timeout time.Duration) (ExecResult, error)
@@ -160,10 +179,46 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	} else {
 		run = c.Guest.SandboxExec
 	}
-	if _, err := run(ctx, []string{"bash", "-lc", quoteSingle(cmd)}, 60*time.Second); err != nil {
+	res, err := run(ctx, []string{"bash", "-lc", cmd}, 60*time.Second)
+	fmt.Fprintf(os.Stderr, "[debug] netplan apply rc=%d out=%q err=%q cmderr=%v\n",
+		res.ExitCode, res.Stdout, res.Stderr, err)
+	if err != nil {
 		return fmt.Errorf("detached netplan apply: %w", err)
 	}
-	return nil
+	// route-settle poll: the expected static IPs must be present (bounded
+	// ~60 s). Gateway waits for privnet + egress; sandbox for privnet.
+	deadline := time.Now().Add(60 * time.Second)
+	var wants []string
+	if s == gatewaySide {
+		wants = []string{c.GatewayIP + "/24", "192.168.63." + itoa2(c.Octet) + "/24"}
+	} else {
+		wants = []string{c.SandboxIP + "/24"}
+	}
+	probe := "for w in " + strings.Join(quotedWords(wants), " ") + "; do ip -br addr | grep -F \"$w\" || exit 1; done"
+	for {
+		r, perr := run(ctx, []string{"bash", "-lc", probe}, 15*time.Second)
+		if perr == nil && r.ExitCode == 0 {
+			fmt.Fprintf(os.Stderr, "[debug] settle poll passed: %v\n", wants)
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("netplan apply did not settle: %v missing after 60 s", wants)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// quotedWords renders each word POSIX-quoted for the settle probe loop.
+func quotedWords(ws []string) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = quoteSingle(w)
+	}
+	return out
 }
 
 func quoteSingle(s string) string {

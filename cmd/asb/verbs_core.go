@@ -96,13 +96,14 @@ func verbNew(env *app.Env, args []string) int {
 	// templates step pre-work: build-if-changed (elevated; §10 step templates)
 	svc := env.NewHyperVService()
 	factory := newFactory(env, svc)
-	if err := ensureTemplates(ctxOf(), factory); err != nil {
+	if err := ensureTemplates(ctxOf(), factory, env); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
 	hostPath := hostPathOf()
 	ident := resolveGitIdentity(env, hostPath, c)
-	orch := app.NewCreateOrchestrator(env, svc, factory, nil, factoryPubkey(factory), env.Console, nil, nil)
+	keyBytes := loadKey(env)
+	orch := app.NewCreateOrchestrator(env, svc, factory, keyBytes, factoryPubkey(factory), env.Console, nil, nil)
 	st, err := orch.Run(ctxOf(), &app.CreateInput{
 		ID:                id,
 		Profile:           profile,
@@ -122,9 +123,10 @@ func verbNew(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-// ensureTemplates runs the template build-if-changed (§vm-factory).
-func ensureTemplates(ctx context.Context, factory *vmfactory.Builder) error {
-	_, err := factory.Build(ctx, vmfactory.BuildOptions{})
+// ensureTemplates runs the template build-if-changed (§vm-factory) with the
+// live guest channel wired for the ssh-wait/cloud-init/finalize sequence.
+func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.Env) error {
+	_, err := factory.BuildWithGuests(ctx, vmfactory.BuildOptions{}, &app.TemplateGuestDeps{Env: env})
 	return err
 }
 

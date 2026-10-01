@@ -13,13 +13,15 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 		{
 			Name: "squid-active",
 			Cmd:  "sudo systemctl is-active squid",
-			Pass: func(exit int, out string) bool { return exit == 0 && out == "active" },
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "active" },
 			Desc: "squid service active",
 		},
 		{
 			Name: "proxy-listen",
 			Cmd:  `sudo ss -ltn 'sport = :3128'`,
-			Pass: func(exit int, out string) bool { return exit == 0 && containsToken(out, ":3128") },
+			// §gateway: stdout CONTAINS :3128 (squid binds *:3128 — no
+			// word-boundary discipline, the LISTEN line is enough)
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.Contains(out, ":3128") },
 			Desc: "proxy LISTEN on :3128",
 		},
 		{
@@ -32,7 +34,7 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 			Name: "deny-fires",
 			Cmd: fmt.Sprintf("sudo curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' "+
 				"--max-time 5 -x http://%s:3128 https://probe.invalid/", gatewayIP),
-			Pass: func(exit int, out string) bool { return exit == 0 && out == "403" },
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "403" },
 			Desc: "bumped HTTPS deny returns 403 (policy live end-to-end)",
 		},
 	}
@@ -44,49 +46,6 @@ type ReadinessCheck struct {
 	Cmd  string
 	Pass func(exitCode int, stdout string) bool
 	Desc string
-}
-
-// containsToken reports whether the ss output contains the LISTEN line token.
-func containsToken(out, tok string) bool {
-	for _, line := range splitLines(out) {
-		if hasWord(line, tok) {
-			return true
-		}
-	}
-	return false
-}
-
-func splitLines(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	out = append(out, s[start:])
-	return out
-}
-
-func hasWord(line, word string) bool {
-	for i := 0; i+len(word) <= len(line); i++ {
-		if line[i:i+len(word)] == word {
-			before, after := byte(' '), byte(' ')
-			if i > 0 {
-				before = line[i-1]
-			}
-			if i+len(word) < len(line) {
-				after = line[i+len(word)]
-			}
-			if before == ' ' || before == ':' {
-				if after == ' ' || after == 0 {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // ReadinessVerdict is the outcome for one check (unit-level result struct, §22).
@@ -158,4 +117,18 @@ func atoiSafe(s string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+// splitLines splits on \n keeping no terminators (df parsing helper).
+func splitLines(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, s[start:])
+	return out
 }

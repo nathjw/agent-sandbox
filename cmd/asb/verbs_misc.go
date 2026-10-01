@@ -85,7 +85,7 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 			c.WriteError("vm exec requires a command after '--'")
 			return cli.ExitUsage
 		}
-		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env)}
+		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
 		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(pos, " "))
 		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
 		if err != nil {

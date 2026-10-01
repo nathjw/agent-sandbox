@@ -29,6 +29,9 @@ type CreateOrchestrator struct {
 	guestDepsVal   create.GuestDeps
 	gatewayDepsVal create.GatewayDeps
 	sandboxDepsVal create.SandboxDeps
+	gwAdapter      *GatewayAdapter // stamped per-run (names/CA)
+	sbAdapter      *SandboxAdapter // stamped per-run
+	caPEM          string          // combined cert+key for the gateway
 	syncDepsVal    create.SyncDeps
 	agentDepsVal   create.AgentDeps
 	adoptingOctet  int // -1 = fresh; >=0 = adoption keeps its octet
@@ -152,13 +155,14 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 
 	c := &create.Context{
-		Store:   &stateStoreAdapter{store: store},
-		Hyperv:  &createHyperv{o: o, cx: c2(names, octet, sizing, in)},
+		Store:   &stateStoreAdapter{store: store, live: st},
+		Hyperv:  &createHyperv{o: o, cx: c2(o, names, octet, sizing, in)},
 		Guest:   o.guestDeps(names),
 		Gateway: o.gatewayDeps(names, ca),
 		Sandbox: o.sandboxDeps(names, ca),
-		Sync:    o.syncDeps(in),
+		Sync:    NewCreateSyncDeps(o.Env, st),
 		Agents:  o.agentDeps(in),
+		Console: o.consoleDeps(),
 		State:   &create.StateRecord{ID: in.ID, Status: state.StatusProvisioning},
 		Input: create.Input{
 			ID: in.ID,
@@ -192,8 +196,21 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	c.SetAllowlist(entries)
 	c.SetSecrets(secretSrc)
 
-	// bind guest adapters to the fresh names
+	// bind guest adapters to the fresh names + stamp the run-scoped adapters
 	o.multi.SetVMNames(names.SandboxVM, names.GatewayVM)
+	o.multi.sbx.ResolveIP = o.resolveVMIP
+	o.multi.gw.ResolveIP = o.resolveVMIP
+	o.caPEM = ca.CertPEM + "\n" + ca.KeyPEM
+	o.gwAdapter = &GatewayAdapter{
+		Guest:     &GuestAdapter{VMName: names.GatewayVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
+		GatewayIP: network.GatewayIP(octet),
+		SandboxIP: network.SandboxIP(octet),
+	}
+	o.sbAdapter = &SandboxAdapter{
+		Guest:     &GuestAdapter{VMName: names.SandboxVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
+		GatewayIP: network.GatewayIP(octet),
+		CertPEM:   ca.CertPEM,
+	}
 	// templates step pre-work: vm build-if-changed happened in the CLI verb
 	// (elevated); the pipeline asserts freshness.
 	pipeline := create.NewPipeline()
@@ -206,4 +223,12 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	_ = secretsHash
 	return o.loadState(in.ID)
+}
+
+// resolveVMIP resolves the management IPv4 via Hyper-V KVP (§04).
+func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
+	if o.hyperv == nil {
+		return "", fmt.Errorf("hyperv service not wired")
+	}
+	return o.hyperv.GetVMIP(context.Background(), vm)
 }

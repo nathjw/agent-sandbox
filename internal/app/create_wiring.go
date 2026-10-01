@@ -18,26 +18,30 @@ import (
 
 // ---- adapters between app and the create package's interfaces ----
 
-// stateStoreAdapter maps state.Store to create.StateStore.
-type stateStoreAdapter struct{ store *state.Store }
+// stateStoreAdapter maps state.Store to create.StateStore, owning the live
+// *state.State: checkpoints serialize the current record (first save has no
+// prior file, §10 early checkpoint after `ca`).
+type stateStoreAdapter struct {
+	store *state.Store
+	live  *state.State
+}
 
 func (a *stateStoreAdapter) Load() (*create.StateRecord, error) {
-	st, err := a.store.Load()
-	if err != nil {
-		return nil, err
+	if a.live == nil {
+		return nil, os.ErrNotExist
 	}
-	return &create.StateRecord{ID: st.ID, Status: st.Status, Raw: nil}, nil
+	return &create.StateRecord{ID: a.live.ID, Status: a.live.Status}, nil
 }
 func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
-	// the orchestrator owns the real state; checkpoints refresh status only
-	st, err := a.store.Load()
-	if err != nil {
-		return err
+	if a.live == nil {
+		return os.ErrNotExist
 	}
-	st.Status = r.Status
-	return a.store.Save(st)
+	if r != nil {
+		a.live.Status = r.Status
+	}
+	return a.store.Save(a.live)
 }
-func (a *stateStoreAdapter) Exists() bool { return a.store.Exists() }
+func (a *stateStoreAdapter) Exists() bool { return a.store.Exists() || a.live != nil }
 
 // createHyperv implements create.HypervDeps concretely.
 type createHyperv struct {
@@ -81,8 +85,9 @@ type cloneCtx struct {
 	sandboxIP string
 }
 
-func c2(names create.VMNames, octet int, sizing vmfactory.Sizing, in *CreateInput) *cloneCtx {
+func c2(o *CreateOrchestrator, names create.VMNames, octet int, sizing vmfactory.Sizing, in *CreateInput) *cloneCtx {
 	return &cloneCtx{
+		o:     o,
 		names: names, octet: octet, sizing: sizing, input: in,
 		gatewayIP: network.GatewayIP(octet), sandboxIP: network.SandboxIP(octet),
 	}
@@ -91,6 +96,10 @@ func c2(names create.VMNames, octet int, sizing vmfactory.Sizing, in *CreateInpu
 // cloneSandbox clones + starts the sandbox VM (§vm-factory clone; sandbox
 // attaches the workspace VHDX).
 func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
+	if cx == nil || cx.o == nil || cx.o.Env == nil || cx.o.factory == nil {
+		return fmt.Errorf("cloneSandbox: orchestrator wiring incomplete (cx=%v o=%v env=%v factory=%v)",
+			cx == nil, cx != nil && cx.o == nil, cx != nil && cx.o != nil && cx.o.Env == nil, cx != nil && cx.o != nil && cx.o.factory == nil)
+	}
 	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
 	if err != nil {
 		return err
@@ -101,6 +110,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	}
 	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "sandbox.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
+	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
 	diskPath := cx.o.Env.WorkspaceVHDX(cx.input.ID)
 	_ = os.MkdirAll(filepath.Dir(diskPath), 0o755)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
@@ -120,6 +130,10 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 
 // cloneGateway clones + starts the gateway VM (template sizing; egress NIC).
 func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
+	if cx == nil || cx.o == nil || cx.o.Env == nil || cx.o.factory == nil {
+		return fmt.Errorf("cloneGateway: orchestrator wiring incomplete (cx=%v o=%v env=%v factory=%v)",
+			cx == nil, cx != nil && cx.o == nil, cx != nil && cx.o != nil && cx.o.Env == nil, cx != nil && cx.o != nil && cx.o.factory == nil)
+	}
 	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
 	if err != nil {
 		return err
@@ -130,6 +144,9 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 	}
 	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "gateway.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
+	// a prior interrupted create may have left a clone VHDX for a DIFFERENT
+	// VM suffix; the fresh-suffix name owns the path now (§10 idempotent rerun)
+	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
 	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateMemoryBytes), int64(vmfactory.TemplateCPUs)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
 		VmName:       cx.names.GatewayVM,

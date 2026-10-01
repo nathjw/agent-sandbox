@@ -51,9 +51,15 @@ func TestPOSIXSingleQuoteTable(t *testing.T) {
 }
 
 func TestDirectAgentArgs(t *testing.T) {
+	// inner rides RAW; joinSSHCommand owns quoting (applied exactly once)
 	argv := DirectAgentArgs("echo hi")
-	if !equal(argv, []string{"bash", "-lc", "'echo hi'"}) {
+	if !equal(argv, []string{"bash", "-lc", "echo hi"}) {
 		t.Errorf("direct agent = %v", argv)
+	}
+	// the rendered SSH command line must quote the inner
+	line := joinSSHCommand(argv)
+	if line != `bash -lc 'echo hi'` {
+		t.Errorf("joined = %q", line)
 	}
 }
 
@@ -73,8 +79,13 @@ func TestProxyAwareWrapper(t *testing.T) {
 	if len(argv) != 3 || argv[0] != "bash" || argv[1] != "-lc" {
 		t.Errorf("proxy-aware argv = %v", argv)
 	}
-	if !strings.HasPrefix(argv[2], "'env HTTP_PROXY=") {
-		t.Errorf("inner not quoted: %s", argv[2])
+	if !strings.HasPrefix(argv[2], "env HTTP_PROXY=") {
+		t.Errorf("inner not raw: %s", argv[2])
+	}
+	// the join layer quotes the whole inner as one unit
+	line := joinSSHCommand(argv)
+	if !strings.Contains(line, `-lc 'env HTTP_PROXY=http://10.42.5.2:3128`) {
+		t.Errorf("joined: %s", line)
 	}
 }
 

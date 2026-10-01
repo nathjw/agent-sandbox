@@ -86,7 +86,7 @@ func (r *RunFlow) startVM(ctx context.Context, name string) error {
 }
 
 func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}, GatewayIP: st.VMS.Gateway.IP}
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
 		r.Console.Warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb vm status %s'", st.ID, err, st.ID)
 	}
@@ -98,7 +98,7 @@ func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
 func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 	epoch := time.Now().Unix()
 	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
-		g := &GuestAdapter{VMName: ref.Name, Key: r.guestKey()}
+		g := &GuestAdapter{VMName: ref.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 		_, _, _, err := g.execRoot(ctx, guest.RootBashScriptInvocation("clock",
 			fmt.Sprintf("sudo date -u -s @%d", epoch)), 30*time.Second)
 		if err != nil {
@@ -153,7 +153,7 @@ func (r *RunFlow) vmrun(ctx context.Context, opts RunOptions) (*state.State, err
 		return st, err
 	}
 	// step 4: gateway-readiness probe (blocking)
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}, GatewayIP: st.VMS.Gateway.IP}
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
 		return st, fmt.Errorf("gateway readiness: %w", err)
 	}
@@ -198,8 +198,8 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 // git identity, secrets; allowlist re-rendered + pushed EVERY run; hash
 // persisted ONLY after success.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
-	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey()}
+	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	ga := &GatewayAdapter{Guest: gw, GatewayIP: st.VMS.Gateway.IP}
 	refreshed := false
 
@@ -317,7 +317,7 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 	if err != nil {
 		return err
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey()}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	agentHome := ws.InVmPath + "/agent-home"
 	// install (idempotent, proxy-aware, on-demand)
 	if manifest.Install != "" {
@@ -358,4 +358,12 @@ func HostPathForWorkspace(ws *state.Workspace) (string, error) {
 		return "", fmt.Errorf("workspace '%s' has no host dir bound (created without one)", ws.Name)
 	}
 	return *ws.HostPath, nil
+}
+
+// resolveVMIP resolves the management IPv4 via KVP (§04; RunFlow's service).
+func (r *RunFlow) resolveVMIP(vm string) (string, error) {
+	if r.Hyperv == nil {
+		r.Hyperv = r.Env.NewHyperVService()
+	}
+	return r.Hyperv.GetVMIP(context.Background(), vm)
 }

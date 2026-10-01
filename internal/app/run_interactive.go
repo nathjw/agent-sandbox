@@ -36,7 +36,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		return nil, err
 	}
 	// step 4: gateway-readiness probe (blocking)
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey()}, GatewayIP: st.VMS.Gateway.IP}
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
 		return nil, fmt.Errorf("gateway readiness: %w", err)
 	}

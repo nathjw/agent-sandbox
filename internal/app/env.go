@@ -123,3 +123,10 @@ func (e *Env) EnsureHostKeyWired() error {
 	_, err := guest.EnsureHostKey(e.StateRoot)
 	return err
 }
+
+// ResolveVMIP returns a resolver closure bound to this env's Hyper-V service
+// (§04: re-resolve the management IPv4 from KVP before every SSH attempt).
+func (e *Env) ResolveVMIP() func(string) (string, error) {
+	svc := e.NewHyperVService()
+	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"asb/internal/gateway"
@@ -44,10 +45,31 @@ func (g *GatewayAdapter) InstallCAWith(ctx context.Context, combinedPEM string) 
 	if err := g.Guest.pushText(ctx, []byte(combinedPEM), caPemPath, "0440", "root:proxy"); err != nil {
 		return err
 	}
-	// RestartUnit squid.service (first start; §gateway)
-	_, _, _, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("restart-squid",
-		"sudo systemctl restart squid.service"), 60*time.Second)
-	return err
+	// RestartUnit squid.service (first start; the template drop-in runs
+	// `squid -z` cache-init in ExecStartPre, §06/§07). Verify it came up:
+	// a failed first start makes every later `squid -k` fail on the pid file.
+	if _, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("restart-squid",
+		"sudo systemctl restart squid.service"), 120*time.Second); err != nil {
+		return fmt.Errorf("squid first start: %w: %s", err, stderr)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		exit, stdout, _, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("squid-active",
+			"sudo systemctl is-active squid"), 15*time.Second)
+		if err == nil && exit == 0 && strings.TrimSpace(stdout) == "active" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			_, jout, jerr, _ := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("squid-journal",
+				"sudo journalctl -u squid -n 30 --no-pager 2>&1 | tail -n 20; sudo systemctl status squid --no-pager 2>&1 | tail -n 10"), 20*time.Second)
+			return fmt.Errorf("squid did not become active after CA install: %s%s", jout, jerr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(1 * time.Second):
+		}
+	}
 }
 
 // PushAllowlistInclude: render → candidate → validate → swap → reconfigure.

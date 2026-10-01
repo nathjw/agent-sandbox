@@ -123,7 +123,7 @@ func itoa(n int) string {
 type vmfactoryAlias struct{ env *Env }
 
 func (v *vmfactoryAlias) sandboxHash() (string, error) {
-	b := &vmfactory.Builder{StateRoot: v.env.StateRoot}
+	b := &vmfactory.Builder{StateRoot: v.env.StateRoot, ArtifactsFS: Artifacts()}
 	hashes := b.TemplateHashes()
 	return hashes["sandbox"], nil
 }

@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"asb/internal/create"
+	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/hyperv"
+	"asb/internal/state"
 	"asb/internal/vmfactory"
 )
 
@@ -23,6 +25,7 @@ func NewCreateOrchestrator(
 	agentDeps create.AgentDeps,
 ) *CreateOrchestrator {
 	keyCopy := append([]byte(nil), key...)
+	// placeholder adapters; names+resolvers are stamped in Run
 	sbx := &GuestAdapter{Key: keyCopy, Warnf: func(string, ...any) {}}
 	gw := &GuestAdapter{Key: keyCopy, Warnf: func(string, ...any) {}}
 	o := &CreateOrchestrator{
@@ -37,8 +40,17 @@ func NewCreateOrchestrator(
 		o.Console = &consoleAdapter{c: console}
 	}
 	o.guestDepsVal = o.multi
+	// gateway + sandbox deps bind their VM names at SetVMNames time (the
+	// adapters share the multiGuest's key copies; GatewayIP/SandboxIP are
+	// stamped by Run via SetAddresses).
+	o.gatewayDepsVal = &createGatewayDeps{o: o}
+	o.sandboxDepsVal = &createSandboxDeps{o: o}
 	o.syncDepsVal = syncDeps
-	o.agentDepsVal = agentDeps
+	if agentDeps == nil {
+		o.agentDepsVal = &agentDepsImpl{o: o}
+	} else {
+		o.agentDepsVal = agentDeps
+	}
 	return o
 }
 
@@ -128,3 +140,103 @@ func toExec(exit int, stdout, stderr string, err error) (create.ExecResult, erro
 	}
 	return create.ExecResult{ExitCode: exit, Stdout: stdout, Stderr: stderr}, nil
 }
+
+// createGatewayDeps adapts the gateway VM config to create.GatewayDeps
+// (resolved lazily so the VM names/IPs/CA land after preflight).
+type createGatewayDeps struct{ o *CreateOrchestrator }
+
+func (g *createGatewayDeps) adapter(ctx *create.Context) *GatewayAdapter {
+	return &GatewayAdapter{
+		Guest:     &GuestAdapter{VMName: ctx.VMNames.GatewayVM, Key: g.o.GuestKey, Warnf: g.warn(), ResolveIP: g.o.resolveVMIP},
+		GatewayIP: ctx.GatewayIP,
+		SandboxIP: ctx.SandboxIP,
+	}
+}
+
+func (g *createGatewayDeps) warn() func(string, ...any) {
+	if g.o.Console == nil {
+		return func(string, ...any) {}
+	}
+	return g.o.Console.Warn
+}
+
+func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
+	return gateway.RenderAllowlist(entries)
+}
+
+func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingSource, sandboxIP string) (string, []string, error) {
+	src := make([]gateway.SecretSource, 0, len(bindings))
+	for _, b := range bindings {
+		src = append(src, gateway.SecretSource{
+			Binding: state.BindingRecord{
+				LogicalName: b.LogicalName, HeaderName: b.HeaderName,
+				TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort,
+				Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+			},
+			Value: b.Value, Missing: b.Missing,
+		})
+	}
+	return gateway.RenderSecretInclude(src, sandboxIP)
+}
+
+func (g *createGatewayDeps) PushAllowlistInclude(ctx context.Context, body string) error {
+	return g.o.gwAdapter.PushAllowlistInclude(ctx, body)
+}
+
+func (g *createGatewayDeps) PushSecretInclude(ctx context.Context, body string) error {
+	return g.o.gwAdapter.PushSecretInclude(ctx, body)
+}
+
+func (g *createGatewayDeps) InstallCA(ctx context.Context) error {
+	return g.o.gwAdapter.InstallCAWith(ctx, g.o.caPEM)
+}
+
+func (g *createGatewayDeps) InstallSandboxCA(ctx context.Context) error {
+	return g.o.sbAdapter.PushCAAndTrust(ctx)
+}
+
+// createSandboxDeps adapts the sandbox VM config to create.SandboxDeps.
+type createSandboxDeps struct{ o *CreateOrchestrator }
+
+func (s *createSandboxDeps) PushProxyEnvFiles(ctx context.Context) error {
+	return s.o.sbAdapter.PushProxyEnvFiles(ctx)
+}
+func (s *createSandboxDeps) PushCAAndTrust(ctx context.Context) error {
+	return s.o.sbAdapter.PushCAAndTrust(ctx)
+}
+func (s *createSandboxDeps) PrepWorkspaceDisk(ctx context.Context) error {
+	return s.o.sbAdapter.PrepWorkspaceDisk(ctx)
+}
+func (s *createSandboxDeps) ApplyGitIdentity(ctx context.Context, name, email string) error {
+	return s.o.sbAdapter.ApplyGitIdentity(ctx, name, email)
+}
+
+// agentDepsImpl seeds the agent config into the workspace agent home
+// (create.AgentDeps; install+health deferred to the first vm run, §12).
+type agentDepsImpl struct{ o *CreateOrchestrator }
+
+func (a *agentDepsImpl) SeedConfig(ctx context.Context, agent, agentHome string) error {
+	if a.o.sbAdapter == nil {
+		return fmt.Errorf("agent seed: sandbox adapter not stamped")
+	}
+	return appSeedAgentConfig(a.o.Env, agent, agentHome, a.o.sbAdapter.Guest)
+}
+
+// ReadinessProbe (blocking; §10 gateway-proxy step).
+func (g *createGatewayDeps) ReadinessProbe(ctx context.Context) error {
+	return g.o.gwAdapter.ReadinessProbe(ctx)
+}
+
+// consoleDeps exposes the console to the pipeline context (nil-safe).
+func (o *CreateOrchestrator) consoleDeps() create.ConsoleDeps {
+	if o.Console == nil {
+		return nilConsole{}
+	}
+	return o.Console
+}
+
+type nilConsole struct{}
+
+func (nilConsole) Step(string, string) {}
+func (nilConsole) Info(string, ...any) {}
+func (nilConsole) Warn(string, ...any) {}
