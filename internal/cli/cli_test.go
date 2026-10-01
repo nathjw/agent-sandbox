@@ -1,0 +1,71 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestResolveIDDefaultsToCwdBasename(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "my-project")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Getwd()
+	defer os.Chdir(old)
+	if err := os.Chdir(sub); err != nil {
+		t.Fatal(err)
+	}
+	id, err := ResolveID("")
+	if err != nil || id != "my-project" {
+		t.Errorf("ResolveID() = %q, %v", id, err)
+	}
+	// explicit wins
+	id, err = ResolveID("other")
+	if err != nil || id != "other" {
+		t.Errorf("explicit: %q, %v", id, err)
+	}
+}
+
+func TestResolveIDRejections(t *testing.T) {
+	if _, err := ResolveID("_global"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("reserved: %v", err)
+	}
+	if _, err := ResolveID("a/b"); err == nil {
+		t.Error("charset: expected error")
+	}
+	if _, err := ResolveID("has space"); err == nil {
+		t.Error("charset space: expected error")
+	}
+}
+
+func TestWorkspaceNames(t *testing.T) {
+	for _, ok := range []string{"default", "feature-x", "w.1"} {
+		if err := ValidateWorkspaceName(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "..", "a/b", "a b"} {
+		if err := ValidateWorkspaceName(bad); err == nil {
+			t.Errorf("%q: expected error", bad)
+		}
+	}
+}
+
+func TestExitCodeConstants(t *testing.T) {
+	// §constants mapping table: 0/1/2/3/4/5
+	if ExitOK != 0 || ExitFailure != 1 || ExitUsage != 2 ||
+		ExitPlatform != 3 || ExitNoVMRuntime != 4 || ExitNotElevated != 5 {
+		t.Fatal("exit code values drifted from §constants")
+	}
+}
+
+func TestVersion(t *testing.T) {
+	SetVersion("1.2.3")
+	defer SetVersion("")
+	if v := Version(); !strings.HasPrefix(v, "1.2.3") {
+		t.Errorf("Version() = %q", v)
+	}
+}

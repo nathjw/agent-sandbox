@@ -1,0 +1,135 @@
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Store persists one sandbox's state.json atomically (§host-layout):
+// write→tmp→replace with .bak rotation; parse-failure fallback to .bak;
+// cross-process .lock for writes. Reads are lock-free.
+type Store struct {
+	dir string // ~/.asb/sandboxes/<id>
+}
+
+// NewStore returns the store rooted at dir (the sandbox's state dir).
+func NewStore(dir string) *Store { return &Store{dir: dir} }
+
+// Path is the primary state file path.
+func (s *Store) Path() string { return filepath.Join(s.dir, "state.json") }
+
+func (s *Store) bakPath() string  { return s.Path() + ".bak" }
+func (s *Store) tmpPath() string  { return s.Path() + ".tmp" }
+func (s *Store) lockPath() string { return s.Path() + ".lock" }
+
+// Exists reports whether a state file (or bak) is present.
+func (s *Store) Exists() bool {
+	if _, err := os.Stat(s.Path()); err == nil {
+		return true
+	}
+	_, err := os.Stat(s.bakPath())
+	return err == nil
+}
+
+// Load reads state.json (→ .bak fallback on parse failure, §host-layout).
+// Missing → os.ErrNotExist wrapped.
+func (s *Store) Load() (*State, error) {
+	raw, err := os.ReadFile(s.Path())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		// fall through to bak attempt for a clean missing-file error
+		return nil, fmt.Errorf("%w: %s", os.ErrNotExist, s.Path())
+	}
+	st, perr := Parse(raw)
+	if perr == nil {
+		return st, nil
+	}
+	// parse failure → try .bak
+	rawBak, err2 := os.ReadFile(s.bakPath())
+	if err2 != nil {
+		return nil, fmt.Errorf("state.json unreadable and no .bak: %w", perr)
+	}
+	st, err3 := Parse(rawBak)
+	if err3 != nil {
+		return nil, fmt.Errorf("state.json unreadable and .bak corrupt: %w", perr)
+	}
+	return st, nil
+}
+
+// Parse decodes state bytes with the null→empty guards (§host-layout).
+func Parse(raw []byte) (*State, error) {
+	var st State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, fmt.Errorf("parse state.json: %w", err)
+	}
+	if st.SchemaVersion != SchemaVersion {
+		return nil, fmt.Errorf("state schemaVersion %d, want %d", st.SchemaVersion, SchemaVersion)
+	}
+	// null → empty slices
+	if st.HostServices == nil {
+		st.HostServices = []HostService{}
+	}
+	if st.Workspaces == nil {
+		st.Workspaces = []Workspace{}
+	}
+	if st.Security.SecretBindings == nil {
+		st.Security.SecretBindings = []BindingRecord{}
+	}
+	return &st, nil
+}
+
+// Save atomically persists state (serialize → .tmp → replace; previous
+// becomes .bak). Takes the cross-process lock (§host-layout).
+func (s *Store) Save(st *State) error {
+	return withLock(s.lockPath(), func() error {
+		return s.saveLocked(st)
+	})
+}
+
+func (s *Store) saveLocked(st *State) error {
+	st.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(s.tmpPath(), raw, 0o600); err != nil {
+		return err
+	}
+	// rotate: previous → .bak (best-effort; first save has no previous)
+	_ = os.Rename(s.Path(), s.bakPath())
+	if err := os.Rename(s.tmpPath(), s.Path()); err != nil {
+		return fmt.Errorf("replace state.json: %w", err)
+	}
+	return nil
+}
+
+// LockTimeout / LockPollInterval for the cross-process write lock.
+const (
+	LockTimeout      = 30 * time.Second
+	LockPollInterval = 100 * time.Millisecond
+)
+
+// ErrLockTimeout is the lock acquisition failure.
+var ErrLockTimeout = errors.New("timed out waiting for the state lock")
+
+// withLock opens the lock file with exclusive share (CreateFile without
+// sharing) and polls until acquired (§host-layout). Windows-only; other
+// platforms fall back to a no-op (unit tests run anywhere).
+func withLock(path string, fn func() error) error {
+	release, err := acquireLock(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}

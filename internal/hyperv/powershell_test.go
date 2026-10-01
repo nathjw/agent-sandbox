@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// THE escaper table (§22 tier 1): empty→''; bare passes; each of
-// whitespace/$/'"/`,/; triggers quoting; embedded ' → ''; argv shape exact.
+// THE escaper table (§22 tier 1): empty→”; bare passes; each of
+// whitespace/$/'"/`,/; triggers quoting; embedded ' → ”; argv shape exact.
 // The bareword charset is a strict subset of the §cli trigger set, so a token
 // surviving isBareToken can never be re-lexed as anything but a string.
 func TestEscapeTable(t *testing.T) {

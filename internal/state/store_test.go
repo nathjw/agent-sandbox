@@ -1,0 +1,271 @@
+package state
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func sampleState(id string) *State {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	host := "C:\\repos\\my-project"
+	return &State{
+		SchemaVersion: SchemaVersion,
+		ID:            id,
+		Status:        StatusReady,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		VMS: &VMS{
+			Sandbox:   VMRef{Name: "asb-sbx-" + id + "-ab12cd", IP: "10.42.5.10"},
+			Gateway:   VMRef{Name: "asb-gw-" + id + "-ab12cd", IP: "10.42.5.2"},
+			VSwitch:   "asb-net-" + id,
+			CIDROctet: 5,
+		},
+		Config: Config{
+			ProfileName:     "default",
+			Sizing:          Sizing{CPUs: 8, MemoryBytes: 17179869184, DiskBytes: 53687091200, WorkspaceDiskBytes: 53687091200},
+			ConsolePassword: "pw",
+		},
+		WorkspaceDisk: &WorkspaceDisk{Path: "C:\\asb\\workspaces\\" + id + ".vhdx", SizeBytes: 53687091200},
+		Security: Security{
+			CAFingerprint:  "fp",
+			CAMaterialHash: "mh",
+			SecretBindings: []BindingRecord{{LogicalName: "github-token", HeaderName: "Authorization", TargetHostPattern: "api.github.com", Scheme: "token"}},
+			SecretsHash:    "sh",
+		},
+		HostServices: []HostService{{Name: "litellm", Port: 4000}},
+		Refresh:      Refresh{TemplateImageHash: "th", GitIdentityHash: "gh"},
+		Workspaces: []Workspace{
+			{Name: "default", InVmPath: "/data/workspace/default", HostPath: &host, Agent: "claude", CreatedAt: now},
+			{Name: "feature-x", InVmPath: "/data/workspace/feature-x", HostPath: nil, Agent: "claude", CreatedAt: now},
+		},
+	}
+}
+
+func TestStateRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sandboxes", "x"))
+	orig := sampleState("x")
+	if err := st.Save(orig); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// key fields survive the round-trip
+	if got.VMS.Sandbox.Name != orig.VMS.Sandbox.Name || got.VMS.CIDROctet != 5 {
+		t.Errorf("vms mismatch: %+v", got.VMS)
+	}
+	if got.Config.Sizing != orig.Config.Sizing {
+		t.Errorf("sizing mismatch")
+	}
+	if got.Workspaces[1].HostPath != nil {
+		t.Errorf("nullable hostPath lost")
+	}
+	if got.Workspaces[0].HostPath == nil || *got.Workspaces[0].HostPath != "C:\\repos\\my-project" {
+		t.Errorf("hostPath lost")
+	}
+	// .bak exists after second save
+	if err := st.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.bakPath()); err != nil {
+		t.Errorf(".bak missing after rotate: %v", err)
+	}
+}
+
+func TestNullSlicesToEmpty(t *testing.T) {
+	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	st, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.HostServices == nil || st.Workspaces == nil || st.Security.SecretBindings == nil {
+		t.Fatal("null slices must deserialize to empty")
+	}
+	if len(st.HostServices) != 0 || len(st.Workspaces) != 0 {
+		t.Fatal("expected empty, not non-nil-empty-nonsense")
+	}
+}
+
+func TestUnknownFieldsIgnored(t *testing.T) {
+	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "futureField":123,"config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	if _, err := Parse([]byte(raw)); err != nil {
+		t.Fatalf("unknown fields must be ignored: %v", err)
+	}
+}
+
+func TestParseFailureFallsBackToBak(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sb"))
+	if err := st.Save(sampleState("sb")); err != nil {
+		t.Fatal(err)
+	}
+	// second save rotates the first content into .bak; then corrupt the primary
+	if err := st.Save(sampleState("sb")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.Path(), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load()
+	if err != nil {
+		t.Fatalf("expected .bak fallback: %v", err)
+	}
+	if got.ID != "sb" {
+		t.Errorf("bak content wrong: %s", got.ID)
+	}
+}
+
+func TestCorruptNoBakIsError(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sb"))
+	_ = os.MkdirAll(st.dir, 0o755)
+	if err := os.WriteFile(st.Path(), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Load(); err == nil {
+		t.Fatal("expected error for corrupt state with no bak")
+	}
+}
+
+func TestMissingStateIsNotExist(t *testing.T) {
+	st := NewStore(filepath.Join(t.TempDir(), "sb"))
+	_, err := st.Load()
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected not-exist, got %v", err)
+	}
+}
+
+func TestConcurrentWritersNoTornWrites(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sb"))
+	var wg sync.WaitGroup
+	errs := make(chan error, 50)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				s := sampleState("sb")
+				s.Status = StatusProvisioning
+				if err := st.Save(s); err != nil {
+					errs <- err
+					return
+				}
+				got, err := st.Load()
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got.SchemaVersion != SchemaVersion {
+					errs <- err
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Errorf("concurrent writer: %v", e)
+	}
+}
+
+func TestWorkspaceInvariants(t *testing.T) {
+	s := sampleState("x")
+	// exactly one default
+	n := 0
+	for _, w := range s.Workspaces {
+		if w.Name == "default" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("default count = %d", n)
+	}
+	// inVmPath derivation
+	for _, w := range s.Workspaces {
+		if w.InVmPath != "/data/workspace/"+w.Name {
+			t.Errorf("inVmPath %q", w.InVmPath)
+		}
+	}
+}
+
+func TestContentHashExcludesCpus(t *testing.T) {
+	tpl := "template-body"
+	h1 := ContentHash("sandbox", tpl)
+	// adding a cpus field to build-info must NOT change the template hash input
+	bi := &BuildInfo{}
+	bi.Set("sandbox", &TemplateBuildInfo{ContentHash: h1, TemplateVmName: "n"})
+	if bi.Get("sandbox").ContentHash != h1 {
+		t.Fatal("hash lost")
+	}
+	if ContentHash("sandbox", tpl+"x") == h1 {
+		t.Fatal("different template must hash differently")
+	}
+	if ContentHash("gateway", tpl) == h1 {
+		t.Fatal("different key must hash differently")
+	}
+	// exact input form
+	want := sha256Hex([]byte("imageKey=sandbox\n" + tpl))
+	if h1 != want {
+		t.Errorf("hash input form wrong: %s vs %s", h1, want)
+	}
+}
+
+func TestHashCanonicalForms(t *testing.T) {
+	// CA: cert+\n+key
+	if got := CAMaterialHash("CERT", "KEY"); got != sha256Hex([]byte("CERT\nKEY")) {
+		t.Errorf("CA hash form: %s", got)
+	}
+	// git identity: name+\n+email
+	if got := GitIdentityHash("N", "E"); got != sha256Hex([]byte("N\nE")) {
+		t.Errorf("git hash form: %s", got)
+	}
+	// secrets: sorted tab-lines + value-hash + <missing>, uppercase outer
+	bindings := []BindingRecord{
+		{LogicalName: "b", HeaderName: "H", TargetHostPattern: "t2", Scheme: "raw"},
+		{LogicalName: "a", HeaderName: "H", TargetHostPattern: "t1", Scheme: "raw"},
+		{LogicalName: "b", HeaderName: "H", TargetHostPattern: "t1", Scheme: "basic", BasicUsername: "u"},
+	}
+	got := SecretCanonicalHash(bindings, map[string]string{"a": "VA"})
+	var sb strings.Builder
+	sb.WriteString("a\tt1\tH\traw\t\t" + sha256Hex([]byte("VA")) + "\n")
+	sb.WriteString("b\tt1\tH\tbasic\tu\t<missing>\n")
+	sb.WriteString("b\tt2\tH\traw\t\t<missing>\n")
+	want := strings.ToUpper(sha256Hex([]byte(sb.String())))
+	if got != want {
+		t.Errorf("secret hash mismatch:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestBuildInfoJSON(t *testing.T) {
+	raw, err := json.Marshal(sampleState("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"schemaVersion":1`) {
+		t.Error("schemaVersion must persist")
+	}
+}
+
+func sha256Hex(b []byte) string {
+	// local helper to keep the test independent of package internals
+	sum := sha256.Sum256(b)
+	return hexEncode(sum)
+}
+
+func hexEncode(sum [32]byte) string {
+	return hex.EncodeToString(sum[:])
+}
