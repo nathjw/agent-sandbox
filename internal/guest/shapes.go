@@ -1,0 +1,94 @@
+// Package guest: the SSH/SFTP guest channel (ASB-SPEC §09). In-process
+// x/crypto/ssh + pkg/sftp for captured execs and transfers; the four
+// invocation shapes as pure builders; POSIX single-quote; staged push/pull.
+package guest
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"strings"
+)
+
+// Shape 1 — Root argv exec: session command argv
+// [sudo, bash, -c, <body>, <name>, <args>…] — exec'd directly, no shell join;
+// $0=<name> labels errors. Multi-statement root scripts with positional args.
+func RootBashScriptInvocation(name, body string, args ...string) []string {
+	argv := []string{"sudo", "bash", "-c", body, name}
+	return append(argv, args...)
+}
+
+// Shape 2 — Agent argv exec: [sudo, -iu, agent, bash, -lc, <innerScript>];
+// agent commands needing login env. innerScript may itself be the shape-3
+// base64 wrapper.
+func AgentExecArgs(innerScript string) []string {
+	return []string{"sudo", "-iu", "agent", "bash", "-lc", innerScript}
+}
+
+// Shape 3 — Base64-shielded login-shell string: REQUIRED when a
+// multi-statement body rides bash -lc (the outer login shell space-joins argv
+// WITHOUT quoting and would expand $var at empty scope). Base64 token
+// (A-Za-z0-9+/=) survives untouched; args POSIX-quoted.
+func Base64Shielded(body string, args ...string) string {
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	cmd := fmt.Sprintf("echo %s | base64 -d | bash -s --", encoded)
+	for _, a := range args {
+		cmd += " " + POSIXSingleQuote(a)
+	}
+	return cmd
+}
+
+// Shape 4 — Python stdin form (available for future python helpers).
+func PythonStdin(body string, args ...string) string {
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	cmd := fmt.Sprintf("echo %s | base64 -d | python3 -", encoded)
+	for _, a := range args {
+		cmd += " " + POSIXSingleQuote(a)
+	}
+	return cmd
+}
+
+// DirectAgentArgs is the direct-ssh-as-agent variant of shape 2 (no
+// `sudo -iu agent` prefix — the in-process client connects as agent):
+// argv [bash, -lc, <SingleQuote(inner)>].
+func DirectAgentArgs(inner string) []string {
+	return []string{"bash", "-lc", POSIXSingleQuote(inner)}
+}
+
+// POSIXSingleQuote: ' + value with ' → '\” + ' (guest-shell strings;
+// distinct from the PowerShell-boundary escaper in §cli).
+func POSIXSingleQuote(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+// ProxyAwarePrefix composes the proxy-aware exec wrapper env prefix (§09):
+// HTTP(S)_PROXY at the gateway, fixed NO_PROXY, CA path for Node.
+func ProxyAwarePrefix(gatewayIP string) string {
+	return fmt.Sprintf(
+		"env HTTP_PROXY=http://%s:3128 HTTPS_PROXY=http://%s:3128 NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt",
+		gatewayIP, gatewayIP)
+}
+
+// ProxyAwareAgentCommand wraps inner as a proxy-aware agent command:
+// shape 2 argv with the env prefix composed in.
+func ProxyAwareAgentCommand(gatewayIP, inner string) []string {
+	return DirectAgentArgs(ProxyAwarePrefix(gatewayIP) + " " + inner)
+}
+
+// GuestCommandTimeoutError is the typed timeout (§09: named VM + duration;
+// never a raw cancel).
+type GuestCommandTimeoutError struct {
+	VM       string
+	Duration string
+}
+
+func (e *GuestCommandTimeoutError) Error() string {
+	return fmt.Sprintf("guest command on %s timed out after %s", e.VM, e.Duration)
+}
+
+// HashPayload is a stable content fingerprint for push dedup/logging
+// (fingerprint-only logging, §host-layout).
+func HashPayload(b []byte) string {
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("len=%d sha256_8=%x", len(b), sum[:8])
+}

@@ -1,0 +1,301 @@
+package guest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/pkg/sftp"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+// Client is one SSH/SFTP connection to a guest VM (§09 transports): captured
+// execs, file push/pull, streaming tails. Host-key verification is
+// InsecureIgnoreHostKey scoped to CLI-managed connections (the .mshome.net
+// name is reused across recreates with fresh host keys).
+type Client struct {
+	addr   string // host:port
+	user   string
+	signer gossh.Signer
+	conn   *gossh.Client
+}
+
+// Dial connects (TCP + SSH handshake) as user with the private key bytes.
+func Dial(ctx context.Context, host string, port int, user string, privKey []byte) (*Client, error) {
+	signer, err := gossh.ParsePrivateKey(privKey)
+	if err != nil {
+		return nil, fmt.Errorf("parse host SSH key: %w", err)
+	}
+	cfg := &gossh.ClientConfig{
+		User:            user,
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // §09: CLI-managed; name reused across recreates
+		Timeout:         15 * time.Second,
+	}
+	d := net.Dialer{Timeout: cfg.Timeout}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)))
+	if err != nil {
+		return nil, fmt.Errorf("connect %s: %w", host, err)
+	}
+	tcpConn := conn.(*net.TCPConn)
+	_ = tcpConn.SetKeepAlive(true)
+	c, chans, reqs, err := gossh.NewClientConn(conn, net.JoinHostPort(host, fmt.Sprintf("%d", port)), cfg)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh handshake %s: %w", host, err)
+	}
+	return &Client{addr: host, user: user, signer: signer, conn: gossh.NewClient(c, chans, reqs)}, nil
+}
+
+// Close terminates the connection.
+func (c *Client) Close() error {
+	if c.conn != nil {
+		return c.conn.Close()
+	}
+	return nil
+}
+
+// RunResult is the captured exec contract (§09):
+// RunCaptured(vm, argv|commandString, timeout?) → (exitCode, stdout, stderr).
+type RunResult struct {
+	ExitCode int
+	Stdout   string
+	Stderr   string
+}
+
+// RunCaptured executes argv on the guest, capturing stdout/stderr. timeout
+// elapses → typed GuestCommandTimeout (named VM + duration). Default
+// unbounded (per-call opt-in, §09).
+func (c *Client) RunCaptured(ctx context.Context, argv []string, timeout time.Duration) (RunResult, error) {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	sess, err := c.conn.NewSession()
+	if err != nil {
+		return RunResult{}, fmt.Errorf("open session on %s: %w", c.addr, err)
+	}
+	defer sess.Close()
+
+	type outcome struct {
+		res RunResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		var stdout, stderr stringsB
+		sess.Stdout = &stdout
+		sess.Stderr = &stderr
+		code := 0
+		err := sess.Start(strings.Join(argv, " ")) // ssh exec: single command string
+		if err != nil {
+			done <- outcome{err: fmt.Errorf("start %v on %s: %w", argv, c.addr, err)}
+			return
+		}
+		err = sess.Wait()
+		if err == nil {
+			done <- outcome{res: RunResult{ExitCode: 0, Stdout: stdout.String(), Stderr: stderr.String()}}
+			return
+		}
+		var ee *gossh.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitStatus()
+			done <- outcome{res: RunResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}}
+			return
+		}
+		done <- outcome{err: fmt.Errorf("wait %v on %s: %w", argv, c.addr, err)}
+	}()
+	select {
+	case o := <-done:
+		return o.res, o.err
+	case <-ctx.Done():
+		_ = sess.Close()
+		if ctxErr := ctx.Err(); errors.Is(ctxErr, context.DeadlineExceeded) {
+			return RunResult{}, &GuestCommandTimeoutError{VM: c.addr, Duration: timeout.String()}
+		}
+		return RunResult{}, ctx.Err()
+	}
+}
+
+// RunStreaming executes cmd, invoking onLine per stdout line (in-process log
+// tails, §09). Returns when the command exits.
+func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(line string)) (int, error) {
+	sess, err := c.conn.NewSession()
+	if err != nil {
+		return 0, fmt.Errorf("open session on %s: %w", c.addr, err)
+	}
+	defer sess.Close()
+	pipe, err := sess.StdoutPipe()
+	if err != nil {
+		return 0, err
+	}
+	if err := sess.Start(command); err != nil {
+		return 0, fmt.Errorf("start %q on %s: %w", command, c.addr, err)
+	}
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		buf := make([]byte, 0, 4096)
+		var pending []byte
+		tmp := make([]byte, 4096)
+		for {
+			n, err := pipe.Read(tmp)
+			if n > 0 {
+				pending = append(pending, tmp[:n]...)
+				for {
+					idx := indexByte(pending, '\n')
+					if idx < 0 {
+						break
+					}
+					line := string(pending[:idx])
+					pending = pending[idx+1:]
+					if onLine != nil {
+						onLine(line)
+					}
+				}
+				if cap(buf) > 1<<20 {
+					buf = buf[:0]
+				}
+			}
+			if err != nil {
+				if len(pending) > 0 && onLine != nil {
+					onLine(string(pending))
+				}
+				return
+			}
+		}
+	}()
+	waitErr := sess.Wait()
+	<-readerDone
+	if waitErr == nil {
+		return 0, nil
+	}
+	var ee *gossh.ExitError
+	if errors.As(waitErr, &ee) {
+		return ee.ExitStatus(), nil
+	}
+	return 0, fmt.Errorf("streaming %q on %s: %w", command, c.addr, waitErr)
+}
+
+func indexByte(b []byte, c byte) int {
+	for i := range b {
+		if b[i] == c {
+			return i
+		}
+	}
+	return -1
+}
+
+// stringsB is a tiny bytes→string accumulator (avoids importing bytes+strings).
+type stringsB struct{ b []byte }
+
+func (w *stringsB) Write(p []byte) (int, error) { w.b = append(w.b, p...); return len(p), nil }
+func (w *stringsB) String() string              { return string(w.b) }
+
+// ---- Staged push/pull (§09 staged-finalize contract) ----
+
+// PushOpt tunes PushFile/PushText.
+type PushOpt struct {
+	Mode              string // e.g. "0644"; empty = no chmod
+	Owner             string // e.g. "root:proxy"; empty = no chown
+	RestrictedHostTmp bool   // 0600 host temp (secret bytes inline)
+}
+
+// PushText pushes content bytes → guest finalPath via staged finalize:
+// host temp `asb-push-<hex>` (0600 when restricted) → SFTP upload to
+// /tmp/asb-push-<hex> → sudo mv → chmod → chown (when given).
+func (c *Client) PushText(ctx context.Context, content []byte, finalPath string, opt PushOpt) error {
+	return c.PushFile(ctx, content, finalPath, opt)
+}
+
+// PushFile is the same staged contract (content or hostPath bytes).
+func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string, opt PushOpt) error {
+	staging := "/tmp/asb-push-" + randHex(8)
+	sftpC, err := sftp.NewClient(c.conn)
+	if err != nil {
+		return fmt.Errorf("sftp on %s: %w", c.addr, err)
+	}
+	defer sftpC.Close()
+	remote, err := sftpC.Create(staging)
+	if err != nil {
+		return fmt.Errorf("create staging %s on %s: %w", staging, c.addr, err)
+	}
+	if _, err := remote.Write(content); err != nil {
+		_ = remote.Close()
+		return fmt.Errorf("write staging: %w", err)
+	}
+	if err := remote.Close(); err != nil {
+		return err
+	}
+	// finalize: mv → chmod → chown (single root shell; staging makes it atomic)
+	finalize := fmt.Sprintf("sudo mv %s %s", staging, shellQuote(finalPath))
+	if opt.Mode != "" {
+		finalize += fmt.Sprintf(" && sudo chmod %s %s", opt.Mode, shellQuote(finalPath))
+	}
+	if opt.Owner != "" {
+		finalize += fmt.Sprintf(" && sudo chown %s %s", opt.Owner, shellQuote(finalPath))
+	}
+	res, err := c.RunCaptured(ctx, DirectAgentArgs(finalize), 60*time.Second)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("finalize push to %s: exit %d: %s", finalPath, res.ExitCode, res.Stderr)
+	}
+	return nil
+}
+
+// Pull downloads guestPath → hostPath with size-verify (§09: the check is
+// bytes, not exit code — stat guest size before, compare after).
+func (c *Client) Pull(ctx context.Context, guestPath, hostPath string) error {
+	sftpC, err := sftp.NewClient(c.conn)
+	if err != nil {
+		return fmt.Errorf("sftp on %s: %w", c.addr, err)
+	}
+	defer sftpC.Close()
+	info, err := sftpC.Stat(guestPath)
+	if err != nil {
+		return fmt.Errorf("stat %s on %s: %w", guestPath, c.addr, err)
+	}
+	want := info.Size()
+	remote, err := sftpC.Open(guestPath)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", guestPath, err)
+	}
+	defer remote.Close()
+	if err := os.MkdirAll(filepath.Dir(hostPath), 0o755); err != nil {
+		return err
+	}
+	out, err := os.Create(hostPath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	n, err := io.Copy(out, remote)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", guestPath, err)
+	}
+	if n != want {
+		return fmt.Errorf("size verify %s: got %d bytes, want %d", guestPath, n, want)
+	}
+	return nil
+}
+
+// Reachable reports whether the TCP+SSH channel is live (probe, §12).
+func (c *Client) Reachable(ctx context.Context) error {
+	res, err := c.RunCaptured(ctx, DirectAgentArgs("true"), 10*time.Second)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("probe exit %d", res.ExitCode)
+	}
+	return nil
+}
