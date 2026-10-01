@@ -6,13 +6,17 @@ Transport = git bundle over SFTP (no proxy egress; local git objects only). Scri
 
 ## Metadata block contract
 
-Guest scripts print the marker `ASB_SYNC_METADATA` — then KEY=VALUE lines: `is_git_repo`, `is_dirty`, `origin`, `head`,
-`branch`, `snapshot_commit` (export side also emits bundle path facts via argv contract).
+Guest scripts print the marker `ASB_SYNC_METADATA` — then KEY=VALUE lines. Per script:
+`inspect-repo.sh` emits `is_git_repo`, `is_dirty`, `origin`, `head`, `branch`;
+`export-repo-bundle.sh` emits `branch`, `head`, `snapshot`, `origin`, `repo`, `bundle`
+(stdout KEY=VALUEs; no argv).
 Parse the BLOCK, not the exit code: lines before the marker ignored; missing marker =
 fail-closed `is_git_repo=false`; individual probes may fail (detached HEAD etc.) and map to
 defaults; script always exits 0 once it can emit the block.
 
-## Export (source side, in-guest root/agent per direction)
+## Export (source side — all four sync scripts run as the AGENT user via §guest-channel shape 2
+(direct-agent argv or the base64-wrapped form); never sudo/root: the workspace is agent-owned
+and the snapshot commit identity must be the agent's)
 
 - WIP snapshot: temp index (`GIT_INDEX_FILE` copy) + `git add -A` (skips gitignored) +
   `git write-tree` + commit on temp ref `refs/asb/sync` with sentinel identity
@@ -28,7 +32,8 @@ defaults; script always exits 0 once it can emit the block.
 <head> <snapshotCommit?>`: mkdir -p root → `git clone <bundle> <path>` (NO proxy egress) →
 checkout `-B <branch> <head>` (or detached) → replay WIP (snapshot tree as uncommitted changes)
 → re-point origin when supplied → re-assert upstream tracking → best-effort identity fetch.
-`checkout-host-state.sh` is the non-destructive-tree reshape variant used when the destination
+`checkout-host-state.sh` is the reshape variant for an already-existing destination repo
+(destructive to the working tree like the fresh-clone path); used when the destination
 repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
 
 ## `vm sync push [<id>] [--force] [--full]` (host → VM) / `pull` (VM → host)
@@ -74,7 +79,8 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   `agent-home/`; agent `install` + `health` are NOT run here (deferred to the next `vm run`,
   matching create's `workspace` step); record
   `{name, inVmPath, hostPath, agent, createdAt}` in state (hostPath = the invocation cwd, or
-  null when there is none). (Create's `workspace` step also provisions the default workspace the same way, before the
+  null when there is none). (Create's `workspace` step also provisions the default workspace the same way — plus the
+  one-time host SSH key ensure + `~/.ssh/config` block, which is create-only — before the
   first `vm run`.)
 - `vm run`/`shell`/`exec`/`code`/`sync`/`workspace delete|list` operate on EXISTING
   workspaces only: missing → clear error ("workspace '<name>' does not exist; run

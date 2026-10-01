@@ -29,7 +29,7 @@ syscall wrappers are thin enough to be integration-tested instead).
 | `internal/config` profile manifest | injectGitCredentials filter drops github-token from both sets |
 | `internal/agents` definitions | agent.json parse/validation (required run/health; token coverage {agentHome}/{workspace}/{args}); config/ seed copying; first-install seed specs (profiles/default, agents/claude) |
 | `internal/secrets` bindings | preset builders (claude = 1 binding; gh = 3 bindings with exact hosts/schemes/username); merge (sandbox-over-global per triple); profile filter hard-block + warn |
-| `internal/sync` bundle logic | metadata block parser (marker position, missing marker → is_git_repo=false, partial keys → defaults); thin vs full bundle decision; gate evaluation table (dirty/diverged/origin-mismatch/not-ready × force/full) as pure decision functions |
+| `internal/sync` bundle logic | metadata block parser (marker position, missing marker → is_git_repo=false, partial keys → defaults); thin vs full bundle decision; gate evaluation table (dirty/diverged/origin-mismatch × force/full; Ready covered by the probe) as pure decision functions |
 | `internal/vmfactory` sizing | size-string grammar (K/M/G/T/bare/≤0/invalid); workspace-size fallback to 50G; shrink detection vs template baseline (15G); grow-only arithmetic; state.config.sizing persistence + state-adoption reuse (absent flags → persisted values) |
 | `internal/hyperv` PowerShell arg builder | **the escaper table**: empty→`''`; bare passes; each of whitespace/`$`/'/"/`/,/; triggers quoting; embedded `'`→`''`; argv shape `[…,"& { script }","--",…]` (exact); positive test: a bareword containing `$(whoami)` arrives LITERAL |
 | `internal/hyperv` script loader | embedded logical names resolve; missing name → loud error |
@@ -53,7 +53,7 @@ Real dependencies, fast, hermetic, parallel-safe. Two environments:
 | **SSH server in-process** | spawn `gliderlabs/ssh` (or stdlib-hosted x/crypto/ssh server) on 127.0.0.1 with an in-memory authorized key; drive the REAL guest client against it: captured exec (echo payload, exit code, stderr), timeout → GuestCommandTimeout, all four invocation shapes (assert the far side received the exact argv/commands), SFTP push staged-finalize (assert final path, mode, owner noop recording), pull + size-verify, streaming onLine callback |
 | **PowerShell** | on Windows CI (or local dev): run the REAL runner against tiny inline scripts + the REAL embedded hyperv scripts with a fake-VM-free path where possible (e.g. `get-default-switch-host-ip.ps1` guarded by skip-if-no-HyperV; escaper verified against real `pwsh -Command` re-tokenisation — "Default Switch" arrives as ONE positional) |
 | **DPAPI store** | (Windows-only integration) set/get/list secrets in a temp root; value round-trips; file on disk is not plaintext |
-| **Template expansion** | real embedded templates × real expander → render all three templates; assert include resolution + no unresolved `{{include:` remains |
+| **Template expansion** | real embedded templates × real expander → render both templates; assert include resolution + no unresolved `{{include:` remains |
 | **State store on disk** | temp dir: create/update/load/backup-fallback; concurrent writers under the real file lock (2 goroutines, 50 iterations, no torn writes) |
 | **Atomic file + build-info** | real file IO incl. backup rotation and selective-rebuild merge on disk |
 

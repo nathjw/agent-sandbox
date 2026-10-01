@@ -31,11 +31,11 @@ Per template spec (sandbox, gateway):
    a. **render** — render template → write cidata ISO (volume label `cidata`) containing:
       `user-data` = rendered template; `meta-data` = `instance-id: <templateLiveName>\nlocal-hostname: <templateLiveName>`.
       **[POC]** (NoCloud datasource reads this; plain ISO9660 with Rock Ridge or 8.3 names both work).
-   b. **disk** — create differencing VHDX from the base image at `~/.asb/sandboxes/.templates/<base>.vhdx`
-      (`New-VHD -Differencing -ParentPath <base.vhdx> -Path <template.vhdx> -SizeBytes <spec disk>`).
+   b. **disk** — the template VHDX lives at `~/.asb/sandboxes/.templates/<base>.vhdx`
+      (created inside `build-template.ps1`, next step — the CLI only computes paths + hash).
    c. **machine** — run `artifacts/scripts/hyperv/build-template.ps1 <liveName> <baseVhdx> <templateVhdx>
       <sizeBytes> <memoryBytes> <cpus> <seedIso>` — one invocation does: differencing VHDX
-      (`New-VHD -Differencing`, size ≥ parent), Gen-2 VM, fixed memory, cpus, Secure Boot
+      (size ≥ parent), Gen-2 VM, fixed memory, cpus, Secure Boot
       **Off** [POC] (Ubuntu images don't boot under the default MS template; MS UEFI CA 2023 on
       newer hosts is a future option), seed ISO dvd, ONE Default-Switch NIC, TimeSync on,
       `Start-VM`.
@@ -64,8 +64,9 @@ Per template spec (sandbox, gateway):
 
 For each of sandbox + gateway (in parallel):
 
-1. `New-VHD -Differencing -ParentPath <template.vhdx> -Path <clone.vhdx> -SizeBytes <disk>` —
-   size ≥ parent maximum (grow-only enforced here). Seconds-fast. **[POC]**
+1. Clone VHDX + VM + NICs + start: ALL inside `artifacts/scripts/hyperv/create-vm.ps1` (its
+   10-positional contract is in the embedded-scripts list below) — differencing VHDX (size ≥
+   parent maximum, grow-only enforced by the script), seconds-fast. **[POC]**
 2. `New-VM -Name <new> -Generation 2 … -VHDPath <clone.vhdx>`; fixed memory; cpu count;
    `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`; TimeSync on.
 3. Cold-attach NICs BEFORE start (guest enumerates on first boot):

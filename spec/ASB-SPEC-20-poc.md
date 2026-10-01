@@ -109,6 +109,9 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 ## P7 — In-guest network script (gateway role, on a PoC clone)
 
 1. Stop the clone; attach a second NIC to `asb-egress`; boot; push the NAT egress netplan
+   (NOTE: record whether the NIC surfaces on first boot or needs `optional: true` in netplan —
+   the create flow attaches NICs cold, so the interface exists at boot; if it does not,
+   netplan's `optional: true` on egress is the fix and §network-model gains a note)
    (§network-model static shape, via the P1 SSH channel, DETACHED apply + route poll);
    run `apply-egress-masquerade.sh <egress-mac>`.
 2. **PASS** = `ip route show default` → via 192.168.63.1 metric 50; guest reaches the internet
@@ -121,7 +124,8 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 1. With the P7 pair up (clone on privnet + egress as gateway stand-in), run
    `apply-firewall.ps1 <sandbox> <gateway> <privnet-switch> 10.42.<N>.2 asb-egress
-   192.168.63.0/24 192.168.63.1 ''`.
+   192.168.63.0/24 192.168.63.1 ''` — the trailing `''` is the DELIBERATE empty-argv sentinel
+   (the escaper emits `''`, the script splits on `,-ne ''` = no host-service ports; §cli).
 2. **PASS** = from the sandbox-stand-in: `<gw>:3128`/`:53` reachable on privnet (install squid
    manually or just check the privnet ACLs allow only those ports);
    direct internet blocked (the privnet deny); host→guest SSH still works (stateful inbound).

@@ -92,7 +92,7 @@ write_files:
   # The same two CA hints as asb-env.sh above, restated for pam_env so they also
   # reach NON-LOGIN, NON-INTERACTIVE sessions — `ssh agent@vm '<cmd>'`, `sudo -u agent
   # bash -c …` — which never source /etc/profile.d/*.sh and would otherwise run with no CA
-  # config at all (node/uv then reject the mitmproxy CA with an opaque TLS error).
+  # config at all (node/uv then reject the asb CA with an opaque TLS error).
   # pam_env always reads /etc/security/pam_env.conf, and the pam_env line in
   # /etc/pam.d/sshd (and in sudo's stack, via common-session-noninteractive) runs for
   # exactly those sessions.

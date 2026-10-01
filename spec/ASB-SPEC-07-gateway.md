@@ -14,9 +14,6 @@ Contract-critical bits (all in the template):
 - Header-EXCLUDING access log (`asbnohdr`): no `%>h/%<h>` — injected secrets never reach the log.
 - Caching: immutable archives only (`\.(nupkg|tgz|whl|zip|jar)$`), 1.5 GB aufs, 64 MB max object,
   30-day override-expire; sizing contract 1500 MB + 2500 MB headroom ≤ 8 GiB disk.
-- Legacy-template guard: refuse pushing the include to a gateway whose squid.conf still carries
-  its own http_access rules (probe: `sudo grep -qF -- "!allowlist" /etc/squid/squid.conf`;
-  exit 0 = old-format config → fail with rebuild+recreate guidance; other exits = treat as current).
 
 ## Include deployment pattern (allowlist AND secret includes)
 
@@ -99,7 +96,7 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 
 Run on the gateway VM via SSH (user `agent`):
 1. `sudo systemctl is-active squid` → stdout == `active`
-2. `sudo ss -ltn 'sport = :3128'` → stdout contains a LISTEN marker on 3128
+2. `sudo ss -ltn 'sport = :3128'` → stdout contains `:3128` (the LISTEN line for the proxy port)
 3. `sudo squid -k parse` → exit 0
 4. deny-fires: `sudo curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -x
    http://<gatewayIp>:3128 https://probe.invalid/` → stdout == `403` (proves policy is live

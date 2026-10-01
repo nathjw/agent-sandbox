@@ -76,4 +76,5 @@ The grow-only
 - ALWAYS starts on login (backgrounded; the template pre-pulls the image so clones start
   instantly). No marker file, no per-sandbox opt-out, no CLI flags.
 - `setup-sql.sh [--down]` fallback inside the sandbox (start idempotent + wait ready / stop+remove)
-  for manual control.
+  for manual control. On first login the hook stages the helpers to `/data/workspace/sandbox/`
+  (`setup-sql.sh` copy-once) and refreshes `/data/workspace/CLAUDE.md`.

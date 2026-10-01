@@ -77,9 +77,9 @@ that host may not be in the profile's networkAllow."
   "scope": "global",                        // resolved scope name (global | <id>)
   "secrets": [
     { "logicalName": "github-token", "bindings": [
-        {"targetHostPattern":"api.github.com","header":"Authorization","scheme":"token"},
-        {"targetHostPattern":"github.com","header":"Authorization","scheme":"basic","basicUsername":"x-access-token"},
-        {"targetHostPattern":"codeload.github.com","header":"Authorization","scheme":"basic","basicUsername":"x-access-token"} ] }
+        {"targetHostPattern":"api.github.com","headerName":"Authorization","scheme":"token"},
+        {"targetHostPattern":"github.com","headerName":"Authorization","scheme":"basic","basicUsername":"x-access-token"},
+        {"targetHostPattern":"codeload.github.com","headerName":"Authorization","scheme":"basic","basicUsername":"x-access-token"} ] }
   ]
 }
 ```

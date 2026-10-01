@@ -55,7 +55,7 @@ hardcode these; everything is referenced from here.
 | SQL helper paths | `/usr/local/share/asb/setup-sql.sh`, `/usr/local/share/asb/workspace-CLAUDE.md` |
 | chpasswd staging | `/root/.asb-chpasswd` (console password, both VMs), `/root/.asb-smbpasswd` (SMB), `/root/.asb-desktop-password` (desktop, §desktop) |
 | sshd drop-in (key-only) | `/etc/ssh/sshd_config.d/99-asb-no-password-auth.conf` |
-| SQL login hook | `/etc/profile.d/asb-sql.sh` |
+| SQL login hook | `/etc/profile.d/asb-sql.sh`; guest-side helpers `/data/workspace/sandbox/{setup-sql.sh,CLAUDE.md}` |
 
 ## Networking
 
@@ -94,7 +94,7 @@ hardcode these; everything is referenced from here.
 |---|---|
 | Gateway disk | 8G |
 | Gateway memory / cpus | 2G / 2 |
-| Gateway-disk headroom | 2500 MB reserved for OS+journal etc. |
+| Gateway-disk headroom | 2500 MB reserved for OS+journal etc. (measured ≈2.3 GB base) |
 | Squid cache_dir | `aufs /var/spool/squid 1500 16 256` (MB) — **1500 + 2500 ≤ 8 GiB contract** |
 | cache_swap low/high | 80 / 90 (% of cache_dir) |
 | maximum_object_size | 64 MB |
@@ -129,8 +129,8 @@ hardcode these; everything is referenced from here.
 
 `TryParseSize`: trailing letter K/M/G/T (case-insensitive) → IEC binary (K=2^10 … T=2^40);
 bare integer = bytes; numeric ≤ 0 or non-integer → invalid. Unparseable `--workspace-disk`
-falls back to the 50 GiB default (never blocks create). `--disk` shrink vs the VARIANT template
-disk baseline is refused (grow-only) with both values in the error.
+falls back to the 50 GiB default (never blocks create). `--disk` shrink vs the sandbox template disk
+baseline (15G) is refused (grow-only) with both values in the error.
 
 ## Exit codes
 

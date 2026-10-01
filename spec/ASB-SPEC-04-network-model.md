@@ -49,8 +49,8 @@ Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercas
 MAC normalisation: Hyper-V reports 12 unseparated hex chars (`00155D012345`); normalise to
 colon-lowercase (`00:15:5d:01:23:45`) for netplan match and guest scripts.
 
-## Guest routing after boot (apply-egress-masquerade.sh — gateway, root, positional args
-`<egressMAC> <gatewayPrivnetIp?>`)
+## Guest routing after boot (apply-egress-masquerade.sh — gateway, root, positional arg
+`<egressMAC>`)
 
 1. Resolve the egress interface by MAC (its name may not have settled).
 2. iptables: flush POSTROUTING; `-t nat -A POSTROUTING -o <egress> -j MASQUERADE`; FORWARD
@@ -83,7 +83,7 @@ egress NIC doesn't exist at template-build time).
 | Script | Purpose |
 |---|---|
 | `ensure-network.ps1 <privateSwitch> <egressSwitch> <hostIp> <cidr> <natName>` | per-sandbox Internal vSwitch + shared egress vSwitch + static host IP + NetNat, ONE invocation (idempotent; 30 s bounded vNIC wait; clear-then-add IP) |
-| `reconcile-host-nat.ps1 <same args>` | repair path: re-assert IP; remove orphan/duplicate NetNats whose prefix OVERLAPS with a different name; recreate our NAT if missing/wrong prefix |
+| `reconcile-host-nat.ps1 <egressSwitch> <hostIp> <cidr> <natName>` (4 args — egress switch only) | repair path: re-assert IP; remove orphan/duplicate NetNats whose prefix OVERLAPS with a different name; recreate our NAT if missing/wrong prefix |
 | `create-vm.ps1` / `build-template.ps1` / `teardown-sandbox.ps1` | §vm-factory |
 | `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` | delete flow: both VMs (graceful→force) + private vSwitch, one invocation |
 | `ensure-workspace-disk.ps1 <vm> <vhdx> <sizeBytes>` | New-VHD dynamic if absent + SCSI attach if not attached |

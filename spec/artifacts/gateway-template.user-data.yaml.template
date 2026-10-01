@@ -111,7 +111,7 @@ write_files:
       # `-M 32MB` (disk-backed cert DB) + `sslcrtd_children 32` (helper-process
       # pool) + `dynamic_cert_mem_cache_size=32MB` on http_port (in-process LRU)
       # are sized for parallel restores hitting many distinct hostnames. The
-      # round-13 defaults (5 / 4MB / 4MB) bottlenecked cert minting under load:
+      #  defaults (5 / 4MB / 4MB) bottlenecked cert minting under load:
       # a parallel `dotnet restore` touches 50+ hostnames, and 4MB ≈ 30-50 leaf
       # certs before LRU evicts and the next request pays full mint cost.
       sslcrtd_program /usr/lib/squid/security_file_certgen -s /var/lib/ssl_db -M 32MB
@@ -322,9 +322,9 @@ runcmd:
   #
   # NOTE: the NAT MASQUERADE + privnet<->egress FORWARD rules are DELIBERATELY NOT
   # baked here. The egress NIC does not exist at template-build time and its in-guest
-  # interface name is not guaranteed, so hardcoding `-o eth0` (the old round-12 rule)
+  # interface name is not guaranteed, so hardcoding `-o eth0` (an old hardcoded `-o ethX` rule)
   # would MASQUERADE out the wrong, drift-prone Default-Switch NIC. Those rules are
-  # applied POST-CLONE by ASB-SPEC §create-pipeline step 6 (apply-egress-masquerade.sh),
+  # applied POST-CLONE by the CLI's create step `gateway-network` (apply-egress-masquerade.sh),
   # which discovers the egress interface by MAC, installs MASQUERADE out IT + the
   # privnet<->egress FORWARD pair, and re-runs `netfilter-persistent save` so the
   # correct ruleset persists.

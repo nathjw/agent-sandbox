@@ -48,10 +48,10 @@ Bakes (the template is the source of truth; summary):
 - User `agent` (passwordless sudo, bash) seeded with `{{ASB_HOST_SSH_PUBKEY}}`.
 - Packages: ca-certificates, curl, git, gnupg, ripgrep, apt-transport-https, unzip, samba,
   htpdate (SSL build ≥ 1.3.7-2).
-- `/etc/profile.d/asb-sbx-env.sh`: static env — `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`,
+- `/etc/profile.d/asb-env.sh`: static env — `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`,
   `UV_SYSTEM_CERTS=1`, placeholder tokens (`…-injected-by-gateway` — the gateway overwrites the
   header values in-flight), `COLORTERM=truecolor`, `DOTNET_ROOT`, `~/.dotnet/tools` on PATH,
-  `ASB_SANDBOX=true`, `SQL_IntegrationTest_{Instance,Username,Password}` = `localhost`/`sa`/
+  `VM_SANDBOX=true`, `SQL_IntegrationTest_{Instance,Username,Password}` = `localhost`/`sa`/
   `Password01!`, arm64-only PROTOBUF_PROTOC guard.
 - `/etc/security/pam_env.conf` append: the two CA hints for non-login sessions (pam_env syntax,
   `DEFAULT=`).

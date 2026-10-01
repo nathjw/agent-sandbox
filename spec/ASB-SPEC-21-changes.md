@@ -537,3 +537,38 @@ list --json network constant note, binding field names aligned §14↔§23, go:e
 note, install/uninstall.ps1 in §00 artifact map, checkout-host-state wording, host pull path).
 Validation: all guest scripts bash -n clean; all 10 PS parse clean; both templates YAML-valid
 (stubbed).
+
+## 2025-10-01 — Audit round 2 fixes (per spec-audit/VERIFICATION.md)
+
+The verification agent found the round-1 fix log overstated several claims. All 16 NOT-FIXED,
+8 PARTIAL residuals, and 2 fix-introduced regressions (R1/R2) are now genuinely fixed:
+
+- **M5** §04 reconcile-host-nat contract → explicit 4-arg list (+ P6 invocation).
+- **M7** §12 metadata contract → per-script key lists matching the actual scripts
+  (inspect: is_git_repo/is_dirty/origin/head/branch; export: branch/head/snapshot/origin/repo/bundle).
+- **M13** §17 tree: `--forget`, `--workspace-disk`, `-w` on sync, `vm status` line (all landed
+  for real this time), spacing normalized.
+- **M17** §12 export heading pins: all four sync scripts = agent user, §guest-channel shape 2,
+  never sudo/root.
+- **M22** legacy-template guard + `!allowlist` sentinel DELETED from §07 (current templates are
+  include-only by construction; the guard defended against a template that cannot exist).
+- **R1** §06 misnames corrected to the artifact truth (`/etc/profile.d/asb-env.sh`,
+  `VM_SANDBOX=true`); §22 "all three templates" → "both templates".
+- **R2** §15 `vm workspace new` drops "+ install + health" (deferred to first `vm run`).
+- **M1 residual** §01 "VARIANT" wording → sandbox template baseline (15G).
+- **M11 residual** §03 3b/3c and clone step 1 re-attributed: build-template.ps1/create-vm.ps1
+  own VHDX creation; CLI computes paths/hash only (zero `New-VHD -Differencing` left in §03).
+- **M18 residual** gateway template: round-13/round-12/step-6 refs gone (step `gateway-network`).
+- **M25** §12 workspace-new annotates the create-only ssh-key/config block.
+- Minors: m2 (garbled sentence), m15 (`-suite` gains `secrets`), m16 (§22 harness sets
+  `ASB_STATE_ROOT`), m18 (§23 binding fields aligned to §14's names: targetHostPattern/
+  headerName/basicUsername), m21 (§12 reworded destructive; script header is right), m23
+  (not-Ready gate dropped — the reachability probe covers it), m24 ("OLD broken installer" →
+  "an earlier installer"), m25 (SQL guest-side staging layout documented in §08 + §01), m26
+  (P7 netplan `optional: true` note), m27 (P8 documents the `''` empty-argv sentinel), m28
+  (Python-stdin row marked unit-test-only), m29 (LISTEN marker defined as `:3128`), m30 (2.3 GB
+  traceability note in §01).
+- Observations fixed: sandbox template "mitmproxy CA" → "asb CA"; §04 masquerade invocation
+  corrected to the single `<egressMAC>` arg.
+- Validation re-run: guest sh `bash -n` clean; 10/10 PS parse clean; no residual hits on any
+  audited pattern.
