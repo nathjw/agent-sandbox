@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"asb/internal/config"
 	"asb/internal/create"
@@ -140,6 +142,11 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	// console password (reuse on adopt; §10 post-pipeline)
 	consolePassword := o.consolePassword(adopted)
+	// persist the CA material to ~/.asb/ca/<id>/ (§gateway: create step `ca`,
+	// user-only ACL dir) — adoption reuses the on-disk material
+	if err := o.persistCA(in.ID, ca, adopted); err != nil {
+		return nil, err
+	}
 	// state record (grouped schema, §host-layout)
 	st := o.newState(in, adopted, names, octet, sizing, ca, consolePassword)
 	store := state.NewStore(o.Env.SandboxDir(in.ID))
@@ -231,4 +238,25 @@ func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
 		return "", fmt.Errorf("hyperv service not wired")
 	}
 	return o.hyperv.GetVMIP(context.Background(), vm)
+}
+
+// persistCA writes asb-ca.crt + asb-ca.key (unencrypted PKCS#1) under
+// ~/.asb/ca/<id>/ (§gateway). On adoption the EXISTING material wins — the
+// recreate path keeps the same CA (state.security survives, §02).
+func (o *CreateOrchestrator) persistCA(id string, ca *gateway.CA, adopted *state.State) error {
+	dir := o.Env.CADir(id)
+	crtPath := filepath.Join(dir, "asb-ca.crt")
+	keyPath := filepath.Join(dir, "asb-ca.key")
+	if adopted != nil {
+		if _, err := os.ReadFile(crtPath); err == nil {
+			return nil // reuse existing material
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(crtPath, []byte(ca.CertPEM), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(keyPath, []byte(ca.KeyPEM), 0o600)
 }
