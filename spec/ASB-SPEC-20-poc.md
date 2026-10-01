@@ -10,10 +10,14 @@ P10 needs only Hyper-V + PowerShell + ssh).
 **Materials to pick up:**
 - A Windows 11 host with Hyper-V enabled, running ELEVATED PowerShell.
 - `artifacts/scripts/hyperv/*.ps1` (copy the folder anywhere; the PoC drives the REAL scripts).
-- `artifacts/scripts/guest/prepare-workspace-disk.sh` + `artifacts/gateway-template.user-data.yaml.template`
-  (P5/P7/P10 borrow their logic).
-- The Ubuntu cloud image: `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.vhdx`
-  (+ its `.sha256`; verify after download).
+- `artifacts/scripts/guest/{finalize-template,prepare-workspace-disk,apply-egress-masquerade}.sh`,
+  both `artifacts/*.user-data.yaml.template` files, and `artifacts/shared/*`
+  (P2/P5/P7/P10 drive their real logic).
+- `go build ./cmd/mkisotool` for the real cidata writer under test (`internal/iso9660`).
+- The Ubuntu generic cloud image:
+  `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img` plus
+  `SHA256SUMS`; `qemu-img` to convert qcow2 → dynamic VHDX (Canonical does not publish the
+  standalone Noble VHDX assumed by the original plan).
 - An SSH keypair (`ssh-keygen -t ed25519 -f ~/.asb/poc-key -N ""`).
 - `~/.asb/poc/` as the PoC working dir (VHDXs, ISOs, results).
 
@@ -29,12 +33,14 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 ## P1 — Base image boots (foundation)
 
-1. Download the cloud image into `~/.asb/poc/base/`; verify SHA256.
-2. Write `user-data` (minimal cloud-config: create user `agent`, passwordless sudo,
-   `ssh_authorized_keys: [<poc-key.pub>]`) and `meta-data` (`instance-id: poc-template`,
+1. Download the `.img` into `~/.asb/poc/base/`, verify it against `SHA256SUMS`, then run
+   `qemu-img convert -p -f qcow2 -O vhdx -o subformat=dynamic <image.img> <base.vhdx>`.
+2. Write `user-data` (create user `agent`, passwordless sudo,
+   `ssh_authorized_keys: [<poc-key.pub>]`, plus the same running-kernel KVP install/start block
+   used by the real templates) and `meta-data` (`instance-id: poc-template`,
    `local-hostname: poc-template`). Build a cidata ISO (volume label `cidata`) TWO ways:
-   (a) plain ISO9660 8.3 names, (b) Rock Ridge. Note which NoCloud accepts — this decides the
-   Go ISO writer (§vm-factory 3a).
+   (a) plain ISO9660 8.3 names, (b) Rock Ridge. The PoC decision is normative: this writer's
+   plain form exposes `user_dat`/`meta_dat` and NoCloud ignores it; use Rock Ridge.
 3. Run: `build-template.ps1 poc-template <base.vhdx> <template.vhdx> <size≥base> 2G 2 <iso>`
    (this IS the merged script — it doubles as its PoC).
 4. **PASS** = VM acquires a Default-Switch DHCP lease (`Get-VMNetworkAdapter poc-template`);
@@ -47,13 +53,15 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 ## P2 — Differencing clone is seedless-and-idempotent
 
-1. `Stop-VM poc-template` (wait Off).
-2. `create-vm.ps1 poc-clone true <template.vhdx> <clone.vhdx> <size> 2097152L 2 "Default Switch"
+1. After P1's cloud-init wait, run `finalize-template.sh` as root; stop `poc-template`
+   gracefully and wait Off.
+2. Run
+   `create-vm.ps1 poc-clone true <template.vhdx> <clone.vhdx> <size> 2147483648 2 "Default Switch"
    asb-net-poc ""` — the script's 10-position contract is
    `VmName Differencing("true"/"false") ParentVhdxPath VhdxPath SizeBytes MemoryBytes CpuCount
    DefaultSwitchName InternalSwitchName ExtraSwitchNames` (§vm-factory).
-3. **PASS** = clone boots to ssh < ~30 s; `cloud-init status` clean quickly WITHOUT re-running
-   modules (`/var/lib/cloud/instance` semaphores unchanged; hostname stays the template's —
+3. **PASS** = clone boots to ssh < ~30 s; `cloud-init status` reports `disabled` WITHOUT
+   re-running modules (`/var/lib/cloud/instances` stays empty; hostname stays the template's —
    acceptable, the CLI sets nothing per-clone via cloud-init); cold-attached NICs enumerate
    with MACs; `Get-VMNetworkAdapter` IP discovery works.
 4. **FAIL fallback**: cloud-init re-runs → per-instance state must be neutralised in the
@@ -62,8 +70,8 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 ## P3 — Secure Boot alternatives
 
-1. `Set-VMFirmware -EnableSecureBoot On` (default template) on a throwaway clone: confirm boot
-   failure (expected — documents WHY Off).
+1. `Set-VMFirmware -EnableSecureBoot On` (default Microsoft Windows template) on a throwaway
+   clone: record whether the current Noble image boots (it did on the validated host).
 2. `Set-VMFirmware -SecureBootTemplate MicrosoftUEFICertificateAuthority`: does noble boot?
    **PASS either way** — record for a possible future `--secure-boot` option. Default stays Off.
 
@@ -98,8 +106,9 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 ## P6b — Baked eth0 name + deprio (template assumption)
 
-1. After P1's template build + P2's clone boot: inside the clone, `ip -o link` — the
-   Default-Switch NIC is named `eth0`; the baked `/etc/netplan/91-eth0-deprio.yaml` applied:
+1. On a clone of the real gateway template (build it early or validate this during P10), run
+   `ip -o link` — the
+   Default-Switch NIC is named `eth0`; the baked `/etc/netplan/01-asb-gateway.yaml` applied:
    eth0 has NO default route and NO resolver.
 2. **PASS** = `ip route show default` shows ONLY the egress route (added in P7);
    `resolvectl` shows no eth0 DNS.
@@ -112,7 +121,8 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
    (NOTE: record whether the NIC surfaces on first boot or needs `optional: true` in netplan —
    the create flow attaches NICs cold, so the interface exists at boot; if it does not,
    netplan's `optional: true` on egress is the fix and §network-model gains a note)
-   (§network-model static shape, via the P1 SSH channel, DETACHED apply + route poll);
+   (§network-model static shape, via the P1 SSH channel, DETACHED apply; re-resolve the
+   management IP from Hyper-V KVP before the route poll because the DHCP lease may change);
    run `apply-egress-masquerade.sh <egress-mac>`.
 2. **PASS** = `ip route show default` → via 192.168.63.1 metric 50; guest reaches the internet
    (`curl -sI https://cloud-images.ubuntu.com` through the MASQUERADE); saved iptables rules
@@ -143,19 +153,28 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 1. Build the REAL gateway template: render
    `artifacts/gateway-template.user-data.yaml.template` (substitute
    `{{ASB_HOST_SSH_PUBKEY}}`; the gateway template has NO includes — the sandbox template's
-   three `{{include:shared/…}}` are exercised by the §22 expansion test) → cidata
-   ISO → `build-template.ps1` → ssh-wait → cloud-init wait → stop.
+   three `{{include:shared/…}}` are exercised by the sandbox build) → Rock Ridge cidata
+   ISO → `build-template.ps1` → ssh-wait → cloud-init wait → `finalize-template.sh` →
+   graceful stop.
 2. Clone it; attach privnet (`asb-net-poc`) + egress (`asb-egress`) NICs; push both netplans;
-   run the masquerade script; restart squid; verify the 4 readiness checks (§gateway probe).
+   generate the per-sandbox CA, install its combined cert+key on the gateway and public cert
+   in the sandbox trust store; push an allowlist that permits `api.github.com:443`; run the
+   masquerade script; restart squid; verify the 4 readiness checks (§gateway probe; the deny
+   curl uses `--cacert /etc/squid/ssl_cert/asb-ca.pem`).
    EXPECTED: the fail-closed placeholder allowlist (with its EMPTY `acl … dstdomain` lines)
    must parse — if squid rejects zero-arg dstdomain ACLs, record it: the renderer's "declare
    even when empty" rule changes to comment-only placeholder groups.
 3. From a sandbox clone: `curl -x http://<gw-privnet-ip>:3128 https://api.github.com` → 200
    (bumped, allowlisted) and `curl -x … https://probe.invalid/` → **403** (deny fires).
-4. **PASS** = the full security loop works end to end. This is the gate before writing the
-   gateway Go code.
+4. Reboot the gateway and repeat readiness plus the proxy checks; this proves the saved
+   netfilter rules, netplans, and enabled services survive.
+5. **PASS** = the full security loop works end to end. This is the gate before writing the
+   gateway Go code. A fast diagnostic run may omit the sandbox template's heavyweight
+   developer-tool runcmd tail, but the final gate MUST rebuild the unmodified full template
+   and verify Docker, the SQL image, Claude, .NET, Node, Terraform, gh, pnpm, uv, PowerShell,
+   and CSharpier from its seedless clone.
 
 ## Order & time budget
 
 P1 → P2 → P3..P5 (parallel-able) → P6/P6b → P7 → P8 → P9 → P10. Expect ~half a day total,
-dominated by P1's cloud-init run (~5-10 min) and image download (~650 MB).
+dominated by the image download/conversion and the final full sandbox toolchain build.

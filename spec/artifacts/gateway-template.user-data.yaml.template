@@ -28,23 +28,40 @@ packages:
   - dnsmasq
   - iptables-persistent
   - netfilter-persistent
+  # Hyper-V KVP daemon userspace (ASB PoC finding): without it Get-VMNetworkAdapter
+  # IPAddresses stays empty and the CLI cannot discover guest IPs host-side. Versioned
+  # tools installed in runcmd to match the RUNNING kernel.
+  - linux-cloud-tools-common
 write_files:
-  # Deprioritize the mgmt NIC's DHCP contributions: egress is EXCLUSIVELY via the egress NIC
-  # (metric-50 static route pushed post-clone). eth0 keeps its DHCP address (the SSH control
-  # channel rides it) but contributes NO default route and NO resolver. Baked at template-build:
-  # the Default-Switch NIC is the first NIC and keeps the name `eth0` on clones [POC].
-  - path: /etc/netplan/91-eth0-deprio.yaml
+  # --- Clone-stable networking (ASB PoC findings; see §vm-factory template-build) ----------
+  # The PoC found: cloud-init renders a MAC-pinned 50-cloud-init.yaml; a standalone
+  # 91-eth0-deprio.yaml + that render BOTH define eth0 → netplan generator exit 1 →
+  # systemd-networkd-wait-online hangs forever → template build/clone dead. The fix folds
+  # BOTH jobs into ONE name-based file: eth0 (Default-Switch NIC, PoC-verified stable name)
+  # DHCPs for the SSH control channel but contributes NO default route and NO resolver
+  # (dhcp4-overrides), while every OTHER NIC (privnet, egress) is left to the post-clone
+  # netplan pushes (10-egress-nic.yaml etc.). `optional: true` keeps boot unblocked.
+  - path: /etc/netplan/01-asb-gateway.yaml
     permissions: "0600"
     owner: root:root
     content: |
       network:
         version: 2
         ethernets:
-          eth0:
+          mgmt:
+            match:
+              name: "eth0"
             dhcp4: true
             dhcp4-overrides:
               use-routes: false
               use-dns: false
+            optional: true
+  # cloud-init must never render its own MAC-pinned netplan (template OR clones).
+  - path: /etc/cloud/cloud.cfg.d/99-asb-disable-network-config.cfg
+    permissions: "0644"
+    owner: root:root
+    content: |
+      network: {config: disabled}
 
   # Persist IP forwarding across reboots — a clone reboots fresh, runcmd
   # only fires on the original cloud-init build, not on clone boots.
@@ -285,6 +302,22 @@ write_files:
       ExecStartPre=+/usr/sbin/squid -z
       ExecStartPre=+/bin/chown -R proxy:proxy /var/spool/squid
 runcmd:
+  # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -----------------------
+  # Remove cloud-init's MAC-pinned render (this boot rendered it before the disable config
+  # could affect future boots). 01-asb-gateway.yaml is the surviving config.
+  - 'rm -f /etc/netplan/50-cloud-init.yaml'
+  # Hyper-V KVP daemon matched to the RUNNING kernel. The generic image has the kernel
+  # driver but no userspace daemon, so Hyper-V cannot report guest IPs until this is active.
+  # Reload/trigger udev because the misc device predates the rules installed this boot.
+  - |
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install --yes --no-install-recommends "linux-cloud-tools-$(uname -r)"
+    udevadm control --reload-rules
+    udevadm trigger --subsystem-match=misc --action=add
+    udevadm settle
+    systemctl enable --now hv-kvp-daemon.service
+    systemctl is-active --quiet hv-kvp-daemon.service
   # Create the per-sandbox CA directory (root:proxy, 0750 so squid's `proxy`
   # user can read asb-ca.pem). The CA itself is pushed post-clone by
   # the CLI's CA-install push (ASB-SPEC §gateway); this just creates the parent directory the cloud-init writer

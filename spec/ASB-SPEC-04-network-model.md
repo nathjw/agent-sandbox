@@ -24,7 +24,9 @@ never drifts. Gateway egress IP `192.168.63.<N>` (N = the sandbox's octet).
 All netplan files 0600; pushed by stage→mv→chmod (§guest-channel). Applies are DETACHED:
 `sudo systemd-run --collect --quiet --no-block --unit=<transient> netplan apply` — a synchronous
 apply restarts systemd-networkd and tears down the control channel NIC mid-exec. After a detached
-apply, poll in-guest for the expected route/IP (bounded ~60 s).
+apply, re-resolve the management IPv4 from `Get-VMNetworkAdapter` before every SSH attempt (the
+Default-Switch DHCP lease changed during the PoC), then poll in-guest for the expected route/IP
+(bounded ~60 s). Never reuse the pre-apply management address.
 
 Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercase-mac>`,
 `set-name: <name>`):
@@ -39,9 +41,11 @@ Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercas
   `dhcp4: false`, `mtu: 1360`, `addresses: [192.168.63.N/24]`,
   `routes: [{to: 0.0.0.0/0, via: 192.168.63.1, metric: 50}]`,
   `nameservers: {addresses: [1.1.1.1, 8.8.8.8]}` (MAP form — netplan's schema requires it).
-- **eth0 deprio** — BAKED into the template at build time
-  (`/etc/netplan/91-eth0-deprio.yaml`: `dhcp4-overrides: {use-routes: false, use-dns: false}` on
-  the mgmt NIC name). [POC: the mgmt NIC keeps the name `eth0` on clones — first-NIC naming.]
+- **management NIC** — BAKED into each template as a clone-stable name match: sandbox
+  `/etc/netplan/01-asb-sandbox.yaml`; gateway `/etc/netplan/01-asb-gateway.yaml`. Both match
+  only `eth0`, use DHCP, and are optional. The gateway file additionally carries
+  `dhcp4-overrides: {use-routes: false, use-dns: false}`. Do not match `e*`: that overlaps the
+  post-clone MAC-pinned private/egress definitions. [POC: the first NIC stays `eth0` on clones.]
   The egress NIC's metric-50 default route (above) then beats eth0's routeless DHCP without any
   post-clone netplan work: no sentinel protocol, no detached apply at create, no route polling
   for the deprio itself (the egress route-settle poll after the egress push remains).
@@ -62,7 +66,7 @@ colon-lowercase (`00:15:5d:01:23:45`) for netplan match and guest scripts.
 5. `netfilter-persistent save` (runcmd never fires on clone boots; rules must persist).
 
 Template bakes: the privnet INPUT ACCEPTs (3128/tcp, 53/udp), `netfilter-persistent save`, the
-eth0-deprio netplan, and the gateway's `/etc/hosts` entry (below). Squid binds 0.0.0.0:3128 (the
+clone-stable gateway management netplan, and the gateway's `/etc/hosts` entry (below). Squid binds 0.0.0.0:3128 (the
 INPUT lockdown on the egress NIC confines it to the privnet plane). MASQUERADE is NOT baked (the
 egress NIC doesn't exist at template-build time).
 

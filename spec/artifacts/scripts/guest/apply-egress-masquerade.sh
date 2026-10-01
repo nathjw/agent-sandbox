@@ -12,8 +12,8 @@
 #   $1  egress NIC MAC (colon-separated lowercase, e.g. 00:15:5d:01:23:45)
 #
 # NOTES:
-#   * eth0 deprioritization is BAKED into the template
-#     (/etc/netplan/91-eth0-deprio.yaml, use-routes/use-dns false) — this script
+#   * eth0 deprioritization is BAKED into the gateway template's combined
+#     /etc/netplan/01-asb-gateway.yaml (use-routes/use-dns false) — this script
 #     does NOT touch netplan and runs NO netplan apply (a synchronous apply
 #     would tear down the SSH control channel NIC mid-exec anyway).
 #   * The egress netplan (static 192.168.63.N/24, metric-50 default route via

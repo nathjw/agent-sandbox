@@ -44,7 +44,7 @@ hardcode these; everything is referenced from here.
 | netplan: sandbox/gateway privnet | `/etc/netplan/01-private-nic.yaml` (staged `/tmp/01-private-nic.yaml`) |
 | netplan: egress | `/etc/netplan/10-egress-nic.yaml` (staged `/tmp/10-egress-nic.yaml`) |
 | netplan interface names | `privnet`, `egress` |
-| eth0 deprio netplan | `/etc/netplan/91-eth0-deprio.yaml` |
+| Template mgmt netplans | `/etc/netplan/01-asb-sandbox.yaml` / `/etc/netplan/01-asb-gateway.yaml` (name-match `eth0`; gateway also suppresses DHCP routes/DNS) |
 | cloud-init output log | `/var/log/cloud-init-output.log` |
 | Guest staging dir | `/tmp` (push staging `asb-push-<hex>`, scp staging `asb-scp-push-<hex>`) |
 | Hyper-V availability marker | `~/.asb/.hyperv-available.json` |

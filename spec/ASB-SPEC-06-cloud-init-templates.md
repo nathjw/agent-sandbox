@@ -47,7 +47,9 @@ activity. Therefore:
 Bakes (the template is the source of truth; summary):
 - User `agent` (passwordless sudo, bash) seeded with `{{ASB_HOST_SSH_PUBKEY}}`.
 - Packages: ca-certificates, curl, git, gnupg, ripgrep, apt-transport-https, unzip, samba,
-  htpdate (SSL build ≥ 1.3.7-2).
+  htpdate (SSL build ≥ 1.3.7-2), linux-cloud-tools-common.
+- Clone-stable `/etc/netplan/01-asb-sandbox.yaml` matches only `eth0` by name for DHCP and is
+  optional; `99-asb-disable-network-config.cfg` prevents future cloud-init MAC-pinned renders.
 - `/etc/profile.d/asb-env.sh`: static env — `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`,
   `UV_SYSTEM_CERTS=1`, placeholder tokens (`…-injected-by-gateway` — the gateway overwrites the
   header values in-flight), `COLORTERM=truecolor`, `DOTNET_ROOT`, `~/.dotnet/tools` on PATH,
@@ -65,15 +67,20 @@ Bakes (the template is the source of truth; summary):
   disable smbd; mask packaged htpdate.service + disable systemd-timesyncd; Claude Code install
   (claude.ai/install.sh as agent); dotnet tools (csharpier, powershell); git config (longpaths,
   https insteadOf rewrite, gh credential helper).
+- runcmd first removes the first boot's `50-cloud-init.yaml`, installs
+  `linux-cloud-tools-$(uname -r)`, reloads/triggers/settles udev, and enables+starts KVP.
+  It does NOT clean cloud-init state; the post-wait finalizer owns that operation.
 - NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
 
 ## Gateway template (`gateway-template.user-data.yaml.template`)
 
 - User `agent` with passwordless sudo + `{{ASB_HOST_SSH_PUBKEY}}` (one SSH user on every VM).
 - Packages: squid-openssl (stock squid has no TLS), openssl, ca-certificates, dnsmasq,
-  iptables-persistent, netfilter-persistent.
-- Writes: ip_forward sysctl; journald size cap (200M/500M); eth0-deprio netplan
-  (`91-eth0-deprio.yaml`, use-routes/use-dns false); `/etc/dnsmasq.d/internal.conf`
+  iptables-persistent, netfilter-persistent, linux-cloud-tools-common.
+- Writes: ip_forward sysctl; journald size cap (200M/500M); clone-stable
+  `/etc/netplan/01-asb-gateway.yaml` (name-match only `eth0`, DHCP, optional,
+  use-routes/use-dns false) plus `99-asb-disable-network-config.cfg`;
+  `/etc/dnsmasq.d/internal.conf`
   (`interface=privnet`, `bind-dynamic`, `no-resolv`, `server=1.1.1.1`, `server=8.8.8.8`,
   `cache-size=1000`); `/etc/squid/squid.conf` (§gateway for the full contract: sslcrtd sizing,
   `http_port 3128 ssl-bump cert=/etc/squid/ssl_cert/asb-ca.pem …`, peek-step1 + bump-all,
@@ -84,9 +91,11 @@ Bakes (the template is the source of truth; summary):
   (`192.168.63.1 host.agent-sbx.internal`, marker `# asb-host-services`); squid.service drop-in
   (`ExecStartPre=+/usr/sbin/squid -z` + spool chown) so cache init fires only when squid starts
   AFTER the CA lands.
-- runcmd: create `/etc/squid/ssl_cert` (0750 root:proxy); init ssl_db; create spool dir; chmod
+- runcmd: remove the first boot's MAC-pinned netplan; install/start running-kernel KVP; create
+  `/etc/squid/ssl_cert` (0750 root:proxy); init ssl_db; create spool dir; chmod
   log dir; bake INPUT rules (privnet tcp/3128, udp/53) + `netfilter-persistent save` + enable;
-  enable dnsmasq + squid (enable-not-start — squid needs the per-sandbox CA first).
+  enable dnsmasq + squid (enable-not-start — squid needs the per-sandbox CA first). Cloud-init
+  cleanup remains the post-wait finalizer's responsibility.
 
 ## Pentest template — REMOVED
 
@@ -99,3 +108,6 @@ No pentest variant exists; `imageVariant` does not exist in asb (§config-and-ag
 3. Substitute `{{ASB_HOST_SSH_PUBKEY}}`.
 4. Hash: `sha256("imageKey=<key>\n" + expanded)` (§host-layout).
 5. Write to the cidata ISO's `user-data` (§vm-factory).
+
+After cloud-init succeeds, the builder runs `artifacts/scripts/guest/finalize-template.sh`
+before graceful shutdown (§vm-factory). This is a separate lifecycle artifact, not runcmd.

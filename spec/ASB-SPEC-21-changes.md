@@ -585,3 +585,52 @@ Round 3 (targeted, incremental): 24 FIXED / 1 PARTIAL / 3 NOT-FIXED. The 4 resid
   NIC-availability section) — the round-2 fix had referenced it without adding it.
 Validation: checkout-host-state.sh bash -n clean. The spec set is now clean against all three
 audit rounds (AUDIT.md → VERIFICATION.md → ROUND3.md).
+
+## 2026-10-01 — Hardware PoC completed end to end (P1–P10)
+
+- **Base image assumption corrected:** Canonical's Noble directory has no standalone generic
+  VHDX. The validated path is checksum-verified `noble-server-cloudimg-amd64.img` (qcow2) →
+  `qemu-img` dynamic VHDX. The resulting 3.5-GiB virtual parent supports both template sizes;
+  the Azure VHD tarball's 32-GiB virtual parent does not. Updated §03/§20.
+- **NoCloud ISO writer added and repaired:** `internal/iso9660` + `cmd/mkisotool` now emit a
+  both-endian-valid cidata ISO with correct PVD/path tables/directory records and discoverable
+  Rock Ridge SP/ER/NM entries. Plain 8.3 exposes `user_dat`/`meta_dat` and is diagnostic only;
+  Rock Ridge is required. Regression tests cover multi-sector payloads and both layouts.
+- **Hyper-V scripts corrected:** `Enable-VMIntegrationService -TimeSync` is not a Windows
+  PowerShell 5.1 parameter; both build/create scripts now select `Time Synchronization` by
+  name. Both also remove `New-VM`'s initial unconnected NIC before adding real NICs, preventing
+  the dead NIC from becoming guest `eth0`.
+- **Host IP discovery made real:** both templates install `linux-cloud-tools-common` plus
+  `linux-cloud-tools-$(uname -r)`, reload/trigger/settle udev, and enable+start
+  `hv-kvp-daemon`. The generic image otherwise has DHCP but leaves Hyper-V `IPAddresses`
+  empty. Template build now gates KVP-reported IPv4 only after cloud-init.
+- **Seedless clone finalization fixed:** cloud-init's generated netplan pins the template MAC.
+  Both templates now bake a name-matched `eth0` management netplan and disable future
+  cloud-init network rendering. New `finalize-template.sh` runs only after a successful
+  cloud-init wait: remove `50-cloud-init.yaml`, validate netplan without applying it, assert
+  KVP, then `cloud-init clean --logs --machine-id` + sync. Clones boot in ~8–9 seconds with
+  cloud-init disabled and an empty instances directory. Cleanup inside runcmd was rejected as
+  a race with provisioning.
+- **Networking follow-up:** sandbox management DHCP now matches only `eth0` (not `e*`, which
+  overlaps the static private NIC). Detached netplan apply can renew the Default-Switch lease;
+  callers must discard the cached management IP and re-query KVP before reconnecting. Gateway
+  clone validation showed only the metric-50 egress default and no eth0 DNS.
+- **Power/reboot findings:** successful template shutdown is graceful (hard TurnOff lost recent
+  guest writes during P5). Saved netfilter rules, netplans, Squid, dnsmasq, and KVP all survived
+  the P10 gateway reboot. A template VM cannot be started while a running differencing clone
+  holds its parent VHDX open.
+- **Readiness probe corrected:** a bumped HTTPS deny probe must trust the per-sandbox CA.
+  Gateway readiness now passes `--cacert /etc/squid/ssl_cert/asb-ca.pem`; without it curl fails
+  TLS before observing the expected 403.
+- **Other measured gates:** P1 cloud-init 142 s; P2 clone create 4 s; concurrent P9 clones
+  4.3/4.9 s (5.4 s wall); P3 current Noble boots under both Microsoft Secure Boot templates
+  (default remains Off for compatibility); P4/P5/P6/P7/P8/P9 all pass with deviations recorded
+  in `~/.asb/poc-results.md`.
+- **P10 final gate:** fresh gateway template cloud-init 128 s; diagnostic lightweight sandbox
+  pass succeeded; then the unmodified full sandbox template completed in 302 s. Its seedless
+  clone verified Docker 29.8.2, the SQL Server image, Claude Code 2.1.286, .NET 10.0.401,
+  Node 22.23.3, Terraform 1.16.4, gh 2.102.0, pnpm 12.8.1, uv 0.12.21, PowerShell 7.6.6,
+  and CSharpier 1.3.0. From that clone: allowlisted `api.github.com` → 200 through trusted
+  ssl_bump; `probe.invalid` → 403; direct HTTPS → timeout under the Hyper-V ACL. P10 PASS.
+- `.gitattributes` pins guest shell scripts to LF so Windows worktrees cannot reintroduce the
+  observed `$'\r'` bash failures. Updated §01/§03/§04/§06/§07/§09/§20/§22 and artifacts.

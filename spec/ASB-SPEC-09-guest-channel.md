@@ -87,6 +87,9 @@ to the shape-2 argv — used by repo clone, tooling installs, anything touching 
 | netplan route-settle poll | bounded poll (§network-model) |
 | readiness probe | 30 s total / 1 s interval |
 
+After any detached netplan apply, discard the cached management address and query Hyper-V KVP
+again before reconnecting. The Default-Switch DHCP lease may change during networkd restart.
+
 ## What must NEVER ride the channel
 
 Secret values as argv (chpasswd/smbpasswd read from staged 0600 files; `.rdp` credentials are

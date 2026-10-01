@@ -98,8 +98,9 @@ Run on the gateway VM via SSH (user `agent`):
 1. `sudo systemctl is-active squid` → stdout == `active`
 2. `sudo ss -ltn 'sport = :3128'` → stdout contains `:3128` (the LISTEN line for the proxy port)
 3. `sudo squid -k parse` → exit 0
-4. deny-fires: `sudo curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -x
-   http://<gatewayIp>:3128 https://probe.invalid/` → stdout == `403` (proves policy is live
+4. deny-fires: `sudo curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null
+   -w '%{http_code}' --max-time 5 -x http://<gatewayIp>:3128 https://probe.invalid/` → stdout
+   == `403` (proves policy is live
    end-to-end)
 Timeout → typed error naming the failed check. `vm status` runs all four without
 short-circuit (one row per check). `vm start` polls it for warnings only (never fails start).

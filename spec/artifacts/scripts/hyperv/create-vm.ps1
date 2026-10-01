@@ -1,7 +1,8 @@
 # Creates a clone VM from a template base VHDX (ASB-SPEC §vm-factory).
 # Creates a clone VM from a template base VHDX with NO cloud-init seed (clones are seedless:
-# cloud-init instance state is baked complete in the template; all per-clone config is pushed
-# over SSH afterwards). Every environment-specific value arrives as a positional parameter so
+# template finalization removed cloud-init instance state, so ds-identify disables it and all
+# per-clone config is pushed over SSH afterwards). Every environment-specific value arrives as
+# a positional parameter so
 # the script body carries no hardcoded values (matches the existing scripts' contract).
 #
 # Positional parameters:
@@ -20,11 +21,10 @@
 # Security/idempotency notes:
 #   - Called ONCE per create (like connect-nic-to-switch.ps1 there is deliberately NO existence
 #     guard — a name collision means the caller's state is wrong; fail loudly).
-#   - SecureBoot is DISABLED: Ubuntu cloud images do not boot under the default "Microsoft
-#     Windows" secure-boot template; enabling it requires the Microsoft UEFI CA 2023 template
-#     (newer hosts only) — a documented PoC item, off by default here.
+#   - SecureBoot is DISABLED for cross-host compatibility. The PoC confirmed current Noble
+#     boots under both Microsoft templates; a future option may enable either explicitly.
 #   - AutomaticCheckpointsEnabled is OFF so the CLI's disk budget is not silently consumed.
-#   - TimeSync integration service asserted ON (belt-and-braces clock path; §warm-run).
+#   - Time Synchronization integration service asserted ON (belt-and-braces clock path; §warm-run).
 param(
     [string]$VmName,
     [string]$Differencing,
@@ -62,13 +62,17 @@ else {
 # --- 2. Create the VM ------------------------------------------------------------------------
 New-VM -Name $VmName -Generation 2 -MemoryStartupBytes $MemoryBytes -VHDPath $VhdxPath | Out-Null
 Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false | Out-Null
+# New-VM auto-creates one NOT-CONNECTED NIC (blank SwitchName); the guest enumerates it as
+# eth0, where it DHCPs forever against nothing. Remove it before adding the real NICs.
+Get-VMNetworkAdapter -VMName $VmName | Where-Object { -not $_.SwitchName } | Remove-VMNetworkAdapter
 
 # Fixed memory (ssh mgmt tool semantics: what you set is what the VM gets).
 Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
 Set-VMProcessor -VMName $VmName -Count $CpuCount | Out-Null
 
 # --- 3. Firmware / boot ----------------------------------------------------------------------
-# Ubuntu cloud images will not boot with the default Windows secure-boot template.
+# Secure Boot stays off for cross-host compatibility. The PoC confirmed current Noble also
+# boots with both Microsoft templates, so a future opt-in can enable it.
 Set-VMFirmware -VMName $VmName -EnableSecureBoot Off
 # Boot from the SCSI-attached VHDX (Gen 2 default boot order is fine once secure boot is off).
 
@@ -84,7 +88,7 @@ if ($ExtraSwitchNames -ne '') {
 }
 
 # --- 5. Integration services -----------------------------------------------------------------
-Enable-VMIntegrationService -VMName $VmName -TimeSync | Out-Null
+Enable-VMIntegrationService -VMName $VmName -Name 'Time Synchronization' | Out-Null
 
 # --- 6. Start + wait Running (caller's overall deadline applies; this wait is bounded) --------
 Start-VM -Name $VmName | Out-Null

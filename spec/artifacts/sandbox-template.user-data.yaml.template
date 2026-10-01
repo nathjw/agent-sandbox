@@ -23,6 +23,14 @@ packages:
   # unzip: extracts the official protoc release archive in the Grpc.Tools arm64
   # protoc workaround below (runcmd). Not shipped in the base cloud image.
   - unzip
+  # Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image ships
+  # the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter IPAddresses
+  # stays empty and the CLI cannot discover guest IPs host-side. The daemon comes from
+  # linux-cloud-tools-common; the versioned linux-cloud-tools-$(uname -r) is installed in
+  # runcmd (the -virtual metapackage can select a NEWER kernel's tools than the RUNNING
+  # kernel, which then fails to bind — PoC-verified). udev also needs a trigger after the
+  # new rules land on first boot, and the unit must be enabled+started (runcmd).
+  - linux-cloud-tools-common
   # Samba (smbd) serves the persistent workspace disk (/data) over SMB for `vm mount`.
   # Installing the package also pulls in nmbd + samba-ad-dc; runcmd masks those (we only
   # ever want smbd) and leaves smbd DISABLED — `vm mount` enables+starts it on demand.
@@ -44,6 +52,32 @@ packages:
   # ASB-SPEC §sandbox-config because it must carry this sandbox's gateway IP.
   - htpdate
 write_files:
+  # --- Clone-stable networking (ASB PoC findings; see §vm-factory template-build) ----------
+  # 1. NAME-based management DHCP netplan: cloud-init's rendered 50-cloud-init.yaml pins
+  #    eth0 to the TEMPLATE build's MAC. A seedless clone has a different MAC, so that file
+  #    matches nothing and the clone has no SSH channel. Match only the stable first NIC name
+  #    instead. Do NOT match every Ethernet NIC: the private NIC gets a separate MAC-pinned
+  #    static netplan post-clone, and overlapping netplan matches are ambiguous.
+  - path: /etc/netplan/01-asb-sandbox.yaml
+    permissions: "0600"
+    owner: root:root
+    content: |
+      network:
+        version: 2
+        ethernets:
+          mgmt:
+            match:
+              name: "eth0"
+            dhcp4: true
+            optional: true
+  # 2. Tell cloud-init to NEVER render its own netplan (on the template OR any clone): with
+  #    #1 above carrying the actual config, cloud-init's renderer would just re-create the
+  #    MAC-pinned file on the template build and shadow ours.
+  - path: /etc/cloud/cloud.cfg.d/99-asb-disable-network-config.cfg
+    permissions: "0644"
+    owner: root:root
+    content: |
+      network: {config: disabled}
   # Bake every constant env placeholder. Login shells (sudo -iu agent, ssh agent@…,
   # ssh exec … sudo -iu agent …) all source /etc/profile, which sources
   # /etc/profile.d/*.sh. ASB-SPEC §sandbox-config continues to write
@@ -158,6 +192,23 @@ write_files:
     content: |
       {{include:shared/asb-sql.sh}}
 runcmd:
+  # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -----------------------
+  # Remove cloud-init's MAC-pinned netplan render (this boot rendered it before
+  # 99-asb-disable-network-config.cfg could take effect for FUTURE boots; the file exists
+  # after this boot's render). 01-asb-sandbox.yaml is the surviving config.
+  - 'rm -f /etc/netplan/50-cloud-init.yaml'
+  # Hyper-V KVP daemon matched to the RUNNING kernel. The generic image has the kernel
+  # driver but no userspace daemon, so Hyper-V cannot report guest IPs until this is active.
+  # Reload/trigger udev because the misc device predates the rules installed this boot.
+  - |
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install --yes --no-install-recommends "linux-cloud-tools-$(uname -r)"
+    udevadm control --reload-rules
+    udevadm trigger --subsystem-match=misc --action=add
+    udevadm settle
+    systemctl enable --now hv-kvp-daemon.service
+    systemctl is-active --quiet hv-kvp-daemon.service
   # Ensure the modern apt keyring dir exists before any vendor snippet writes into it.
   - 'install -m 0755 -d /etc/apt/keyrings'
 
