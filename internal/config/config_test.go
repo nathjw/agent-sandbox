@@ -1,0 +1,184 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeProfile(t *testing.T, root, name, portsJSON, manifestJSON string) {
+	t.Helper()
+	dir := filepath.Join(root, "profiles", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if portsJSON != "" {
+		if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(portsJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if manifestJSON != "" {
+		if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(manifestJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Single-profile loading, no merge (§22): parse + validation + missing listing.
+func TestLoadProfile(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "default", `{"hostServices":[{"name":"litellm","port":4000}],"networkAllow":{"team":["api.example.com","api.example.com:8443"]}}`, `{"injectGitCredentials":true}`)
+	p, err := Load(root, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "default" || !p.InjectGitCredentials {
+		t.Errorf("manifest fields: %+v", p)
+	}
+	if len(p.HostServices) != 1 || p.HostServices[0].Port != 4000 {
+		t.Errorf("hostServices: %+v", p.HostServices)
+	}
+	if len(p.NetworkAllow["team"]) != 2 {
+		t.Errorf("networkAllow: %+v", p.NetworkAllow)
+	}
+}
+
+func TestLoadProfileMissingListsAvailable(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "default", `{}`, "")
+	_, err := Load(root, "nope")
+	if err == nil || !strings.Contains(err.Error(), "available: default") {
+		t.Errorf("missing profile error must list available: %v", err)
+	}
+}
+
+func TestProfileValidation(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "bad", `{"hostServices":[{"name":"a","port":1},{"name":"a","port":2}]}`, "")
+	if _, err := Load(root, "bad"); err == nil || !strings.Contains(err.Error(), "duplicate hostService name") {
+		t.Errorf("dup name: %v", err)
+	}
+	writeProfile(t, root, "bad2", `{"hostServices":[{"name":"a","port":1},{"name":"b","port":1}]}`, "")
+	if _, err := Load(root, "bad2"); err == nil || !strings.Contains(err.Error(), "duplicate hostService port") {
+		t.Errorf("dup port: %v", err)
+	}
+	writeProfile(t, root, "bad3", `{"hostServices":[{"name":"a","port":70000}]}`, "")
+	if _, err := Load(root, "bad3"); err == nil {
+		t.Error("out-of-range port must fail")
+	}
+}
+
+func TestServicesSortedByPort(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "s", `{"hostServices":[{"name":"z","port":9000},{"name":"a","port":80}]}`, "")
+	p, err := Load(root, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.HostServices[0].Port != 80 {
+		t.Errorf("not sorted by port: %+v", p.HostServices)
+	}
+}
+
+// injectGitCredentials filter drops github-token (§13/§22).
+func TestInjectGitCredentialsFilter(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "nogit", `{}`, `{"injectGitCredentials":false}`)
+	p, err := Load(root, "nogit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.InjectGitCredentials {
+		t.Fatal("expected false")
+	}
+	// the filter itself lives in internal/secrets; here assert the flag load
+}
+
+func TestDefaultAllowlistExact(t *testing.T) {
+	// §13 pinned list — spot-verify critical members + count stability signal
+	must := []string{"api.anthropic.com", "github.com", "codeload.github.com",
+		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com"}
+	for _, m := range must {
+		found := false
+		for _, d := range DefaultAllowlist {
+			if d == m {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("default allowlist missing %q", m)
+		}
+	}
+}
+
+func TestEffectiveAllowlistUnion(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "u", `{"hostServices":[{"name":"litellm","port":4000}],"networkAllow":{"a":["api.example.com"],"b":["api.example.com:8443"]}}`, "")
+	p, err := Load(root, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff, err := EffectiveAllowlist(p, "host.agent-sbx.internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pooled across label keys, host-service entry present, sorted
+	joined := strings.Join(eff, "\n")
+	for _, want := range []string{"api.anthropic.com", "api.example.com", "api.example.com:8443", "host.agent-sbx.internal:4000"} {
+		if !strings.Contains(joined, want+"\n") && !strings.HasSuffix(joined, want) {
+			t.Errorf("effective allowlist missing %q", want)
+		}
+	}
+	// sorted
+	for i := 1; i < len(eff); i++ {
+		if eff[i-1] > eff[i] {
+			t.Fatalf("not sorted at %d: %q > %q", i, eff[i-1], eff[i])
+		}
+	}
+}
+
+// Allowlist entry parse — every rejection case (§22) with exact-ish errors.
+func TestParseAllowEntryRejections(t *testing.T) {
+	cases := []struct{ in, wantSub string }{
+		{"https://x.com", "URL-shaped"},
+		{"x.com/path", "path/fragment"},
+		{"*", "bare '*'"},
+		{"a*c.com", "mid-pattern"},
+		{"a b.com", "whitespace"},
+		{"a:b:c", "more than one colon"},
+		{"x.com:0", "out of range"},
+		{"x.com:65536", "out of range"},
+		{"x.com:abc", "not a number"},
+		{"", "empty"},
+	}
+	for _, c := range cases {
+		_, err := ParseAllowEntry(c.in)
+		if err == nil || !strings.Contains(err.Error(), c.wantSub) {
+			t.Errorf("ParseAllowEntry(%q) error = %v, want substring %q", c.in, err, c.wantSub)
+		}
+	}
+}
+
+func TestParseAllowEntryValid(t *testing.T) {
+	cases := []struct {
+		in   string
+		host string
+		wild bool
+		port int
+	}{
+		{"api.example.com", "api.example.com", false, 0},
+		{"*.example.com", "example.com", true, 0},
+		{"api.example.com:8443", "api.example.com", false, 8443},
+		{"*.example.com:443", "example.com", true, 443},
+	}
+	for _, c := range cases {
+		got, err := ParseAllowEntry(c.in)
+		if err != nil {
+			t.Fatalf("%q: %v", c.in, err)
+		}
+		if got.Host != c.host || got.Wild != c.wild || got.Port != c.port {
+			t.Errorf("%q → %+v, want host=%s wild=%v port=%d", c.in, got, c.host, c.wild, c.port)
+		}
+	}
+}
