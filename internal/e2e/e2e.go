@@ -124,6 +124,41 @@ func (h *Harness) Run(name, workDir string, args ...string) RunResult {
 	return res
 }
 
+// RunWithStdin executes one asb invocation with stdin fed from a string
+// (secret add reads the value from stdin; §14 UX: never argv).
+func (h *Harness) RunWithStdin(name, workDir, stdin string, args ...string) RunResult {
+	start := time.Now()
+	cmd := exec.Command(h.Opts.Asb, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if h.Opts.VV {
+		fmt.Fprintf(os.Stderr, "[e2e] asb %s (stdin %d bytes)\n", strings.Join(args, " "), len(stdin))
+	}
+	err := cmd.Run()
+	res := RunResult{
+		Stdout:  stdout.String(),
+		Stderr:  stderr.String(),
+		Elapsed: time.Since(start),
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		res.Exit = ee.ExitCode()
+	} else if err != nil {
+		res.Exit = -1
+		res.Stderr += fmt.Sprintf("\nharness exec error: %v", err)
+	}
+	logName := strings.ReplaceAll(name, " ", "_") + ".log"
+	_ = os.WriteFile(filepath.Join(h.logDir, logName), []byte(fmt.Sprintf(
+		"argv: asb %s (stdin-fed)\nexit: %d\nduration: %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n",
+		strings.Join(args, " "), res.Exit, res.Elapsed, res.Stdout, res.Stderr)), 0o600)
+	return res
+}
+
 // Failf records a failure (suites continue; the harness reports at the end).
 func (h *Harness) Failf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)

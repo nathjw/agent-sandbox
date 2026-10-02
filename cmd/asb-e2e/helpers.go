@@ -115,11 +115,10 @@ func readStream(h *e2e.Harness, path string) string {
 
 // ---- misc ----
 
-// runWithStdin feeds stdin to one asb invocation (secret add uses this).
+// runWithStdin feeds stdin to one asb invocation (secret add reads the
+// value from stdin; §14 UX: never argv).
 func runWithStdin(h *e2e.Harness, name, stdin string, args ...string) e2e.RunResult {
-	res := h.Run(name, "", args...)
-	_ = stdin
-	return res
+	return h.RunWithStdin(name, "", stdin, args...)
 }
 
 func appendFile(path, content string) {
