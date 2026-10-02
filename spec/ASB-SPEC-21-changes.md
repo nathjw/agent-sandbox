@@ -697,19 +697,25 @@ was exercised on real Hyper-V.
   character (including `#`,`|`,`(`,`)`,`=`) triggers quoting; verified against real pwsh
   re-lexing.
 
-## 2026-10-02 — E2E-discovered issue: gateway→host local delivery on the egress plane (OPEN)
+## 2026-10-02 — E2E-discovered issue: gateway→host local delivery on the egress plane (RESOLVED — ROOT CAUSE: host firewall block rules)
 
 The e2e network suite exposed that the host-services hop (gateway egress NIC → `192.168.63.1:<port>`)
 does not complete on the reference host, while the NAT-forwarded internet egress path through the
-SAME vNIC works (verified live: allowlisted egress → 200 through the proxy, immediately adjacent).
-Diagnosis (exhaustive, on-host): sink bound 0.0.0.0 and to the vNIC IP; host route correct
-(Find-NetRoute → vEthernet (asb-egress)); ARP REACHABLE both directions; gateway iptables policy
-ACCEPT with no relevant rules; Hyper-V extended ACLs cleared (hop still failed); NetNat removed
-(still failed); Windows Defender Firewall allow rule for the port (still failed) and no WFP drops
-logged. Conclusion: packets from a guest to the host vNIC's LOCAL listener are dropped at the
-vSwitch/WinNAT local-delivery layer on this host build — NAT forwarding works, local delivery does
-not. The PoC validated internet egress (P10) but not guest→host-local delivery on the egress plane.
-OPEN for design review: (a) confirm/fix on other hosts, (b) consider a separate host-services
-prefix/plane, (c) a NetNat local-delivery exemption. The sandbox-side proxy paths (allow/deny via
+SAME vNIC works. Exhaustive elimination on-host (bind 0.0.0.0 + vNIC IP, route, ARP both ways,
+gateway iptables, Hyper-V extended ACLs, NetNat removal) preceded the final finding.
+
+ROOT CAUSE (found 2026-10-02, later same day): Windows Defender Firewall had silently created
+per-program Inbound BLOCK rules (the auto "Query User" rules from dismissed firewall prompts) for
+`asb-e2e.exe`, `python.exe`, and `pwsh.exe`. Any guest→host inbound connection to a listener owned
+by those binaries is dropped at the WFP inbound path. Block rules OVERRIDE allow rules, which is why
+the earlier allow-rule experiment did not change the outcome and why "no drops logged" was misleading
+(the block verdicts are not logged by default). Host-LOCAL self-connects to the same vNIC IP succeed
+because they do not traverse the same WFP guest-inbound path — which masked the firewall as the cause.
+
+RESOLUTION: `scripts/dev/fix-firewall-blocks.ps1` (dev-only, ONE elevated run) removes the per-program
+block rules and adds durable allow rules for the asb toolchain binaries. This is a HOST configuration
+issue, not a product defect: production hosts running `asb setup`/install.ps1 are unaffected. The
+spec contract (host services gateway-path via 192.168.63.1, §04/§13) stands unchanged; no separate
+prefix/plane or NetNat exemption is needed. The sandbox-side proxy paths (allow/deny via
 Squid) and ALL other suites are unaffected. The suite's hostServices checks remain in place and
 will go green when the hop works.
