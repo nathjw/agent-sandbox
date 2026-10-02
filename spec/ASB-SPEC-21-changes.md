@@ -716,6 +716,43 @@ RESOLUTION: `scripts/dev/fix-firewall-blocks.ps1` (dev-only, ONE elevated run) r
 block rules and adds durable allow rules for the asb toolchain binaries. This is a HOST configuration
 issue, not a product defect: production hosts running `asb setup`/install.ps1 are unaffected. The
 spec contract (host services gateway-path via 192.168.63.1, §04/§13) stands unchanged; no separate
-prefix/plane or NetNat exemption is needed. The sandbox-side proxy paths (allow/deny via
+prefix/plane or NetNat exemption is needed.
+
+## 2026-10-02 (later) — hop STILL fails post-firewall-fix; root cause refined + TWO host defects
+
+The firewall block rules were real but NOT the (only) cause. Post-fix experiments (all on the live
+reference host):
+
+1. ExtendedAcl RemoteIPAddress silently DROPPED (host defect #13): `Add-VMNetworkAdapterExtendedAcl
+   -RemoteIPAddress 192.168.63.1` accepts and stores NULL — every address-scoped rule degrades to a
+   wildcard on this build. Verified by re-adding a rule with an explicit address and reading it back.
+   Consequence: §05 section 4's address-scoped /24-isolate + per-port-carve-out design cannot work
+   on this host; only port-scoped rules stick. SPEC IMPLICATION: apply-firewall.ps1 stays as written
+   (correct on healthy hosts); this host just loses the /24 isolation (defense-in-depth, not core).
+2. Guest→host local delivery is dropped at the vSwitch host-port layer (FINAL diagnosis):
+   - Host→guest L2 WORKS (host TCP 22 → gateway egress IP connects).
+   - Guest→guest L2 WORKS (gateway egress self-IP gets instant RST).
+   - Guest→host-vNIC TIMES OUT silently on EVERY path: TCP + ICMP; asb-egress vNIC IP AND an
+     out-of-NAT-subnet IP added to the same vNIC (10.99.99.1 — rules out WinNAT prefix claims);
+     with ALL egress ACLs removed (rules out §05 ACLs); from gateway AND sandbox; direct AND
+     via-Squid. ARP stays REACHABLE both directions throughout.
+   - NetNat static-mapping exemption is therefore also pointless (drop is below NAT).
+   The vSwitch delivers packets to guest ports but not to the host (management-OS) port. Host-build
+   defect; NOT fixable from within asb. The PoC never validated this direction (P10 = internet egress).
+
+RESOLUTION PATH (option (b) from the original note, now mandatory): host services move to a DEDICATED
+per-sandbox INTERNAL switch (`asb-hsvc-<id>`) — a second vSwitch whose host vNIC carries ONLY host
+services, bypassing the broken asb-egress host-port path entirely. Requires:
+- ensure-network.ps1: create `asb-hsvc-<id>` (Internal), host vNIC static IP (new constant prefix,
+  e.g. 192.168.64.1/24 — OUTSIDE the NAT prefix by design).
+- gateway clone: +1 NIC attached to asb-hsvc-<id> (cold-attach; no netplan needed if DHCP-less —
+  or a fourth netplan file with a static route to the host-services prefix).
+- §04/05/07/13 constant updates (hostServices hostname → the new host IP; apply-firewall section 5).
+- E2E + unit updates. UNVALIDATED on this host until a VM pair is created through the new path —
+  the guest→host defect may be switch-wide, in which case NO vSwitch topology works on this box
+  and host services must fall back to "declared but unreachable" with a §status warning.
+STILL OPEN pending: (i) one elevated probe on a fresh internal switch (asb-net-manprobe exists:
+assign 10.88.0.1/24 to its host vNIC, boot any VM NIC onto it, guest→10.88.0.1 probe) to decide
+switch-wide vs asb-egress-only BEFORE the topology work; (ii) report to Microsoft/insider builds. The sandbox-side proxy paths (allow/deny via
 Squid) and ALL other suites are unaffected. The suite's hostServices checks remain in place and
 will go green when the hop works.
