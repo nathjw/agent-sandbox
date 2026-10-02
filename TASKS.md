@@ -56,7 +56,7 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 
 - [x] harness: flags, fixture create/teardown, asb invocation runner (exit-code capture + logging), assertion helpers, unelevated run (Hyper-V Admins membership; sudo no longer needed)
 - [x] core: PASS (2026-10-02, all ~35 checks green): vm build (idempotent: 2nd run fast) | vm new full pipeline (banner + [step-id] lines + state groups vms/config.sizing/workspaceDisk/workspaces[0].agent/security.* + cloud-init disabled in-guest + toolchain health: docker/sql-image/claude/dotnet/node/terraform/gh/pnpm/uv/pwsh/csharpier) | vm list shows it | new usage exits: no --profile→2, no --agent→2, -w→2, on LIVE sandbox→1 | vm run launches agent (claude --version) + run -w missing→error | warm run twice: secret.conf mtime UNCHANGED 2nd run (gates skipped), allowlist mtime CHANGED both runs, corrupt hash → re-push | vm exec echo/exit-code/no-args→2 | vm ssh block print + --write idempotent | vm code (stub on PATH) | vm shell (stdin-scripted) | unknown id→1 | console password in state + sshd drop-in PasswordAuthentication no | delete→new recreate (fresh suffix, same octet, /data marker survives) | resize: running→1, stopped→apply both disks | throwaway sandbox: delete --forget (state+CA+secrets gone) vs default (preserved), --delete-disk removes VHDX
-- [~] network: status 4 checks ok | gateway logs streams (raw verdict assertions) | allowlist edit cycle PASS (200→403) | hostServices hop BLOCKED (open architecture issue): gateway→192.168.63.1:<port> local delivery fails while NAT-forwarded internet egress works. Exhaustively ruled out on-host: sink bind (0.0.0.0 + vNIC IP), host route, ARP (REACHABLE both ways), gateway iptables (open), Hyper-V egress ACLs (cleared → still fails), WinNAT (removed → still fails), Windows Firewall (no drops logged; allow rule added → still fails). Packets vanish at the vSwitch/WinNAT local-delivery layer. Egress-sandbox e2e proxy paths (allow/deny) unaffected. Filed for §21 + design review: host services may need a separate prefix/port plane or a NetNat exemption. Suites continuing (sync/secrets/lifecycle do not depend on this hop)
+- [~] network: status 4 checks ok | gateway logs streams (raw verdict assertions) | allowlist edit cycle PASS (200→403) | hostServices hop — ROOT CAUSE FOUND (2026-10-02): Windows Firewall silently created per-program Inbound BLOCK rules ("Query User" prompts, dismissed) for asb-e2e.exe / python.exe / pwsh.exe; guest→host inbound to listeners owned by those binaries is dropped (block beats the earlier allow rule — which is why the allow-rule test misled the diagnosis). Host-local self-connects bypass the same WFP inbound path, which masked it. Fix script: scripts/dev/fix-firewall-blocks.ps1 (removes blocks + adds durable allow rules; needs ONE elevated run — awaiting user). Re-run network suite after. Earlier on-host eliminations (bind/route/ARP/iptables/Hyper-V ACLs/WinNAT) stand.
 - [x] sync: PASS (2026-10-02, clean confirmation run). The gate machinery had TWO MORE product
   gaps found by the pull failure + gate tests: (a) the in-sync no-op ignored SOURCE WIP (§12
   step 4 requires "no source WIP") so host-side uncommitted changes never transferred — fixed
@@ -66,19 +66,16 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
   unresolvable = normal fast-forward case → allow; transport failure fails closed). Unit tests
   in gate_types_test.go cover the full gate table.
 - [ ] lifecycle (order-sensitive, last): stop → both Off | start → gateway-first order observable via readiness, clock within 5 min of host, deny probe 403, MASQUERADE/FORWARD saved rules survive | drift: bump template hash in build-info → start prints TemplateStale → restore | stop --all skips non-running
-- [ ] secrets: add claude/gh (stdin) | list metadata only, never values | custom binding --host/--port/--header + hostService → injection verified at sink | remove | _global scope rejected
+- [~] secrets: FIRST RUN DONE (2026-10-02) — 6 failures, 2 causes: (a) HARNESS BUG (fixed, commit 1c4a8a8): runWithStdin was a stub discarding stdin (secret add reads the value from stdin, §14; never argv) — now wired via Harness.RunWithStdin; (b) the sink-probe rides the SAME firewall block-rule root cause (asb-e2e.exe owns the sink listener) — injection re-verified after the elevated firewall fix + suite rerun. Suite NOT yet green.
 - [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
 - [ ] run all suites; fix every issue found; record results in TASKS.md
 
 ## E2E current issues / open items (2026-10-02)
 
-1. hostServices hop (network suite) — OPEN architecture issue, §21 filed. gateway→192.168.63.1:<port>
-   local delivery fails while NAT-forwarded internet egress through the SAME vNIC works. All host
-   layers ruled out (bind, route, ARP, iptables, Hyper-V ACLs, WinNAT, Defender). Need a decision:
-   separate host-services prefix/plane, NetNat exemption, or host-build-specific workaround.
+1. hostServices hop — ROOT CAUSE CONFIRMED (was filed OPEN in §21): dismissed Windows Firewall "Query User" prompts created per-program Inbound BLOCK rules (asb-e2e.exe, python.exe, pwsh.exe) that drop all guest→host inbound to their listeners; block overrides allow, so the earlier allow-rule test was invalid. Host-local self-connects bypass the WFP inbound path (why the loopback test passed). scripts/dev/fix-firewall-blocks.ps1 written — needs one ELEVATED run (user action). §21 entry to be updated to RESOLVED once the fix is applied and the network suite goes green.
 2. ~~sync suite flakiness~~ RESOLVED: clean run PASS (2026-10-02) after the source-WIP +
    divergence gate fixes (fa5ef45).
-3. secrets + lifecycle + mount suites — not yet run (mount is a documented SKIP on this host).
+3. secrets suite rerun (after the firewall fix) — stdin path fixed, injection probe pending the hop. lifecycle + mount suites still not run (mount is a documented SKIP on this host).
 
 ## E2E product bugs found & fixed (the point of the exercise)
 - core: ran the full map 3x; failures driven from 7 → 2 → (rerun in flight). Fixed along the way:
@@ -96,11 +93,22 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
      current one) — gate branch comparisons never matched. Commit ce959f0.
   plus: agent-home/ excluded via .git/info/exclude at provision (workspace-local, keeps §12
   gates meaningful); export contract fixes (cloneable refs, 11-arg marker) from earlier.
-- NEXT STEPS (in order): (1) ~~one clean sync-suite run~~ DONE (PASS); (2) secrets suite (IN
-  FLIGHT); (3) lifecycle suite (order-sensitive, last); (4) mount suite (expected SKIP on this
-  host); (5) decide the hostServices-hop architecture question
-
-## Follow-up: group-membership-only elevation model (planned, NOT now)
+- sync gate re-run found TWO MORE real product gaps (commit fa5ef45, unit-tested in
+  gate_types_test.go): (a) in-sync no-op ignored SOURCE WIP — §12 step 4 requires "no source
+  WIP"; host-side uncommitted changes never transferred and "already in sync" fired wrongly;
+  (b) the DIVERGENCE gate (§12 step 3: destination has commits the source lacks) was NEVER
+  implemented — added dstAheadOf probe (git merge-base --is-ancestor; exit ≥2 = src head
+  unresolvable = fast-forward case → allow; transport failure fails closed).
+- secrets suite found HARNESS bug #10: runWithStdin discarded stdin (stub `_ = stdin`) so every
+  `vm secret add` hit EOF — fixed with a real Harness.RunWithStdin (1c4a8a8).
+- ENV (not product): Windows Firewall auto-created per-program Inbound BLOCK rules (dismissed
+  "Query User" prompts) for asb-e2e.exe/python.exe/pwsh.exe — root cause of the hostServices
+  hop; fix script scripts/dev/fix-firewall-blocks.ps1 (one elevated run, user action).
+- NEXT STEPS (in order): (1) USER: run scripts/dev/fix-firewall-blocks.ps1 elevated (one shot);
+  (2) rerun secrets suite (stdin fix + hop fix in place); (3) rerun network suite (hostServices
+  hop should go green → flip §21 entry to RESOLVED); (4) lifecycle suite (order-sensitive,
+  last); (5) mount suite (expected SKIP on this host); (6) final: run full -suite=full sweep
+  and record results
 
 Rationale: sudo was a pain point in a previous asb-like app (per-prompt friction, ACL/ownership
 mismatches between the elevated and unelevated contexts, environment drift). Hyper-V
