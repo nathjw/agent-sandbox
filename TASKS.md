@@ -84,7 +84,7 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
    topology work. ALSO cleanup (elevated): Remove-NetIPAddress 10.99.99.1 on the asb-egress vNIC.
 2. ~~sync suite flakiness~~ RESOLVED: clean run PASS (2026-10-02) after the source-WIP +
    divergence gate fixes (fa5ef45).
-3. secrets suite rerun — BLOCKED on the user's one-time elevated firewall fix (item 1); stdin fix already in. lifecycle suite: PASS (bug #11 fixed). mount suite: PASS (guest path; host SMB stays the §21 deviation). Remaining: secrets rerun, network rerun (hop), then a full -suite=full sweep.
+3. All six suites have now run: core/sync/lifecycle/mount PASS; secrets green-except-hop (injection verified at the gateway; sink hop = host defect); network partial (hop checks blocked by the same host defect). REMAINING: the 2-min elevated manprobe switch probe → decides hsvc-switch plan vs degrade-with-warning; then the -suite=full sweep.
 
 ## E2E product bugs found & fixed (the point of the exercise)
 - core: ran the full map 3x; failures driven from 7 → 2 → (rerun in flight). Fixed along the way:

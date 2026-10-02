@@ -697,7 +697,7 @@ was exercised on real Hyper-V.
   character (including `#`,`|`,`(`,`)`,`=`) triggers quoting; verified against real pwsh
   re-lexing.
 
-## 2026-10-02 — E2E-discovered issue: gateway→host local delivery on the egress plane (RESOLVED — ROOT CAUSE: host firewall block rules)
+## 2026-10-02 — E2E-discovered issue: gateway→host local delivery on the egress plane (host firewall block rules fixed; hop itself = host-platform defect, see the following entry)
 
 The e2e network suite exposed that the host-services hop (gateway egress NIC → `192.168.63.1:<port>`)
 does not complete on the reference host, while the NAT-forwarded internet egress path through the
