@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
+	"asb/internal/guest"
 	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/state"
@@ -228,8 +231,43 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		_ = store.Save(st)
 		return nil, err
 	}
+	// Post-pipeline (§10): the console password is applied to BOTH VMs
+	// (staged /root/.asb-chpasswd → chpasswd, sshd key-only drop-in). Best-
+	// effort: a failed application warns but does not fail the create.
+	o.applyConsolePassword(ctx, st)
 	_ = secretsHash
 	return o.loadState(in.ID)
+}
+
+// applyConsolePassword stages the 0600 chpasswd file on each VM and applies
+// it + the sshd key-only drop-in (§10 post-pipeline; never argv).
+func (o *CreateOrchestrator) applyConsolePassword(ctx context.Context, st *state.State) {
+	if st.VMS == nil || st.Config.ConsolePassword == "" {
+		return
+	}
+	const dropIn = "99-asb-no-password-auth.conf"
+	body := fmt.Sprintf(
+		"umask 077 && echo %s > /root/.asb-chpasswd && chpasswd < /root/.asb-chpasswd && shred -u /root/.asb-chpasswd && "+
+			"printf '%s\\n' 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/%s && systemctl restart ssh || true",
+		shellSQ(st.Config.ConsolePassword), "%s", dropIn)
+	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
+		g := &GuestAdapter{VMName: ref.Name, Key: o.GuestKey, ResolveIP: o.resolveVMIP}
+		argv := guest.RootBashScriptInvocation("console-password", body)
+		if _, _, stderr, err := g.execRoot(ctx, argv, 120*time.Second); err != nil {
+			o.warnf("console password on %s: %v (%s)", ref.Name, err, stderr)
+		}
+	}
+}
+
+func (o *CreateOrchestrator) warnf(format string, args ...any) {
+	if o.Console != nil {
+		o.Console.Warn(format, args...)
+	}
+}
+
+// shellSQ is a POSIX single-quote for guest-shell strings.
+func shellSQ(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `'''`) + "'"
 }
 
 // resolveVMIP resolves the management IPv4 via Hyper-V KVP (§04).
