@@ -238,6 +238,11 @@ func (p *Pipeline) Run(ctx context.Context, c *Context) error {
 		}
 		// checkpoint: persist the running state record after the step (§10)
 		if c.State != nil {
+			if c.SandboxTemplateHash != "" {
+				// §10: the clone stamp rides the record (the adapter writes
+				// refresh.templateImageHash from it)
+				c.State.SandboxTemplateHash = c.SandboxTemplateHash
+			}
 			if err := c.Store.Save(c.State); err != nil {
 				return &StepError{ID: id, Err: fmt.Errorf("checkpoint: %w", err)}
 			}

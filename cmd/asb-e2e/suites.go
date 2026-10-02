@@ -135,7 +135,7 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- toolchain health (§22 core list) ---
-	_, out = guest(`docker --version >/dev/null 2>&1 && echo docker-ok;
+	_, out = guest(`bash -lc 'docker --version >/dev/null 2>&1 && echo docker-ok;
 		docker image inspect mcr.microsoft.com/mssql/server:2022-latest >/dev/null 2>&1 && echo sql-image-ok;
 		claude --version >/dev/null 2>&1 && echo claude-ok;
 		dotnet --version >/dev/null 2>&1 && echo dotnet-ok;
@@ -145,7 +145,7 @@ func runCore(h *e2e.Harness) {
 		pnpm --version >/dev/null 2>&1 && echo pnpm-ok;
 		uv --version >/dev/null 2>&1 && echo uv-ok;
 		pwsh --version >/dev/null 2>&1 && echo pwsh-ok;
-		csharpier --version >/dev/null 2>&1 && echo csharpier-ok`)
+		csharpier --version >/dev/null 2>&1 && echo csharpier-ok'`)
 	for _, mark := range []string{"docker-ok", "sql-image-ok", "claude-ok", "dotnet-ok", "node-ok",
 		"terraform-ok", "gh-ok", "pnpm-ok", "uv-ok", "pwsh-ok", "csharpier-ok"} {
 		if !strings.Contains(out, mark) {
