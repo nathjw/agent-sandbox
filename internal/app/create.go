@@ -240,21 +240,27 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 }
 
 // applyConsolePassword stages the 0600 chpasswd file on each VM and applies
-// it + the sshd key-only drop-in (§10 post-pipeline; never argv).
+// it + the sshd key-only drop-in (§10 post-pipeline; never argv — the staged
+// file is the contract; an echo-in-command broke the chain silently).
 func (o *CreateOrchestrator) applyConsolePassword(ctx context.Context, st *state.State) {
 	if st.VMS == nil || st.Config.ConsolePassword == "" {
 		return
 	}
 	const dropIn = "99-asb-no-password-auth.conf"
-	body := fmt.Sprintf(
-		"umask 077 && echo %s > /root/.asb-chpasswd && chpasswd < /root/.asb-chpasswd && shred -u /root/.asb-chpasswd && "+
-			"printf '%s\\n' 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/%s && systemctl restart ssh || true",
-		shellSQ(st.Config.ConsolePassword), "%s", dropIn)
+	chpasswd := fmt.Sprintf("agent:%s\nroot:%s\n",
+		st.Config.ConsolePassword, st.Config.ConsolePassword)
+	apply := fmt.Sprintf(
+		"chpasswd < /root/.asb-chpasswd && shred -u /root/.asb-chpasswd && "+
+			"printf '%s\\n' 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/%s && systemctl restart ssh",
+		"%s", dropIn)
 	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
 		g := &GuestAdapter{VMName: ref.Name, Key: o.GuestKey, ResolveIP: o.resolveVMIP}
-		argv := guest.RootBashScriptInvocation("console-password", body)
-		if _, _, stderr, err := g.execRoot(ctx, argv, 120*time.Second); err != nil {
-			o.warnf("console password on %s: %v (%s)", ref.Name, err, stderr)
+		if err := g.pushText(ctx, []byte(chpasswd), "/root/.asb-chpasswd", "0600", "root:root"); err != nil {
+			o.warnf("console password staging on %s: %v", ref.Name, err)
+			continue
+		}
+		if exit, _, stderr, err := g.execRoot(ctx, guest.RootBashScriptInvocation("console-password", apply), 120*time.Second); err != nil || exit != 0 {
+			o.warnf("console password on %s: exit %d (%v) %s", ref.Name, exit, err, stderr)
 		}
 	}
 }
