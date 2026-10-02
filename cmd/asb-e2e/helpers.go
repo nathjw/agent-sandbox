@@ -38,7 +38,9 @@ func startSink() string {
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte("ok"))
 	})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// the gateway hops to the HOST vNIC address (192.168.63.1, §04) — the
+	// sink must listen on ALL interfaces (loopback-only is unreachable)
+	ln, err := net.Listen("tcp", ":0")
 	if err != nil {
 		return ""
 	}
