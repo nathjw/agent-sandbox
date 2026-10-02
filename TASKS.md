@@ -62,6 +62,31 @@ suite runs elevated; template cache: .build-info.json + ssh keys copied from E2E
 - [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
 - [ ] run all suites; fix every issue found; record results in TASKS.md
 
+## Follow-up: group-membership-only elevation model (planned, NOT now)
+
+Rationale: sudo was a pain point in a previous asb-like app (per-prompt friction, ACL/ownership
+mismatches between the elevated and unelevated contexts, environment drift). Hyper-V
+Administrators membership grants implicit Hyper-V access via the rootirtualization2 WMI
+namespace ACL — no elevation needed (§cli already accepts it; user nathanw is enrolled).
+
+- [ ] asb REJECTS sudo/elevation for all verbs: if the process token is elevated (TokenElevation)
+      → error out with remediation "run asb from a normal shell (not elevated)" — asb never needs
+      or wants an admin token; the Hyper-V group membership is the access model. Keeps file
+      ownership (state root, CA, secrets, SSH key) under ONE user identity.
+- [ ] group detection: probe membership in Hyper-V Administrators (S-1-5-32-578) AND
+      Distributed COM Users at pre-flight; not a member → clear error naming BOTH groups +
+      remediation: "run `asb setup` once (elevated), then log off/on or restart".
+- [ ] NEW verb `asb setup` (the ONLY command that must run elevated/sudo): verifies/adds the
+      current user to Hyper-V Administrators + Distributed COM Users, prints
+      "log off/on or restart for the group membership to take effect", then exits. Idempotent.
+      §17 command tree + §23 first-run: any OTHER command without membership → exit 5 with the
+      setup hint (first-run seeding still happens before the check).
+- [ ] update §cli elevation matrix + §21 changelog; refresh install.ps1 to mention `asb setup`
+      after install; e2e harness runs unelevated (no sudo anywhere); remove the elevated-token
+      OR-membership dual path (membership becomes the ONLY accepted model).
+- [ ] acceptance: full verb set + e2e suites run from a normal shell; `sudo asb …` fails loudly;
+      `asb setup` from an elevated shell completes in one shot.
+
 ## Validation results (2026-10-01)
 - vm build: both templates built end-to-end on real Hyper-V; second run = hash-gated no-op
 - vm new: all 12 steps + §23 banner; sandbox Ready; all 4 readiness checks ok
