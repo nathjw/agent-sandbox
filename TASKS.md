@@ -53,7 +53,7 @@ ASB_STATE_ROOT per-fixture temp state root; fixture id asb-e2e-*; every invocati
 suite runs elevated; template cache: .build-info.json + ssh keys copied from E2E_TEMPLATE_CACHE
 (default ~/.asb) so suites do not rebuild templates.
 
-- [ ] harness: flags, fixture create/teardown, asb invocation runner (exit-code capture + logging), assertion helpers, elevation guard
+- [x] harness: flags, fixture create/teardown, asb invocation runner (exit-code capture + logging), assertion helpers, unelevated run (Hyper-V Admins membership; sudo no longer needed)
 - [ ] core: vm build (idempotent: 2nd run fast) | vm new full pipeline (banner + [step-id] lines + state groups vms/config.sizing/workspaceDisk/workspaces[0].agent/security.* + cloud-init disabled in-guest + toolchain health: docker/sql-image/claude/dotnet/node/terraform/gh/pnpm/uv/pwsh/csharpier) | vm list shows it | new usage exits: no --profile→2, no --agent→2, -w→2, on LIVE sandbox→1 | vm run launches agent (claude --version) + run -w missing→error | warm run twice: secret.conf mtime UNCHANGED 2nd run (gates skipped), allowlist mtime CHANGED both runs, corrupt hash → re-push | vm exec echo/exit-code/no-args→2 | vm ssh block print + --write idempotent | vm code (stub on PATH) | vm shell (stdin-scripted) | unknown id→1 | console password in state + sshd drop-in PasswordAuthentication no | delete→new recreate (fresh suffix, same octet, /data marker survives) | resize: running→1, stopped→apply both disks | throwaway sandbox: delete --forget (state+CA+secrets gone) vs default (preserved), --delete-disk removes VHDX
 - [ ] network: vm status 4 checks ok | vm gateway logs streams (traffic via exec curl, BLOCKED + 2xx lines) | allowlist edit: add host→vm run→in-guest curl 200; remove→403 | hostServices: declare http sink (harness net/http listener)→vm run→in-guest curl to host.agent-sbx.internal:<port> succeeds + sink asserts request; undeclare→403
 - [ ] sync: workspace new from host repo (committed + WIP) → guest matches | push: host change lands in-guest uncommitted | dirty-destination refusal + --force stash | in-sync no-op message; --full bypasses | pull: guest change → host updated
@@ -61,6 +61,16 @@ suite runs elevated; template cache: .build-info.json + ssh keys copied from E2E
 - [ ] secrets: add claude/gh (stdin) | list metadata only, never values | custom binding --host/--port/--header + hostService → injection verified at sink | remove | _global scope rejected
 - [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
 - [ ] run all suites; fix every issue found; record results in TASKS.md
+
+## E2E results so far (2026-10-02, live runs)
+- core: ran the full map 3x; failures driven from 7 → 2 → (rerun in flight). Fixed along the way:
+  refresh.templateImageHash stamp (context→record bridge), vm exec literal `--` (§15), toolchain
+  probe login-shell PATH, mgmt-IP re-resolve after recreate, readiness budgets (60s/30s), squid
+  first-start poll-with-restart, console-password flow implemented (§10 post-pipeline — was
+  never wired), staged-file chpasswd, RAM-settle retry for the fixture, harness retains logs on
+  failure, CheckTokenMembership(NULL) probe fix (group membership now detected unelevated)
+- Outstanding in last run: sshd drop-in missing (applyConsolePassword rewrite landed AFTER that
+  run's harness binary — next run verifies), then network/sync/secrets/lifecycle suites
 
 ## Follow-up: group-membership-only elevation model (planned, NOT now)
 
