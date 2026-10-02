@@ -57,7 +57,14 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 - [x] harness: flags, fixture create/teardown, asb invocation runner (exit-code capture + logging), assertion helpers, unelevated run (Hyper-V Admins membership; sudo no longer needed)
 - [x] core: PASS (2026-10-02, all ~35 checks green): vm build (idempotent: 2nd run fast) | vm new full pipeline (banner + [step-id] lines + state groups vms/config.sizing/workspaceDisk/workspaces[0].agent/security.* + cloud-init disabled in-guest + toolchain health: docker/sql-image/claude/dotnet/node/terraform/gh/pnpm/uv/pwsh/csharpier) | vm list shows it | new usage exits: no --profile→2, no --agent→2, -w→2, on LIVE sandbox→1 | vm run launches agent (claude --version) + run -w missing→error | warm run twice: secret.conf mtime UNCHANGED 2nd run (gates skipped), allowlist mtime CHANGED both runs, corrupt hash → re-push | vm exec echo/exit-code/no-args→2 | vm ssh block print + --write idempotent | vm code (stub on PATH) | vm shell (stdin-scripted) | unknown id→1 | console password in state + sshd drop-in PasswordAuthentication no | delete→new recreate (fresh suffix, same octet, /data marker survives) | resize: running→1, stopped→apply both disks | throwaway sandbox: delete --forget (state+CA+secrets gone) vs default (preserved), --delete-disk removes VHDX
 - [~] network: status 4 checks ok | gateway logs streams (raw verdict assertions) | allowlist edit cycle PASS (200→403) | hostServices hop BLOCKED (open architecture issue): gateway→192.168.63.1:<port> local delivery fails while NAT-forwarded internet egress works. Exhaustively ruled out on-host: sink bind (0.0.0.0 + vNIC IP), host route, ARP (REACHABLE both ways), gateway iptables (open), Hyper-V egress ACLs (cleared → still fails), WinNAT (removed → still fails), Windows Firewall (no drops logged; allow rule added → still fails). Packets vanish at the vSwitch/WinNAT local-delivery layer. Egress-sandbox e2e proxy paths (allow/deny) unaffected. Filed for §21 + design review: host services may need a separate prefix/port plane or a NetNat exemption. Suites continuing (sync/secrets/lifecycle do not depend on this hop)
-- [~] sync: workspace new from host repo PASS | push lands in-guest PASS (content verified) | gates PASS as a unit after two PRODUCT fixes (below) | in-sync no-op verified manually ("already in sync" fires) but FLAKY in-suite | pull PASS (guest change lands on host) | remaining suite failures are suite-premise churn: the first push now rides --force (provision-time dirt tolerance), the post-commit push rides --force (§12 stash path), and the no-op check requires commit-then-push-then-check ordering. LAST RUN INTERRUPTED at invocation 3 with no failures — one more clean run needed to confirm PASS
+- [x] sync: PASS (2026-10-02, clean confirmation run). The gate machinery had TWO MORE product
+  gaps found by the pull failure + gate tests: (a) the in-sync no-op ignored SOURCE WIP (§12
+  step 4 requires "no source WIP") so host-side uncommitted changes never transferred — fixed
+  with `!src.IsDirty()` (commit fa5ef45); (b) the DIVERGENCE gate (§12 step 3: "destination has
+  commits the source lacks") was never implemented — added `dstAheadOf` probe
+  (`git merge-base --is-ancestor` in-guest for push, host-side for pull; exit ≥2 = src head
+  unresolvable = normal fast-forward case → allow; transport failure fails closed). Unit tests
+  in gate_types_test.go cover the full gate table.
 - [ ] lifecycle (order-sensitive, last): stop → both Off | start → gateway-first order observable via readiness, clock within 5 min of host, deny probe 403, MASQUERADE/FORWARD saved rules survive | drift: bump template hash in build-info → start prints TemplateStale → restore | stop --all skips non-running
 - [ ] secrets: add claude/gh (stdin) | list metadata only, never values | custom binding --host/--port/--header + hostService → injection verified at sink | remove | _global scope rejected
 - [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
@@ -69,9 +76,8 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
    local delivery fails while NAT-forwarded internet egress through the SAME vNIC works. All host
    layers ruled out (bind, route, ARP, iptables, Hyper-V ACLs, WinNAT, Defender). Need a decision:
    separate host-services prefix/plane, NetNat exemption, or host-build-specific workaround.
-2. sync suite flakiness — the gate machinery is FIXED and verified (two real product bugs below),
-   but the suite's premise churn (three --force premises + commit ordering) needs ONE more clean
-   run to confirm PASS. The last run was interrupted at invocation 3 (no failures at that point).
+2. ~~sync suite flakiness~~ RESOLVED: clean run PASS (2026-10-02) after the source-WIP +
+   divergence gate fixes (fa5ef45).
 3. secrets + lifecycle + mount suites — not yet run (mount is a documented SKIP on this host).
 
 ## E2E product bugs found & fixed (the point of the exercise)
@@ -90,9 +96,9 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
      current one) — gate branch comparisons never matched. Commit ce959f0.
   plus: agent-home/ excluded via .git/info/exclude at provision (workspace-local, keeps §12
   gates meaningful); export contract fixes (cloneable refs, 11-arg marker) from earlier.
-- NEXT STEPS (in order): (1) one clean sync-suite run to confirm PASS; (2) secrets suite;
-  (3) lifecycle suite (order-sensitive, last); (4) mount suite (expected SKIP on this host);
-  (5) decide the hostServices-hop architecture question
+- NEXT STEPS (in order): (1) ~~one clean sync-suite run~~ DONE (PASS); (2) secrets suite (IN
+  FLIGHT); (3) lifecycle suite (order-sensitive, last); (4) mount suite (expected SKIP on this
+  host); (5) decide the hostServices-hop architecture question
 
 ## Follow-up: group-membership-only elevation model (planned, NOT now)
 
