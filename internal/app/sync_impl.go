@@ -73,6 +73,15 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	if exit2, _, moveErr, err2 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-repo-move", move), 120*time.Second); err2 != nil || exit2 != 0 {
 		return fmt.Errorf("workspace repo move: exit %d: %s (%v)", exit2, moveErr, err2)
 	}
+	// agent-home/ is an asb-provisioned artifact INSIDE the repo dir — exclude
+	// it workspace-locally (.git/info/exclude, never committed) so the §12
+	// sync gates see a clean tree and the in-sync no-op can fire.
+	exclude := fmt.Sprintf(
+		"grep -qxF 'agent-home/' %s/.git/info/exclude 2>/dev/null || echo 'agent-home/' >> %s/.git/info/exclude",
+		guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(inVmPath))
+	if exit3, _, exErr, err3 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-agent-exclude", exclude), 60*time.Second); err3 != nil || exit3 != 0 {
+		return fmt.Errorf("agent-home exclude: exit %d: %s (%v)", exit3, exErr, err3)
+	}
 	// staged bundle removed by a SEPARATE rm (never chained, §12)
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
 		"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
