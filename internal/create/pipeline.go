@@ -90,9 +90,10 @@ type Context struct {
 	Console         ConsoleDeps
 
 	// stamped by the wiring for the step implementations:
-	allowlistEntries []string
-	secretSources    []SecretBindingSource
-	gatewayMAC       string
+	SandboxTemplateHash string // refresh.templateImageHash source (§10)
+	allowlistEntries    []string
+	secretSources       []SecretBindingSource
+	gatewayMAC          string
 }
 
 // VMNames seeds state.vms (§10).
@@ -114,9 +115,10 @@ type CaMaterial struct {
 // StateRecord is the state.json shape the pipeline mutates (converted to the
 // real state.State by the CLI wiring; interface avoids an import cycle).
 type StateRecord struct {
-	ID     string
-	Status string
-	Raw    []byte // opaque serialized form owned by the state store
+	ID                  string
+	Status              string
+	SandboxTemplateHash string // §10 clone stamp (refresh.templateImageHash)
+	Raw                 []byte // opaque serialized form owned by the state store
 }
 
 // ---- dependency interfaces (wired by cmd/ with concrete packages) ----

@@ -80,12 +80,20 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 		inner := fmt.Sprintf("cd %s && exec bash -l", guest.POSIXSingleQuote(ws.InVmPath))
 		return runSSHInteractive(keyPath, st.VMS.Sandbox.Name, inner)
 	case "exec":
-		// captured exec as agent (shape 2); no command → exit 2 (§15)
-		pos, _, _ := splitFlags(args)
-		if len(pos) == 0 {
+		// captured exec as agent (shape 2); the command rides AFTER a literal
+		// `--` only — `vm exec <id>` alone is a usage error (§15: exit 2)
+		idx := -1
+		for i, a := range args {
+			if a == "--" {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || idx == len(args)-1 {
 			c.WriteError("vm exec requires a command after '--'")
 			return cli.ExitUsage
 		}
+		pos := args[idx+1:]
 		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
 		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(pos, " "))
 		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)

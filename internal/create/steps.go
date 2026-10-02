@@ -35,6 +35,9 @@ func stepTemplates(ctx context.Context, c *Context) error {
 	if c.TemplateVhdxSbx == "" || c.TemplateVhdxGw == "" {
 		return fmt.Errorf("templates step: template VHDX paths not resolved")
 	}
+	// the sandbox template content hash at clone time is the warm-run drift
+	// gate (§10 clone step stamps refresh.templateImageHash)
+	c.SandboxTemplateHash = c.TemplateHashes["sandbox"]
 	return nil
 }
 

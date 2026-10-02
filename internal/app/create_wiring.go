@@ -38,6 +38,11 @@ func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
 	}
 	if r != nil {
 		a.live.Status = r.Status
+		if r.SandboxTemplateHash != "" {
+			// §10: refresh.templateImageHash = the sandbox template content
+			// hash at clone time (warm-run drift gate)
+			a.live.Refresh.TemplateImageHash = r.SandboxTemplateHash
+		}
 	}
 	return a.store.Save(a.live)
 }

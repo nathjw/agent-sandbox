@@ -183,7 +183,7 @@ func (h *Harness) Fixture() {
 	// retry after cleanup gives a clean window.
 	res := h.Run("fixture-new", "", "vm", "new", "--profile", "default", "--agent", "claude",
 		"--name", id, "--memory", "2G")
-	if res.Exit != 0 && strings.Contains(res.Stderr, "Insufficient system resources") {
+	if res.Exit != 0 && (strings.Contains(res.Stderr, "Insufficient system resources") || strings.Contains(res.Stderr, "Not enough memory")) {
 		fmt.Fprintf(os.Stderr, "[e2e] fixture create hit RAM limits; cleaning orphans + retrying once\n")
 		h.cleanOrphanVMs(id)
 		time.Sleep(10 * time.Second)
@@ -296,11 +296,23 @@ func (h *Harness) wireTemplateCache() error {
 		return fmt.Errorf("share templates: %w", err)
 	}
 	// CLI-managed SSH key (the templates' authorized_keys was rendered from
-	// THIS pubkey — the fixture must present the same key)
+	// THIS pubkey — the fixture must present the same key). Windows OpenSSH
+	// REJECTS world-readable private keys ("Bad permissions"), so after the
+	// copy the ACL is re-tightened to the current user (icacls /inheritance:r
+	// /grant:r "$env:USERNAME:F").
 	if err := copyTree(filepath.Join(cache, "ssh"), filepath.Join(h.Root, "ssh")); err != nil {
 		return fmt.Errorf("share ssh key: %w", err)
 	}
+	tightenSSHACL(filepath.Join(h.Root, "ssh", "id_ed25519"))
 	return nil
+}
+
+// tightenSSHACL restricts one file's ACL to the current user (OpenSSH
+// private-key requirement on Windows).
+func tightenSSHACL(path string) {
+	cmd := exec.Command("icacls", path, "/inheritance:r", "/grant:r",
+		os.Getenv("USERNAME")+":F")
+	_ = cmd.Run()
 }
 
 // copyTree copies one file or a directory tree (dst created; best-effort
