@@ -106,7 +106,11 @@ func runSync(h *e2e.Harness) {
 	if !strings.Contains(res.Stdout, "host push change") {
 		h.Failf("push did not land in guest (out %q)", oneLineOut(res.Stdout))
 	}
-	// in-sync no-op: second push says "already in sync"
+	// in-sync no-op: commit the host WIP so both sides are clean (§12 step 4:
+	// "no source WIP, clean destination") — with source WIP present a re-push
+	// legitimately re-syncs
+	hostGit(repo, "add", "-A")
+	hostGit(repo, "commit", "-m", "wip", "--allow-empty")
 	noop := h.Run("sync-push-noop", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1")
 	h.ExpectExit(noop, 0, "sync push (2nd)")
 	h.ExpectOut(noop, "already in sync", "in-sync no-op message")
