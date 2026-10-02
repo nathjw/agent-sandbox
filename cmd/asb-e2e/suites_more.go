@@ -101,7 +101,7 @@ func runSync(h *e2e.Harness) {
 	}
 	// push: host change → guest uncommitted
 	appendFile(filepath.Join(repo, "README.md"), "\nhost push change\n")
-	h.ExpectExit(h.Run("sync-push", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1"), 0, "sync push")
+	h.ExpectExit(h.Run("sync-push", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1", "--force"), 0, "sync push (--force)")
 	res = sshGuest(h, sbxIP, "tail -2 /data/workspace/repo1/README.md; git -C /data/workspace/repo1 status --porcelain | head -2")
 	if !strings.Contains(res.Stdout, "host push change") {
 		h.Failf("push did not land in guest (out %q)", oneLineOut(res.Stdout))
