@@ -65,9 +65,9 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
   (`git merge-base --is-ancestor` in-guest for push, host-side for pull; exit ≥2 = src head
   unresolvable = normal fast-forward case → allow; transport failure fails closed). Unit tests
   in gate_types_test.go cover the full gate table.
-- [ ] lifecycle (order-sensitive, last): stop → both Off | start → gateway-first order observable via readiness, clock within 5 min of host, deny probe 403, MASQUERADE/FORWARD saved rules survive | drift: bump template hash in build-info → start prints TemplateStale → restore | stop --all skips non-running
+- [x] lifecycle: PASS (2026-10-02, 2nd run). First run found real product bug #11: the §11 step-7 template-stale advisory was UNREACHABLE — driftAdvisories recomputed the template hash via a re-render WITHOUT HostPubkey, Render errored on the unresolved token, TemplateHashes silently skipped the key, and the `current != ""` guard made the compare a no-op. Fixed: the advisory now reads the build-info contentHash (the value `vm build` maintains; the clone stamp comes from the same computation), unit-tested in gate_types_test.go (8aa5e49). Also fixed the harness clock-check race (sandbox SSH needs a few seconds post-start — retry x10 @5s). Verified live: the advisory now fires on a bumped contentHash and stays silent when in-sync.
 - [~] secrets: FIRST RUN DONE (2026-10-02) — 6 failures, 2 causes: (a) HARNESS BUG (fixed, commit 1c4a8a8): runWithStdin was a stub discarding stdin (secret add reads the value from stdin, §14; never argv) — now wired via Harness.RunWithStdin; (b) the sink-probe rides the SAME firewall block-rule root cause (asb-e2e.exe owns the sink listener) — injection re-verified after the elevated firewall fix + suite rerun. Suite NOT yet green.
-- [ ] mount: full path when host SMB client allows (drive appears, host→guest file via exec cat, unmount stops smbd); SKIP with known-deviation note when host refuses VMnet SMB (this box)
+- [x] mount: PASS (2026-10-02) — guest-side checks green (smbd unit present + enabled by the mount flow); host SMB mapping remains the documented §21 deviation on this build (host client refuses VMnet outbound); suite asserts the guest path and records the deviation rather than failing.
 - [ ] run all suites; fix every issue found; record results in TASKS.md
 
 ## E2E current issues / open items (2026-10-02)
@@ -75,7 +75,7 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 1. hostServices hop — ROOT CAUSE CONFIRMED (was filed OPEN in §21): dismissed Windows Firewall "Query User" prompts created per-program Inbound BLOCK rules (asb-e2e.exe, python.exe, pwsh.exe) that drop all guest→host inbound to their listeners; block overrides allow, so the earlier allow-rule test was invalid. Host-local self-connects bypass the WFP inbound path (why the loopback test passed). scripts/dev/fix-firewall-blocks.ps1 written — needs one ELEVATED run (user action). §21 entry to be updated to RESOLVED once the fix is applied and the network suite goes green.
 2. ~~sync suite flakiness~~ RESOLVED: clean run PASS (2026-10-02) after the source-WIP +
    divergence gate fixes (fa5ef45).
-3. secrets suite rerun (after the firewall fix) — stdin path fixed, injection probe pending the hop. lifecycle + mount suites still not run (mount is a documented SKIP on this host).
+3. secrets suite rerun — BLOCKED on the user's one-time elevated firewall fix (item 1); stdin fix already in. lifecycle suite: PASS (bug #11 fixed). mount suite: PASS (guest path; host SMB stays the §21 deviation). Remaining: secrets rerun, network rerun (hop), then a full -suite=full sweep.
 
 ## E2E product bugs found & fixed (the point of the exercise)
 - core: ran the full map 3x; failures driven from 7 → 2 → (rerun in flight). Fixed along the way:
@@ -105,11 +105,12 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
   "Query User" prompts) for asb-e2e.exe/python.exe/pwsh.exe — root cause of the hostServices
   hop; fix script scripts/dev/fix-firewall-blocks.ps1 (one elevated run, user action).
 - NEXT STEPS (in order): (1) USER: run scripts/dev/fix-firewall-blocks.ps1 elevated (one shot);
-  (2) rerun secrets suite (stdin fix + hop fix in place); (3) rerun network suite (hostServices
-  hop should go green → flip §21 entry to RESOLVED); (4) lifecycle suite (order-sensitive,
-  last); (5) mount suite (expected SKIP on this host); (6) final: run full -suite=full sweep
-  and record results
-
+  (2) rerun secrets suite (stdin fix in place; injection probe rides the hop); (3) rerun network
+  suite (hostServices hop should go green → flip §21 entry to RESOLVED); (4) full -suite=full
+  sweep + record results; (5) follow-up group-membership-only elevation task (planned, not now)
+- SUITE SCOREBOARD (2026-10-02): core PASS | sync PASS | lifecycle PASS | mount PASS | secrets
+  6 FAIL (stdin stub fixed; injection probe awaits hop fix) | network partial (allowlist/gateway-
+  logs PASS; hostServices hop checks pending the firewall fix)
 Rationale: sudo was a pain point in a previous asb-like app (per-prompt friction, ACL/ownership
 mismatches between the elevated and unelevated contexts, environment drift). Hyper-V
 Administrators membership grants implicit Hyper-V access via the rootirtualization2 WMI
