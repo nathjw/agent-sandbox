@@ -72,7 +72,16 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 
 ## E2E current issues / open items (2026-10-02)
 
-1. hostServices hop — ROOT CAUSE CONFIRMED (was filed OPEN in §21): dismissed Windows Firewall "Query User" prompts created per-program Inbound BLOCK rules (asb-e2e.exe, python.exe, pwsh.exe) that drop all guest→host inbound to their listeners; block overrides allow, so the earlier allow-rule test was invalid. Host-local self-connects bypass the WFP inbound path (why the loopback test passed). scripts/dev/fix-firewall-blocks.ps1 written — needs one ELEVATED run (user action). §21 entry to be updated to RESOLVED once the fix is applied and the network suite goes green.
+1. hostServices hop — TWO host defects confirmed post-firewall-fix (§21 updated, bb081e3):
+   (a) ExtendedAcl RemoteIPAddress is silently DROPPED by this host build (bug #13 — address-scoped
+   ACLs impossible; §05 design unaffected for healthy hosts); (b) guest→host local delivery is
+   dropped at the vSwitch host-port layer: host→guest + guest→guest L2 work, guest→host times out
+   on every path (TCP/ICMP, any IP incl. out-of-NAT-subnet, zero ACLs, any program, direct/via-
+   proxy; ARP REACHABLE). NOT fixable from asb. PLAN: dedicated per-sandbox host-services switch
+   (asb-hsvc-<id>, 192.168.64.1/24) — §21 has the full breakdown. OPEN probe first (elevated,
+   2 min): assign 10.88.0.1/24 to 'vEthernet (asb-net-manprobe)' host vNIC, attach a VM NIC to
+   that switch, guest→10.88.0.1 probe → decides switch-wide vs asb-egress-only BEFORE the
+   topology work. ALSO cleanup (elevated): Remove-NetIPAddress 10.99.99.1 on the asb-egress vNIC.
 2. ~~sync suite flakiness~~ RESOLVED: clean run PASS (2026-10-02) after the source-WIP +
    divergence gate fixes (fa5ef45).
 3. secrets suite rerun — BLOCKED on the user's one-time elevated firewall fix (item 1); stdin fix already in. lifecycle suite: PASS (bug #11 fixed). mount suite: PASS (guest path; host SMB stays the §21 deviation). Remaining: secrets rerun, network rerun (hop), then a full -suite=full sweep.
