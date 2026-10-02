@@ -115,6 +115,29 @@ func dstAheadOf(isAncestor func(dst, src string) (bool, error), dstHead, srcHead
 	return !anc
 }
 
+// mergeBaseAncestor maps `git merge-base --is-ancestor <dst> <src>` exit
+// codes onto the (isAncestor, err) contract. The probe runs on the
+// DESTINATION side (it owns both refs' objects only when they overlap):
+//   - 0  → dst IS an ancestor of src (fast-forwardable) → ancestor=true.
+//   - 1  → dst is NOT an ancestor → diverged (ancestor=false).
+//   - 3  → the dst object itself did not resolve on the probing side →
+//          fail closed (ancestor=false; the caller's !anc → refuse).
+//   - ≥2 (other) → the SRC head could not be resolved by the destination —
+//     the source holds commits the destination lacks, i.e. the normal
+//     forward case → treat as ancestor (never block a fast-forward).
+func mergeBaseAncestor(exit int) (bool, error) {
+	switch exit {
+	case 0:
+		return true, nil
+	case 1:
+		return false, nil
+	case 3:
+		return false, nil // dst unresolvable → fail closed
+	default:
+		return true, nil // src unresolvable → forward case, allow
+	}
+}
+
 // readinessCheckAlias aliases the gateway check type for RunCheck.
 type readinessCheckAlias = gateway.ReadinessCheck
 

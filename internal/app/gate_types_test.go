@@ -129,6 +129,37 @@ type errTest struct{}
 
 func (errTest) Error() string { return "probe failed" }
 
+// mergeBaseAncestor maps the in-guest/host probe exit codes (bug #12: the
+// first mapping inverted the fast-forward case — `exit <= 1 && exit != 1`
+// is true only for 0, so a src head unknown to the destination (≥2, the
+// normal forward case) was treated as DIVERGED and refused).
+func TestMergeBaseAncestor(t *testing.T) {
+	cases := []struct {
+		exit    int
+		anc     bool
+		diverge bool // anc==false → dstAheadOf will refuse
+	}{
+		{0, true, false},   // dst ancestor of src → allow
+		{1, false, true},   // dst not ancestor → diverged
+		{2, true, false},   // src unresolvable → forward case → allow
+		{128, true, false}, // git generic error on src → forward case → allow
+		{3, false, true},   // dst unresolvable → fail closed
+	}
+	for _, c := range cases {
+		anc, err := mergeBaseAncestor(c.exit)
+		if err != nil {
+			t.Fatalf("exit %d: unexpected error %v", c.exit, err)
+		}
+		if anc != c.anc {
+			t.Fatalf("exit %d: ancestor=%v want %v", c.exit, anc, c.anc)
+		}
+		// dstAheadOf must refuse exactly when the mapping says diverged
+		if got := dstAheadOf(func(string, string) (bool, error) { return anc, nil }, "d", "s"); got != c.diverge {
+			t.Fatalf("exit %d: dstAheadOf=%v want %v", c.exit, got, c.diverge)
+		}
+	}
+}
+
 // §11 step 7 drift advisory: state.refresh.templateImageHash (clone-time
 // stamp) must be compared against the SANDBOX build-info contentHash — the
 // value vm build maintains. The previous implementation recomputed the hash

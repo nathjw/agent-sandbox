@@ -154,18 +154,19 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	}
 	// §12 step 3 divergence probe: does the destination (guest) hold commits
 	// the source (host) lacks? `git merge-base --is-ancestor` IN-GUEST (the
-	// guest owns its objects). Exit mapping: 0 = dst IS ancestor (allow);
-	// 1 = dst NOT ancestor (diverged); ≥2 = the guest cannot resolve the
-	// src head — the host has commits the guest lacks, i.e. the normal
-	// fast-forward case (assume ancestor, allow). Transport errors fail
-	// closed via dstAheadOf.
+	// guest owns its objects). The body distinguishes failure modes: the dst
+	// object must resolve (cat-file -e, else exit 3 = fail closed); exit ≥2
+	// otherwise = the SRC head is unknown to the guest = the normal forward
+	// case (the host has commits the guest lacks) → allow. Exit mapping in
+	// mergeBaseAncestor; transport errors fail closed via dstAheadOf.
 	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
 		exit, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("divergence",
-			fmt.Sprintf("cd %s && git merge-base --is-ancestor '%s' '%s'", ws.InVmPath, dst, src)), 30*time.Second)
+			fmt.Sprintf("cd %s && git cat-file -e '%s' 2>/dev/null || exit 3; git merge-base --is-ancestor '%s' '%s'",
+				ws.InVmPath, dst, dst, src)), 30*time.Second)
 		if err != nil {
 			return false, err
 		}
-		return exit <= 1 && exit != 1, nil // 0 → ancestor; 1 → diverged; ≥2 → assume ancestor
+		return mergeBaseAncestor(exit)
 	}, guestMeta.Head(), hostMeta.Head())
 	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full, dstAhead)
 	if !allow {
@@ -191,14 +192,19 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 		return err
 	}
 	// §12 step 3 divergence probe for pull: does the HOST hold commits the
-	// guest lacks? Probed host-side (the host owns its objects). Same exit
-	// mapping as push: ≥2 (unresolvable src head = guest ahead) → allow.
+	// guest lacks? Probed host-side (the host owns its objects; dst = host
+	// head). cat-file -e gates the dst object (exit 3 = fail closed); ≥2 =
+	// the guest head is unknown to the host = the guest is ahead (forward
+	// case for a pull) → allow.
 	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
+		if ec, _ := exitCode("git", "-C", hostPath, "cat-file", "-e", dst); ec != 0 {
+			return false, fmt.Errorf("host cannot resolve its own head %s", dst)
+		}
 		exit, err := exitCode("git", "-C", hostPath, "merge-base", "--is-ancestor", dst, src)
 		if err != nil {
 			return false, err
 		}
-		return exit <= 1 && exit != 1, nil
+		return mergeBaseAncestor(exit)
 	}, hostMeta.Head(), guestMeta.Head())
 	allow, inSync, reason := SyncGates(guestMeta, hostMeta, force, full, dstAhead)
 	if !allow {
