@@ -5,6 +5,7 @@ import (
 	crand "crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"time"
 
 	"asb/internal/cli"
@@ -132,6 +133,11 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 		return err
 	}
 	hostMeta := inspectHostRepo(hostPath)
+	if os.Getenv("ASB_DEBUG") != "" || os.Getenv("ASB_SYNC_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[syncdebug] host: repo=%v dirty=%v branch=%q head=%q origin=%q | guest: repo=%v dirty=%v branch=%q head=%q origin=%q\n",
+			hostMeta.IsGitRepo(), hostMeta.IsDirty(), hostMeta.Branch(), hostMeta.Head(), hostMeta.Origin(),
+			guestMeta.IsGitRepo(), guestMeta.IsDirty(), guestMeta.Branch(), guestMeta.Head(), guestMeta.Origin())
+	}
 	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full)
 	if !allow {
 		return fmt.Errorf("sync push refused: %s (use --force to stash the destination, or --full)", reason)
