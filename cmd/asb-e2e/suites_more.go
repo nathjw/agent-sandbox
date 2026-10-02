@@ -31,8 +31,10 @@ func runNetwork(h *e2e.Harness) {
 	h.ExecIn("curl -sS -o /dev/null --max-time 10 https://probe.invalid/ || true")
 	time.Sleep(3 * time.Second)
 	logs := readStream(h, logStream)
-	if !strings.Contains(logs, "BLOCKED") {
-		h.Failf("gateway logs missing BLOCKED verdict (got %q)", oneLineOut(logs))
+	// the stream file is RAW squid output (colouring happens in asb's own
+	// stdout); assert the verdict patterns §15 keys on
+	if !strings.Contains(logs, "TCP_DENIED") && !strings.Contains(logs, "403") {
+		h.Failf("gateway logs missing denied traffic (got %q)", oneLineOut(logs))
 	}
 	if !strings.Contains(logs, "api.github.com") {
 		h.Failf("gateway logs missing allowed host traffic (got %q)", oneLineOut(logs))
