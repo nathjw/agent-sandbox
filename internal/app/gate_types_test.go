@@ -3,6 +3,9 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"asb/internal/state"
 )
 
 // fakeMeta is a repoMeta stub for gate-table tests.
@@ -125,3 +128,36 @@ func TestDstAheadOf(t *testing.T) {
 type errTest struct{}
 
 func (errTest) Error() string { return "probe failed" }
+
+// §11 step 7 drift advisory: state.refresh.templateImageHash (clone-time
+// stamp) must be compared against the SANDBOX build-info contentHash — the
+// value vm build maintains. The previous implementation recomputed the hash
+// WITHOUT the host pubkey, so Render left the pubkey token unresolved and
+// errored; TemplateHashes() silently skipped the key and sandboxHash()
+// returned "" — the `current != ""` guard made the advisory UNREACHABLE
+// (real product bug #11, found by the lifecycle E2E).
+func TestSandboxBuildInfoHash(t *testing.T) {
+	dir := t.TempDir()
+	store := state.NewBuildInfoStore(dir)
+	bi := &state.BuildInfo{Images: map[string]*state.TemplateBuildInfo{}}
+	bi.Set(state.ImageKeySandbox, &state.TemplateBuildInfo{
+		TemplateVmName: "asb-sbx-template-test",
+		ContentHash:    "hash-abc",
+		BuiltAt:        time.Now().UTC(),
+	})
+	if err := store.Save(bi); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{StateRoot: dir}
+	got, err := sandboxBuildInfoHash(env)
+	if err != nil {
+		t.Fatalf("sandboxBuildInfoHash: %v", err)
+	}
+	if got != "hash-abc" {
+		t.Fatalf("sandboxBuildInfoHash = %q, want hash-abc (the build-info value, not a re-render)", got)
+	}
+	// missing build-info entry → empty (advisory stays silent, never false-positives)
+	if _, err := sandboxBuildInfoHash(&Env{StateRoot: t.TempDir()}); err != nil {
+		t.Fatalf("missing build-info must not error: %v", err)
+	}
+}

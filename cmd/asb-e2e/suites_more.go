@@ -157,10 +157,20 @@ func runLifecycle(h *e2e.Harness) {
 	// start → gateway first (readiness order) + clock sane + deny still 403
 	st := h.Run("lc-start", "", "vm", "start", h.FixtureID)
 	h.ExpectExit(st, 0, "vm start")
-	// clock within 5 min of host (§22)
+	// clock within 5 min of host (§22). The sandbox SSH listener needs a few
+	// seconds after `vm start` returns — retry the probe until it answers
+	// (harness race, not a product issue).
 	hostEpoch := time.Now().Unix()
-	res := sshGuest(h, h.SandboxMgmtIP(), "date +%s")
-	guestEpoch := parseI64(strings.TrimSpace(res.Stdout))
+	sbxIP := h.SandboxMgmtIP()
+	var guestEpoch int64
+	for i := 0; i < 10; i++ {
+		res := sshGuest(h, sbxIP, "date +%s")
+		guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
+		if guestEpoch != 0 {
+			break
+		}
+		e2e.SleepCtx(5 * time.Second)
+	}
 	if guestEpoch == 0 || abs64(guestEpoch-hostEpoch) > 300 {
 		h.Failf("guest clock drift: host=%d guest=%d", hostEpoch, guestEpoch)
 	}

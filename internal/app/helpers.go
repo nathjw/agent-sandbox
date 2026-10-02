@@ -13,7 +13,6 @@ import (
 	"asb/internal/config"
 	"asb/internal/gateway"
 	"asb/internal/state"
-	"asb/internal/vmfactory"
 )
 
 // Small host-side helpers shared by the flows.
@@ -123,10 +122,26 @@ func itoa(n int) string {
 // importing guest deps.
 type vmfactoryAlias struct{ env *Env }
 
+// sandboxBuildInfoHash reads the SANDBOX content hash from build-info (the
+// value `vm build` maintains; the clone-time refresh.templateImageHash stamp
+// comes from the same computation). The previous re-render approach was
+// broken: without HostPubkey, Render left the pubkey token unresolved and
+// errored, TemplateHashes silently skipped the key, and the advisory was
+// unreachable (§11 step 7; found by the lifecycle E2E).
+func sandboxBuildInfoHash(env *Env) (string, error) {
+	bi, err := state.NewBuildInfoStore(env.StateRoot).Load()
+	if err != nil {
+		return "", err
+	}
+	entry := bi.Get(state.ImageKeySandbox)
+	if entry == nil {
+		return "", nil // unbuilt template → advisory stays silent
+	}
+	return entry.ContentHash, nil
+}
+
 func (v *vmfactoryAlias) sandboxHash() (string, error) {
-	b := &vmfactory.Builder{StateRoot: v.env.StateRoot, ArtifactsFS: Artifacts()}
-	hashes := b.TemplateHashes()
-	return hashes["sandbox"], nil
+	return sandboxBuildInfoHash(v.env)
 }
 
 // ProbeGitConfig reads user.name/email from the repo dir's git config.
