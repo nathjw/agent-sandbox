@@ -70,23 +70,49 @@ type repoMeta interface {
 // SyncGates evaluates the §12 gate table: --full implies --force and bypasses
 // the in-sync check; in-sync fires under --force too; dirty destination /
 // divergence / origin mismatch refuse without --force.
-func SyncGates(src, dst repoMeta, force, full bool) (bool, bool, string) {
+// SyncGates evaluates the §12 gate table. dstAhead is the divergence probe
+// (dst head is NOT an ancestor of src head — §12 step 3: "destination has
+// commits the source lacks"); pass nil to skip it.
+func SyncGates(src, dst repoMeta, force, full bool, dstAhead bool) (bool, bool, string) {
 	if full {
 		return true, false, ""
 	}
 	if src.IsGitRepo() && dst.IsGitRepo() &&
 		src.Branch() == dst.Branch() && src.Head() == dst.Head() &&
-		!dst.IsDirty() {
+		!src.IsDirty() && !dst.IsDirty() {
 		return true, true, "already in sync"
 	}
 	if dst.IsDirty() && !force {
 		return false, false, "destination has uncommitted changes"
+	}
+	if dstAhead && !force {
+		return false, false, "destination has commits the source lacks (diverged); --force resets the destination to the source HEAD"
 	}
 	if src.IsGitRepo() && dst.IsGitRepo() && src.Origin() != "" &&
 		dst.Origin() != "" && src.Origin() != dst.Origin() && !force {
 		return false, false, "origin mismatch"
 	}
 	return true, false, ""
+}
+
+// dstAheadOf evaluates the §12 divergence probe: dst head is NOT an ancestor
+// of src head (i.e. the destination has commits the source lacks).
+//   - dst head empty (unborn) → nothing to orphan → never diverged.
+//   - src head empty over a committed dst → the transfer would orphan the dst
+//     commits → diverged (fail-closed).
+//   - probe failure → fail closed (refuse without --force).
+func dstAheadOf(isAncestor func(dst, src string) (bool, error), dstHead, srcHead string) bool {
+	if dstHead == "" {
+		return false
+	}
+	if srcHead == "" {
+		return true
+	}
+	anc, err := isAncestor(dstHead, srcHead)
+	if err != nil {
+		return true // fail closed
+	}
+	return !anc
 }
 
 // readinessCheckAlias aliases the gateway check type for RunCheck.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"time"
 
 	"asb/internal/cli"
@@ -96,6 +97,19 @@ func orEmpty(s string) string {
 	return s
 }
 
+// exitCode runs a host command and returns just its exit status.
+func exitCode(name string, args ...string) (int, error) {
+	err := exec.Command(name, args...).Run()
+	if err == nil {
+		return 0, nil
+	}
+	ee, ok := err.(*exec.ExitError)
+	if !ok {
+		return -1, err
+	}
+	return ee.ExitCode(), nil
+}
+
 // SyncRun implements vm sync push|pull (§12): resolve workspace hostPath →
 // inspect both sides → gates → transfer.
 func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force, full bool, c ConsoleI) error {
@@ -138,7 +152,22 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 			hostMeta.IsGitRepo(), hostMeta.IsDirty(), hostMeta.Branch(), hostMeta.Head(), hostMeta.Origin(),
 			guestMeta.IsGitRepo(), guestMeta.IsDirty(), guestMeta.Branch(), guestMeta.Head(), guestMeta.Origin())
 	}
-	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full)
+	// §12 step 3 divergence probe: does the destination (guest) hold commits
+	// the source (host) lacks? `git merge-base --is-ancestor` IN-GUEST (the
+	// guest owns its objects). Exit mapping: 0 = dst IS ancestor (allow);
+	// 1 = dst NOT ancestor (diverged); ≥2 = the guest cannot resolve the
+	// src head — the host has commits the guest lacks, i.e. the normal
+	// fast-forward case (assume ancestor, allow). Transport errors fail
+	// closed via dstAheadOf.
+	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
+		exit, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("divergence",
+			fmt.Sprintf("cd %s && git merge-base --is-ancestor '%s' '%s'", ws.InVmPath, dst, src)), 30*time.Second)
+		if err != nil {
+			return false, err
+		}
+		return exit <= 1 && exit != 1, nil // 0 → ancestor; 1 → diverged; ≥2 → assume ancestor
+	}, guestMeta.Head(), hostMeta.Head())
+	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full, dstAhead)
 	if !allow {
 		return fmt.Errorf("sync push refused: %s (use --force to stash the destination, or --full)", reason)
 	}
@@ -161,7 +190,17 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	if err != nil {
 		return err
 	}
-	allow, inSync, reason := SyncGates(guestMeta, hostMeta, force, full)
+	// §12 step 3 divergence probe for pull: does the HOST hold commits the
+	// guest lacks? Probed host-side (the host owns its objects). Same exit
+	// mapping as push: ≥2 (unresolvable src head = guest ahead) → allow.
+	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
+		exit, err := exitCode("git", "-C", hostPath, "merge-base", "--is-ancestor", dst, src)
+		if err != nil {
+			return false, err
+		}
+		return exit <= 1 && exit != 1, nil
+	}, hostMeta.Head(), guestMeta.Head())
+	allow, inSync, reason := SyncGates(guestMeta, hostMeta, force, full, dstAhead)
 	if !allow {
 		return fmt.Errorf("sync pull refused: %s (use --force to stash the destination, or --full)", reason)
 	}
