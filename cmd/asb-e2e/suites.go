@@ -243,6 +243,8 @@ func runCore(h *e2e.Harness) {
 	if suffixBefore == "" || suffixBefore == suffixAfter {
 		h.Failf("recreate must use a FRESH suffix (%q → %q)", suffixBefore, suffixAfter)
 	}
+	// the recreate produced a NEW pair with a NEW mgmt lease — re-resolve
+	sbxIP = h.SandboxMgmtIP()
 	_, marker2 := guest("cat /data/workspace/default/e2e-marker.txt 2>/dev/null")
 	if !strings.Contains(marker2, "e2e-data-marker") {
 		h.Failf("/data marker did not survive recreate: %q", oneLineOut(marker2))
