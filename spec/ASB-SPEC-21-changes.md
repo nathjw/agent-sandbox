@@ -696,3 +696,20 @@ was exercised on real Hyper-V.
   bareword charset is a strict subset of the trigger list `[A-Za-z0-9._\-\/:]` — every other
   character (including `#`,`|`,`(`,`)`,`=`) triggers quoting; verified against real pwsh
   re-lexing.
+
+## 2026-10-02 — E2E-discovered issue: gateway→host local delivery on the egress plane (OPEN)
+
+The e2e network suite exposed that the host-services hop (gateway egress NIC → `192.168.63.1:<port>`)
+does not complete on the reference host, while the NAT-forwarded internet egress path through the
+SAME vNIC works (verified live: allowlisted egress → 200 through the proxy, immediately adjacent).
+Diagnosis (exhaustive, on-host): sink bound 0.0.0.0 and to the vNIC IP; host route correct
+(Find-NetRoute → vEthernet (asb-egress)); ARP REACHABLE both directions; gateway iptables policy
+ACCEPT with no relevant rules; Hyper-V extended ACLs cleared (hop still failed); NetNat removed
+(still failed); Windows Defender Firewall allow rule for the port (still failed) and no WFP drops
+logged. Conclusion: packets from a guest to the host vNIC's LOCAL listener are dropped at the
+vSwitch/WinNAT local-delivery layer on this host build — NAT forwarding works, local delivery does
+not. The PoC validated internet egress (P10) but not guest→host-local delivery on the egress plane.
+OPEN for design review: (a) confirm/fix on other hosts, (b) consider a separate host-services
+prefix/plane, (c) a NetNat local-delivery exemption. The sandbox-side proxy paths (allow/deny via
+Squid) and ALL other suites are unaffected. The suite's hostServices checks remain in place and
+will go green when the hop works.
