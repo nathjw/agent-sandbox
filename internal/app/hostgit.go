@@ -40,7 +40,10 @@ func inspectHostRepo(dir string) *hostRepoMeta {
 		return m
 	}
 	m.isGitRepo = true
-	m.branch = gitOut(dir, "branch") // via rev-parse below
+	// NOTE: `git branch` (bare) LISTS branches — the real read is the
+	// rev-parse below; this line is removed (it poisoned Branch() with a
+	// branch list, breaking the §12 in-sync/dirty gate comparisons)
+	_ = m
 	if b := gitOutDir(dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "" {
 		m.branch = b
 	}
