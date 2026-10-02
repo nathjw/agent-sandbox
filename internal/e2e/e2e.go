@@ -189,7 +189,9 @@ func (h *Harness) Fixture() {
 	if res.Exit != 0 && (strings.Contains(res.Stderr, "Insufficient system resources") || strings.Contains(res.Stderr, "Not enough memory")) {
 		fmt.Fprintf(os.Stderr, "[e2e] fixture create hit RAM limits; cleaning orphans + retrying once\n")
 		h.cleanOrphanVMs(id)
-		time.Sleep(10 * time.Second)
+		// a just-stopped template VM (vm build ran moments before) holds its
+		// memory grant briefly — wait it out before the retry
+		time.Sleep(60 * time.Second)
 		res = h.Run("fixture-new-retry", "", "vm", "new", "--profile", "default", "--agent", "claude",
 			"--name", id, "--memory", "2G")
 	}
