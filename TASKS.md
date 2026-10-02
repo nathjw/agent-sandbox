@@ -104,7 +104,17 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 - ENV (not product): Windows Firewall auto-created per-program Inbound BLOCK rules (dismissed
   "Query User" prompts) for asb-e2e.exe/python.exe/pwsh.exe — root cause of the hostServices
   hop; fix script scripts/dev/fix-firewall-blocks.ps1 (one elevated run, user action).
-- NEXT STEPS (in order): (1) USER: run scripts/dev/fix-firewall-blocks.ps1 elevated (one shot);
+- sync divergence probe LIVE re-verification found bug #12: the exit-code mapping
+  (`exit <= 1 && exit != 1`) was true only for 0, so a src head UNKNOWN to the destination
+  (exit ≥2 = the normal forward/fast-forward case) was refused as diverged. Fixed with
+  mergeBaseAncestor (0=ancestor, 1=diverged, 3=dst unresolvable fail-closed, ≥2=forward case
+  allow; cat-file -e gates the dst object). Unit-tested + live-verified all paths: in-sync
+  no-op, fast-forward push lands, diverged refuses, guest-WIP pull lands (6e7da5a).
+- lifecycle found bug #11: the §11 step-7 template-stale advisory was UNREACHABLE (re-render
+  without HostPubkey → Render error → sandboxHash "" → guard no-op). Fixed: advisory now
+  reads the build-info contentHash; verified live (fires on bump, silent when in-sync) (8aa5e49).
+- NEXT STEPS (in order): (1) USER: run scripts/dev/fix-firewall-blocks.ps1 elevated (one shot; §21
+  entry already updated to RESOLVED with the root cause); (2) rerun secrets suite;
   (2) rerun secrets suite (stdin fix in place; injection probe rides the hop); (3) rerun network
   suite (hostServices hop should go green → flip §21 entry to RESOLVED); (4) full -suite=full
   sweep + record results; (5) follow-up group-membership-only elevation task (planned, not now)
