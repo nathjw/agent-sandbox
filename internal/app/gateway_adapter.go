@@ -27,7 +27,7 @@ const (
 	squidSecretPath      = "/etc/squid/secret.conf"
 	caPemPath            = "/etc/squid/ssl_cert/asb-ca.pem"
 	proxyPort            = "3128"
-	gatewayProbeTimeout  = 30 * time.Second
+	gatewayProbeTimeout  = 60 * time.Second
 	gatewayProbeInterval = 1 * time.Second
 )
 
@@ -140,7 +140,7 @@ func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	checks := gateway.ReadinessChecklist(g.GatewayIP)
 	for _, check := range checks {
 		exit, stdout, _, err := g.Guest.execRoot(ctx,
-			guest.RootBashScriptInvocation("readiness", check.Cmd), 15*time.Second)
+			guest.RootBashScriptInvocation("readiness", check.Cmd), 30*time.Second)
 		if err != nil {
 			return fmt.Errorf("%s: %w", check.Name, err)
 		}
