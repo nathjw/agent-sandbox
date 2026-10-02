@@ -224,7 +224,9 @@ func (h *Harness) Teardown() {
 		return
 	}
 	h.Run("fixture-delete", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
-	if h.Opts.Root == "" {
+	// a failed run RETAINS the state root (logs are the debugging surface);
+	// -keep retains it on success too
+	if h.Opts.Root == "" && len(h.failures) == 0 {
 		_ = os.RemoveAll(h.Root)
 	}
 }
