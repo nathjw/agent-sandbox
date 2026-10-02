@@ -226,19 +226,29 @@ func verbSecret(env *app.Env, args []string) int {
 				Bindings    []jsonBinding `json:"bindings"`
 			}
 			out := map[string]any{"scope": scopeName(scope), "secrets": []jsonSecret{}}
+			// pointers SLICE: build the full list first, then store the deref'd
+			// values — appending *js before Bindings is filled produced
+			// `bindings: null` for every secret (bug #14, found by the e2e
+			// secrets suite's §23 binding-metadata assertion).
+			order := []*jsonSecret{}
 			seen := map[string]*jsonSecret{}
 			for _, b := range bindings {
 				js, ok := seen[b.LogicalName]
 				if !ok {
 					js = &jsonSecret{LogicalName: b.LogicalName}
 					seen[b.LogicalName] = js
-					out["secrets"] = append(out["secrets"].([]jsonSecret), *js)
+					order = append(order, js)
 				}
 				js.Bindings = append(js.Bindings, jsonBinding{
 					TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
 					Scheme: b.Scheme, BasicUsername: b.BasicUsername,
 				})
 			}
+			secretList := make([]jsonSecret, 0, len(order))
+			for _, js := range order {
+				secretList = append(secretList, *js)
+			}
+			out["secrets"] = secretList
 			fmt.Fprintln(c.Out, jsonOut(out))
 			return cli.ExitOK
 		}
