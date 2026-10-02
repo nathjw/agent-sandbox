@@ -242,7 +242,7 @@ func (g *GuestAdapter) PushBundle(ctx context.Context, hostPath, guestPath strin
 
 // InspectRepo runs inspect-repo.sh in-guest (shape 2, agent user, §12/M17).
 func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncMetadata, error) {
-	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/inspect-repo.sh", inVmPath)
+	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/inspect-repo.sh", inVmPath, "ASB_SYNC_METADATA")
 	if err != nil {
 		return nil, err
 	}
