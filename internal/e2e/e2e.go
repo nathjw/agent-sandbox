@@ -300,19 +300,37 @@ func (h *Harness) wireTemplateCache() error {
 	// REJECTS world-readable private keys ("Bad permissions"), so after the
 	// copy the ACL is re-tightened to the current user (icacls /inheritance:r
 	// /grant:r "$env:USERNAME:F").
-	if err := copyTree(filepath.Join(cache, "ssh"), filepath.Join(h.Root, "ssh")); err != nil {
-		return fmt.Errorf("share ssh key: %w", err)
+	// CLI-managed SSH key: copied with ACL PRESERVATION (Copy-Item carries
+	// the source's user-only ACL; a fresh os.WriteFile would inherit the
+	// parent dir's ACL and Windows OpenSSH rejects world-readable keys).
+	sshDir := filepath.Join(h.Root, "ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		return err
 	}
-	tightenSSHACL(filepath.Join(h.Root, "ssh", "id_ed25519"))
+	for _, name := range []string{"id_ed25519", "id_ed25519.pub"} {
+		src := filepath.Join(cache, "ssh", name)
+		if _, err := os.Stat(src); err != nil {
+			return fmt.Errorf("share ssh key: %w", err)
+		}
+		dst := filepath.Join(sshDir, name)
+		if err := exec.Command("pwsh", "-NoProfile", "-Command",
+			fmt.Sprintf("Copy-Item -LiteralPath %q -Destination %q -Force", src, dst)).Run(); err != nil {
+			return fmt.Errorf("copy ssh key %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
 // tightenSSHACL restricts one file's ACL to the current user (OpenSSH
-// private-key requirement on Windows).
+// private-key requirement on Windows). sudo/ elevated contexts resolve the
+// user via `whoami` (USERNAME may differ from the token's account).
 func tightenSSHACL(path string) {
-	cmd := exec.Command("icacls", path, "/inheritance:r", "/grant:r",
-		os.Getenv("USERNAME")+":F")
-	_ = cmd.Run()
+	user, err := exec.Command("cmd", "/c", "whoami").Output()
+	if err != nil || len(user) == 0 {
+		user = []byte(os.Getenv("USERNAME"))
+	}
+	_ = exec.Command("icacls", path, "/inheritance:r", "/grant:r",
+		strings.TrimSpace(string(user))+":F").Run()
 }
 
 // copyTree copies one file or a directory tree (dst created; best-effort

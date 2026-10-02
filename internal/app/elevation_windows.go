@@ -39,7 +39,10 @@ func inHyperVAdmins(token windows.Token) bool {
 	var isMember int32
 	// CheckTokenMembership(tokenHandle, sidToCheck, &isMember); a NULL token
 	// handle checks the caller's effective token — we pass our own handle.
-	r1, _, _ := procCheckTokenMembership.Call(uintptr(token), uintptr(unsafe.Pointer(sid)), uintptr(unsafe.Pointer(&isMember)))
+	// CheckTokenMembership(NULL, ...) checks the caller EFFECTIVE token (the
+	// canonical usage; OpenCurrentProcessToken returns a pseudo-handle that is
+	// NOT valid for this API).
+	r1, _, _ := procCheckTokenMembership.Call(0, uintptr(unsafe.Pointer(sid)), uintptr(unsafe.Pointer(&isMember)))
 	return r1 != 0 && isMember != 0
 }
 

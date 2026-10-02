@@ -35,6 +35,8 @@ if ($Release) {
 New-Item -ItemType Directory -Force -Path .\bin | Out-Null
 go build @extra -ldflags $ldflags -o .\bin\asb.exe ./cmd/asb
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
+go build @extra -ldflags $ldflags -o .\bin\asb-e2e.exe ./cmd/asb-e2e
+if ($LASTEXITCODE -ne 0) { throw "asb-e2e build failed" }
 
-Write-Host "built .\bin\asb.exe"
+Write-Host "built .\bin\asb.exe + .\bin\asb-e2e.exe"
 & .\bin\asb.exe version
