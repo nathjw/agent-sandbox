@@ -66,7 +66,7 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
   unresolvable = normal fast-forward case → allow; transport failure fails closed). Unit tests
   in gate_types_test.go cover the full gate table.
 - [x] lifecycle: PASS (2026-10-02, 2nd run). First run found real product bug #11: the §11 step-7 template-stale advisory was UNREACHABLE — driftAdvisories recomputed the template hash via a re-render WITHOUT HostPubkey, Render errored on the unresolved token, TemplateHashes silently skipped the key, and the `current != ""` guard made the compare a no-op. Fixed: the advisory now reads the build-info contentHash (the value `vm build` maintains; the clone stamp comes from the same computation), unit-tested in gate_types_test.go (8aa5e49). Also fixed the harness clock-check race (sandbox SSH needs a few seconds post-start — retry x10 @5s). Verified live: the advisory now fires on a bumped contentHash and stays silent when in-sync.
-- [~] secrets: FIRST RUN DONE (2026-10-02) — 6 failures, 2 causes: (a) HARNESS BUG (fixed, commit 1c4a8a8): runWithStdin was a stub discarding stdin (secret add reads the value from stdin, §14; never argv) — now wired via Harness.RunWithStdin; (b) the sink-probe rides the SAME firewall block-rule root cause (asb-e2e.exe owns the sink listener) — injection re-verified after the elevated firewall fix + suite rerun. Suite NOT yet green.
+- [~] secrets: 2nd+3rd runs done (2026-10-02). ALL product paths verified green except the sink-network hop: stdin add (presets + custom) ✅ | list metadata-only, no value leak ✅ | list --json binding metadata ✅ (bug #14 fixed: copy-before-fill rendered `bindings: null` for every secret — c4658c5) | injection rendered on the gateway (request_header_add Bearer <value> scoped asb_src + deny-first, live-read from secret.conf) ✅ | remove ✅ | ONLY the final gateway→192.168.63.1:<sink> hop fails — the confirmed host-platform defect (§21), not a product gap. Suite will go fully green on a healthy host or via the hsvc-switch plan.
 - [x] mount: PASS (2026-10-02) — guest-side checks green (smbd unit present + enabled by the mount flow); host SMB mapping remains the documented §21 deviation on this build (host client refuses VMnet outbound); suite asserts the guest path and records the deviation rather than failing.
 - [ ] run all suites; fix every issue found; record results in TASKS.md
 
@@ -119,16 +119,23 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
   mergeBaseAncestor (0=ancestor, 1=diverged, 3=dst unresolvable fail-closed, ≥2=forward case
   allow; cat-file -e gates the dst object). Unit-tested + live-verified all paths: in-sync
   no-op, fast-forward push lands, diverged refuses, guest-WIP pull lands (6e7da5a).
+- secrets suite found bug #14: `secret list --json` rendered `bindings: null` for every
+  secret (copy-before-fill: the struct was deref-copied into the slice before Bindings was
+  appended). Pointer-slice + ordered materialisation; live-verified (c4658c5).
 - lifecycle found bug #11: the §11 step-7 template-stale advisory was UNREACHABLE (re-render
   without HostPubkey → Render error → sandboxHash "" → guard no-op). Fixed: advisory now
   reads the build-info contentHash; verified live (fires on bump, silent when in-sync) (8aa5e49).
-- NEXT STEPS (in order): (1) USER: run scripts/dev/fix-firewall-blocks.ps1 elevated (one shot; §21
-  entry already updated to RESOLVED with the root cause); (2) rerun secrets suite;
-  (2) rerun secrets suite (stdin fix in place; injection probe rides the hop); (3) rerun network
-  suite (hostServices hop should go green → flip §21 entry to RESOLVED); (4) full -suite=full
-  sweep + record results; (5) follow-up group-membership-only elevation task (planned, not now)
+- NEXT STEPS (in order): (1) ELEVATED probe (decides the hop architecture, 2 min):
+  New-NetIPAddress -InterfaceAlias 'vEthernet (asb-net-manprobe)' -IPAddress 10.88.0.1 -PrefixLength 24;
+  Remove-NetIPAddress -InterfaceAlias 'vEthernet (asb-egress)' -IPAddress 10.99.99.1 -Confirm:$false
+  (cleanup); then attach any VM NIC to asb-net-manprobe + guest→10.88.0.1 probe — pass = hsvc-
+  switch plan GO; fail = switch-wide defect, host services degrade with a status warning on this
+  host; (2) if probe passes: implement the §21 hsvc-switch plan (ensure-network + 4th gateway NIC +
+  §04/05/07/13 constant updates + e2e); (3) full -suite=full sweep + record results; (4) follow-up
+  group-membership-only elevation task (planned, not now)
 - SUITE SCOREBOARD (2026-10-02): core PASS | sync PASS | lifecycle PASS | mount PASS | secrets
-  6 FAIL (stdin stub fixed; injection probe awaits hop fix) | network partial (allowlist/gateway-
+  green-except-hop (bug #14 fixed; injection verified at the gateway layer) | network partial
+  (allowlist/gateway-logs PASS; hop checks blocked by the HOST defect, §21)
   logs PASS; hostServices hop checks pending the firewall fix)
 Rationale: sudo was a pain point in a previous asb-like app (per-prompt friction, ACL/ownership
 mismatches between the elevated and unelevated contexts, environment drift). Hyper-V
