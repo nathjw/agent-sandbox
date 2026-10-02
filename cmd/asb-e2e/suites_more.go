@@ -121,7 +121,10 @@ func runSync(h *e2e.Harness) {
 	}
 	forced := h.Run("sync-push-force", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1", "--force")
 	h.ExpectExit(forced, 0, "sync push --force")
-	// pull: guest change → host
+	// pull: guest change → host. The host dir carries WIP from the earlier
+	// dirty-refusal append — stash it so the pull's destination is clean
+	// (the host IS the pull destination; §12 gates).
+	hostGit(repo, "stash", "push", "--include-untracked", "-m", "e2e pre-pull")
 	sshGuest(h, sbxIP, "cd /data/workspace/repo1 && git config user.name t && git config user.email t@t && echo pulled-line >> README.md")
 	h.ExpectExit(h.Run("sync-pull-clean-host", "", "vm", "sync", "pull", h.FixtureID, "-w", "repo1"), 0, "sync pull (clean host)")
 	hostRead, _ := os.ReadFile(filepath.Join(repo, "README.md"))

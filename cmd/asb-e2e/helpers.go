@@ -203,3 +203,9 @@ var (
 	_ = fmt.Sprintf
 	_ = time.Second
 )
+
+// hostGit runs one git command in the repo (test helper).
+func hostGit(repo string, args ...string) {
+	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	_ = cmd.Run()
+}
