@@ -30,6 +30,7 @@ type Harness struct {
 	KeyPath   string
 	logDir    string
 	failures  []string
+	fatal     bool
 	started   time.Time
 }
 
@@ -136,6 +137,8 @@ func (h *Harness) Failures() []string { return h.failures }
 // Fatalf records + panics (setup-only failures).
 func (h *Harness) Fatalf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
+	h.fatal = true // Teardown must retain the root (logs survive)
+	fmt.Fprintf(os.Stderr, "SETUP FAIL: %s\n", msg)
 	panic("e2e setup failed: " + msg)
 }
 
@@ -226,7 +229,7 @@ func (h *Harness) Teardown() {
 	h.Run("fixture-delete", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
 	// a failed run RETAINS the state root (logs are the debugging surface);
 	// -keep retains it on success too
-	if h.Opts.Root == "" && len(h.failures) == 0 {
+	if h.Opts.Root == "" && len(h.failures) == 0 && !h.fatal {
 		_ = os.RemoveAll(h.Root)
 	}
 }
