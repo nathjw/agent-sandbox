@@ -106,11 +106,12 @@ func runSync(h *e2e.Harness) {
 	if !strings.Contains(res.Stdout, "host push change") {
 		h.Failf("push did not land in guest (out %q)", oneLineOut(res.Stdout))
 	}
-	// in-sync no-op: commit the host WIP so both sides are clean (§12 step 4:
-	// "no source WIP, clean destination") — with source WIP present a re-push
-	// legitimately re-syncs
+	// in-sync no-op (§12 step 4: same branch+HEAD, no source WIP, clean dst):
+	// commit the host WIP FIRST, then push (syncs the commit), then the
+	// second push must hit the no-op.
 	hostGit(repo, "add", "-A")
 	hostGit(repo, "commit", "-m", "wip", "--allow-empty")
+	h.ExpectExit(h.Run("sync-push-commit", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1"), 0, "sync push (post-commit)")
 	noop := h.Run("sync-push-noop", repo, "vm", "sync", "push", h.FixtureID, "-w", "repo1")
 	h.ExpectExit(noop, 0, "sync push (2nd)")
 	h.ExpectOut(noop, "already in sync", "in-sync no-op message")
