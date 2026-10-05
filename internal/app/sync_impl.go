@@ -108,9 +108,12 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 // workspace onto branch@head and replays the WIP (cherry-pick -n + reset —
 // deletions land unstaged, mirror semantics §12 step 8).
 func reshapeGuestRepo(ctx context.Context, sb *GuestAdapter, inVmPath string, meta map[string]string) error {
-	// fetch (never a clone-in-place; agent-home/ must survive)
+	// fetch (never a clone-in-place; agent-home/ must survive). Branches
+	// land under refs/asb-fx/* — fetching INTO refs/heads/* refuses for the
+	// currently-checked-out branch; the reshape checkout moves the head from
+	// the fetched SHAs directly (the objects are what the bundle carries).
 	fetch := fmt.Sprintf(
-		"cd %s && git fetch /tmp/asb-sync.bundle '+refs/heads/*:refs/heads/*' '+refs/asb/sync:refs/asb/sync'",
+		"cd %s && git fetch /tmp/asb-sync.bundle '+refs/heads/*:refs/asb-fx/*' '+refs/asb/sync:refs/asb/sync'",
 		guest.POSIXSingleQuote(inVmPath))
 	// agent-user exec (§12: the workspace is agent-owned; F-32)
 	if exit, _, stderr, err := sb.execAgent(ctx, fetch, 120*time.Second); err != nil || exit != 0 {
