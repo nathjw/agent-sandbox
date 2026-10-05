@@ -266,10 +266,11 @@ func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, 
 	return c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: strings.Contains(finalPath, "secret")})
 }
 
-// pushScript uploads an embedded guest script to /tmp and runs it as root
-// with positional args (shape 1 with a base64-shielded body).
+// pushScript uploads an embedded guest script to /tmp and runs it as ROOT
+// with positional args (shape 1). The §12 sync scripts use pushScriptAs
+// (agent user) explicitly.
 func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args ...string) (int, string, string, error) {
-	return g.pushScriptAs(ctx, false, scriptName, args...)
+	return g.pushScriptAs(ctx, true, scriptName, args...)
 }
 
 // pushScriptAs: root=false runs the script as the AGENT user (§12: the sync
