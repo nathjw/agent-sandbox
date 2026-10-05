@@ -67,3 +67,43 @@ func TestHostServicesPreCheckReturnsExportedType(t *testing.T) {
 	// env-dependent — so assert the type used at the site via build-time check)
 	var _ *ElevationRequired = &ElevationRequired{}
 }
+
+// F-9: adoption must REUSE the adopted octet (§10 preflight 9: octet/IPs ride
+// along). The stamp used to happen only inside newState (post-allocation),
+// making the allocateOctet adopt branch unreachable — a sandbox created in
+// between silently renumbered the adopted pair.
+func TestAdoptionStampsOctetBeforeAllocation(t *testing.T) {
+	root := t.TempDir()
+	o := &CreateOrchestrator{Env: &Env{StateRoot: root}, adoptingOctet: -1}
+	// a state on disk with octet 7 (the adopted one)
+	st := &state.State{SchemaVersion: state.SchemaVersion, ID: "adoptee", VMS: &state.VMS{CIDROctet: 7}}
+	if err := state.NewStore(o.Env.SandboxDir("adoptee")).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	// another sandbox took octet 2 (a LOWER free octet than 7)
+	other := &state.State{SchemaVersion: state.SchemaVersion, ID: "other", VMS: &state.VMS{CIDROctet: 2}}
+	if err := state.NewStore(o.Env.SandboxDir("other")).Save(other); err != nil {
+		t.Fatal(err)
+	}
+	// PreFlight stamps o.adoptingOctet from the adopted state
+	o.preFlightStampOctetForTest("adoptee")
+	got, err := o.allocateOctet("adoptee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 7 {
+		t.Errorf("allocateOctet on adopt = %d, want the adopted 7 (renumbered → egress IP drift)", got)
+	}
+}
+
+// preFlightStampOctetForTest replicates PreFlight's adoption stamp (the live
+// PreFlight needs Hyper-V deps; the stamp itself is pure).
+func (o *CreateOrchestrator) preFlightStampOctetForTest(id string) {
+	st, err := state.NewStore(o.Env.SandboxDir(id)).Load()
+	if err != nil || st == nil || st.VMS == nil {
+		return
+	}
+	if st.VMS.CIDROctet > 0 {
+		o.adoptingOctet = st.VMS.CIDROctet
+	}
+}

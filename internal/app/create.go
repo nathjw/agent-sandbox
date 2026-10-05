@@ -98,6 +98,14 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 			"sandbox '%s' exists — run 'asb vm delete %s' first", in.ID, in.ID)
 	}
 	// ADOPT: preserve config/workspaces/workspaceDisk/security; replace vms
+	// (§10 preflight 9: the octet/IPs RIDE ALONG — stamp the adopted octet so
+	// allocateOctet returns it; the stamp used to live only in newState
+	// (post-allocation), making the adopt branch unreachable and adoption
+	// silently renumbering the pair when another sandbox had taken the
+	// lowest-free octet in between — F-9).
+	if st.VMS != nil && st.VMS.CIDROctet > 0 {
+		o.adoptingOctet = st.VMS.CIDROctet
+	}
 	sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, &vmfactory.Sizing{
 		CPUs:               st.Config.Sizing.CPUs,
 		MemoryBytes:        st.Config.Sizing.MemoryBytes,
