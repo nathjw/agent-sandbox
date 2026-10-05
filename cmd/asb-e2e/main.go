@@ -91,6 +91,7 @@ func runAll(opts e2e.Options) int {
 			fmt.Fprintf(os.Stderr, "harness: %v\n", err)
 			return 1
 		}
+		h.Chained = true
 		// the fixture is created ONCE (first suite); later suites reuse it
 		if s == "core" {
 			h.Fixture()
