@@ -35,6 +35,9 @@ const PwshBinary = "pwsh"
 // Runner executes embedded PowerShell scripts with positional arguments.
 type Runner struct {
 	binary string
+	// DebugLog (optional) receives one redacted line per invocation (§23
+	// debug surface: PowerShell argv logged with values redacted). Nil = off.
+	DebugLog func(line string)
 }
 
 // NewRunner returns a runner using pwsh.
@@ -82,6 +85,9 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 		"-Command", "& { " + scriptBody + " }", "--"}
 	for _, a := range args {
 		argv = append(argv, Escape(a))
+	}
+	if r.DebugLog != nil {
+		r.DebugLog(fmt.Sprintf("powershell script=%q args=%d timeout=%s", firstLine(scriptBody), len(args), defaultRunTimeout))
 	}
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()

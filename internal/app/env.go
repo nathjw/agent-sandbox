@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	asb "asb"
 	"asb/internal/cli"
@@ -87,7 +89,23 @@ func Elevated() bool { return elevatedToken() }
 
 // ProbeHyperV is the availability probe on the Env (exit 4 when unavailable).
 func (e *Env) ProbeHyperV() error {
-	return NewService(e).ProbeHyperV(context.Background())
+	// negative results re-probe every run (§vm-factory); a POSITIVE probe
+	// persists the availability marker (§01: .hyperv-available.json) for
+	// operators + the §22 skip-if-no-HyperV machinery
+	if err := NewService(e).ProbeHyperV(context.Background()); err != nil {
+		_ = os.Remove(e.HypervMarkerPath())
+		return err
+	}
+	marker := `{"probe":"ok","ts":"` + time.Now().UTC().Format(time.RFC3339) + "\"}\n"
+	if err := os.WriteFile(e.HypervMarkerPath(), []byte(marker), 0o600); err != nil {
+		_ = os.Remove(e.HypervMarkerPath())
+	}
+	return nil
+}
+
+// HypervMarkerPath is the Hyper-V availability marker (§01).
+func (e *Env) HypervMarkerPath() string {
+	return filepath.Join(e.StateRoot, ".hyperv-available.json")
 }
 
 // EnsureFirstRun performs the implicit first-run seeding (§23).
@@ -100,7 +118,14 @@ func NewService(e *Env) *hyperv.Service {
 	hyperv.SetLoader(func(name string) ([]byte, error) {
 		return fs.ReadFile(asbArtifacts(), name)
 	})
-	return hyperv.NewService(hyperv.NewRunner())
+	r := hyperv.NewRunner()
+	if e.Debug {
+		// §23 debug surface: PowerShell invocations logged (script + arg
+		// COUNT; values never logged — the redaction invariant holds because
+		// the line carries no argv values at all)
+		r.DebugLog = func(line string) { invLogLine(e, line) }
+	}
+	return hyperv.NewService(r)
 }
 
 // asbArtifacts returns the embedded artifact tree (wired once).
@@ -135,3 +160,17 @@ func (e *Env) ResolveVMIP() func(string) (string, error) {
 // globalEnvStateRoot is set by ResolveEnv (agent-seed helper reads it; the
 // CLI is single-invocation so a package-level is safe).
 var globalEnvStateRoot string
+
+// invLogLine appends one line to the invocation's file log (the main wiring
+// opens one per invocation; lines arrive via hyperv runner debug hooks).
+var invLogSink atomic.Pointer[firstrun.InvLog]
+
+// SetInvLog wires the per-invocation log sink (main calls this after
+// OpenInvLog; nil = the sink is off).
+func SetInvLog(l *firstrun.InvLog) { invLogSink.Store(l) }
+
+func invLogLine(e *Env, line string) {
+	if l := invLogSink.Load(); l != nil {
+		l.Line("%s", line)
+	}
+}

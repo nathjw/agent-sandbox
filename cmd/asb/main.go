@@ -7,6 +7,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/firstrun"
 )
 
 func main() {
@@ -39,7 +40,22 @@ func run(args []string) int {
 		printUsage(env.Console)
 		return cli.ExitUsage
 	}
-	return runVM(env, rest[1:])
+	// §02 logging: one file log per invocation (<stamp>-<verb>.log under
+	// logs/; --debug/ASB_DEBUG raises the level, §23). Nil-safe: a failed
+	// open silently disables the file log (console output remains).
+	verb := "vm"
+	if len(rest) > 1 {
+		verb = "vm-" + rest[1]
+	}
+	invLog := firstrun.OpenInvLog(env.StateRoot, verb)
+	if env.Debug {
+		invLog.Line("debug=1 state_root=%s", env.StateRoot)
+	}
+	app.SetInvLog(invLog)
+	code := runVM(env, rest[1:])
+	app.SetInvLog(nil)
+	invLog.Close(code)
+	return code
 }
 
 func printUsage(c *consoleOut) {
