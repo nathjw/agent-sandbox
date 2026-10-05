@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -175,8 +176,10 @@ func hostPathOf() *string {
 	return nil
 }
 
-// resolveGitIdentity: host git config → persisted → prompt skipped in
-// non-tty (§10 preflight 5; interactive prompt lands up front).
+// resolveGitIdentity (§10 preflight 5): persisted → host git config →
+// INTERACTIVE prompt on a TTY (persisted after answer) → generic fallback in
+// non-tty contexts (e2e/CI create proceeds; the operator can persist
+// ~/.asb/git-identity.json and a warm run re-applies).
 func resolveGitIdentity(env *app.Env, hostPath *string, c *cli.Console) state.GitIdentity {
 	if id, err := app.LoadGitIdentity(env.StateRoot); err == nil {
 		return *id
@@ -188,10 +191,38 @@ func resolveGitIdentity(env *app.Env, hostPath *string, c *cli.Console) state.Gi
 			return id
 		}
 	}
-	// non-interactive fallback: generic identity (create proceeds; the guest
-	// git identity can be re-applied by a warm run after the operator persists
-	// ~/.asb/git-identity.json)
+	if name, email, ok := promptGitIdentity(); ok && name != "" && email != "" {
+		id := state.GitIdentity{Name: name, Email: email}
+		_ = app.SaveGitIdentity(env.StateRoot, &id)
+		return id
+	}
 	return state.GitIdentity{Name: "asb", Email: "asb@agent-sbx.local"}
+}
+
+// promptGitIdentity reads name + email from the TTY (§10 preflight 5:
+// "interactive prompt (persisted after answer)"). ok=false when stdin is not
+// a character device (piped/e2e) — the caller falls back.
+func promptGitIdentity() (name, email string, ok bool) {
+	fi, err := os.Stdin.Stat()
+	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
+		return "", "", false
+	}
+	c := cli.NewConsole()
+	fmt.Fprintln(c.Out, "no git identity found — the sandbox's git commits need a name + email")
+	fmt.Fprint(c.Out, "git user.name: ")
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && line == "" {
+		return "", "", false
+	}
+	name = strings.TrimSpace(line)
+	fmt.Fprint(c.Out, "git user.email: ")
+	line, err = reader.ReadString('\n')
+	if err != nil && line == "" {
+		return "", "", false
+	}
+	email = strings.TrimSpace(line)
+	return name, email, true
 }
 
 func probeGitConfig(dir string) (name, email string) {
