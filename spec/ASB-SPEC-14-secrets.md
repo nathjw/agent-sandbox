@@ -54,7 +54,7 @@ host temp) → `squid -k parse` → swap → reconfigure. Sandbox source IP scop
 
 ## UX
 
-- `add`: hidden prompt (term.ReadPassword) or `--stdin`; never argv; prints a hint
+- `add`: value rides STDIN — piped stdin is read directly; on a TTY a plain (non-hidden) bufio prompt is used (no term.ReadPassword dependency); never argv; prints a hint
   ("applies to every sandbox on next run/new").
 - `list [<scope>] [--json]`: names + binding metadata only.
 - `remove <scope> <name>`: deletes the value file + any binding metadata.

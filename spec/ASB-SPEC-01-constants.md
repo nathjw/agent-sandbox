@@ -122,7 +122,7 @@ hardcode these; everything is referenced from here.
 | SFTP/transfer | 60 (bundle transfers use the sync budgets) |
 | Captured SSH exec | default unbounded; per-call opt-in (GuestCommandTimeout) |
 | Netplan detached apply route-settle poll | bounded (see §network-model) |
-| Gateway readiness probe | 30 total, 1 s interval |
+| Gateway readiness probe | 60 total, 1 s interval (30 was too tight on cold first-start; squid first-start poll-with-retry needs the headroom) |
 | MASQUERADE script exec | 60 |
 
 ## Size-string grammar (disk/memory args)
