@@ -105,9 +105,18 @@ func (s *Store) saveLocked(st *State) error {
 	if err := os.WriteFile(s.tmpPath(), raw, 0o600); err != nil {
 		return err
 	}
-	// rotate: previous → .bak (best-effort; first save has no previous)
-	_ = os.Rename(s.Path(), s.bakPath())
+	// rotate: previous → .bak via COPY, never rename (F-1: the rename moved
+	// the primary out first, so a failed final rename left state.json ABSENT
+	// — a lock-free concurrent Load holding the file open across the window
+	// caused a sharing violation exactly there). Copy keeps the primary in
+	// place at all times; .bak staleness is at most one save.
+	if raw, err := os.ReadFile(s.Path()); err == nil {
+		_ = os.WriteFile(s.bakPath(), raw, 0o600)
+	}
 	if err := os.Rename(s.tmpPath(), s.Path()); err != nil {
+		// the final rename CAN still fail on a concurrent reader (Windows
+		// sharing violation) — the primary is intact, so fail WITHOUT having
+		// destroyed anything
 		return fmt.Errorf("replace state.json: %w", err)
 	}
 	return nil

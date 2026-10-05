@@ -25,9 +25,13 @@ func acquireLock(path string) (release func(), err error) {
 			0,
 		)
 		if e == nil {
+			// NEVER delete the lock file on release (F-1: a waiter opening the
+			// lock during the delete-pending window gets ERROR_ACCESS_DENIED,
+			// which this loop treats as fatal — spurious "open state lock:
+			// Access is denied"). The empty lock file stays; CreateFile opens
+			// it for the next waiter.
 			return func() {
 				_ = windows.CloseHandle(h)
-				_ = os.Remove(path)
 			}, nil
 		}
 		if e != windows.ERROR_SHARING_VIOLATION {

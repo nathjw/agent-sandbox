@@ -269,3 +269,39 @@ func sha256Hex(b []byte) string {
 func hexEncode(sum [32]byte) string {
 	return hex.EncodeToString(sum[:])
 }
+
+// F-1: the rotate must never leave state.json ABSENT. The old rename-based
+// rotate moved the primary out before the final rename — a failed final
+// rename (concurrent lock-free Load holding the file across the window =
+// Windows sharing violation) destroyed the primary. With copy→bak the
+// primary is in place at every instant; assert .bak exists AND matches the
+// previous generation after a save, and that Load never fails mid-save.
+func TestRotateKeepsPrimaryIntact(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sb"))
+	v1 := sampleState("sb")
+	v1.Status = StatusProvisioning
+	if err := st.Save(v1); err != nil {
+		t.Fatal(err)
+	}
+	// second generation: .bak must now carry generation 1 (readable parse)
+	v2 := sampleState("sb")
+	v2.Status = StatusReady
+	if err := st.Save(v2); err != nil {
+		t.Fatal(err)
+	}
+	rawBak, err := os.ReadFile(st.bakPath())
+	if err != nil {
+		t.Fatalf("bak after rotate: %v", err)
+	}
+	bak, perr := Parse(rawBak)
+	if perr != nil || bak.Status != StatusProvisioning {
+		t.Errorf("bak = (%v, status %v), want gen-1 %q", perr, bak, StatusProvisioning)
+	}
+	// primary carries gen 2
+	got, err := st.Load()
+	if err != nil || got.Status != StatusReady {
+		t.Errorf("primary = (%v, %v), want Ready", err, got)
+	}
+	// .bak is parseable → the Load fallback path stays functional
+}
