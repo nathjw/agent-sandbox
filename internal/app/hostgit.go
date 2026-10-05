@@ -83,7 +83,7 @@ func gitOutDir(dir string, args ...string) string {
 // temp index (GIT_INDEX_FILE) + add -A + write-tree + commit-tree on
 // refs/asb/sync + bundle create.
 func exportHostBundle(hostPath string) (bundlePath string, meta map[string]string, err error) {
-	tmp := tempPath("asb-sync-host.bundle")
+	tmp := uniqueTempPath("asb-sync-host.bundle")
 	meta = map[string]string{}
 	meta["branch"] = gitOutDir(hostPath, "rev-parse", "--abbrev-ref", "HEAD")
 	meta["head"] = gitOutDir(hostPath, "rev-parse", "HEAD")
@@ -94,7 +94,7 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	// guest installer's `cherry-pick -n ""` then failed with a misleading
 	// install-repo-bundle exit long after the real cause. Fail HERE with the
 	// git-level context instead.
-	idx := tempPath("asb-sync-index")
+	idx := uniqueTempPath("asb-sync-index")
 	defer func() { _ = os.Remove(idx) }()
 	snap := hostSnapshotCommit(hostPath, idx)
 	if snap == "" {
@@ -242,6 +242,13 @@ func orErr(err error, stderr bytes.Buffer) error {
 func tempPath(name string) string {
 	dir := os.TempDir()
 	return filepath.Join(dir, name)
+}
+
+// uniqueTempPath appends a 6-hex suffix to the fixed name (F-25: concurrent
+// invocations collided on asb-sync-host.bundle / asb-sync-index / the host
+// bundle copy in %TEMP%).
+func uniqueTempPath(name string) string {
+	return tempPath(name) + "." + randHex6()
 }
 
 func osRemove(p string) error {

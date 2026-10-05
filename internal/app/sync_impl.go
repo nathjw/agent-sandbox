@@ -268,7 +268,7 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 }
 
 func bundleHostPath() string {
-	return tempPath("asb-sync.bundle")
+	return uniqueTempPath("asb-sync.bundle")
 }
 
 // ResolveID re-export for app-level callers.
