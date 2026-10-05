@@ -89,10 +89,17 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	meta["head"] = gitOutDir(hostPath, "rev-parse", "HEAD")
 	meta["origin"] = gitOutDir(hostPath, "config", "--get", "remote.origin.url")
 
-	// WIP snapshot on a temp index (skips gitignored via add -A semantics)
+	// WIP snapshot on a temp index (skips gitignored via add -A semantics).
+	// F-28: a snapshot failure here used to be silent ("" snapshot) — the
+	// guest installer's `cherry-pick -n ""` then failed with a misleading
+	// install-repo-bundle exit long after the real cause. Fail HERE with the
+	// git-level context instead.
 	idx := tempPath("asb-sync-index")
 	defer func() { _ = os.Remove(idx) }()
 	snap := hostSnapshotCommit(hostPath, idx)
+	if snap == "" {
+		return "", meta, fmt.Errorf("host WIP snapshot commit failed (git identity/HEAD broken in %s?) — cannot sync", hostPath)
+	}
 	meta["snapshot"] = snap
 
 	// The bundle must carry a CLONEABLE ref set: the branch (so HEAD
@@ -129,7 +136,16 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	} else {
 		_ = os.Remove(indexFile)
 	}
-	env := append(os.Environ(), "GIT_INDEX_FILE="+indexFile)
+	// identity env (F-28): commit-tree requires author + committer; a host
+	// without git config previously failed SILENTLY here ("" snapshot), and
+	// the failure surfaced much later as a misleading install-repo-bundle
+	// exit N — blocking push AND create-from-repo. Resolve like the guest
+	// script's sentinel: persisted identity → repo config → asb sentinel.
+	name, email := hostGitIdentity(hostPath)
+	env := append(os.Environ(),
+		"GIT_INDEX_FILE="+indexFile,
+		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email,
+		"GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
 	do := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-C", hostPath}, args...)...)
 		cmd.Env = env
@@ -159,6 +175,17 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	return commit
 }
 
+// hostGitIdentity resolves the host-side snapshot identity: the asb-persisted
+// identity (§10 preflight 5) → the repo's own config → the same generic
+// sentinel the guest install uses. Never empty: commit-tree with no identity
+// fails (the F-28 silent-failure chain).
+func hostGitIdentity(hostPath string) (string, string) {
+	if n, e := gitOut(hostPath, "user.name"), gitOut(hostPath, "user.email"); n != "" && e != "" {
+		return n, e
+	}
+	return "asb sync", "sync@agent-sbx.local"
+}
+
 // installHostBundle applies a pulled bundle into the host dir (§12 host pull
 // path: clone bundle → re-point origin → checkout -B → replay WIP → swap).
 func installHostBundle(bundlePath, hostPath string, meta map[string]string) error {
@@ -182,9 +209,15 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 		_, _ = run("checkout", "--force", meta["head"])
 	}
 	// replay the WIP snapshot as uncommitted changes (checkout the snapshot
-	// tree over the worktree; deletions land via the index reset below)
+	// tree over the worktree, then `reset -q` to UNSTAGE — the guest install
+	// path lands the replay unstaged (cherry-pick -n + reset); the reset here
+	// mirrors that exactly (F-27: the old comment promised a reset that did
+	// not exist, so deletions/mods landed STAGED instead of unstaged).
+	// Deletions DO apply under restore --worktree --staged (verified: a file
+	// deleted in the snapshot is removed from the destination worktree).
 	if snap := meta["snapshot"]; snap != "" {
 		_, _ = run("restore", "--source", snap, "--worktree", "--staged", "--", ".")
+		_, _ = run("reset", "-q")
 	}
 	_, _ = run("update-ref", "-d", "refs/asb/sync")
 	_, _ = run("branch", "-D", "asb-pull-main", "asb-pull-master")

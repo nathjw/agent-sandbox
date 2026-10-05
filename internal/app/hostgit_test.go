@@ -1,0 +1,143 @@
+//go:build windows
+
+package app
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// F-28: hostSnapshotCommit must embed an identity (author+committer env) so a
+// host without git config still produces the WIP snapshot commit — the old
+// silent "" snapshot surfaced much later as a misleading install-repo-bundle
+// exit and blocked push AND create-from-repo. Verified through
+// exportHostBundle: a snapshot-less env now fails LOUDLY, and a
+// no-git-config host still snapshots.
+func TestExportHostBundleSnapshotsWithoutGitConfig(t *testing.T) {
+	gitBin(t)
+	host := t.TempDir()
+	run(t, host, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\n"), 0o644)
+	run(t, host, "add", "-A")
+	run(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+	// WIP: uncommitted change, and this process env carries NO identity
+	// (the CI host case): the identity env must come from the sentinel.
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\nwip\n"), 0o644)
+	t.Setenv("GIT_AUTHOR_NAME", "")
+	t.Setenv("GIT_AUTHOR_EMAIL", "")
+	t.Setenv("GIT_COMMITTER_NAME", "")
+	t.Setenv("GIT_COMMITTER_EMAIL", "")
+	bundle, meta, err := exportHostBundle(host)
+	if err != nil {
+		t.Fatalf("exportHostBundle: %v", err)
+	}
+	defer os.Remove(bundle)
+	if meta["snapshot"] == "" {
+		t.Fatal("snapshot empty despite identity env injection")
+	}
+	if meta["head"] == "" {
+		t.Fatal("head empty")
+	}
+}
+
+// exportHostBundle must FAIL LOUDLY when the snapshot commit fails (F-28: it
+// used to return snapshot="" and the failure surfaced later as a misleading
+// guest install error). A repo with a broken HEAD (unborn branch) cannot
+// snapshot against -p HEAD.
+func TestExportHostBundleSnapshotFailureIsLoud(t *testing.T) {
+	gitBin(t)
+	host := t.TempDir()
+	run(t, host, "init", "-q", "-b", "main") // unborn HEAD: no commits
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\n"), 0o644)
+	_, _, err := exportHostBundle(host)
+	if err == nil {
+		t.Fatal("expected loud failure on unborn-HEAD snapshot, got nil")
+	}
+	if !strings.Contains(err.Error(), "snapshot") {
+		t.Errorf("error should name the snapshot failure: %v", err)
+	}
+}
+
+// F-27: the host pull replay must land the WIP UNSTAGED (mirroring the guest
+// cherry-pick -n + reset) — mods, deletions and untracked files all replay
+// with the working-tree/index parity the guest path produces.
+func TestInstallHostBundleReplayUnstaged(t *testing.T) {
+	gitBin(t)
+	// host destination repo at the same commit the bundle carries
+	host := t.TempDir()
+	run(t, host, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(host, "b.txt"), []byte("b\n"), 0o644)
+	run(t, host, "add", "-A")
+	run(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+	head := strings.TrimSpace(gitOutDir(host, "rev-parse", "HEAD"))
+
+	// "guest" source repo with a WIP snapshot: mod a.txt, DELETE b.txt,
+	// untracked u.txt — snapshotted exactly like exportHostBundle does
+	src := t.TempDir()
+	run(t, src, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(src, "a.txt"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "b.txt"), []byte("b\n"), 0o644)
+	run(t, src, "add", "-A")
+	run(t, src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+	os.WriteFile(filepath.Join(src, "a.txt"), []byte("a\nmod\n"), 0o644)
+	os.Remove(filepath.Join(src, "b.txt"))
+	os.WriteFile(filepath.Join(src, "u.txt"), []byte("u\n"), 0o644)
+	idx := filepath.Join(t.TempDir(), "idx")
+	snap := hostSnapshotCommit(src, idx)
+	if snap == "" {
+		t.Fatal("snapshot failed")
+	}
+
+	// bundle the snapshot ref (like the guest export does) and pull it
+	bundle := filepath.Join(t.TempDir(), "b.bundle")
+	run(t, src, "update-ref", "refs/asb/sync", snap)
+	run(t, src, "bundle", "create", bundle, "refs/asb/sync")
+	if err := installHostBundle(bundle, host, map[string]string{
+		"branch": "main", "head": head, "snapshot": snap,
+	}); err != nil {
+		t.Fatalf("installHostBundle: %v", err)
+	}
+	// raw exec: the leading space IS the unstaged marker (gitOutDir trims it)
+	raw, err := exec.Command("git", "-C", host, "status", "--porcelain").Output()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	status := string(raw)
+	// unstaged forms: ' M', ' D', '??' — STAGED forms ('M ', 'D ', 'A ') are
+	// the regression the reset guards against
+	for _, want := range []string{" M a.txt", " D b.txt", "?? u.txt"} {
+		if !strings.Contains(status, want) {
+			t.Errorf("status missing %q: %q", want, status)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimRight(status, "\n"), "\n") {
+		if strings.HasPrefix(line, "??") {
+			continue
+		}
+		if line != "" && line[0] != ' ' {
+			t.Errorf("staged entry present (reset missing): %q in %q", line, status)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(host, "b.txt")); !os.IsNotExist(err) {
+		t.Errorf("deleted file still present in the worktree")
+	}
+}
+
+func gitBin(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+}
+
+func run(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
