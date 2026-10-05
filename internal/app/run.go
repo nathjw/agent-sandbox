@@ -180,7 +180,10 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 		return nil
 	}
 	if !Elevated() {
-		return &elevationRequiredError{verb: "run", remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb vm run %s", st.ID)}
+		// exported type: the CLI layer type-asserts *ElevationRequired for the
+		// pinned exit 5 (§11 step 2.5) — the old unexported twin made the
+		// assert always-false and the path dead (F-4)
+		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb vm run %s", st.ID)}
 	}
 	ports := make([]int, 0, len(resolved))
 	for _, s := range resolved {
@@ -347,10 +350,7 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 	return nil
 }
 
-// elevationRequiredError maps to exit 5 (§cli).
-type elevationRequiredError struct{ verb, remediation string }
-
-func (e *elevationRequiredError) Error() string { return e.remediation }
+// ElevationRequired (declared in verbs.go) maps to exit 5 (§cli).
 
 // HostPathForWorkspace returns the host dir for sync (null → refuse, §12).
 func HostPathForWorkspace(ws *state.Workspace) (string, error) {

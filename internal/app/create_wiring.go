@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/network"
@@ -302,7 +303,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		h := *in.HostPath
 		hostPath = &h
 	}
-	return &state.State{
+	st := &state.State{
 		SchemaVersion: state.SchemaVersion,
 		ID:            in.ID,
 		Status:        state.StatusProvisioning,
@@ -332,7 +333,12 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			CAFingerprint:  ca.Fingerprint(),
 			CAMaterialHash: ca.MaterialHash(),
 		},
-		HostServices: []state.HostService{},
+		// §10 step network/bootstrap stamps: the warm-run pre-check (§11 2.5)
+		// compares the profile-resolved set against this baseline — an empty
+		// stamp made every first `vm run` see a delta (F-18); the identity
+		// hash gates the warm-run git-identity re-push (F-20: an empty stamp
+		// forced the re-apply on first run).
+		HostServices: hostServicesSnapshot(in.Profile.HostServices),
 		Workspaces: []state.Workspace{{
 			Name:      "default",
 			InVmPath:  "/data/workspace/default",
@@ -341,6 +347,25 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			CreatedAt: now,
 		}},
 	}
+	if in.Profile.InjectGitCredentials && in.GitIdentity.Name != "" {
+		// §10 step bootstrap: stamp the identity hash the warm-run gate
+		// compares (the step itself applies the config; an empty stamp made
+		// the first `vm run` re-apply unconditionally — F-20)
+		st.Refresh.GitIdentityHash = state.GitIdentityHash(in.GitIdentity.Name, in.GitIdentity.Email)
+	}
+	return st
+}
+
+// hostServicesSnapshot maps the profile's services to the state snapshot
+// shape (§10 step network: stamp the hostServices baseline the §11 step 2.5
+// pre-check compares; an empty stamp made every first `vm run` see a delta —
+// F-18).
+func hostServicesSnapshot(refs []config.HostService) []state.HostService {
+	out := make([]state.HostService, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, state.HostService{Name: r.Name, Port: r.Port})
+	}
+	return out
 }
 
 // sortIDs is a helper for deterministic listings.

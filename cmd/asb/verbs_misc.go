@@ -301,7 +301,8 @@ func scopeName(scope string) string { return scope }
 func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 	c := env.Console
 	pos, _, _ := splitFlags(args)
-	if len(pos) == 0 {
+	if len(pos) == 0 || (pos[0] != "claude" && pos[0] != "gh" && len(pos) < 2) {
+		// generic form needs <scope> <name>; presets need only the preset name
 		c.WriteError("usage: asb vm secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
 	}

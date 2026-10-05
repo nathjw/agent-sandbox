@@ -55,7 +55,13 @@ func baseVhdxPath(env *app.Env) string {
 
 func verbNew(env *app.Env, args []string) int {
 	c := env.Console
-	_, flags, flagSet := splitFlags(args)
+	pos, flags, flagSet := splitFlags(args)
+	// §10: the id comes ONLY from --name — a stray positional is silently
+	// dropped otherwise and the cwd basename silently used instead (F-26).
+	if len(pos) > 0 {
+		c.WriteError("vm new takes no positional id (use --name <id>)")
+		return cli.ExitUsage
+	}
 	// §10: --profile and --agent REQUIRED (exit 2); -w NOT allowed (exit 2)
 	profileName := flagOrEmpty(flags, "profile")
 	agentName := flagOrEmpty(flags, "agent")

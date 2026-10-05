@@ -209,7 +209,7 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 
 // resolveExistingID resolves <id> (cwd default) and checks state exists.
 func resolveExistingID(env *app.Env, args []string) (string, error) {
-	pos, _, _ := splitFlags(args)
+	pos, _, _ := splitFlags(idArgsOnly(args))
 	id := ""
 	if len(pos) > 0 {
 		id = pos[0]
@@ -222,6 +222,19 @@ func resolveExistingID(env *app.Env, args []string) (string, error) {
 		return id, fmt.Errorf("no state for sandbox '%s'", id)
 	}
 	return id, nil
+}
+
+// idArgsOnly strips everything from the first `--` onward: post-`--` args are
+// forwarded agent/exec arguments (§11/§15), never the sandbox id. Without
+// this, `asb vm run -- -c` (the banner's own advertised form) read `-c` as
+// the id (F-21).
+func idArgsOnly(args []string) []string {
+	for i, a := range args {
+		if a == "--" {
+			return args[:i:i]
+		}
+	}
+	return args
 }
 
 // ---- vm delete (§15; elevated; preserves state by default) ----
@@ -346,7 +359,13 @@ func verbResize(env *app.Env, args []string) int {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		st, _ := state.NewStore(env.SandboxDir(id)).Load()
+		st, err := state.NewStore(env.SandboxDir(id)).Load()
+		if err != nil {
+			// Exists() passed but the file is unreadable (corrupt, no .bak) —
+			// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+			c.WriteError("no state for sandbox '%s': %v", id, err)
+			return cli.ExitFailure
+		}
 		fmt.Fprintf(c.Out, "cpus=%d memory=%d disk=%d workspace-disk=%d\n",
 			st.Config.Sizing.CPUs, st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, st.Config.Sizing.WorkspaceDiskBytes)
 		return cli.ExitOK
@@ -383,13 +402,18 @@ func verbWorkspace(env *app.Env, args []string) int {
 
 func workspaceList(env *app.Env, args []string) int {
 	c := env.Console
-	_, _, _ = splitFlags(args)
 	id, err := resolveExistingID(env, args)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	st, _ := state.NewStore(env.SandboxDir(id)).Load()
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		// Exists() passed but the file is unreadable (corrupt, no .bak) —
+		// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+		c.WriteError("no state for sandbox '%s': %v", id, err)
+		return cli.ExitFailure
+	}
 	fmt.Fprintf(c.Out, "%-16s %-8s %s\n", "NAME", "AGENT", "HOST PATH")
 	for _, w := range st.Workspaces {
 		host := "-"
