@@ -90,7 +90,7 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 ## Phase 8 — cmd/asb wiring + e2e
 - [x] cmd/asb main: command tree (§17), gating, elevation, debug surface, ASB_STATE_ROOT
 - [x] E2E validation (manual, live Hyper-V): vm build (templates + hash-gate), vm new (12/12 steps + banner), security model (allow 200 / deny 403 / direct dropped), stop/start, delete→new adoption, workspace new (repo+WIP), sync push/pull, secrets (DPAPI + 4 bindings injected), resize (both disks), gateway logs, agent launch (claude runs in-guest); unit suite 17 pkgs green
-- [ ] E2E harness binary (§22 tier 3) — cmd/asb-e2e, in progress (see breakdown below)
+- [x] E2E harness binary (§22 tier 3) — cmd/asb-e2e COMPLETE: 6 suites + -suite=all|full chaining over ONE retained fixture (F-11 fixed, 5bbbdec); live -suite=all sweep pending the elevated manprobe decision (open item 1)
 
 ## E2E harness (§22 tier 3) — task breakdown
 Contract: asb-e2e binary; -suite=core|network|sync|lifecycle|secrets|mount|full; -keep; -vv; -asb <path>;
