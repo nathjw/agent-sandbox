@@ -39,6 +39,17 @@ func TestResolveIDRejections(t *testing.T) {
 	if _, err := ResolveID("has space"); err == nil {
 		t.Error("charset space: expected error")
 	}
+	// traversal ids: charset-legal but resolve outside the sandbox dir
+	// (F-22: `vm delete .. --forget` would remove the whole state root).
+	for _, bad := range []string{".", ".."} {
+		if _, err := ResolveID(bad); err == nil {
+			t.Errorf("traversal id %q: expected error", bad)
+		}
+	}
+	// dot-bearing ids that are NOT traversal stay legal
+	if _, err := ResolveID("..."); err != nil {
+		t.Errorf("plain dot-id: %v", err)
+	}
 }
 
 func TestWorkspaceNames(t *testing.T) {

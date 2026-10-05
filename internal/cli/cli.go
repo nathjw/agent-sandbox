@@ -52,6 +52,12 @@ func ResolveID(explicit string) (string, error) {
 	if !SandboxIDRE.MatchString(id) {
 		return "", fmt.Errorf("invalid sandbox id %q: must match [A-Za-z0-9._-]+", id)
 	}
+	// "." and ".." match the charset but resolve outside the sandbox dir
+	// (path traversal into the state root; `vm delete .. --forget` would
+	// remove the whole tree). Same rejection as workspace names.
+	if id == "." || id == ".." {
+		return "", fmt.Errorf("invalid sandbox id %q: must match [A-Za-z0-9._-]+", id)
+	}
 	return id, nil
 }
 
