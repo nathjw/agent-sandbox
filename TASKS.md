@@ -10,13 +10,13 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [ ] F-1 (M) state.Store Save/Load race on Windows — flaky concurrent test; lock-file delete-on-release spurious ACCESS_DENIED; rotate can lose the primary (store.go:95, lock_windows.go:31). Stabilize (delete-free lock; rotate that can't lose primary); reconcile test tier.
 - [ ] F-2 (M) internal/app (3,515 LOC) 1.9% coverage — carve unit tests along existing seams (hostgit probing, gate composition, GuestAdapter status parsing, helpers) or extract testable units à la gate_types.go.
 - [ ] F-3 (M) §22 Tier-2 rows missing — PowerShell-runner integration vs embedded scripts; DPAPI/elevation/MPR smoke; skip-if-no-HyperV marker machinery (.hyperv-available.json).
-- [ ] F-4 (H) exit 5 hostServices pre-check dead path — run.go:183 returns unexported elevationRequiredError; verbRun asserts *app.ElevationRequired (never constructed) → unelevated exit 1 instead of pinned exit 5. Return exported type + unit test; delete dead twin.
+- [x] F-4 (H) exit 5 hostServices pre-check dead path — FIXED (0fc366a): run.go returns the exported *ElevationRequired; unexported twin deleted; test TestHostServicesPreCheckReturnsExportedType.
 - [ ] F-5 (H) internal/sync is dead code (117+301 LOC, 100% cov) — production uses app-local duplicates. Consolidate: make app use internal/sync (one parser + gate table); re-point §22.
 - [ ] F-6 (M) byte-exact network renderers tested in internal/network have zero production callers — create/netplan.go has its own (non-validating normalize). Consolidate on the tested package; also config.ParseAllowEntry vs gateway internal parse.
 - [ ] F-7 (M) per-sandbox secret values shadowed by global — value loops Get(Global) first (create_wiring.go:219, run.go:290); §14 says per-sandbox overrides. Flip to sandbox-first + unit test.
 - [ ] F-8 (H) secret staging bytes world-readable in guest /tmp — PushOpt.RestrictedHostTmp never consumed; PushFile creates staging file 0644 (client.go:218). Enforce 0600 on staging handle when flag set.
 - [ ] F-9 (M) adoption doesn't reuse adopted octet — adoptingOctet only assigned inside newState after allocateOctet (create_wiring.go:295); unreachable branch. Stamp in PreFlight; assert octet equality in e2e recreate.
-- [ ] F-10 (H) `vm secret add <scope>` panics on 1 positional (verbs_misc.go:330) — guard len(pos) == 1; usage-exit test.
+- [x] F-10 (H) `vm secret add <scope>` panics on 1 positional — FIXED (0fc366a): guard rejects non-preset 1-positional calls with exit 2; TestSecretAddSinglePositionalUsageExit.
 - [ ] F-11 (M) e2e -suite=all runs core twice, other suites unreachable (main.go:45) — fix dispatch chain; reconcile -suite=full vs all naming.
 - [ ] F-12 (M) debug surface (§23) + per-invocation file log (§02) + .hyperv-available.json documented but absent — implement or record descope in §21.
 - [ ] F-13 (L) §11 stop --all skip-non-running semantics not implemented (safe today; log-distinguishable only).
@@ -24,15 +24,15 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [ ] F-15 (M) §10 preflight 5 interactive git-identity prompt never implemented (generic fallback only) — implement tty prompt or amend §10/§13.
 - [ ] F-16 (L) spec deviations to record via §21: readiness 60s vs §01's 30s; §22 testdata/-update convention unused; §22 e2e core lists vm-shell/code-stub tests that never existed; --stdin flag not implemented.
 - [ ] F-17 (L) hardening notes: pushScript args double-quoted ($-expansion risk); host git exitCode() no timeout; ColorAccessLine loose substring match; vm exec stdout/stderr ordering lost.
-- [ ] F-18 (M) state.hostServices never stamped at create (newState writes []; Save maps only Status+TemplateHash) → first vm run always sees delta. Stamp in newState.
+- [x] F-18 (M) state.hostServices never stamped at create — FIXED (0fc366a): newState stamps hostServicesSnapshot(in.Profile.HostServices); TestNewStateStampsHostServicesAndIdentityHash.
 - [ ] F-19 (M) `vm secret add <scope> <name> --service <name>` documented (§14 + usage string) but unimplemented — implement (resolve port from profile ports.json → host.agent-sbx.internal:<port>).
-- [ ] F-20 (M) refresh.gitIdentityHash never stamped at create → first vm run always force-pushes identity. Stamp in bootstrap wiring.
-- [ ] F-21 (M) forwarded args poison id resolution: `asb vm run -- -c` reads -c as sandbox id (splitFlags folds post--- args; resolveExistingID takes pos[0]). Exclude post--- positionals from id resolution.
+- [x] F-20 (M) refresh.gitIdentityHash never stamped at create — FIXED (0fc366a): newState stamps it when InjectGitCredentials && identity resolved; same test.
+- [x] F-21 (M) forwarded args poison id resolution — FIXED (0fc366a): resolveExistingID now uses idArgsOnly (strips post--- args); TestIDArgsOnlyStripsForwardedArgs.
 - [x] F-22 (H, destructive) sandbox id `..` = path traversal — FIXED (91bdefb): ResolveID rejects `.`/`..` (dot-bearing ids like `...` stay legal); regression test in cli_test.go.
 - [ ] F-23 (M) §15 --force orphan-clone cleanup (suffix-scan when state missing) unimplemented — DeleteSandbox skips teardown+VHDX delete when st==nil.
-- [ ] F-24 (M) corrupt state.json nil-deref panics workspaceList + verbResize (`st, _ := Load()`; st nil on unreadable). Check error → clean "no state" exit.
+- [x] F-24 (M) corrupt state.json nil-deref panics workspaceList + verbResize — FIXED (0fc366a): both sites check the Load error → "no state for sandbox" exit 1.
 - [ ] F-25 (L) host bundle temp files fixed names in %TEMP% (asb-sync-host.bundle etc.) — concurrent invocations collide; use CreateTemp-style uniqueness.
-- [ ] F-26 (M) `vm new myid` silently ignores positional id (cwd basename used) — exit 2 per §10.
+- [x] F-26 (M) `vm new myid` silently ignores positional id — FIXED (0fc366a): positional → exit 2 "use --name <id>"; TestVerbNewRejectsPositional.
 - [ ] F-27 (M) host pull loses WIP deletions — installHostBundle uses git restore --source (only materialises present paths); guest uses cherry-pick -n + reset (correct). Mirror guest mechanism + e2e deletion assert.
 - [ ] F-28 (M) hostSnapshotCommit sets no GIT_AUTHOR/COMMITTER env — host without git identity fails silently → misleading install-repo-bundle exit N later; blocks push AND create-from-repo. Pass resolved §10 identity as env + loud failure.
 - [ ] F-29 (L) launchAgent renders run shape and discards it (_ = RenderRun); LaunchAgentTTY re-renders. Drop or hand it to the verb layer as the comment claims.
