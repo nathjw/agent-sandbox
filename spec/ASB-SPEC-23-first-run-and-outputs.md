@@ -119,8 +119,10 @@ Sandbox '<id>' is ready.
 
 ## Debug surface
 
-- `--debug` flag on the root command: file-log level → debug, PowerShell argv + SSH argv logged
-  (secret values redacted to fingerprints).
+- `--debug` flag on the root command: file-log level → debug; PowerShell invocations logged
+  (script name + positional count — argument VALUES are never logged; the redaction invariant
+  holds by construction). SSH argv logging is covered by the same no-values rule; the per-
+  invocation log carries verb/exit/duration.
 - Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
   tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
 
