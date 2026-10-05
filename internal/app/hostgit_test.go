@@ -141,3 +141,37 @@ func run(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }
+
+// F-2 seam: inspectHostRepo (the host-side §12 inspect) — branch is the
+// CURRENT branch (the historical bug: a bare `git branch` call poisoned it
+// with a branch list), head/origin/dirty reflect the worktree.
+func TestInspectHostRepo(t *testing.T) {
+	gitBin(t)
+	host := t.TempDir()
+	run(t, host, "init", "-q", "-b", "feature")
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\n"), 0o644)
+	run(t, host, "add", "-A")
+	run(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+	m := inspectHostRepo(host)
+	if !m.IsGitRepo() || m.Branch() != "feature" || m.Origin() != "" {
+		t.Errorf("meta = repo=%v branch=%q origin=%q", m.IsGitRepo(), m.Branch(), m.Origin())
+	}
+	if m.IsDirty() {
+		t.Error("clean tree reported dirty")
+	}
+	if m.Head() == "" {
+		t.Error("head empty")
+	}
+	// dirty WIP + origin
+	run(t, host, "remote", "add", "origin", "https://github.com/x/y.git")
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\nb\n"), 0o644)
+	m = inspectHostRepo(host)
+	if !m.IsDirty() || m.Origin() != "https://github.com/x/y.git" {
+		t.Errorf("dirty/origin = %v/%q", m.IsDirty(), m.Origin())
+	}
+	// non-repo dir → not a repo
+	m = inspectHostRepo(t.TempDir())
+	if m.IsGitRepo() {
+		t.Error("non-repo reported as repo")
+	}
+}

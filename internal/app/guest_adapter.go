@@ -149,6 +149,9 @@ func parseStatusMarker(out string) int {
 	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
 		end++
 	}
+	if end == 0 {
+		return -1 // marker without a number = no code (F-2 edge)
+	}
 	n := 0
 	for i := 0; i < end; i++ {
 		n = n*10 + int(rest[i]-'0')
