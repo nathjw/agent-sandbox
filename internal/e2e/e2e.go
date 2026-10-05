@@ -20,6 +20,10 @@ type Options struct {
 	VV    bool   // stream asb output to stderr
 	Asb   string // binary under test ("" = build a fresh one)
 	Root  string // per-fixture ASB_STATE_ROOT ("" = temp dir)
+	// SetCacheRoot pins the template-cache source (runAll pins it to the
+	// shared root after the first suite: re-copying the cache onto a running
+	// fixture's parent VHDXs corrupts the clones).
+	SetCacheRoot string
 }
 
 // Harness is one suite run.
@@ -328,7 +332,10 @@ var _ = context.Background
 // the fixture root is self-consistent; the template VMs themselves are
 // host-global Hyper-V objects referenced by name.
 func (h *Harness) wireTemplateCache() error {
-	cache := os.Getenv("E2E_TEMPLATE_CACHE")
+	cache := h.Opts.SetCacheRoot
+	if cache == "" {
+		cache = os.Getenv("E2E_TEMPLATE_CACHE")
+	}
 	if cache == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

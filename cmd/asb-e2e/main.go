@@ -76,8 +76,16 @@ func runAll(opts e2e.Options) int {
 	opts.Root = root
 	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle"}
 	total := 0
-	for _, s := range chain {
+	for i, s := range chain {
 		opts.Suite = s
+		if i > 0 {
+			// the root already carries the shared template cache after the
+			// first suite — re-copying it OVER the running fixture's parent
+			// VHDXs corrupts the clones (VMMS drops them to Unknown). Point
+			// the cache at the root itself: wireTemplateCache short-circuits
+			// on cache==root.
+			opts.SetCacheRoot = root
+		}
 		h, err := e2e.New(opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "harness: %v\n", err)
