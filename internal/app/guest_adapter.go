@@ -230,6 +230,17 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName string) erro
 
 // execRoot runs a root argv exec on this VM.
 func (g *GuestAdapter) execRoot(ctx context.Context, argv []string, timeout time.Duration) (int, string, string, error) {
+	return g.execDirect(ctx, argv, timeout)
+}
+
+// execAgent runs a captured exec AS AGENT (§09 shape 2 direct-agent; the
+// in-process client connects as agent — no sudo). The inner string rides
+// raw; the SSH join layer owns quoting.
+func (g *GuestAdapter) execAgent(ctx context.Context, inner string, timeout time.Duration) (int, string, string, error) {
+	return g.execDirect(ctx, guest.DirectAgentArgs(inner), timeout)
+}
+
+func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout time.Duration) (int, string, string, error) {
 	c, err := g.connect(ctx)
 	if err != nil {
 		return 0, "", "", err
@@ -255,6 +266,14 @@ func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, 
 // pushScript uploads an embedded guest script to /tmp and runs it as root
 // with positional args (shape 1 with a base64-shielded body).
 func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args ...string) (int, string, string, error) {
+	return g.pushScriptAs(ctx, false, scriptName, args...)
+}
+
+// pushScriptAs: root=false runs the script as the AGENT user (§12: the sync
+// scripts run agent-owned, never sudo/root — F-32). Shape 3 (base64 shield)
+// carries the multi-statement body through the login shell; args ride
+// POSIX single quotes as positionals.
+func (g *GuestAdapter) pushScriptAs(ctx context.Context, asRoot bool, scriptName string, args ...string) (int, string, string, error) {
 	raw, err := hyperv.LoadScript(scriptName)
 	if err != nil {
 		return 0, "", "", err
@@ -267,8 +286,13 @@ func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args .
 	// positional under the same parse (F-31: the old `''` literal from
 	// orEmpty arrived as the two-char string "''", corrupting `git remote
 	// set-url origin "''"` and breaking `cherry-pick -n "''"`).
-	argv := guest.RootBashScriptInvocation(name,
-		"cat > /tmp/asb-script.sh <<'ASB_SCRIPT_EOF'\n"+raw+"\nASB_SCRIPT_EOF\nbash /tmp/asb-script.sh "+strings.Join(quoteArgs(args), " ")+" && rm -f /tmp/asb-script.sh")
+	body := "cat > /tmp/asb-script.sh <<'ASB_SCRIPT_EOF'\n" + raw + "\nASB_SCRIPT_EOF\nbash /tmp/asb-script.sh " + strings.Join(quoteArgs(args), " ") + " && rm -f /tmp/asb-script.sh"
+	inner := guest.Base64Shielded(body)
+	argv := guest.RootBashScriptInvocation(name, inner)
+	if !asRoot {
+		// direct-agent: the client connects AS agent (§09 shape 2); no sudo
+		argv = guest.DirectAgentArgs(inner)
+	}
 	c, err := g.connect(ctx)
 	if err != nil {
 		return 0, "", "", err

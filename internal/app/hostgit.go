@@ -275,7 +275,7 @@ func (g *GuestAdapter) PushBundle(ctx context.Context, hostPath, guestPath strin
 
 // InspectRepo runs inspect-repo.sh in-guest (shape 2, agent user, §12/M17).
 func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncMetadata, error) {
-	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/inspect-repo.sh", inVmPath, "ASB_SYNC_METADATA")
+	exit, stdout, stderr, err := g.pushScriptAs(ctx, false, "scripts/guest/inspect-repo.sh", inVmPath, "ASB_SYNC_METADATA")
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncM
 // workspace_dir, bundle_path, temp_index, sync_ref, commit_message,
 // metadata_marker, author name/email, committer name/email, peer_head) and
 // returns the metadata.
-func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath string) (string, map[string]string, error) {
+func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, peerHead string) (string, map[string]string, error) {
 	args := []string{
 		inVmPath,               // $1 workspace_dir
 		"/tmp/asb-sync.bundle", // $2 bundle_path
@@ -301,9 +301,9 @@ func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath string) (strin
 		"sync@agent-sbx.local", // $8 author_email
 		"asb sync",             // $9 committer_name
 		"sync@agent-sbx.local", // ${10} committer_email
-		"",                     // ${11} peer_head (empty = complete bundle)
+		peerHead,               // ${11} peer_head (empty = complete bundle; F-36)
 	}
-	exit, stdout, stderr, err := g.pushScript(ctx, "scripts/guest/export-repo-bundle.sh", args...)
+	exit, stdout, stderr, err := g.pushScriptAs(ctx, false, "scripts/guest/export-repo-bundle.sh", args...)
 	if err != nil {
 		return "", nil, err
 	}

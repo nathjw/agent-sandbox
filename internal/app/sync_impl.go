@@ -32,12 +32,15 @@ func (s *syncDepsImpl) ProvisionWorkspaceRepo(ctx context.Context, inVmPath stri
 	if hostPath == nil || *hostPath == "" {
 		return nil // empty workspace
 	}
-	return PushHostRepo(ctx, s.env, s.st, *hostPath, inVmPath)
+	return PushHostRepo(ctx, s.env, s.st, *hostPath, inVmPath, false)
 }
 
 // PushHostRepo exports the host repo (host git) → SFTP → install in-guest
-// (§12 export/install).
-func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVmPath string) error {
+// (§12 export/install). existingRepo selects the destination mechanism: the
+// fresh-clone+move path (create/provision) or the §12 reshape variant
+// (checkout-host-state.sh; F-35: the old path cp -a MERGED into the existing
+// workspace, so host-deleted files survived every re-push).
+func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVmPath string, existingRepo bool) error {
 	bundle, meta, err := exportHostBundle(hostPath)
 	if err != nil {
 		return err
@@ -48,6 +51,18 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	if err := sb.PushBundle(ctx, bundle, "/tmp/asb-sync.bundle"); err != nil {
 		return err
 	}
+	if existingRepo {
+		// §12 reshape variant for an EXISTING destination repo (mirror
+		// semantics: deletions + full tree reshape, untracked agent-home/
+		// untouched): fetch the bundle's refs into the guest repo, then run
+		// checkout-host-state.sh (branch/head/snapshot arrive in the bundle).
+		if err := reshapeGuestRepo(ctx, sb, inVmPath, meta); err != nil {
+			return err
+		}
+		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
+			"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
+		return nil
+	}
 	// install via the guest script (root argv; §12 install contract)
 	// The workspace dir already holds agent-home/ (§12 provision order), so
 	// `git clone <bundle> <inVmPath>` cannot run in place — clone into a
@@ -57,7 +72,7 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	stage := "asb-clone-" + randHex6()
 	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
 		meta["origin"], meta["branch"], meta["head"], meta["snapshot"]}
-	exit, stdout, stderr, err := sb.pushScript(ctx, "scripts/guest/install-repo-bundle.sh", args...)
+	exit, stdout, stderr, err := sb.pushScriptAs(ctx, false, "scripts/guest/install-repo-bundle.sh", args...)
 	if err != nil {
 		return err
 	}
@@ -84,6 +99,33 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	// staged bundle removed by a SEPARATE rm (never chained, §12)
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
 		"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
+	return nil
+}
+
+// reshapeGuestRepo applies the host bundle to an EXISTING guest repo (§12
+// reshape): bundle-fetch the branch + sync ref into the guest repo (local
+// bundle path — NO proxy egress), then checkout-host-state.sh moves the
+// workspace onto branch@head and replays the WIP (cherry-pick -n + reset —
+// deletions land unstaged, mirror semantics §12 step 8).
+func reshapeGuestRepo(ctx context.Context, sb *GuestAdapter, inVmPath string, meta map[string]string) error {
+	// fetch (never a clone-in-place; agent-home/ must survive)
+	fetch := fmt.Sprintf(
+		"cd %s && git fetch /tmp/asb-sync.bundle '+refs/heads/*:refs/heads/*' '+refs/asb/sync:refs/asb/sync'",
+		guest.POSIXSingleQuote(inVmPath))
+	// agent-user exec (§12: the workspace is agent-owned; F-32)
+	if exit, _, stderr, err := sb.execAgent(ctx, fetch, 120*time.Second); err != nil || exit != 0 {
+		return fmt.Errorf("bundle fetch in guest: exit %d: %s (%v)", exit, stderr, err)
+	}
+	// reshape (positional contract: dir, branch?, head, snapshot?, force, origin?)
+	force := "" // the §12 gates already guaranteed a clean destination
+	reshape := []string{inVmPath, meta["branch"], meta["head"], meta["snapshot"], force, meta["origin"]}
+	exit, stdout, stderr, err := sb.pushScriptAs(ctx, false, "scripts/guest/checkout-host-state.sh", reshape...)
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return fmt.Errorf("checkout-host-state exit %d: %s%s", exit, stdout, stderr)
+	}
 	return nil
 }
 
@@ -172,7 +214,7 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 			c.Warn("guest stash failed (continuing): %v", err)
 		}
 	}
-	return PushHostRepo(ctx, env, st, hostPath, ws.InVmPath)
+	return PushHostRepo(ctx, env, st, hostPath, ws.InVmPath, guestMeta.IsGitRepo())
 }
 
 func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspace, hostPath string, force, full bool, sb *GuestAdapter, c ConsoleI) error {
@@ -209,8 +251,11 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 			c.Warn("host stash failed (continuing): %v", err)
 		}
 	}
-	// export in-guest → pull bundle → install host-side (§12 host pull path)
-	bundlePath, meta, err := sb.ExportBundle(ctx, ws.InVmPath)
+	// export in-guest → pull bundle → install host-side (§12 host pull path).
+	// Thin bundle when the destination HEAD is resolvable guest-side (§12:24):
+	// the export bounds the delta at the host's HEAD. An unresolvable HEAD →
+	// complete bundle (the export script's merge-base fallback).
+	bundlePath, meta, err := sb.ExportBundle(ctx, ws.InVmPath, hostMeta.Head())
 	if err != nil {
 		return err
 	}
