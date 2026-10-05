@@ -71,6 +71,36 @@ func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 	return strings.TrimSpace(out) == "yes", nil
 }
 
+// VMsRunning reports each named VM's presence+Running in ONE pwsh spawn
+// (warm-run performance: Get-VM batch ≈ 1 spawn instead of 2×(exists+state)).
+// Returns name→running; a missing VM is absent from the map (caller treats
+// absence as not-found).
+func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bool, error) {
+	quoted := make([]string, 0, len(names))
+	for _, n := range names {
+		quoted = append(quoted, psSingleQuote(n))
+	}
+	script := fmt.Sprintf("$want = @(%s); Get-VM -ErrorAction SilentlyContinue | Where-Object { $want -contains $_.Name } | ForEach-Object { \"{0}|{1}\" -f $_.Name, $_.State }",
+		strings.Join(quoted, ","))
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		res[parts[0]] = mapVMState(parts[1]) == VMRunning
+	}
+	return res, nil
+}
+
 // ProbeHyperV is the availability probe (§vm-factory): Get-VM presence on a
 // probe query; a failed probe → exit 4 at the CLI layer.
 func (s *Service) ProbeHyperV(ctx context.Context) error {

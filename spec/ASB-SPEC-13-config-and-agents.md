@@ -26,7 +26,7 @@ the workspace's agent home on provision):
   `/data/workspace/<name>/agent-home/`), `{workspace}` (launch cwd), `{args}` (POSIX-quoted
   forwarded args; omitted when none).
 - **health** — cheap probe (exit 0); run after install and before launch; failure = typed error.
-- First install seeds `agents/claude/` (empty config/, version-gated noop install) and
+- First install seeds `agents/{claude,codex,opencode}/` (claude: empty config/, install via claude.ai; codex+opencode: empty config/, npm --prefix ~/.local) and
   `profiles/default/`; never touched afterwards (exact seeded content: §first-run-and-outputs).
   Users create further agents/profiles by hand.
 - Per-workspace: each workspace's agent home lives at `<inVmPath>/agent-home/` on the

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,30 @@ func TestRenderRunTokens(t *testing.T) {
 }
 
 func TestSeededManifestExact(t *testing.T) {
-	// §23 EXACT content
+	// §23 EXACT content — every seeded agent's manifest must parse as an
+	// agent.json and carry the pinned shapes.
+	names := SeedAgentNames()
+	if len(names) != 3 {
+		t.Fatalf("seed set: %v", names)
+	}
+	for _, n := range names {
+		m, ok := SeedAgent(n)
+		if !ok {
+			t.Fatalf("SeedAgent(%s): not seeded", n)
+		}
+		var parsed Manifest
+		if err := json.Unmarshal([]byte(m), &parsed); err != nil {
+			t.Errorf("seed %s: unparseable: %v", n, err)
+			continue
+		}
+		if parsed.Name != n {
+			t.Errorf("seed %s: name field = %q", n, parsed.Name)
+		}
+		if parsed.Run == "" || parsed.Health == "" || parsed.Install == "" {
+			t.Errorf("seed %s: missing required shapes: %+v", n, parsed)
+		}
+	}
+	// claude's pinned exact lines
 	if !strings.Contains(SeededManifest, `"install": "claude --version >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash"`) {
 		t.Errorf("install line: %s", SeededManifest)
 	}
@@ -85,8 +109,11 @@ func TestSeededManifestExact(t *testing.T) {
 	if !strings.Contains(SeededManifest, `"health": "claude --version"`) {
 		t.Errorf("health line: %s", SeededManifest)
 	}
-	name, manifest := SeedAgent()
-	if name != "claude" || manifest != SeededManifest {
-		t.Errorf("seed agent: %s", name)
+	// TUI agents ride npm --prefix ~/.local (user-writable bin on PATH)
+	for _, n := range []string{"codex", "opencode"} {
+		m, _ := SeedAgent(n)
+		if !strings.Contains(m, "npm install -g --prefix ~/.local") {
+			t.Errorf("seed %s: install must be user-local npm: %s", n, m)
+		}
 	}
 }

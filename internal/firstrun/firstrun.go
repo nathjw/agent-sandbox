@@ -143,8 +143,8 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 	if err := seedProfile(stateRoot); err != nil {
 		return err
 	}
-	// 3. seed agents/claude
-	if err := seedAgent(stateRoot, embedded); err != nil {
+	// 3. seed agents (claude, codex, opencode — the §23 seed set)
+	if err := seedAgents(stateRoot); err != nil {
 		return err
 	}
 	return nil
@@ -161,14 +161,18 @@ func seedProfile(stateRoot string) error {
 	return writeIfAbsent(filepath.Join(dir, "profile.json"), SeededProfileJSON)
 }
 
-func seedAgent(stateRoot string, embedded fs.FS) error {
-	dir := filepath.Join(stateRoot, "agents", "claude")
-	name, manifest := agents.SeedAgent()
-	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
-		return err
+func seedAgents(stateRoot string) error {
+	for _, name := range agents.SeedAgentNames() {
+		dir := filepath.Join(stateRoot, "agents", name)
+		manifest, _ := agents.SeedAgent(name)
+		if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+			return err
+		}
+		if err := writeIfAbsent(filepath.Join(dir, "agent.json"), manifest); err != nil {
+			return err
+		}
 	}
-	_ = name
-	return writeIfAbsent(filepath.Join(dir, "agent.json"), manifest)
+	return nil
 }
 
 // writeIfAbsent is the content-addressed-if-absent rule (§23: the CLI writes

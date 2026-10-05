@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -243,8 +244,11 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 	if err := remote.Close(); err != nil {
 		return err
 	}
-	// finalize: mv → chmod → chown (single root shell; staging makes it atomic)
-	finalize := fmt.Sprintf("sudo mv %s %s", staging, shellQuote(finalPath))
+	// finalize: mkdir parent → mv → chmod → chown (single root shell; staging
+	// makes it atomic). The parent mkdir is required for nested seeds (e.g.
+	// agent-home/plugins/x.tsx) — flat agent-home files already had their dir.
+	finalize := fmt.Sprintf("sudo mkdir -p %s && sudo mv %s %s",
+		shellQuote(guestDirOf(finalPath)), staging, shellQuote(finalPath))
 	if opt.Mode != "" {
 		finalize += fmt.Sprintf(" && sudo chmod %s %s", opt.Mode, shellQuote(finalPath))
 	}
@@ -259,6 +263,19 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 		return fmt.Errorf("finalize push to %s: exit %d: %s", finalPath, res.ExitCode, res.Stderr)
 	}
 	return nil
+}
+
+// guestDirOf is the parent directory of a guest path (POSIX; used by the
+// push finalize's parent mkdir).
+func guestDirOf(p string) string {
+	i := strings.LastIndexByte(p, '/')
+	if i < 0 {
+		return "."
+	}
+	if i == 0 {
+		return "/"
+	}
+	return p[:i]
 }
 
 // Pull downloads guestPath → hostPath with size-verify (§09: the check is

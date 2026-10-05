@@ -327,22 +327,43 @@ func agentConfigFiles(env *Env, agent string) (map[string][]byte, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "config"))
-	if err != nil && !os.IsNotExist(err) {
+	files := map[string][]byte{}
+	if err := collectConfigFiles(filepath.Join(dir, "config"), "", files); err != nil {
 		return nil, "", err
 	}
-	files := map[string][]byte{}
+	return files, state.AgentConfigHash(files), nil
+}
+
+// collectConfigFiles walks a seed sub-tree into files (relative "/"-paths as
+// keys; nested dirs preserved). The one-level walk keeps a flat layout the
+// launch shapes already target (agent-home/<name>); deeper nesting rides for
+// plugin trees (e.g. opencode plugins/<name>.tsx).
+func collectConfigFiles(root, prefix string, files map[string][]byte) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) && prefix == "" {
+			return nil // empty config/ is legal (§23)
+		}
+		return err
+	}
 	for _, e := range entries {
+		rel := e.Name()
+		if prefix != "" {
+			rel = prefix + "/" + e.Name()
+		}
 		if e.IsDir() {
+			if err := collectConfigFiles(filepath.Join(root, e.Name()), rel, files); err != nil {
+				return err
+			}
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "config", e.Name()))
+		raw, err := os.ReadFile(filepath.Join(root, e.Name()))
 		if err != nil {
-			return nil, "", err
+			return err
 		}
-		files[e.Name()] = raw
+		files[rel] = raw
 	}
-	return files, state.AgentConfigHash(files), nil
+	return nil
 }
 
 // ---- interactive launch via ssh.exe (§11 Claude launch) ----

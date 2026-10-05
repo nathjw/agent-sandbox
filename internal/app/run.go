@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"asb/internal/agents"
@@ -98,7 +99,11 @@ func (r *RunFlow) endStep() {
 // Start implements §11 vm start (unelevated): gateway first, clock push,
 // warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
-	r.stepTimed("preflight", "Loading sandbox state")
+	// preflight already opened by the caller (RunInteractive/vmrun) when it
+	// loaded state; Start only re-opens when invoked standalone (vm start).
+	if r.lastStepID != "preflight" {
+		r.stepTimed("preflight", "Loading sandbox state")
+	}
 	st, err := r.loadState(id)
 	if err != nil {
 		return nil, err
@@ -106,28 +111,59 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb vm new %s'", id, id)
 	}
-	// host-uplink reconcile (best-effort, warn + continue, §11 step 2)
+	// VM state in ONE pwsh spawn (warm-run performance): both VMs batched
+	// (VMsRunning) instead of 2×(VMExists+GetVMState) = 4 spawns.
 	r.stepTimed("nat", "Reconciling host NAT (egress uplink)")
 	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.63.1", "192.168.63.0/24", "asb-egress-nat"); err != nil {
 		r.cons().warn("host NAT reconcile failed (continuing): %v", err)
 	}
-	// gateway FIRST (§11 step 3)
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
-	if err := r.startVM(ctx, st.VMS.Gateway.Name); err != nil {
-		r.endStep()
-		return st, err
-	}
-	// gateway warnings (never fatal, §11 step 4)
-	r.gatewayWarnings(ctx, st)
-	// sandbox start
 	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
-	if err := r.startVM(ctx, st.VMS.Sandbox.Name); err != nil {
+	states, err := r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
+	if err != nil {
 		r.endStep()
 		return st, err
 	}
-	// clock push both guests (best-effort, §11 step 6)
-	r.stepTimed("clock", "Syncing guest clocks")
-	r.pushClock(ctx, st)
+	gwRunning, gwFound := states[st.VMS.Gateway.Name]
+	sbRunning, sbFound := states[st.VMS.Sandbox.Name]
+	if !gwFound {
+		r.endStep()
+		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", st.VMS.Gateway.Name)
+	}
+	if !sbFound {
+		r.endStep()
+		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", st.VMS.Sandbox.Name)
+	}
+	warm := gwRunning && sbRunning
+	if !gwRunning {
+		Logf("start gateway=%s (cold)", st.VMS.Gateway.Name)
+		if err := r.Hyperv.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
+			r.endStep()
+			return st, err
+		}
+	}
+	if !sbRunning {
+		Logf("start sandbox=%s (cold)", st.VMS.Sandbox.Name)
+		if err := r.Hyperv.StartVM(ctx, st.VMS.Sandbox.Name); err != nil {
+			r.endStep()
+			return st, err
+		}
+	}
+	// gateway warnings (never fatal, §11 step 4) — only meaningful on a cold
+	// start (a warm gateway just passed readiness on the previous run)
+	if !gwRunning {
+		r.gatewayWarnings(ctx, st)
+	}
+	// clock push both guests (best-effort, §11 step 6) — only needed after a
+	// cold start (Hyper-V time-sync keeps running guests on time; two SSH
+	// dials ≈ 2s on every warm run bought nothing)
+	if !warm {
+		r.stepTimed("clock", "Syncing guest clocks")
+		r.pushClock(ctx, st)
+	} else {
+		Logf("clock skipped (warm start; Hyper-V time-sync active)")
+	}
+	r.endStep()
 	r.endStep()
 	// drift advisories (never fatal, §11 step 7)
 	r.driftAdvisories(ctx, st)
@@ -333,7 +369,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		st.Security.SecretsHash = hash
 		refreshed = true
 	}
-	// allowlist: re-rendered + pushed on EVERY run (no gate, §11)
+	// allowlist: hash-gated (§11 warm-run) — the rendered body is content-
+	// addressed; an unchanged body skips the SFTP push + swap + reconfigure
+	// round-trip (~1s).
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
@@ -342,11 +380,18 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
-		Logf("allowlist push FAILED: %v", err)
-		return fmt.Errorf("allowlist push: %w", err)
+	ah := state.Fingerprint8(body)
+	if st.Refresh.AllowlistHash == ah {
+		Logf("allowlist unchanged (hash %s) — push skipped", ah)
+	} else {
+		if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+			Logf("allowlist push FAILED: %v", err)
+			return fmt.Errorf("allowlist push: %w", err)
+		}
+		st.Refresh.AllowlistHash = ah
+		refreshed = true
+		Logf("allowlist pushed (%d entries, hash %s)", len(entries), ah)
 	}
-	Logf("allowlist pushed (%d entries)", len(entries))
 	// agent config re-push (per-workspace gate; §11): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's
@@ -449,24 +494,22 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	// install (idempotent, proxy-aware, on-demand)
+	// install + health in ONE exec (warm-run performance: one SSH round-trip;
+	// the manifest's install is idempotent + self-gating via its own `||`).
+	parts := make([]string, 0, 2)
 	if manifest.Install != "" {
-		inner := guest.ProxyAwarePrefix(st.VMS.Gateway.IP) + " " + manifest.Install
-		res, _, _, err := sb.execRoot(ctx, guest.DirectAgentArgs(inner), 10*time.Minute)
-		if err != nil {
-			return fmt.Errorf("agent install: %w", err)
-		}
-		if res != 0 {
-			return fmt.Errorf("agent '%s' install failed (exit %d)", ws.Agent, res)
-		}
+		parts = append(parts, "({ "+guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Install+"; } || exit 41)")
 	}
-	// health check (exit 0 = pass; failure hints at the allowlist, §23)
-	hExit, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(
-		guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Health), 2*time.Minute)
+	parts = append(parts, "({ "+guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Health+"; } || exit 42)")
+	inner := strings.Join(parts, "\n")
+	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(inner), 10*time.Minute)
 	if err != nil {
-		return fmt.Errorf("agent health: %w", err)
+		return fmt.Errorf("agent install/health: %w", err)
 	}
-	if hExit != 0 {
+	if res == 41 {
+		return fmt.Errorf("agent '%s' install failed (exit 41)", ws.Agent)
+	}
+	if res != 0 {
 		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
 			ws.Agent, hErrOut)
 	}

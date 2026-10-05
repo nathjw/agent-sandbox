@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -117,8 +118,45 @@ const SeededManifest = `{
 }
 `
 
-// SeedAgent wires the seeded claude agent (name + manifest + empty config/).
-func SeedAgent() (name, manifest string) { return "claude", SeededManifest }
+// SeededManifests is the full first-install agent seed set (§23): the keys
+// name the agent dir, the values the EXACT agent.json content. TUI-first
+// agents need no {agentHome} token (their run shape rides the launch
+// wrapper's cwd); their installs land in ~/.local/bin via npm --prefix
+// (Ubuntu's system npm prefix /usr is root-owned — the sandbox agent user
+// must not need sudo to install its agents).
+var SeededManifests = map[string]string{
+	"claude": SeededManifest,
+	"codex": `{
+  "name": "codex",
+  "install": "codex --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @openai/codex",
+  "run": "codex {args}",
+  "health": "codex --version"
+}
+`,
+	"opencode": `{
+  "name": "opencode",
+  "install": "opencode --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @opencode/cli",
+  "run": "mkdir -p ~/.config/opencode && cp -f {agentHome}/opencode.json ~/.config/opencode/opencode.json 2>/dev/null; cp -f {agentHome}/cli.json ~/.config/opencode/cli.json 2>/dev/null; cp -rf {agentHome}/plugins/. ~/.config/opencode/plugins/ 2>/dev/null; opencode {args}",
+  "health": "opencode --version"
+}
+`,
+}
+
+// SeedAgent wires one seeded agent by name (§23 seed set).
+func SeedAgent(name string) (manifest string, ok bool) {
+	m, ok := SeededManifests[name]
+	return m, ok
+}
+
+// SeedAgentNames returns the seeded agent names (sorted; the seed loop order).
+func SeedAgentNames() []string {
+	out := make([]string, 0, len(SeededManifests))
+	for n := range SeededManifests {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // CopyConfigDir copies the agent's config/ files into the workspace agent
 // home (§12 workspace-new provision; an empty config seeds nothing — the CLI

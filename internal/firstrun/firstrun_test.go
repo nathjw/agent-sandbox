@@ -25,13 +25,18 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 	if strings.TrimSpace(string(profile)) != `{ "injectGitCredentials": true }` {
 		t.Errorf("profile.json: %s", profile)
 	}
-	agent, _ := os.ReadFile(filepath.Join(root, "agents", "claude", "agent.json"))
-	if !strings.Contains(string(agent), `"name": "claude"`) {
-		t.Errorf("agent.json: %s", agent)
-	}
-	// config/ dir materialized (go:embed empty-dir note, §23)
-	if st, err := os.Stat(filepath.Join(root, "agents", "claude", "config")); err != nil || !st.IsDir() {
-		t.Errorf("config/ dir: %v", err)
+	// every seeded agent dir: agent.json + config/ (§23 seed set)
+	for _, name := range []string{"claude", "codex", "opencode"} {
+		agent, err := os.ReadFile(filepath.Join(root, "agents", name, "agent.json"))
+		if err != nil {
+			t.Fatalf("agent %s: %v", name, err)
+		}
+		if !strings.Contains(string(agent), `"name": "`+name+`"`) {
+			t.Errorf("agent %s agent.json: %s", name, agent)
+		}
+		if st, err := os.Stat(filepath.Join(root, "agents", name, "config")); err != nil || !st.IsDir() {
+			t.Errorf("agent %s config/ dir: %v", name, err)
+		}
 	}
 	// user edit is never clobbered
 	if err := os.WriteFile(filepath.Join(root, "profiles", "default", "ports.json"),

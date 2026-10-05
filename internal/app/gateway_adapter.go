@@ -150,20 +150,18 @@ func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 	}
 }
 
-// probeOnce runs the ordered checks with first-failure short-circuit.
+// probeOnce runs ALL four checks in ONE exec (§gateway combined script;
+// warm-run performance: one SSH round-trip instead of four).
 func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
-	checks := gateway.ReadinessChecklist(g.GatewayIP)
-	for _, check := range checks {
-		exit, stdout, _, err := g.Guest.execRoot(ctx,
-			guest.RootBashScriptInvocation("readiness", check.Cmd), 30*time.Second)
-		if err != nil {
-			return fmt.Errorf("%s: %w", check.Name, err)
-		}
-		if !check.Pass(exit, stdout) {
-			return fmt.Errorf("%s: %s", check.Name, check.Desc)
-		}
+	exit, stdout, _, err := g.Guest.execRoot(ctx,
+		guest.RootBashScriptInvocation("readiness", gateway.ReadinessScript(g.GatewayIP)), 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("probe exec: %w", err)
 	}
-	return nil
+	if exit != 0 {
+		return fmt.Errorf("probe exit %d", exit)
+	}
+	return gateway.ReadinessVerdictFromScript(stdout)
 }
 
 // DiskHealth reports gateway rootfs health (§gateway).

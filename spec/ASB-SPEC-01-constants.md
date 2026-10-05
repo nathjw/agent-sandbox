@@ -157,7 +157,7 @@ baseline (15G) is refused (grow-only) with both values in the error.
 | host SSH key | `~/.asb/ssh/id_ed25519[.pub]` (CLI-managed; generated if absent; ed25519 only — this key's pubkey feeds the template hash substitution; pre-existing `~/.ssh` keys may be used for connections but NEVER for the template token) |
 | ports config | `~/.asb/profiles/<name>/ports.json` (single file; no defaults/local layers) |
 | profile manifest | `~/.asb/profiles/<name>/profile.json` (`injectGitCredentials`) |
-| agents | `~/.asb/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/claude` |
+| agents | `~/.asb/agents/<name>/{agent.json, config/}`; first-install seeds `profiles/default` + `agents/{claude,codex,opencode}` |
 | git identity | `~/.asb/git-identity.json` |
 | SSH config block | `~/.ssh/config` (marker-delimited) |
 

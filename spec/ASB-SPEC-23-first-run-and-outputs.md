@@ -48,8 +48,10 @@ The first `asb` invocation on a host performs, in order, before the command's ow
      ```json
      { "injectGitCredentials": true }
      ```
-3. Seed `~/.asb/agents/claude/` IF ABSENT:
-   - `agent.json` (EXACTLY):
+3. Seed `~/.asb/agents/<name>/` for each seed-set agent IF ABSENT
+   (§13 `agents.SeedAgentNames()`: `claude`, `codex`, `opencode` — the EXACT
+   manifests live in one table in the code):
+   - `claude`:
      ```json
      {
        "name": "claude",
@@ -58,15 +60,38 @@ The first `asb` invocation on a host performs, in order, before the command's ow
        "health": "claude --version"
      }
      ```
-   - `config/` — empty directory (an empty config seeds nothing). NOTE: `go:embed` cannot
-    embed an empty dir — the CLI materializes it at seed time with an explicit mkdir.
+   - `codex`:
+     ```json
+     {
+       "name": "codex",
+       "install": "codex --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @openai/codex",
+       "run": "codex {args}",
+       "health": "codex --version"
+     }
+     ```
+   - `opencode`:
+     ```json
+     {
+       "name": "opencode",
+       "install": "opencode --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @opencode/cli",
+       "run": "opencode {args}",
+       "health": "opencode --version"
+     }
+     ```
+   - `config/` — empty directory per agent (an empty config seeds nothing).
+     NOTE: `go:embed` cannot embed an empty dir — the CLI materializes it at
+     seed time with an explicit mkdir.
+   TUI-first agents (codex, opencode) carry no `{agentHome}` token (the
+   launch wrapper handles cwd) and install via `npm --prefix ~/.local`
+   (Ubuntu's system npm prefix /usr is root-owned; the sandbox agent user
+   must install without sudo — `~/.local/bin` is already on PATH).
    Seeding is content-addressed-if-absent: the CLI writes these files only when missing;
    a user's edits are never clobbered.
 4. Probe Hyper-V availability (§vm-factory) — only for verbs that need it (§cli gating).
 
 No interactive first-run experience: no wizard, no prompts. `vm new` fails with the standard
 "missing --profile/--agent" usage error if the operator skips them; the error message lists the
-available profiles/agents (which after first run is exactly `default` / `claude`).
+available profiles/agents (which after first run is exactly `default` / `claude, codex, opencode`).
 
 ## Agent install network note
 

@@ -62,7 +62,18 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		return nil, fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
 			opts.Workspace, st.ID, opts.Workspace)
 	}
-	_ = ws
+	// step 6: agent install (idempotent) + health check BEFORE the TTY
+	// hand-off (§11 step 6) — Launch=true means the verb will launch the
+	// agent immediately after this returns; a missing binary would die in
+	// ssh with "command not found" (codex/opencode installs ride here).
+	if opts.Launch {
+		r.stepTimed("agent", "Verifying agent install ("+ws.Agent+")")
+		Logf("launch agent=%s workspace=%s args=%d", ws.Agent, ws.Name, len(opts.AgentArgs))
+		if err := r.launchAgent(ctx, st, ws, opts.AgentArgs); err != nil {
+			r.endStep()
+			return nil, err
+		}
+	}
 	r.endStep()
 	// step 6 (launch) is the verb's TTY hand-off
 	return st, nil

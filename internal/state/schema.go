@@ -69,6 +69,7 @@ type Security struct {
 type Refresh struct {
 	TemplateImageHash string `json:"templateImageHash"`
 	GitIdentityHash   string `json:"gitIdentityHash"`
+	AllowlistHash     string `json:"allowlistHash,omitempty"` // rendered-body fingerprint (warm push gate)
 }
 
 // Workspace is one first-class workspace (default always exists).

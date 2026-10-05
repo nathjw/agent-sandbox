@@ -48,6 +48,47 @@ type ReadinessCheck struct {
 	Desc string
 }
 
+// ReadinessScript is the ONE-EXEC combined probe (§gateway, warm-run
+// performance): all four checks in a single bash script — one SSH round-trip
+// instead of four (~3s saved on every warm vm run). Output contract: one
+// "CHECK <name> <pass|fail> [detail]" line per check; the caller's predicate
+// walks the lines in order.
+func ReadinessScript(gatewayIP string) string {
+	return fmt.Sprintf(`set +e
+a=$(systemctl is-active squid 2>/dev/null); [ "$a" = "active" ] && echo "CHECK squid-active pass" || echo "CHECK squid-active fail state=$a"
+ss -ltn 'sport = :3128' 2>/dev/null | grep -q ':3128' && echo "CHECK proxy-listen pass" || echo "CHECK proxy-listen fail"
+if squid -k parse >/dev/null 2>&1; then echo "CHECK config-parse pass"; else echo "CHECK config-parse fail"; fi
+code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' --max-time 5 -x http://%s:3128 https://probe.invalid/ 2>/dev/null)
+[ "$code" = "403" ] && echo "CHECK deny-fires pass" || echo "CHECK deny-fires fail code=$code"
+exit 0
+`, gatewayIP)
+}
+
+// ReadinessVerdictFromScript parses the combined-script output: the FIRST
+// failing check line short-circuits (ordered, §gateway); nil = all pass.
+// Unknown/missing lines → a synthetic config-parse failure (never silently
+// pass: an empty output means the exec itself failed).
+func ReadinessVerdictFromScript(out string) error {
+	want := []string{"squid-active", "proxy-listen", "config-parse", "deny-fires"}
+	seen := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) >= 3 && f[0] == "CHECK" {
+			seen[f[1]] = f[2]
+		}
+	}
+	for _, name := range want {
+		v, ok := seen[name]
+		if !ok {
+			return fmt.Errorf("%s: probe output missing (exec failed?)", name)
+		}
+		if v != "pass" {
+			return fmt.Errorf("%s: %s", name, v)
+		}
+	}
+	return nil
+}
+
 // ReadinessVerdict is the outcome for one check (unit-level result struct, §22).
 type ReadinessVerdict struct {
 	Name   string

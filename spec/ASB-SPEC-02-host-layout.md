@@ -31,7 +31,7 @@
       ports.json, profile.json
     <name>/…                       # user-created profiles
   agents/
-    claude/                        # seeded at first install, never touched after
+    claude,codex,opencode/         # seeded at first install, never touched after
       agent.json, config/
     <name>/…
   desktop/                         # .rdp files (§desktop)
