@@ -43,8 +43,8 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [x] F-34 (H, security) root-scope arg injection via pushScript — FIXED (e7050e0): quoteArgs POSIX-single-quotes every arg (escapeArgs deleted); $()/backticks literal (verified end-to-end vs real bash); TestPushScriptBodyArgQuoting pins the body shape.
 - [x] F-35 (M) guest re-push merged (cp -a) losing host deletions — FIXED (e1929b6): syncPush routes existing repos through reshapeGuestRepo (bundle fetch + checkout-host-state.sh); fresh create keeps the clone+move path.
 - [x] F-36 (M) thin bundles never happened — FIXED (e1929b6): ExportBundle takes peerHead; syncPull passes hostMeta.Head() (unresolvable → the script's merge-base fallback = complete bundle).
-- [ ] F-37 (M) htpdate -P flag deviates from §08 hardware-validated pin (http:// scheme-prefixed vs bare host:port) — align to §08 or re-validate + amend.
-- [ ] F-38 (M) createHyperv.WaitVMRunning maps to unconditional StartVM (create_wiring.go:73) — rerun re-runs Start-VM on live clone instead of state-gated wait.
+- [x] F-37 (M) htpdate -P deviated from §08 pin — FIXED (2e690b4): bare host:port restored; unit + table test updated.
+- [x] F-38 (M) WaitVMRunning = unconditional StartVM — FIXED (2e690b4): state-gated like run.go's startVM (Running → no-op).
 
 ## Phase 0 — foundation
 
