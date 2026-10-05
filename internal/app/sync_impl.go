@@ -129,11 +129,19 @@ func reshapeGuestRepo(ctx context.Context, sb *GuestAdapter, inVmPath string, me
 	return nil
 }
 
-// exitCode runs a host command and returns just its exit status.
+// exitCode runs a host command and returns just its exit status. A hung git
+// gets a 5-minute budget (§09 default is unbounded for CAPTURED guest exec;
+// host-side git is budgeted so a wedged repo cannot block the verb forever).
 func exitCode(name string, args ...string) (int, error) {
-	err := exec.Command(name, args...).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	err := cmd.Run()
 	if err == nil {
 		return 0, nil
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return -1, fmt.Errorf("%s timed out after 5m", name)
 	}
 	ee, ok := err.(*exec.ExitError)
 	if !ok {

@@ -32,7 +32,7 @@ workspace. (No fallback transport — the in-box ssh.exe is the path.)
 ## `vm exec [<id>] [-w <name>] -- <cmd…>`
 
 No command after `--` → exit 2. Captured exec as agent (shape 2 §guest-channel); workspace
-require-exists; propagate exit code; stream nothing (captured output printed after completion).
+require-exists; propagate exit code; stream nothing (captured output printed after completion; stdout then stderr sequentially — interleaving is not preserved, an accepted §09 captured-exec property).
 
 ## `vm gateway logs [<id>]`
 

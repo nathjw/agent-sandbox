@@ -432,14 +432,30 @@ func NewSyncDeps(env *Env, st *state.State) create.SyncDeps {
 
 // ColorAccessLine colours a squid access line (§15 verdict colouring: 2xx/3xx
 // green; TCP_DENIED/403 or failing NONE_NONE red + BLOCKED; other red).
+// ColorAccessLine colours a squid access line (§15 verdict colouring: 2xx/3xx
+// green; TCP_DENIED/403 or failing NONE_NONE red + BLOCKED; other red).
+// Matching is anchored on the asbnohdr field layout (`%code/%<Hs` is field 4,
+// space-delimited) — substring matches on " 30" could hit durations or
+// object sizes.
 func ColorAccessLine(line string, color bool) string {
 	if !color {
 		return line
 	}
-	denied := strings.Contains(line, "TCP_DENIED") || strings.Contains(line, " 403 ") ||
-		strings.Contains(line, "NONE_NONE/4") || strings.Contains(line, "NONE_NONE/5")
-	ok := strings.Contains(line, " 200 ") || strings.Contains(line, " 30") ||
-		strings.Contains(line, "NONE_NONE/200")
+	fields := strings.Fields(line)
+	code := ""
+	if len(fields) >= 3 {
+		code = fields[2] // %Ss/%03>Hs (3rd column: ts, %>a, code, …)
+	}
+	// status = the part after the verdict slash; verdict = before it
+	status, verdict := "", ""
+	if i := strings.IndexByte(code, '/'); i >= 0 {
+		verdict, status = code[:i], code[i+1:]
+	}
+	denied := verdict == "TCP_DENIED" ||
+		strings.HasPrefix(code, "NONE_NONE/4") || strings.HasPrefix(code, "NONE_NONE/5")
+	ok := status == "200" || status == "201" || status == "204" || status == "206" ||
+		status == "301" || status == "302" || status == "304" ||
+		strings.HasPrefix(code, "NONE_NONE/200")
 	switch {
 	case denied:
 		return "\x1b[31m" + line + " [BLOCKED]\x1b[0m"
