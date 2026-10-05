@@ -233,7 +233,7 @@ func runCore(h *e2e.Harness) {
 	h.ExpectExit(h.Run("core-resize-start", "", "vm", "start", h.FixtureID), 0, "start after resize")
 
 	// --- delete→new recreate (state survives; fresh suffix; /data survives) ---
-	markerRes := sshGuestRetry(h, sbxIP, "echo e2e-data-marker-$$ > /data/workspace/default/e2e-marker.txt; cat /data/workspace/default/e2e-marker.txt")
+	markerRes := sshGuestRetryRe(h, h.SandboxMgmtIP, "echo e2e-data-marker-$$ > /data/workspace/default/e2e-marker.txt; cat /data/workspace/default/e2e-marker.txt")
 	marker := markerRes.Stdout
 	if !strings.Contains(marker, "e2e-data-marker") {
 		h.Failf("marker write on /data failed: %q", oneLineOut(marker))
@@ -247,7 +247,7 @@ func runCore(h *e2e.Harness) {
 	}
 	// the recreate produced a NEW pair with a NEW mgmt lease — re-resolve
 	sbxIP = h.SandboxMgmtIP()
-	marker2 := sshGuestRetry(h, sbxIP, "cat /data/workspace/default/e2e-marker.txt 2>/dev/null").Stdout
+	marker2 := sshGuestRetryRe(h, h.SandboxMgmtIP, "cat /data/workspace/default/e2e-marker.txt 2>/dev/null").Stdout
 	if !strings.Contains(marker2, "e2e-data-marker") {
 		h.Failf("/data marker did not survive recreate: %q", oneLineOut(marker2))
 	}
@@ -334,9 +334,16 @@ func sshConfigCount() int {
 // sshGuestRetry dials the guest with retries (the lifecycle suite's clock
 // pattern): after a VM start/stop/recreate the SSH listener needs a few
 // seconds — a single dial races the listener (harness race, not product).
+// reIP re-resolves the mgmt IP each attempt (a stop/start cycle may renew
+// the DHCP lease; the pre-resolved address goes stale).
 func sshGuestRetry(h *e2e.Harness, ip string, body string) e2e.RunResult {
+	return sshGuestRetryRe(h, func() string { return ip }, body)
+}
+
+func sshGuestRetryRe(h *e2e.Harness, reIP func() string, body string) e2e.RunResult {
 	var res e2e.RunResult
-	for attempt := 0; attempt < 10; attempt++ {
+	for attempt := 0; attempt < 24; attempt++ {
+		ip := reIP()
 		res = sshGuest(h, ip, body)
 		out := res.Stdout + res.Stderr
 		if res.Exit == 0 && !strings.Contains(out, "Connection timed out") &&
@@ -344,7 +351,7 @@ func sshGuestRetry(h *e2e.Harness, ip string, body string) e2e.RunResult {
 			!strings.Contains(out, "Connection refused") {
 			return res
 		}
-		if attempt < 9 {
+		if attempt < 23 {
 			time.Sleep(5 * time.Second)
 		}
 	}
