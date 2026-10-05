@@ -28,7 +28,7 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [ ] F-19 (M) `vm secret add <scope> <name> --service <name>` documented (§14 + usage string) but unimplemented — implement (resolve port from profile ports.json → host.agent-sbx.internal:<port>).
 - [ ] F-20 (M) refresh.gitIdentityHash never stamped at create → first vm run always force-pushes identity. Stamp in bootstrap wiring.
 - [ ] F-21 (M) forwarded args poison id resolution: `asb vm run -- -c` reads -c as sandbox id (splitFlags folds post--- args; resolveExistingID takes pos[0]). Exclude post--- positionals from id resolution.
-- [ ] F-22 (H, destructive) sandbox id `..` = path traversal — SandboxIDRE accepts; vm new --name .. writes state into root; vm delete .. --forget deletes entire ~/.asb tree. Reject . / .. in ResolveID + regression test.
+- [x] F-22 (H, destructive) sandbox id `..` = path traversal — FIXED (91bdefb): ResolveID rejects `.`/`..` (dot-bearing ids like `...` stay legal); regression test in cli_test.go.
 - [ ] F-23 (M) §15 --force orphan-clone cleanup (suffix-scan when state missing) unimplemented — DeleteSandbox skips teardown+VHDX delete when st==nil.
 - [ ] F-24 (M) corrupt state.json nil-deref panics workspaceList + verbResize (`st, _ := Load()`; st nil on unreadable). Check error → clean "no state" exit.
 - [ ] F-25 (L) host bundle temp files fixed names in %TEMP% (asb-sync-host.bundle etc.) — concurrent invocations collide; use CreateTemp-style uniqueness.

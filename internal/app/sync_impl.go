@@ -56,13 +56,10 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	// so root=/tmp and clonePath=asb-clone-<hex> gives a clean staging dir.
 	stage := "asb-clone-" + randHex6()
 	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
-		orEmpty(meta["origin"]), orEmpty(meta["branch"]), meta["head"], orEmpty(meta["snapshot"])}
+		meta["origin"], meta["branch"], meta["head"], meta["snapshot"]}
 	exit, stdout, stderr, err := sb.pushScript(ctx, "scripts/guest/install-repo-bundle.sh", args...)
 	if err != nil {
 		return err
-	}
-	if exit != 0 {
-		return fmt.Errorf("install-repo-bundle exit %d: %s%s", exit, stdout, stderr)
 	}
 	if exit != 0 {
 		return fmt.Errorf("install-repo-bundle exit %d: %s%s", exit, stdout, stderr)
@@ -88,13 +85,6 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
 		"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
 	return nil
-}
-
-func orEmpty(s string) string {
-	if s == "" {
-		return "''"
-	}
-	return s
 }
 
 // exitCode runs a host command and returns just its exit status.

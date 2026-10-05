@@ -10,8 +10,9 @@ import (
 
 // Fake deps recording calls (order + content assertions, §22 tier 1).
 type fakeDeps struct {
-	calls []string
-	fail  map[string]error // step id → error injected at the dep layer
+	calls        []string
+	fail         map[string]error // step id → error injected at the dep layer
+	gwScriptExit int              // exit code returned by GatewayPushScript
 }
 
 func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
@@ -57,8 +58,8 @@ func (g *fakeGuest) SandboxPushText(ctx context.Context, c []byte, p, m, o strin
 	return nil
 }
 func (g *fakeGuest) GatewayPushScript(ctx context.Context, n string, a ...string) (ExecResult, error) {
-	g.f.log("gw-script:" + n)
-	return ExecResult{ExitCode: 0}, nil
+	g.f.log("gw-script:" + n + " " + strings.Join(a, "|"))
+	return ExecResult{ExitCode: g.f.gwScriptExit}, nil
 }
 func (g *fakeGuest) SandboxPushScript(ctx context.Context, n string, a ...string) (ExecResult, error) {
 	g.f.log("sbx-script:" + n)
@@ -182,7 +183,7 @@ func TestPipelineOrder(t *testing.T) {
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
 		"gw-exec", // detached netplan apply
 		"gw-exec", // route-settle poll
-		"gw-script:scripts/guest/apply-egress-masquerade.sh",
+		"gw-script:scripts/guest/apply-egress-masquerade.sh 00:15:5d:01:23:45",
 		"gw-ca", "render-allowlist", "push-allowlist", "render-secrets", "push-secrets", "readiness",
 		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "sbx-exec", // apply + settle poll
 		"proxy-env", "ca-trust",
@@ -284,6 +285,44 @@ func TestNewConsolePassword(t *testing.T) {
 }
 
 // Netplan bodies byte-exact through the pipeline helpers (§04).
+// F-30: the masquerade script must receive the colon-lowercase MAC (the
+// script matches $1 against /sys/class/net/*/address; the raw Hyper-V
+// 12-hex form never matched → the step silently no-opped) and a nonzero
+// script exit must FAIL the create step (the exit code was discarded before).
+func TestMasqueradeScriptArgsAndExit(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	if err := stepGatewayNetwork(context.Background(), c); err != nil {
+		t.Fatalf("happy path: %v", err)
+	}
+	var found bool
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "gw-script:scripts/guest/apply-egress-masquerade.sh ") {
+			arg := strings.TrimPrefix(call, "gw-script:scripts/guest/apply-egress-masquerade.sh ")
+			if arg != "00:15:5d:01:23:45" {
+				t.Errorf("masquerade MAC arg = %q, want colon-lowercase 00:15:5d:01:23:45", arg)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("masquerade script not invoked with args; calls: %v", f.calls)
+	}
+	// nonzero script exit → step error
+	f2 := &fakeDeps{gwScriptExit: 1}
+	err := stepGatewayNetwork(context.Background(), c2WithDeps(f2, c))
+	if err == nil || !strings.Contains(err.Error(), "masquerade exit 1") {
+		t.Errorf("masquerade exit 1 not surfaced: %v", err)
+	}
+}
+
+// c2WithDeps clones the happy context with a different fake deps (same values).
+func c2WithDeps(f *fakeDeps, base *Context) *Context {
+	c := *base
+	c.Guest = &fakeGuest{f}
+	return &c
+}
+
 func TestPipelineNetplanBodies(t *testing.T) {
 	c, _ := newTestContext(&fakeDeps{})
 	c.SetGatewayMAC("00155D012345")

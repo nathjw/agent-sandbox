@@ -260,8 +260,15 @@ func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args .
 		return 0, "", "", err
 	}
 	name := scriptBase(scriptName)
+	// args ride POSIX single-quotes inside the body (F-34: double quotes let
+	// $(…)/backticks expand INSIDE the outer bash -c parse = root-scope
+	// injection from operator-controlled values like origin URLs/branch refs;
+	// single quotes are literal). An empty arg collapses to an empty
+	// positional under the same parse (F-31: the old `''` literal from
+	// orEmpty arrived as the two-char string "''", corrupting `git remote
+	// set-url origin "''"` and breaking `cherry-pick -n "''"`).
 	argv := guest.RootBashScriptInvocation(name,
-		"cat > /tmp/asb-script.sh <<'ASB_SCRIPT_EOF'\n"+raw+"\nASB_SCRIPT_EOF\nbash /tmp/asb-script.sh \""+strings.Join(escapeArgs(args), "\" \"")+"\" && rm -f /tmp/asb-script.sh")
+		"cat > /tmp/asb-script.sh <<'ASB_SCRIPT_EOF'\n"+raw+"\nASB_SCRIPT_EOF\nbash /tmp/asb-script.sh "+strings.Join(quoteArgs(args), " ")+" && rm -f /tmp/asb-script.sh")
 	c, err := g.connect(ctx)
 	if err != nil {
 		return 0, "", "", err
@@ -281,10 +288,12 @@ func scriptBase(name string) string {
 	return name
 }
 
-func escapeArgs(args []string) []string {
+// quoteArgs POSIX-single-quotes every arg for the outer bash -c parse
+// (literal values only; empty args stay empty positionals).
+func quoteArgs(args []string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
-		out[i] = strings.ReplaceAll(a, `"`, `\"`)
+		out[i] = guest.POSIXSingleQuote(a)
 	}
 	return out
 }

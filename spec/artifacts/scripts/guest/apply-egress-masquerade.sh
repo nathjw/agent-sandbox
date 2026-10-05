@@ -21,7 +21,9 @@
 #     route-settle poll happens there.
 #   * Squid binds 0.0.0.0:3128 as baked; the INPUT lockdown below confines it
 #     to the privnet plane.
-set -uo pipefail
+# Fail fast: an iptables append failure must abort (the caller asserts the
+# exit code — a silent partial ruleset is worse than a failed create step).
+set -euo pipefail
 
 EGRESS_MAC="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"
 PRIVNET_IF="privnet"

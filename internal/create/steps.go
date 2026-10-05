@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"asb/internal/network"
 )
 
 // NewPipeline wires the 12 steps (§10 table) onto the interfaces.
@@ -121,9 +123,22 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	if err := c.applyNetplanDetached(ctx, gatewaySide); err != nil {
 		return err
 	}
-	// apply-egress-masquerade.sh <mac> (60 s deadline, §09/§04)
-	if _, err := c.Guest.GatewayPushScript(ctx, "scripts/guest/apply-egress-masquerade.sh", mac); err != nil {
+	// apply-egress-masquerade.sh <mac> (60 s deadline, §09/§04). The script
+	// resolves the egress interface by comparing $1 against
+	// /sys/class/net/*/address (colon-lowercase form), so the raw Hyper-V
+	// 12-hex MAC must be normalised first (F-30: the raw form never matched →
+	// the script exited 1 and the discarded ExitCode made it silent). The
+	// exit code is now asserted: a failed masquerade must fail the create.
+	normMAC, err := network.NormalizeMAC(mac)
+	if err != nil {
+		return fmt.Errorf("gateway egress NIC MAC normalise: %w", err)
+	}
+	masq, err := c.Guest.GatewayPushScript(ctx, "scripts/guest/apply-egress-masquerade.sh", normMAC)
+	if err != nil {
 		return fmt.Errorf("masquerade: %w", err)
+	}
+	if masq.ExitCode != 0 {
+		return fmt.Errorf("masquerade exit %d: %s%s", masq.ExitCode, masq.Stdout, masq.Stderr)
 	}
 	return nil
 }

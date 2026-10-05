@@ -1,0 +1,116 @@
+package app
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"asb/internal/guest"
+)
+
+// F-34: pushScript body args must ride POSIX single quotes — double quotes
+// let $(…)/backticks expand INSIDE the outer `bash -c` parse (root-scope
+// injection from operator-controlled origin URLs / git refnames). Assert the
+// exact body shape for a hostile arg: the metacharacters stay literal inside
+// single quotes, and the outer argv survives the SSH join round-trip.
+func TestPushScriptBodyArgQuoting(t *testing.T) {
+	args := []string{
+		"https://evil$(touch /tmp/pwned)@github.com/x/y.git",
+		"feat`id`ure",
+		"has 'quote'",
+		"", // empty positional (snapshot/origin absent)
+	}
+	quoted := quoteArgs(args)
+	for i, want := range []string{
+		`'https://evil$(touch /tmp/pwned)@github.com/x/y.git'`,
+		"'feat`id`ure'",
+		`'has '\''quote'\'''`,
+		"''",
+	} {
+		if quoted[i] != want {
+			t.Errorf("quoteArgs[%d] = %s, want %s", i, quoted[i], want)
+		}
+	}
+	// the joined body fragment is space-joined single-quoted tokens — no
+	// double-quoted interpolation window remains
+	body := "bash /tmp/asb-script.sh " + strings.Join(quoted, " ")
+	if strings.Contains(body, `"`) {
+		t.Errorf("body still contains double quotes: %s", body)
+	}
+	// the full shape-1 argv keeps the body as ONE element (the SSH join layer
+	// owns its quoting)
+	argv := guest.RootBashScriptInvocation("install-repo-bundle.sh", body)
+	if len(argv) != 5 || argv[3] != body || argv[4] != "install-repo-bundle.sh" {
+		t.Fatalf("argv shape wrong: %v", argv)
+	}
+}
+
+// F-31/F-34 end-to-end through a real bash: the body pushScript builds (with
+// a hostile arg and empty args) must deliver LITERAL values and EMPTY
+// positionals. The old double-quote join expanded $(…); the old orEmpty
+// `”` literal arrived as the two-char string "”", making
+// `[ -n "$origin_url" ]` true (`git remote set-url origin "”"` on every
+// origin-less repo) and `cherry-pick -n "”"` fail with bad revision.
+// Windows bash.exe mangles `bash -c <string>` args, so the body rides a
+// script file — the same file-parse the guest-side inner script gets.
+func TestPushScriptArgsEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	args := []string{"evil$(echo INJECTED)", "", "main", "abc", "has'space", ""}
+	// the exact body pushScript builds for a script echoing its positionals
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = guest.POSIXSingleQuote(a)
+	}
+	inner := "f(){ printf '[1=%s][2=%s][3=%s][4=%s][5=%s][6=%s]\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\"; }\n" +
+		"bash /tmp/nonexistent-helper " + strings.Join(quoted, " ") + "\n"
+	// emulate: the outer bash -c parse sees the body; the inner line runs the
+	// helper (absent → shadow with a function) — simpler: replace the inner
+	// call with the function call itself, same parse semantics.
+	body := "f(){ printf '[1=%s][2=%s][3=%s][4=%s][5=%s][6=%s]\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\"; }\n" +
+		"f " + strings.Join(quoted, " ") + "\n"
+	_ = inner
+	dir := t.TempDir()
+	script := filepath.Join(dir, "body.sh")
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("bash", script).Output()
+	if err != nil {
+		t.Fatalf("bash %s: %v", script, err)
+	}
+	got := strings.TrimSpace(string(out))
+	want := "[1=evil$(echo INJECTED)][2=][3=main][4=abc][5=has'space][6=]"
+	if got != want {
+		t.Errorf("args end-to-end:\n got %q\nwant %q", got, want)
+	}
+}
+
+// The value-delivery contract install-repo-bundle.sh relies on: empty origin
+// must NOT be truthy (no bogus `git remote set-url origin "”"`).
+func TestPushScriptEmptyOriginNotTruthy(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	body := `origin_url=` + guest.POSIXSingleQuote("") + `
+if [ -n "$origin_url" ]; then echo TRUTHY; else echo EMPTY-OK; fi
+snapshot=` + guest.POSIXSingleQuote("") + `
+head=abc123
+if [ "$snapshot" != "$head" ]; then echo REPLAY; else echo SKIP; fi`
+	dir := t.TempDir()
+	script := filepath.Join(dir, "body.sh")
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("bash", script).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSpace(string(out))
+	if got != "EMPTY-OK\nREPLAY" {
+		t.Errorf("got %q, want EMPTY-OK + REPLAY", got)
+	}
+}
