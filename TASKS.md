@@ -39,7 +39,7 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [x] F-30 (H) §04 masquerade silently never runs — FIXED (e7050e0): steps.go passes network.NormalizeMAC(mac), asserts the script exit code; script now `set -euo pipefail`; test TestMasqueradeScriptArgsAndExit asserts colon-lowercase arg + exit-1 propagation.
 - [x] F-31 (H) orEmpty("") returns '' literal — FIXED (e7050e0): orEmpty deleted; args now POSIX-single-quoted (empty collapses to empty positional, verified against real bash in TestPushScriptArgsEndToEnd / TestPushScriptEmptyOriginNotTruthy).
 - [ ] F-32 (M) all four §12 sync scripts run as ROOT; §12 mandates agent user. pushScript = RootBashScriptInvocation. Probe dubious-ownership behavior; run as agent.
-- [ ] F-33 (M) ensure-network.ps1 gets PRIVNET subnet as $EgressCidr → New-NetNat bound to 10.42.N.0/24 (no interface carries it) → egress DEAD until first vm run reconciles. Pass 192.168.63.0/24.
+- [x] F-33 (M) ensure-network.ps1 gets PRIVNET subnet as $EgressCidr — FIXED (070929d): stepNetwork passes 192.168.63.0/24 (egressCidr()); TestPipelineOrder pins the arg.
 - [x] F-34 (H, security) root-scope arg injection via pushScript — FIXED (e7050e0): quoteArgs POSIX-single-quotes every arg (escapeArgs deleted); $()/backticks literal (verified end-to-end vs real bash); TestPushScriptBodyArgQuoting pins the body shape.
 - [ ] F-35 (M) guest re-push merges (cp -a stage/. ws/) — files deleted on host survive; §12 mirror semantics violated on re-push. checkout-host-state.sh (reshape) embedded but never invoked — wire it for existing repos.
 - [ ] F-36 (M) thin bundles never happen — ExportBundle hardcodes peer_head="" (hostgit.go:271); ShouldThin dead. Pass destination head from syncPush.
