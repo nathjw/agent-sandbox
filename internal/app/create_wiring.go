@@ -217,12 +217,17 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 	values := map[string]string{}
 	var src []create.SecretBindingSource
 	for _, b := range filtered {
-		sec, err := store.Get(secrets.GlobalScope, b.LogicalName)
+		// sandbox-scope value FIRST, global fallback (§14: per-sandbox
+		// bindings override global on the triple — the merged BINDING already
+		// prefers sandbox; the VALUE lookup must match, or a per-sandbox
+		// override of a globally-known logical name renders the global value
+		// (F-7)).
+		sec, err := store.Get(in.ID, b.LogicalName)
 		if err != nil {
 			return nil, "", err
 		}
 		if sec == nil {
-			sec, err = store.Get(in.ID, b.LogicalName)
+			sec, err = store.Get(secrets.GlobalScope, b.LogicalName)
 			if err != nil {
 				return nil, "", err
 			}

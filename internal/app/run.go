@@ -290,12 +290,15 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 	values := map[string]string{}
 	var src []gateway.SecretSource
 	for _, b := range filtered {
-		sec, err := store.Get(secrets.GlobalScope, b.LogicalName)
+		// sandbox-scope value FIRST, global fallback (§14 override + F-7:
+		// the global-first order rendered the GLOBAL value for a per-sandbox
+		// override of a globally-known logical name)
+		sec, err := store.Get(st.ID, b.LogicalName)
 		if err != nil {
 			return nil, "", err
 		}
 		if sec == nil {
-			sec, err = store.Get(st.ID, b.LogicalName)
+			sec, err = store.Get(secrets.GlobalScope, b.LogicalName)
 			if err != nil {
 				return nil, "", err
 			}

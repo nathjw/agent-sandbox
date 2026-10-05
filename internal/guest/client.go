@@ -222,9 +222,19 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 		return fmt.Errorf("sftp on %s: %w", c.addr, err)
 	}
 	defer sftpC.Close()
+	// §09: restricted staging — the staging FILE mode is set BEFORE bytes
+	// land (F-8: the flag was never consumed; secret include bytes sat
+	// world-readable in /tmp for the whole upload). 0600 via sftp Chmod on
+	// the fresh handle; umask cannot shrink it, only widen.
 	remote, err := sftpC.Create(staging)
 	if err != nil {
 		return fmt.Errorf("create staging %s on %s: %w", staging, c.addr, err)
+	}
+	if opt.RestrictedHostTmp {
+		if err := remote.Chmod(0o600); err != nil {
+			_ = remote.Close()
+			return fmt.Errorf("chmod staging %s on %s: %w", staging, c.addr, err)
+		}
 	}
 	if _, err := remote.Write(content); err != nil {
 		_ = remote.Close()

@@ -4,6 +4,7 @@ package guest
 
 import (
 	"context"
+	"io"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -13,10 +14,12 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/pkg/sftp"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -268,3 +271,120 @@ func TestIntegrationBase64Shield(t *testing.T) {
 		t.Errorf("shield payload: %q", res.Stdout)
 	}
 }
+
+// F-8: restricted staging — with RestrictedHostTmp the staging file must be
+// chmod'd 0600 BEFORE the bytes land (the flag used to be dead; secret
+// include bytes sat world-readable in /tmp during the whole upload). The
+// real client runs against an in-process SFTP server built on the
+// request-server API: the handlers RECORD the operation sequence, and the
+// assert is (a) a Setstat(0600) on the staging path arrives, (b) BEFORE the
+// first Write to it. Windows cannot represent POSIX modes on its FS, so the
+// wire contract (not a Stat round-trip) is the portable assertion.
+func TestIntegrationPushRestrictedStagingSetattr(t *testing.T) {
+	var mu sync.Mutex
+	var events []string // "setstat:<path>:<mode>" / "write:<path>:<n>" / "mkdir" etc.
+	rec := func(f string, args ...any) {
+		mu.Lock()
+		events = append(events, fmt.Sprintf(f, args...))
+		mu.Unlock()
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &ssh.Server{
+		Handler: func(s ssh.Session) { fmt.Fprintln(s, "done") },
+		SubsystemHandlers: map[string]ssh.SubsystemHandler{
+			"sftp": func(s ssh.Session) {
+				handlers := sftp.Handlers{
+					FileGet: &recFileGet{rec: rec},
+					FilePut: &recFilePut{rec: rec},
+					FileCmd: &recFileCmd{rec: rec},
+					FileList: &recFileList{rec: rec},
+				}
+				rs := sftp.NewRequestServer(s, handlers)
+				_ = rs.Serve()
+			},
+		},
+		PublicKeyHandler: func(ctx ssh.Context, key ssh.PublicKey) bool {
+			return key.Type() == testPub.Type() && string(key.Marshal()) == string(testPub.Marshal())
+		},
+	}
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	c := testClient(t, ln.Addr().String(), mustPriv(t))
+	if err := c.PushText(context.Background(), []byte("SECRETBYTES"), "/data/secret.conf",
+		PushOpt{Mode: "0600", RestrictedHostTmp: true}); err != nil {
+		t.Fatalf("PushText restricted: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var setattrIdx, writeIdx = -1, -1
+	for i, ev := range events {
+		if setattrIdx < 0 && strings.HasPrefix(ev, "setstat:") {
+			setattrIdx = i
+		}
+		if writeIdx < 0 && strings.HasPrefix(ev, "write:") {
+			writeIdx = i
+		}
+	}
+	if setattrIdx < 0 {
+		t.Fatalf("no Setstat recorded (RestrictedHostTmp still dead); events: %v", events)
+	}
+	if !strings.Contains(events[setattrIdx], "mode=600") {
+		t.Errorf("Setstat mode = %q, want mode=600 (0600)", events[setattrIdx])
+	}
+	if writeIdx >= 0 && writeIdx < setattrIdx {
+		t.Errorf("write preceded the 0600 chmod (bytes exposed before restriction): %v", events)
+	}
+}
+
+// ---- recording sftp handlers (request-server API) ----
+
+type recFileCmd struct{ rec func(string, ...any) }
+
+func (f *recFileCmd) Filecmd(r *sftp.Request) error {
+	switch r.Method {
+	case "Setstat":
+		f.rec("setstat:%s:mode=%o", r.Filepath, r.Attributes().Mode)
+	}
+	return nil
+}
+
+type recFilePut struct {
+	rec func(string, ...any)
+}
+
+func (f *recFilePut) Filewrite(r *sftp.Request) (io.WriterAt, error) {
+	// "open-for-write" ≠ bytes: the actual data arrivals are recorded by the
+	// WriterAt below (the staging file exists but is EMPTY until the chmod).
+	f.rec("openw:%s", r.Filepath)
+	return &recWriterAt{path: r.Filepath, rec: f.rec}, nil
+}
+
+type recWriterAt struct {
+	path string
+	rec  func(string, ...any)
+}
+
+func (w *recWriterAt) WriteAt(p []byte, off int64) (int, error) {
+	w.rec("write:%s:%d", w.path, len(p))
+	return len(p), nil
+}
+
+type recFileGet struct{ rec func(string, ...any) }
+
+func (f *recFileGet) Fileread(r *sftp.Request) (io.ReaderAt, error) {
+	return strings.NewReader(""), nil
+}
+
+type recFileList struct{ rec func(string, ...any) }
+
+func (f *recFileList) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	return listerAt{}, nil
+}
+
+type listerAt struct{}
+
+func (listerAt) ListAt([]os.FileInfo, int64) (int, error) { return 0, io.EOF }
