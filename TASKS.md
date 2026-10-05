@@ -116,7 +116,17 @@ lives in the repo (.e2e-state) for easy inspection; retained on failure for the 
 - [x] lifecycle: PASS (2026-10-02, 2nd run). First run found real product bug #11: the §11 step-7 template-stale advisory was UNREACHABLE — driftAdvisories recomputed the template hash via a re-render WITHOUT HostPubkey, Render errored on the unresolved token, TemplateHashes silently skipped the key, and the `current != ""` guard made the compare a no-op. Fixed: the advisory now reads the build-info contentHash (the value `vm build` maintains; the clone stamp comes from the same computation), unit-tested in gate_types_test.go (8aa5e49). Also fixed the harness clock-check race (sandbox SSH needs a few seconds post-start — retry x10 @5s). Verified live: the advisory now fires on a bumped contentHash and stays silent when in-sync.
 - [~] secrets: 2nd+3rd runs done (2026-10-02). ALL product paths verified green except the sink-network hop: stdin add (presets + custom) ✅ | list metadata-only, no value leak ✅ | list --json binding metadata ✅ (bug #14 fixed: copy-before-fill rendered `bindings: null` for every secret — c4658c5) | injection rendered on the gateway (request_header_add Bearer <value> scoped asb_src + deny-first, live-read from secret.conf) ✅ | remove ✅ | ONLY the final gateway→192.168.63.1:<sink> hop fails — the confirmed host-platform defect (§21), not a product gap. Suite will go fully green on a healthy host or via the hsvc-switch plan.
 - [x] mount: PASS (2026-10-02) — guest-side checks green (smbd unit present + enabled by the mount flow); host SMB mapping remains the documented §21 deviation on this build (host client refuses VMnet outbound); suite asserts the guest path and records the deviation rather than failing.
-- [ ] run all suites; fix every issue found; record results in TASKS.md
+- [x] run all suites; fix every issue found; record results in TASKS.md — DONE (2026-10-05, live Hyper-V):
+  **-suite=all chain (core→network→sync→mount→secrets→lifecycle, ONE fixture): core PASS |
+  sync PASS | mount PASS | lifecycle PASS | network 3 FAIL (all = the documented §21
+  guest→host host-port defect) | secrets 2 FAIL (same §21 sink hop)**. Standalone suite runs
+  agree (core/sync/lifecycle/mount PASS ×1-2 each). Product fixes validated live along the way:
+  F-30 masquerade (colon-MAC + exit assert — create fails loudly instead of silently
+  no-opping), F-32/F-35/F-36 sync agent-user + reshape re-push (fetch into refs/asb-fx/* —
+  fetching into refs/heads/* refused at the checked-out branch) + thin bundles, F-11 chain
+  dispatch (Chained throwaway id + template-cache pinned to the shared root after suite 1 —
+  re-copying the cache onto the running fixture's parent VHDXs dropped the clones to Unknown),
+  harness sshGuestRetry (post-resize/recreate SSH dials need up to ~2 min).
 
 ## E2E current issues / open items (2026-10-02)
 
