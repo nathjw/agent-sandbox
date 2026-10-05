@@ -18,6 +18,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"asb/internal/e2e"
 )
@@ -29,6 +30,10 @@ func main() {
 		switch {
 		case hasPrefix(a, "-suite="):
 			suite = value(a)
+			if suite == "full" {
+				// §22 names the full sweep -suite=full; the usage text says all
+				suite = "all"
+			}
 		case hasPrefix(a, "-asb="):
 			opts.Asb = value(a)
 		case hasPrefix(a, "-root="):
@@ -38,24 +43,92 @@ func main() {
 		case a == "-vv":
 			opts.VV = true
 		default:
-			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n", a)
+			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|full|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n", a)
 			os.Exit(2)
 		}
 	}
 	if suite == "all" {
-		// §22 order: core first (creates), lifecycle LAST (order-sensitive);
-		// secrets reuses the core fixture (a running pair is required).
-		suite = "core"
-		if !runOne(opts, "core") {
-			os.Exit(1)
-		}
-		// network/sync/mount/secrets share the same state root + fixture id
-		// — run them against the retained core fixture
-		opts.Root = "" // reuse the same generated root via -root? see below
+		// §22 order: core first (creates the fixture), lifecycle LAST
+		// (order-sensitive: stop/start cycles). ONE harness + ONE fixture is
+		// shared: network/sync/secrets/mount run against the retained core
+		// fixture (F-11: the old dispatch set suite="core" and fell through —
+		// core ran twice and no other suite was reachable).
+		os.Exit(runAll(opts))
 	}
 	if !runOne(opts, suite) {
 		os.Exit(1)
 	}
+}
+
+// runAll chains every suite against ONE retained fixture/state root.
+func runAll(opts e2e.Options) int {
+	// the root must survive across suites (Teardown removes it on success
+	// when it was harness-generated) — pass it explicitly
+	root := opts.Root
+	if root == "" {
+		r, err := e2e.DefaultRoot()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness: %v\n", err)
+			return 1
+		}
+		root = r
+	}
+	opts.Root = root
+	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle"}
+	total := 0
+	for _, s := range chain {
+		opts.Suite = s
+		h, err := e2e.New(opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness: %v\n", err)
+			return 1
+		}
+		// the fixture is created ONCE (first suite); later suites reuse it
+		if s == "core" {
+			h.Fixture()
+		} else {
+			// reuse the core fixture id (state root shared)
+			h.FixtureID = coreFixtureID(root)
+			if h.FixtureID == "" {
+				fmt.Fprintf(os.Stderr, "all: no core fixture found in %s\n", root)
+				h.Teardown()
+				return 1
+			}
+		}
+		runSuite(h, s)
+		fails := len(h.Failures())
+		if fails > 0 {
+			fmt.Fprintf(os.Stderr, "\n%s suite: %d FAILURES\n", s, fails)
+		} else {
+			fmt.Fprintf(os.Stderr, "\n%s suite: PASS\n", s)
+		}
+		total += fails
+		// -keep retains everything; otherwise the VM pair + state root are
+		// removed ONLY after the last suite (the fixture rides across)
+		if s == chain[len(chain)-1] {
+			h.Teardown()
+		}
+	}
+	if total > 0 {
+		fmt.Fprintf(os.Stderr, "\nall suites: %d FAILURES\n", total)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "\nall suites: PASS\n")
+	return 0
+}
+
+// coreFixtureID finds the asb-e2e-core-* sandbox dir in the shared root.
+func coreFixtureID(root string) string {
+	entries, err := os.ReadDir(filepath.Join(root, "sandboxes"))
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if len(e.Name()) > len("asb-e2e-core-") && e.Name()[:len("asb-e2e-core-")] == "asb-e2e-core-" {
+			return e.Name()
+		}
+	}
+	return ""
 }
 
 func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
@@ -68,15 +141,14 @@ func value(s string) string {
 	return ""
 }
 
-func runOne(opts e2e.Options, suite string) bool {
-	opts.Suite = suite
-	h, err := e2e.New(opts)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "harness: %v\n", err)
-		return false
-	}
-	defer h.Teardown()
-	h.Fixture()
+// suiteNames is the known-suite set (usage + dispatch validation).
+var suiteNames = map[string]bool{
+	"core": true, "network": true, "sync": true,
+	"lifecycle": true, "secrets": true, "mount": true,
+}
+
+// runSuite dispatches one suite's test body.
+func runSuite(h *e2e.Harness, suite string) {
 	switch suite {
 	case "core":
 		runCore(h)
@@ -90,10 +162,23 @@ func runOne(opts e2e.Options, suite string) bool {
 		runSecrets(h)
 	case "mount":
 		runMount(h)
-	default:
+	}
+}
+
+func runOne(opts e2e.Options, suite string) bool {
+	opts.Suite = suite
+	h, err := e2e.New(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "harness: %v\n", err)
+		return false
+	}
+	defer h.Teardown()
+	h.Fixture()
+	if _, known := suiteNames[suite]; !known {
 		fmt.Fprintf(os.Stderr, "unknown suite %q\n", suite)
 		return false
 	}
+	runSuite(h, suite)
 	if fails := h.Failures(); len(fails) > 0 {
 		fmt.Fprintf(os.Stderr, "\n%s suite: %d FAILURES\n", suite, len(fails))
 		return false

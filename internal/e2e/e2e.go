@@ -40,11 +40,8 @@ func New(opts Options) (*Harness, error) {
 	if opts.Root != "" {
 		h.Root = opts.Root
 	} else {
-		// under the repo (NOT the process temp): the harness commonly runs
-		// elevated (sudo) whose temp is a different profile; a repo-local
-		// root is easy to locate, inspect and clean.
-		root := filepath.Join(repoRoot(), ".e2e-state")
-		if err := os.MkdirAll(root, 0o755); err != nil {
+		root, err := DefaultRoot()
+		if err != nil {
 			return nil, err
 		}
 		h.Root = root
@@ -65,6 +62,20 @@ func New(opts Options) (*Harness, error) {
 	h.logDir = filepath.Join(h.Root, "e2e-logs")
 	_ = os.MkdirAll(h.logDir, 0o755)
 	return h, nil
+}
+
+// DefaultRoot is the harness-generated state root (repo-local .e2e-state):
+// the -suite=all chain pins it explicitly so the fixture survives across
+// suites.
+func DefaultRoot() (string, error) {
+	// under the repo (NOT the process temp): the harness commonly runs
+	// elevated (sudo) whose temp is a different profile; a repo-local
+	// root is easy to locate, inspect and clean.
+	root := filepath.Join(repoRoot(), ".e2e-state")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	return root, nil
 }
 
 // repoRoot walks up to the directory containing go.mod.
