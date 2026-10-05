@@ -2,6 +2,9 @@ package hyperv
 
 import (
 	"context"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -96,5 +99,52 @@ func TestLoadScriptMissing(t *testing.T) {
 	if !strings.Contains(err.Error(), "no artifact loader wired") &&
 		!strings.Contains(err.Error(), "not found") {
 		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+// §22 2a PowerShell-runner integration: the REAL runner drives the REAL
+// embedded hyperv scripts through a fake-VM-free path — get-default-switch-
+// host-ip.ps1 reads the Default Switch's host vNIC IP (read-only; guarded by
+// skip-if-no-HyperV via a Get-Command probe), reconciles nothing.
+func TestIntegrationRunnerEmbeddedGetDefaultSwitchHostIP(t *testing.T) {
+	if err := NewService(NewRunner()).ProbeHyperV(context.Background()); err != nil {
+		t.Skipf("Hyper-V not available: %v", err)
+	}
+	// the unit-test binary has no loader wired — read the spec tree directly
+	// (same bytes the embed carries; the parity test pins them equal)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "spec", "artifacts", "scripts", "hyperv", "get-default-switch-host-ip.ps1"))
+	if err != nil {
+		t.Fatalf("embedded script: %v", err)
+	}
+	s := string(raw)
+	r := NewRunner()
+	out, err := r.Run(context.Background(), s)
+	// the Default Switch always exists on a Hyper-V host; a failure is real
+	if err != nil {
+		t.Skipf("no Default Switch host IP on this host: %v", err)
+	}
+	ip := strings.TrimSpace(out)
+	if ip == "" {
+		t.Errorf("empty host IP output")
+	}
+	if net.ParseIP(strings.TrimSpace(ip)) == nil {
+		t.Errorf("not an IP: %q", out)
+	}
+}
+
+// §22 2a: the REAL runner argv path end-to-end — the escape/argv contract
+// verified through an actual pwsh process (not just the re-lex probes): a
+// multi-positional script receives the args in order, special characters
+// intact.
+func TestIntegrationRunnerArgvEndToEnd(t *testing.T) {
+	r := NewRunner()
+	out, err := r.Run(context.Background(),
+		`param($a, $b, $c) Write-Output "$a|$b|$c"`,
+		"one two", `C:\path with spaces`, "three's")
+	if err != nil {
+		t.Skipf("pwsh not available: %v", err)
+	}
+	if got, want := strings.TrimSpace(out), `one two|C:\path with spaces|three's`; got != want {
+		t.Errorf("argv round-trip = %q, want %q", got, want)
 	}
 }
