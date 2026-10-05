@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"asb/internal/firstrun"
 )
 
 func writeProfile(t *testing.T, root, name, portsJSON, manifestJSON string) {
@@ -96,18 +98,35 @@ func TestInjectGitCredentialsFilter(t *testing.T) {
 }
 
 func TestDefaultAllowlistExact(t *testing.T) {
-	// §13 pinned list — spot-verify critical members + count stability signal
+	// §13 moved into the §23 seed — assert via a seeded profile end-to-end
+	// (EffectiveAllowlist no longer unions a baked list).
 	must := []string{"api.anthropic.com", "github.com", "codeload.github.com",
 		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com"}
+	dir := filepath.Join(t.TempDir(), "profiles", "default")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(firstrun.SeededPortsJSON()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(filepath.Dir(filepath.Dir(dir)), "default")
+	if err != nil {
+		t.Fatalf("seeded profile does not load: %v", err)
+	}
+	eff, err := EffectiveAllowlist(p, "host.agent-sbx.internal")
+	if err != nil {
+		t.Fatalf("seeded entries fail grammar: %v", err)
+	}
+	set := map[string]bool{}
+	for _, e := range eff {
+		set[e] = true
+	}
 	for _, m := range must {
-		found := false
-		for _, d := range DefaultAllowlist {
-			if d == m {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("default allowlist missing %q", m)
+		if !set[m] {
+			t.Errorf("seeded allowlist missing %q", m)
 		}
 	}
 }
@@ -124,8 +143,9 @@ func TestEffectiveAllowlistUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	// pooled across label keys, host-service entry present, sorted
+	// (api.anthropic.com no longer baked — profile-only unions now)
 	joined := strings.Join(eff, "\n")
-	for _, want := range []string{"api.anthropic.com", "api.example.com", "api.example.com:8443", "host.agent-sbx.internal:4000"} {
+	for _, want := range []string{"api.example.com", "api.example.com:8443", "host.agent-sbx.internal:4000"} {
 		if !strings.Contains(joined, want+"\n") && !strings.HasSuffix(joined, want) {
 			t.Errorf("effective allowlist missing %q", want)
 		}

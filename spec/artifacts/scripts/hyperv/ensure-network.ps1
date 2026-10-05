@@ -43,6 +43,16 @@ if (-not (Get-NetAdapter -InterfaceAlias $vnicAlias -ErrorAction SilentlyContinu
 }
 
 # --- 4. Static host IP on the egress vNIC only (clear-then-add when missing/wrong) ---------------
+# Colliding holder first: New-NetIPAddress fails with "The object already exists" when ANY
+# interface already holds $HostIp — observed in the wild when ANOTHER product's egress
+# vSwitch (or a stale post-reboot assignment) owns the address while ours reverted to APIPA
+# after a host reboot. Clear the $HostIp holder from every OTHER vEthernet interface (never
+# the Default Switch), then clear-then-add on OUR vNIC (APIPA reverts included).
+$hostIpHolder = Get-NetIPAddress -IPAddress $HostIp -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.InterfaceAlias -ne $vnicAlias }
+if ($hostIpHolder) {
+    $hostIpHolder | Remove-NetIPAddress -Confirm:$false
+}
 $existingAddrs = Get-NetIPAddress -InterfaceAlias $vnicAlias -AddressFamily IPv4 -ErrorAction SilentlyContinue
 if (-not ($existingAddrs | Where-Object { $_.IPAddress -eq $HostIp })) {
     if ($existingAddrs) {

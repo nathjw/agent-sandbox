@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"asb/internal/config"
 )
 
 func TestSeedsOnceNeverOverwrites(t *testing.T) {
@@ -16,7 +18,7 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(ports)) != `{ "hostServices": [], "networkAllow": {} }` {
+	if strings.TrimSpace(string(ports)) != strings.TrimSpace(SeededPortsJSON()) {
 		t.Errorf("ports.json: %s", ports)
 	}
 	profile, _ := os.ReadFile(filepath.Join(root, "profiles", "default", "profile.json"))
@@ -48,5 +50,29 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 		if st, err := os.Stat(filepath.Join(root, d)); err != nil || !st.IsDir() {
 			t.Errorf("%s missing: %v", d, err)
 		}
+	}
+}
+
+// The seeded ports.json must parse through the real config loader and every
+// networkAllow entry must pass the allow-entry grammar (§13).
+func TestSeededProfileLoadsAndValidates(t *testing.T) {
+	root := t.TempDir()
+	if err := Ensure(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := config.Load(root, "default")
+	if err != nil {
+		t.Fatalf("seeded profile does not load: %v", err)
+	}
+	entries, err := config.EffectiveAllowlist(p, "host.agent-sbx.internal")
+	if err != nil {
+		t.Fatalf("seeded entries fail grammar: %v", err)
+	}
+	if len(entries) < 40 {
+		t.Errorf("seed too small (%d entries)", len(entries))
+	}
+	// determinism: same groups → byte-identical seed
+	if SeededPortsJSON() != SeededPortsJSON() {
+		t.Error("seed render not deterministic")
 	}
 }

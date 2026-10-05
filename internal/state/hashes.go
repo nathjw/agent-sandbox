@@ -67,6 +67,27 @@ func SecretCanonicalHash(bindings []BindingRecord, values map[string]string) str
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
+// AgentConfigHash: canonical hash of an agent config seed (§11 warm refresh):
+// sorted "name\tsha256(bytes)\n" lines per config file; outer sha256 hex.
+// An empty config hashes to the empty string ("" = "never pushed").
+func AgentConfigHash(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var sb strings.Builder
+	for _, n := range names {
+		sum := sha256.Sum256(files[n])
+		sb.WriteString(n + "\t" + hex.EncodeToString(sum[:]) + "\n")
+	}
+	if sb.Len() == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
+}
+
 // Fingerprint8 is the fingerprint-only log form: sha256_8=<8hex> (§host-layout:
 // secrets never logged; fingerprints only).
 func Fingerprint8(value string) string {

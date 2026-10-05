@@ -39,9 +39,14 @@ type BuildOptions struct {
 
 // Build runs the template build sequence per selected image (§vm-factory).
 // Persisted entries for unselected keys are preserved (selective rebuild).
+// The base image is ensured FIRST (first run downloads + converts; later
+// runs no-op when the VHDX exists).
 func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]string, error) {
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
+	}
+	if _, err := EnsureBaseImage(ctx, b.StateRoot, b.Status); err != nil {
+		return nil, fmt.Errorf("base image: %w", err)
 	}
 	keys := opts.Images
 	if len(keys) == 0 {

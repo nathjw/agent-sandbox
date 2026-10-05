@@ -159,7 +159,7 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 	// a prior interrupted create may have left a clone VHDX for a DIFFERENT
 	// VM suffix; the fresh-suffix name owns the path now (§10 idempotent rerun)
 	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
-	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateMemoryBytes), int64(vmfactory.TemplateCPUs)
+	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateGatewayMemoryBytes), int64(vmfactory.TemplateGatewayCPUs)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
 		VmName:       cx.names.GatewayVM,
 		TemplateVhdx: tpl,

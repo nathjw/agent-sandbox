@@ -6,15 +6,128 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"asb/internal/agents"
 )
 
-// Profiles is the seeded default profile content (§23 EXACT).
-const (
-	SeededPortsJSON   = "{ \"hostServices\": [], \"networkAllow\": {} }\n"
-	SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
-)
+// seedAllowGroups is the FULL seeded egress set (§23). Everything lives in
+// the profile's ports.json — there is NO baked/hidden union in the CLI
+// (EffectiveAllowlist renders ONLY the profile) — so an operator can fine-
+// tune any line. Groups are labels (never matched). The Go table (not a
+// JSON const) keeps the one §13 "exact list in one table" contract while
+// letting the seed stay deterministic.
+var seedAllowGroups = map[string][]string{
+	"anthropic": {
+		"api.anthropic.com",
+		"claude.ai",
+		"downloads.claude.ai",
+		"mcp-proxy.anthropic.com",
+		"platform.claude.com",
+	},
+	"github": {
+		"api.github.com",
+		"codeload.github.com",
+		"cli.github.com",
+		"github.com",
+		"objects.githubusercontent.com",
+		"raw.githubusercontent.com",
+		"release-assets.githubusercontent.com",
+	},
+	"node-python": {
+		"registry.npmjs.org",
+		"pypi.org",
+		"files.pythonhosted.org",
+	},
+	"ubuntu": {
+		"archive.ubuntu.com",
+		"security.ubuntu.com",
+		"deb.nodesource.com",
+		"api.snapcraft.io",
+		"dashboard.snapcraft.io",
+		"*.snapcraftcontent.com",
+		"login.ubuntu.com",
+	},
+	"dotnet": {
+		"dot.net",
+		"aka.ms",
+		"builds.dotnet.microsoft.com",
+	},
+	"docker": {
+		"download.docker.com",
+		"auth.docker.io",
+		"registry-1.docker.io",
+		"production.cloudflare.docker.com",
+		"ghcr.io",
+	},
+	"microsoft": {
+		"mcr.microsoft.com",
+		"*.data.mcr.microsoft.com",
+		"update.code.visualstudio.com",
+		"vscode.download.prss.microsoft.com",
+		"marketplace.visualstudio.com",
+		"*.gallerycdn.vsassets.io",
+		"*.vscode-cdn.net",
+		"*.vscode-unpkg.net",
+		"www.microsoft.com",
+	},
+	"certificates": {
+		"digicert.com",
+		"*.digicert.com",
+	},
+	"packages": {
+		"nuget.org",
+		"api.nuget.org",
+		"feedz.io",
+		"f.feedz.io",
+		"registry.terraform.io",
+		"proxy.golang.org",
+		"sum.golang.org",
+	},
+	"mcps": {
+		"context7.com",
+	},
+	"docs": {
+		"docs.renovatebot.com",
+	},
+}
+
+// SeededPortsJSON renders the seed deterministically from seedAllowGroups.
+func SeededPortsJSON() string {
+	labels := make([]string, 0, len(seedAllowGroups))
+	for k := range seedAllowGroups {
+		labels = append(labels, k)
+	}
+	sort.Strings(labels)
+	var sb strings.Builder
+	sb.WriteString("{\n")
+	sb.WriteString("  \"hostServices\": [],\n")
+	sb.WriteString("  \"networkAllow\": {\n")
+	for i, label := range labels {
+		hosts := append([]string(nil), seedAllowGroups[label]...)
+		sort.Strings(hosts)
+		sb.WriteString("    \"" + label + "\": [\n")
+		for j, h := range hosts {
+			comma := ","
+			if j == len(hosts)-1 {
+				comma = ""
+			}
+			sb.WriteString("      \"" + h + "\"" + comma + "\n")
+		}
+		comma := ","
+		if i == len(labels)-1 {
+			comma = ""
+		}
+		sb.WriteString("    ]" + comma + "\n")
+	}
+	sb.WriteString("  }\n")
+	sb.WriteString("}\n")
+	return sb.String()
+}
+
+// SeededProfileJSON is the seeded default profile.json (§23).
+const SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
 
 // Ensure performs the first-run contract (§23): create the skeleton;
 // seed profiles/default + agents/claude IF ABSENT (never overwritten once
@@ -42,7 +155,7 @@ func seedProfile(stateRoot string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := writeIfAbsent(filepath.Join(dir, "ports.json"), SeededPortsJSON); err != nil {
+	if err := writeIfAbsent(filepath.Join(dir, "ports.json"), SeededPortsJSON()); err != nil {
 		return err
 	}
 	return writeIfAbsent(filepath.Join(dir, "profile.json"), SeededProfileJSON)

@@ -1,9 +1,7 @@
 package app
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,13 +72,14 @@ func TestPushScriptArgsEndToEnd(t *testing.T) {
 		"f " + strings.Join(quoted, " ") + "\n"
 	_ = inner
 	dir := t.TempDir()
-	script := filepath.Join(dir, "body.sh")
-	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command("bash", script).Output()
+	_ = dir // (Windows WSL bash mangles Windows path args; stdin needs no file)
+	// WSL bash (the common Windows bash.exe) eats backslashes in argv paths —
+	// feed the body on STDIN; bash executes stdin identically (same parse).
+	cmd := exec.Command("bash")
+	cmd.Stdin = strings.NewReader(body)
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("bash %s: %v", script, err)
+		t.Fatalf("bash (stdin): %v", err)
 	}
 	got := strings.TrimSpace(string(out))
 	want := "[1=evil$(echo INJECTED)][2=][3=main][4=abc][5=has'space][6=]"
@@ -100,12 +99,10 @@ if [ -n "$origin_url" ]; then echo TRUTHY; else echo EMPTY-OK; fi
 snapshot=` + guest.POSIXSingleQuote("") + `
 head=abc123
 if [ "$snapshot" != "$head" ]; then echo REPLAY; else echo SKIP; fi`
-	dir := t.TempDir()
-	script := filepath.Join(dir, "body.sh")
-	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command("bash", script).Output()
+	// WSL bash eats backslash paths in argv — body rides stdin instead.
+	cmd := exec.Command("bash")
+	cmd.Stdin = strings.NewReader(body)
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}

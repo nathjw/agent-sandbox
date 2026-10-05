@@ -53,7 +53,9 @@ the workspace's agent home on provision):
 annotations), never port groups and never matched on. Semantics: entries from ALL keys are
 POOLED into one flat list (union across keys, dedup by entry string), then port-grouped exactly
 as §gateway's renderer describes. Ordering across keys is irrelevant (the pool is sorted
-before rendering). The seeded default is `"networkAllow": {}`.
+before rendering). The seeded default is a safe toolchain-adjacent set on top of the baked
+defaults — Anthropic endpoints, certificate authorities, NuGet/feedz/Terraform/Go-proxy,
+MCP catalogs, tool docs (§23 pins the exact body).
 
 ## hostServices semantics
 

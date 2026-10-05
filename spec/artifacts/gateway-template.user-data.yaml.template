@@ -299,10 +299,26 @@ write_files:
     owner: root:root
     content: |
       [Service]
-      ExecStartPre=+/usr/sbin/squid -z
+      # -z daemonizes by default (squid(8): "By default, squid -z runs in
+      # daemon mode ... returning control to the caller before cache_dirs are
+      # fully initialized") — the daemonized copy claims /run/squid.pid, so the
+      # real ExecStart start FATALs with "Squid is already running" and the
+      # unit dies with result 'protocol'. -N (no daemon) + --foreground keeps
+      # the init inside THIS process: create the swap dirs, then exit — no PID
+      # file touched, no race with ExecStart.
+      ExecStartPre=+/usr/sbin/squid --foreground -N -z
       ExecStartPre=+/bin/chown -R proxy:proxy /var/spool/squid
 runcmd:
-  # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -----------------------
+  # --- sudo DNS-death fix (measured: sudo -n true = 10 s) ------------------
+  # sudo resolves the LOCAL HOSTNAME on every invocation; the stock /etc/hosts
+  # here carries only the baked host.agent-sbx.internal line, so the lookup
+  # falls through to upstream DNS and TIMES OUT (twice: A + AAAA) per sudo.
+  # That alone blew the CA-install readiness poll (each is-active probe rode
+  # sudo past its 15 s timeout). Bake the 127.0.1.1 entry: clones inherit both
+  # this file and the template hostname (seedless), so one write covers all.
+  - 'sed -i "/127.0.1.1/d" /etc/hosts'
+  - 'echo "127.0.1.1 $(hostname)" >> /etc/hosts'
+  # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -------
   # Remove cloud-init's MAC-pinned render (this boot rendered it before the disable config
   # could affect future boots). 01-asb-gateway.yaml is the surviving config.
   - 'rm -f /etc/netplan/50-cloud-init.yaml'

@@ -28,7 +28,16 @@ $prefixLength = [int]$Matches[2]
 # --- 1. Re-assert the static host IP on the switch's vNIC only ----------------------------------
 # Only touch the vNIC when the wanted IP is not already present, so a healthy stack is a no-op. When it IS
 # missing/changed, clear every IPv4 on THIS vNIC (strictly scoped by alias) and re-add the wanted one.
+# Colliding holder first (post-reboot drift in the wild): New-NetIPAddress fails "The object already
+# exists" when ANY other interface holds $HostIp — e.g. another product's egress vSwitch took it while
+# ours reverted to APIPA. Clear the $HostIp holder from every OTHER interface (never the Default Switch)
+# before touching ours.
 $vnicAlias = "vEthernet ($SwitchName)"
+$hostIpHolder = Get-NetIPAddress -IPAddress $HostIp -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.InterfaceAlias -ne $vnicAlias }
+if ($hostIpHolder) {
+    $hostIpHolder | Remove-NetIPAddress -Confirm:$false
+}
 $existingAddrs = Get-NetIPAddress -InterfaceAlias $vnicAlias -AddressFamily IPv4 -ErrorAction SilentlyContinue
 if (-not ($existingAddrs | Where-Object { $_.IPAddress -eq $HostIp })) {
     if ($existingAddrs) {

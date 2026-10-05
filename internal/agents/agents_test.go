@@ -39,7 +39,6 @@ func TestValidateFailures(t *testing.T) {
 	cases := []struct{ name, manifest, want string }{
 		{"no-run", `{"name":"x","health":"h"}`, "run is required"},
 		{"no-health", `{"name":"x","run":"r {agentHome} {workspace}"}`, "health is required"},
-		{"no-tokens", `{"name":"x","run":"claude","health":"h"}`, "run shape missing"},
 	}
 	root := t.TempDir()
 	for _, c := range cases {

@@ -756,3 +756,37 @@ assign 10.88.0.1/24 to its host vNIC, boot any VM NIC onto it, guest→10.88.0.1
 switch-wide vs asb-egress-only BEFORE the topology work; (ii) report to Microsoft/insider builds. The sandbox-side proxy paths (allow/deny via
 Squid) and ALL other suites are unaffected. The suite's hostServices checks remain in place and
 will go green when the hop works.
+
+## 2026-10-05 — `vm build` now acquires the base image (first-run setup)
+
+- §vm-factory "Base image" was spec'd but never implemented: `asb vm build` (and the
+  `templates` step of `vm new`) assumed `~/.asb/base/noble-server-cloudimg-amd64.vhdx`
+  already existed and failed loudly otherwise. NEW `internal/vmfactory/baseimage.go`:
+  `EnsureBaseImage(ctx, stateRoot, status)` runs at the TOP of `Builder.Build` —
+  1. present VHDX → no-op (the base is NEVER replaced when present; templates/clones are
+    differencing disks whose parents must stay byte-identical; re-acquire = delete the VHDX + re-run),
+  2. qemu-img on PATH checked FIRST (fail fast before the ~700 MB download),
+  3. `SHA256SUMS` fetched from cloud-images.ubuntu.com/noble/current/ (small; fails fast),
+  4. the .img downloads to `~/.asb/base/*.img.part` with Range resume (an ignored Range
+    restarts from zero; detected via 200-vs-206),
+  5. SHA256 verified against the published list; mismatch deletes the source + errors,
+  6. `qemu-img convert -p -f qcow2 -O vhdx -o subformat=dynamic` to `<vhdx>.tmp`, fsutil
+    sparse setflag (best-effort, both syntaxes), atomic rename onto the real path.
+- `Builder.Status func(string)` added (progress lines: download %, verify, convert);
+  wired to the console in cmd/asb (both factory constructors). Build behavior is
+  unchanged for an existing base (status stays silent until first use).
+- Source .img deleted after successful conversion + after checksum/conversion failure
+  (§03 "delete both source and converted output on failure"; partial `.part` cleaned too).
+
+## 2026-10-05 (fix) — base-image download: promote-on-416 + no deletion of a finished part
+
+- First cut's loop: the download landed in `.img.part` but the verify step hashed the
+  never-renamed `.img` path ("cannot find the file specified" at 100%), and the rerun
+  treated the complete-part 416 as fatal AND deleted the finished part → re-download forever.
+- `downloadResumable` now: body → `.img.part`, promoted (renamed) onto `.img` ONLY when
+  complete; resume requests carry `If-Range` (the `.img.part.etag` sidecar) so a changed
+  remote falls back to a clean 200 overwrite instead of corrupt splicing; HTTP 416 at
+  offset == HEAD content-length ⇒ "already complete — skipping the download" (promote);
+  416 with offset ≠ size ⇒ stale part, removed once, restart (recursion bounded at depth 1).
+- Unit-pinned: TestDownloadCompletePartPromoted (416 + HEAD size match → promote, part gone),
+  TestDownloadPartialPartResumes (short part → 206 splice → complete dst).

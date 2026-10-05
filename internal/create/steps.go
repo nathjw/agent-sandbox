@@ -387,15 +387,17 @@ func stepReady(ctx context.Context, c *Context) error {
 	return nil
 }
 
-// NewConsolePassword generates the 24-char crypto-random console password
-// (§10 post-pipeline: [A-Za-z0-9-_=+.]).
+// NewConsolePassword generates a 12-char crypto-random console password
+// (§10 post-pipeline) from an easy-to-type alphabet: no ambiguous glyphs
+// (0/O, 1/l/I) and no shifted/symbol characters — 62 bits, adequate for a
+// console gated behind the host's Hyper-V boundary.
 func NewConsolePassword() (string, error) {
-	const cs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+."
-	b := make([]byte, 24)
+	const cs = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	out := make([]byte, 24)
+	out := make([]byte, 12)
 	for i, v := range b {
 		out[i] = cs[int(v)%len(cs)]
 	}

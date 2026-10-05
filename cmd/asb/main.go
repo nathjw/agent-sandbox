@@ -68,6 +68,7 @@ func printUsage(c *consoleOut) {
   asb vm delete   [<id>] [--force] [--forget] [--delete-disk]
   asb vm status   [<id>]
   asb vm run      [<id>] [-w <name>] [-- <args…>]
+                  (--debug anywhere: per-step timing lines on the console)
   asb vm workspace new <id> -w <name> --agent <name> | delete <id> -w <name> [--force] | list [<id>]
   asb vm resize   [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
   asb vm shell|code|exec|ssh  [<id>] …

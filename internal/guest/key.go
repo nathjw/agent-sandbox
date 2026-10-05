@@ -1,9 +1,9 @@
 package guest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // HostKeyPaths is the CLI-managed key pair (§constants: ~/.asb/ssh/id_ed25519,
@@ -23,12 +25,19 @@ type HostKeyPaths struct {
 
 // EnsureHostKey loads or generates the CLI-managed ed25519 key at
 // <stateRoot>/ssh/id_ed25519[.pub] (in-process generation — no ssh-keygen
-// dependency; OpenSSH-compatible authorized_keys format).
+// dependency; OpenSSH-compatible authorized_keys format). The private key is
+// stored in the OpenSSH format (x/crypto/ssh.MarshalPrivateKey) so ssh.exe can
+// load it directly; a legacy PKCS#8 PEM file is re-marshalled in place with
+// the SAME key material (authorized_keys on the VMs keeps working, no
+// template rebuild).
 func EnsureHostKey(stateRoot string) (HostKeyPaths, error) {
 	dir := filepath.Join(stateRoot, "ssh")
 	privPath := filepath.Join(dir, "id_ed25519")
 	pubPath := privPath + ".pub"
 	if _, err := os.Stat(privPath); err == nil {
+		if err := migrateToOpenSSHFormat(privPath); err != nil {
+			return HostKeyPaths{}, err
+		}
 		if _, err := os.Stat(pubPath); err == nil {
 			return HostKeyPaths{privPath, pubPath}, nil
 		}
@@ -54,14 +63,13 @@ func EnsureHostKey(stateRoot string) (HostKeyPaths, error) {
 	if err != nil {
 		return HostKeyPaths{}, err
 	}
-	// private key: OpenSSH format is complex; PKCS#8 PEM is accepted by
-	// x/crypto/ssh (ParsePrivateKey) and by ssh.exe (PEM PRIVATE KEY).
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	// private key: OpenSSH format (what ssh-keygen writes; ssh.exe AND
+	// x/crypto/ssh both parse it).
+	block, err := gossh.MarshalPrivateKey(priv, "asb "+hostnameLabel())
 	if err != nil {
 		return HostKeyPaths{}, err
 	}
-	privPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	if err := os.WriteFile(privPath, privPEM, 0o600); err != nil {
+	if err := os.WriteFile(privPath, pemEncode(block), 0o600); err != nil {
 		return HostKeyPaths{}, err
 	}
 	pubOpenSSH, err := openSSHPubkey(pub)
@@ -73,6 +81,48 @@ func EnsureHostKey(stateRoot string) (HostKeyPaths, error) {
 		return HostKeyPaths{}, err
 	}
 	return HostKeyPaths{privPath, pubPath}, nil
+}
+
+// migrateToOpenSSHFormat rewrites a legacy PKCS#8 PEM private key file into
+// the OpenSSH format in place (same key material; idempotent — an OpenSSH
+// format file is left untouched). The CLI reads it via ParseRawPrivateKey,
+// which accepts both shapes, but ssh.exe only accepts the OpenSSH one.
+func migrateToOpenSSHFormat(privPath string) error {
+	raw, err := os.ReadFile(privPath)
+	if err != nil {
+		return err
+	}
+	if isOpenSSHPEM(raw) {
+		return nil // already migrated
+	}
+	key, err := gossh.ParseRawPrivateKey(raw)
+	if err != nil {
+		return fmt.Errorf("private key %s unparseable: %w", privPath, err)
+	}
+	ed, ok := key.(ed25519.PrivateKey)
+	if !ok {
+		return fmt.Errorf("private key %s is not ed25519", privPath)
+	}
+	block, err := gossh.MarshalPrivateKey(ed, "asb "+hostnameLabel())
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(privPath, pemEncode(block), 0o600)
+}
+
+// isOpenSSHPEM reports whether the PEM payload declares the OpenSSH
+// "openssh-key-v1" private-key magic.
+func isOpenSSHPEM(raw []byte) bool {
+	return strings.Contains(string(raw), "OPENSSH PRIVATE KEY")
+}
+
+// pemEncode renders a MarshalPrivateKey PEM block with a trailing newline.
+func pemEncode(block *pem.Block) []byte {
+	var buf bytes.Buffer
+	if err := pem.Encode(&buf, block); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // openSSHPubkey marshals an ed25519 public key into authorized_keys wire form.
@@ -92,19 +142,21 @@ func sshString(b []byte) []byte {
 	return out
 }
 
-// derivePubOpenSSH regenerates the .pub body from a PEM private key.
+// derivePubOpenSSH regenerates the .pub body from a PEM private key
+// (PKCS#8 or OpenSSH format; ParseRawPrivateKey returns a value for PKCS#8
+// and a *ed25519.PrivateKey pointer for the OpenSSH container).
 func derivePubOpenSSH(privPEM []byte) (string, error) {
-	block, _ := pem.Decode(privPEM)
-	if block == nil {
-		return "", fmt.Errorf("private key is not PEM")
-	}
-	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	k, err := gossh.ParseRawPrivateKey(privPEM)
 	if err != nil {
 		return "", err
 	}
 	ed, ok := k.(ed25519.PrivateKey)
 	if !ok {
-		return "", fmt.Errorf("private key is not ed25519")
+		p, ok2 := k.(*ed25519.PrivateKey)
+		if !ok2 {
+			return "", fmt.Errorf("private key is not ed25519")
+		}
+		ed = *p
 	}
 	return openSSHPubkey(ed.Public().(ed25519.PublicKey))
 }

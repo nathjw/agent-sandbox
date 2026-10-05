@@ -268,18 +268,17 @@ func TestCheckpoints(t *testing.T) {
 	}
 }
 
-// Console password grammar: 24 chars from [A-Za-z0-9-_=+.].
+// Console password grammar: 12 chars, unambiguous letters + digits only.
 func TestNewConsolePassword(t *testing.T) {
 	pw, err := NewConsolePassword()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pw) != 24 {
+	if len(pw) != 12 {
 		t.Fatalf("len = %d", len(pw))
 	}
 	for _, r := range pw {
-		ok := r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' ||
-			r == '-' || r == '_' || r == '=' || r == '+' || r == '.'
+		ok := strings.ContainsRune("abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789", r)
 		if !ok {
 			t.Fatalf("charset violation: %q", pw)
 		}

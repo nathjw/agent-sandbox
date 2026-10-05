@@ -35,6 +35,33 @@ func TestRenderAllowlistDeterministic(t *testing.T) {
 	}
 }
 
+// Wildcard + its apex exact listed together: Squid dstdomain ".d.com" matches
+// the apex ITSELF + subdomains, and listing both anywhere in the config is a
+// FATAL ("'X' is a subdomain of 'Y'" — global domain tree, even across
+// different ACL names). The apex exact must be DROPPED (wildcard covers it)
+// and the apex exclusion suppressed (apex stays allowed).
+func TestRenderAllowlistApexExactDropped(t *testing.T) {
+	out, err := RenderAllowlist([]string{"*.digicert.com", "digicert.com", "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "acl allowlist dstdomain .digicert.com\n") ||
+		!strings.Contains(out, "acl allowlist dstdomain example.com\n") {
+		t.Errorf("wildcard+plain exact ACL wrong:\n%s", out)
+	}
+	if strings.Contains(out, " digicert.com") && !strings.Contains(out, "digicert.com\"") {
+		// the only digicert token allowed is .digicert.com on the wildcard line
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "digicert.com") && !strings.Contains(line, ".digicert.com") {
+				t.Errorf("apex exact survived:\n%s\nin:\n%s", line, out)
+			}
+		}
+	}
+	if strings.Contains(out, "wildcard_apex_excluded dstdomain digicert.com") {
+		t.Errorf("apex exclusion must be suppressed when apex listed:\n%s", out)
+	}
+}
+
 func TestRenderAllowlistWildcardApex(t *testing.T) {
 	// wildcard alone → apex exclusion emitted
 	out, err := RenderAllowlist([]string{"*.wild.com"})

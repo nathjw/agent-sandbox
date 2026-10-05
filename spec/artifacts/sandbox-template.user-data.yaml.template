@@ -192,6 +192,14 @@ write_files:
     content: |
       {{include:shared/asb-sql.sh}}
 runcmd:
+  # --- sudo DNS-death fix (measured on the gateway: sudo -n true = 10 s) ----
+  # sudo resolves the LOCAL HOSTNAME on every invocation; without a hosts
+  # entry the lookup falls through to upstream DNS and TIMES OUT (twice: A +
+  # AAAA) per sudo — every CLI exec riding sudo pays ~10 s. Bake the
+  # 127.0.1.1 entry: clones inherit the template hostname (seedless), so one
+  # write covers template + clones.
+  - 'sed -i "/127.0.1.1/d" /etc/hosts'
+  - 'echo "127.0.1.1 $(hostname)" >> /etc/hosts'
   # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -----------------------
   # Remove cloud-init's MAC-pinned netplan render (this boot rendered it before
   # 99-asb-disable-network-config.cfg could take effect for FUTURE boots; the file exists

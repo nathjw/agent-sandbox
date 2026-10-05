@@ -78,6 +78,10 @@ type Workspace struct {
 	HostPath  *string   `json:"hostPath"` // nullable
 	Agent     string    `json:"agent"`
 	CreatedAt time.Time `json:"createdAt"`
+	// AgentConfigHash gates the warm-run agent-config re-push (§11): the
+	// canonical hash of the host-side agents/<agent>/config/* at push time —
+	// a changed host config re-pushes on the next vm run (edit-and-run).
+	AgentConfigHash string `json:"agentConfigHash,omitempty"`
 }
 
 // Desktop parks the deferred §desktop fields.

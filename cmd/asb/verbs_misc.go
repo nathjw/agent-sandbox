@@ -78,9 +78,19 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 		}
 		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
 	case "shell":
-		// ssh -t <alias> direct login shell as agent (§15; no fallback)
-		inner := fmt.Sprintf("cd %s && exec bash -l", guest.POSIXSingleQuote(ws.InVmPath))
-		return runSSHInteractive(keyPath, st.VMS.Sandbox.Name, inner)
+		// ssh -t <target> direct login shell as agent (§15; no fallback).
+		// Seedless clones keep the template hostname — the .mshome.net DNS
+		// name does not register (§04); dial the KVP-reported mgmt IP.
+		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
+		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
+		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",
+			guest.POSIXSingleQuote(ws.InVmPath+"/agent-home"), guest.POSIXSingleQuote(ws.InVmPath))
+		target, err := app.VMSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		return runSSHInteractiveTarget(keyPath, target, inner)
 	case "exec":
 		// captured exec as agent (shape 2); the command rides AFTER a literal
 		// `--` only — `vm exec <id>` alone is a usage error (§15: exit 2)
@@ -121,12 +131,18 @@ func codePath() string {
 }
 
 // runSSHInteractive launches ssh.exe with a forced PTY (§09: ssh.exe
-// subprocess for interactive TTY only; exit code propagated).
+// subprocess for interactive TTY only; exit code propagated). The dial target
+// rides verbatim (the caller resolves the mgmt IP; the .mshome.net DNS name
+// does not register for seedless clones — §04).
 func runSSHInteractive(keyPath, vmName, inner string) int {
+	return runSSHInteractiveTarget(keyPath, vmName+".mshome.net", inner)
+}
+
+func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	ssh := findSSH()
 	cmd := execCmd(ssh, "-t", "-i", keyPath,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
-		"agent@"+vmName+".mshome.net", "bash -lc "+guest.POSIXSingleQuote(inner))
+		"agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

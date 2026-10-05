@@ -43,6 +43,7 @@ func newFlow(env *app.Env) *app.CreateOrchestrator {
 		SSHKey:       nil, // wired when template build runs (needs live guest)
 		HostPubkey:   pub,
 		BaseVhdxPath: baseVhdxPath(env),
+		Status:       func(line string) { env.Console.Info("%s", line) },
 	}
 	_ = factory
 	return app.NewCreateOrchestrator(env, svc, factory, key, pub, env.Console, nil, nil)
@@ -147,6 +148,7 @@ func newFactory(env *app.Env, svc *hyperv.Service) *vmfactory.Builder {
 		Version:      cli.Version(),
 		HostPubkey:   pub,
 		BaseVhdxPath: baseVhdxPath(env),
+		Status:       func(line string) { env.Console.Info("%s", line) },
 	}
 }
 

@@ -124,20 +124,27 @@ func renderGroup(name, portsName, wildExclName string, entries []config.AllowEnt
 			keptW = append(keptW, w)
 		}
 	}
-	// exact-vs-everything: drop exacts covered by a wildcard, and dups
+	// exact-vs-everything: drop exacts covered by a wildcard, and dups.
+	// Squid dstdomain semantics: ".d.com" matches d.com ITSELF + all
+	// subdomains (wiki/definitive guide). So an exact that IS a listed
+	// wildcard's apex is fully covered — and listing both anywhere in the
+	// config is a FATAL ("'X' is a subdomain of 'Y'", global domain tree,
+	// even across different ACL names). Drop the apex exact; the wildcard
+	// keeps apex coverage, and apex exclusion below is suppressed for it.
 	keptE := []dom{}
 	seenExact := map[string]bool{}
+	apexDropped := map[string]bool{} // apex exacts dropped in favor of a wildcard
 	for _, e := range exacts {
 		if seenExact[e.squid] {
 			continue
 		}
 		covered := false
 		for _, w := range keptW {
-			// exact covered by wildcard only as a true SUBDOMAIN — the apex
-			// itself is NOT matched by ".host" (that is why apex exclusion
-			// exists), so it must survive into the exact ACL.
-			if e.squid != strings.TrimPrefix(w.squid, ".") && strings.HasSuffix("."+e.squid, w.squid) {
+			if strings.HasSuffix("."+e.squid, w.squid) {
 				covered = true
+				if strings.TrimPrefix(w.squid, ".") == e.squid {
+					apexDropped[e.squid] = true
+				}
 				break
 			}
 		}
@@ -159,7 +166,7 @@ func renderGroup(name, portsName, wildExclName string, entries []config.AllowEnt
 	for _, w := range keptW {
 		wildHosts = append(wildHosts, w.squid)
 		apex := strings.TrimPrefix(w.squid, ".")
-		if !exactSet[apex] {
+		if !exactSet[apex] && !apexDropped[apex] {
 			excl = append(excl, apex)
 		}
 	}

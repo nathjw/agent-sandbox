@@ -174,3 +174,13 @@ func invLogLine(e *Env, line string) {
 		l.Line("%s", line)
 	}
 }
+
+// Logf appends a diagnostic line to the invocation's file log (ALWAYS on —
+// the file log is the primary diagnostic surface; console feedback is the
+// user-facing subset). Callers must never log secret values (fingerprints/
+// hashes only, §host-layout redaction invariant).
+func Logf(format string, args ...any) {
+	if l := invLogSink.Load(); l != nil {
+		l.Line(format, args...)
+	}
+}

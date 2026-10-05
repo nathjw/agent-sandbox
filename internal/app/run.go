@@ -21,6 +21,12 @@ type RunFlow struct {
 	Env     *Env
 	Hyperv  *hyperv.Service
 	Console ConsoleI
+
+	// step timing (§23 --debug): each completed step logs "timing step=<id>
+	// took=<d>" to the file log ALWAYS, and prints "[<id>] done in <d>" to the
+	// console when --debug is on.
+	lastStepID string
+	lastStepAt time.Time
 }
 
 // RunOptions carries the resolved invocation.
@@ -39,9 +45,60 @@ type RefreshHashes struct {
 	AllowlistPush bool // always pushed (no gate)
 }
 
+// ConsoleI is the console surface; nil-safe accessors below guard a nil
+// Console (internal callers may construct RunFlow bare).
+type runConsole struct{ c ConsoleI }
+
+func (r *RunFlow) cons() runConsole { return runConsole{c: r.Console} }
+
+func (rc runConsole) step(id, desc string) {
+	Logf("step=%s desc=%q", id, desc)
+	if rc.c != nil {
+		rc.c.Step(id, desc)
+	}
+}
+func (rc runConsole) info(f string, a ...any) {
+	if rc.c != nil {
+		rc.c.Info(f, a...)
+	}
+}
+func (rc runConsole) warn(f string, a ...any) {
+	Logf("warn "+f, a...)
+	if rc.c != nil {
+		rc.c.Warn(f, a...)
+	}
+}
+
+// stepTimed opens a timing window for one step. The elapsed time is logged
+// to the file log when the window closes (next step/endStep), and printed to
+// the console under --debug (§23).
+func (r *RunFlow) stepTimed(id, desc string) {
+	r.endStep()
+	Logf("step=%s desc=%q", id, desc)
+	if r.Console != nil {
+		r.Console.Step(id, desc)
+	}
+	r.lastStepID = id
+	r.lastStepAt = time.Now()
+}
+
+// endStep stamps the open step's duration (no-op when none is open).
+func (r *RunFlow) endStep() {
+	if r.lastStepID == "" {
+		return
+	}
+	d := time.Since(r.lastStepAt).Round(time.Millisecond)
+	Logf("timing step=%s took=%s", r.lastStepID, d)
+	if r.Env != nil && r.Env.Debug && r.Console != nil {
+		r.Console.Info("[%s] done in %s", r.lastStepID, d)
+	}
+	r.lastStepID = ""
+}
+
 // Start implements §11 vm start (unelevated): gateway first, clock push,
 // warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
+	r.stepTimed("preflight", "Loading sandbox state")
 	st, err := r.loadState(id)
 	if err != nil {
 		return nil, err
@@ -50,21 +107,28 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb vm new %s'", id, id)
 	}
 	// host-uplink reconcile (best-effort, warn + continue, §11 step 2)
+	r.stepTimed("nat", "Reconciling host NAT (egress uplink)")
 	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.63.1", "192.168.63.0/24", "asb-egress-nat"); err != nil {
-		r.Console.Warn("host NAT reconcile failed (continuing): %v", err)
+		r.cons().warn("host NAT reconcile failed (continuing): %v", err)
 	}
 	// gateway FIRST (§11 step 3)
+	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	if err := r.startVM(ctx, st.VMS.Gateway.Name); err != nil {
+		r.endStep()
 		return st, err
 	}
 	// gateway warnings (never fatal, §11 step 4)
 	r.gatewayWarnings(ctx, st)
 	// sandbox start
+	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
 	if err := r.startVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		r.endStep()
 		return st, err
 	}
 	// clock push both guests (best-effort, §11 step 6)
+	r.stepTimed("clock", "Syncing guest clocks")
 	r.pushClock(ctx, st)
+	r.endStep()
 	// drift advisories (never fatal, §11 step 7)
 	r.driftAdvisories(ctx, st)
 	return st, nil
@@ -88,10 +152,10 @@ func (r *RunFlow) startVM(ctx context.Context, name string) error {
 func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
 	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
-		r.Console.Warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb vm status %s'", st.ID, err, st.ID)
+		r.cons().warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb vm status %s'", st.ID, err, st.ID)
 	}
 	if ok, warn := ga.DiskHealth(ctx); !ok {
-		r.Console.Warn("%s", warn)
+		r.cons().warn("%s", warn)
 	}
 }
 
@@ -102,7 +166,7 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 		_, _, _, err := g.execRoot(ctx, guest.RootBashScriptInvocation("clock",
 			fmt.Sprintf("sudo date -u -s @%d", epoch)), 30*time.Second)
 		if err != nil {
-			r.Console.Warn("clock push to %s failed (continuing): %v", ref.Name, err)
+			r.cons().warn("clock push to %s failed (continuing): %v", ref.Name, err)
 		}
 	}
 }
@@ -112,12 +176,12 @@ func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
 	factory := &vmfactoryAlias{env: r.Env}
 	if current, err := factory.sandboxHash(); err == nil && current != "" &&
 		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
-		r.Console.Warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb vm delete %s' + 'asb vm new %s')", st.ID, st.ID)
+		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb vm delete %s' + 'asb vm new %s')", st.ID, st.ID)
 	}
 	// CA expired/expiring (§constants: 30-day window)
 	if ca, err := loadCAFromDisk(r.Env.CADir(st.ID)); err == nil && ca != nil {
 		if ca.ExpiresSoon(30 * 24 * time.Hour) {
-			r.Console.Warn("the sandbox CA is expired or expiring soon — every TLS connection through the gateway fails; recreate the sandbox")
+			r.cons().warn("the sandbox CA is expired or expiring soon — every TLS connection through the gateway fails; recreate the sandbox")
 		}
 	}
 }
@@ -149,26 +213,37 @@ func (r *RunFlow) vmrun(ctx context.Context, opts RunOptions) (*state.State, err
 		return st, err
 	}
 	// step 3: warm refresh (hash-gated)
+	r.stepTimed("refresh", "Refreshing gateway policy (CA, secrets, allowlist, agent config)")
 	if err := r.WarmRefresh(ctx, st, profile); err != nil {
+		r.endStep()
 		return st, err
 	}
 	// step 4: gateway-readiness probe (blocking)
+	r.stepTimed("readiness", "Probing gateway readiness")
 	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
+		Logf("readiness FAILED: %v", err)
+		r.endStep()
 		return st, fmt.Errorf("gateway readiness: %w", err)
 	}
+	Logf("readiness passed")
 	// step 5: active workspace resolution (existing only)
 	ws := st.WorkspaceByName(opts.Workspace)
 	if ws == nil {
+		r.endStep()
 		return st, fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
 			opts.Workspace, st.ID, opts.Workspace)
 	}
 	// step 6: launch the workspace's recorded agent
 	if opts.Launch {
+		r.stepTimed("agent", "Verifying agent install ("+ws.Agent+")")
+		Logf("launch agent=%s workspace=%s args=%d", ws.Agent, ws.Name, len(opts.AgentArgs))
 		if err := r.launchAgent(ctx, st, ws, opts.AgentArgs); err != nil {
+			r.endStep()
 			return st, err
 		}
 	}
+	r.endStep()
 	return st, nil
 }
 
@@ -211,6 +286,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err == nil && certPEM != "" {
 		hash := state.CAMaterialHash(certPEM, keyPEM)
 		if st.Security.CAMaterialHash == "" || st.Security.CAMaterialHash != hash {
+			Logf("gate=ca changed stamped=%s now=%s", state.Fingerprint8(st.Security.CAMaterialHash), state.Fingerprint8(hash))
 			if err := ga.InstallCAWith(ctx, certPEM+"\n"+keyPEM); err != nil {
 				return fmt.Errorf("gateway CA refresh: %w", err)
 			}
@@ -243,12 +319,13 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return err
 	}
 	if st.Security.SecretsHash == "" || st.Security.SecretsHash != hash {
+		Logf("gate=secrets changed stamped=%s now=%s", state.Fingerprint8(st.Security.SecretsHash), state.Fingerprint8(hash))
 		body, warnings, err := gateway.RenderSecretInclude(src, st.VMS.Sandbox.IP)
 		if err != nil {
 			return err
 		}
 		for _, w := range warnings {
-			r.Console.Warn("%s", w)
+			r.cons().warn("%s", w)
 		}
 		if err := ga.PushSecretInclude(ctx, body); err != nil {
 			return fmt.Errorf("secret include refresh: %w", err)
@@ -266,14 +343,62 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return err
 	}
 	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+		Logf("allowlist push FAILED: %v", err)
 		return fmt.Errorf("allowlist push: %w", err)
 	}
+	Logf("allowlist pushed (%d entries)", len(entries))
+	// agent config re-push (per-workspace gate; §11): the host-side
+	// agents/<agent>/config/* is the source of truth — a changed (or
+	// never-stamped) hash re-pushes the seed into every workspace's
+	// agent-home, converging VMs provisioned before the config existed.
+	if err := r.refreshAgentConfigs(ctx, st); err != nil {
+		return err
+	}
+	Logf("warm-refresh complete")
 	// persist gate hashes ONLY after successful pushes (§11 invariant 5;
 	// the save is unconditional — the gates are skip-no-ops when unchanged)
 	_ = refreshed
 	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
 		return err
 	}
+	return nil
+}
+
+// refreshAgentConfigs re-pushes the agent config seed into every workspace's
+// agent-home when the host-side seed hash differs from the stamped one
+// (edit ~/.asb/agents/<agent>/config → next vm run converges; §11 step 3).
+func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	byAgent := map[string]map[string][]byte{}
+	hashByAgent := map[string]string{}
+	saved := false
+	for i := range st.Workspaces {
+		ws := &st.Workspaces[i]
+		files, ok := byAgent[ws.Agent]
+		if !ok {
+			var err error
+			files, hashByAgent[ws.Agent], err = agentConfigFiles(r.Env, ws.Agent)
+			if err != nil {
+				// unknown agent on a stale record: skip with a warning
+				r.cons().warn("agent config for workspace '%s': %v (skipping re-push)", ws.Name, err)
+				byAgent[ws.Agent] = nil
+				continue
+			}
+			byAgent[ws.Agent] = files
+		}
+		if files == nil {
+			continue
+		}
+		if ws.AgentConfigHash == hashByAgent[ws.Agent] {
+			continue // unchanged
+		}
+		if err := appSeedAgentConfig(r.Env, ws.Agent, ws.InVmPath+"/agent-home", sb); err != nil {
+			return fmt.Errorf("agent config re-push (workspace '%s'): %w", ws.Name, err)
+		}
+		ws.AgentConfigHash = hashByAgent[ws.Agent]
+		saved = true
+	}
+	_ = saved // the caller saves st after WarmRefresh completes
 	return nil
 }
 
@@ -285,7 +410,7 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 	merged := secrets.MergeBindings(sandboxList, globalList)
 	filtered, warns := secrets.FilterForProfile(merged, profile.InjectGitCredentials)
 	for _, w := range warns {
-		r.Console.Warn("%s", w)
+		r.cons().warn("%s", w)
 	}
 	values := map[string]string{}
 	var src []gateway.SecretSource

@@ -61,14 +61,17 @@ func (g *GatewayAdapter) InstallCAWith(ctx context.Context, combinedPEM string) 
 			}
 			restarted = true
 		}
-		exit, stdout, _, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("squid-active",
-			"sudo systemctl is-active squid"), 15*time.Second)
+		// is-active does NOT need root (and sudo can cost ~10 s on a guest
+		// whose hostname does not resolve — more than this check's timeout):
+		// probe as agent with a comfortable window.
+		exit, stdout, _, err := g.Guest.execAgent(ctx,
+			"systemctl is-active squid", 30*time.Second)
 		if err == nil && exit == 0 && strings.TrimSpace(stdout) == "active" {
 			return nil
 		}
 		if time.Now().After(deadline) {
 			_, jout, jerr, _ := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("squid-journal",
-				"sudo journalctl -u squid -n 30 --no-pager 2>&1 | tail -n 20; sudo systemctl status squid --no-pager 2>&1 | tail -n 10"), 20*time.Second)
+				"sudo journalctl -u squid -n 30 --no-pager 2>&1 | tail -n 20; sudo systemctl status squid --no-pager 2>&1 | tail -n 10"), 120*time.Second)
 			return fmt.Errorf("squid did not become active after CA install: %s%s", jout, jerr)
 		}
 		// retry the start (systemctl restart is idempotent on a dead unit)
@@ -93,22 +96,34 @@ func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) err
 }
 
 // pushInclude is the include deployment pattern (§07): push <final>.candidate
-// (staged push), `sudo squid -k parse` validate, `sudo mv`, `sudo squid -k
-// reconfigure`. Failure leaves the LIVE file untouched and surfaces stderr.
+// (staged push), validate via a TEMP main config whose include points at the
+// candidate, swap, `squid -k reconfigure`. Validating the LIVE config instead
+// would deadlock: a bungled LIVE include (e.g. a config from before a renderer
+// fix) fails every future parse, so the candidate that FIXES it could never be
+// swapped in. The temp-config parse proves the candidate + surrounding config
+// are coherent; failure leaves the LIVE file untouched and surfaces stderr.
 func (g *GatewayAdapter) pushInclude(ctx context.Context, body, finalPath, mode, owner string, restricted bool) error {
 	if err := g.Guest.pushText(ctx, []byte(body), finalPath+".candidate", mode, owner); err != nil {
 		return fmt.Errorf("push %s.candidate: %w", finalPath, err)
 	}
+	// sed matches the UNQUOTED include line in squid.conf (shellPath quotes
+	// would never match); only mv needs shell quoting.
 	script := fmt.Sprintf(
-		"sudo squid -k parse 2>&1 | tail -n 5; if ! sudo squid -k parse >/dev/null 2>&1; then echo VALIDATE_FAILED; exit 3; fi; sudo mv %s.candidate %s; sudo squid -k reconfigure",
-		shellPath(finalPath), shellPath(finalPath))
+		"tmp=$(mktemp /tmp/sq-validate.XXXXXX.conf); sudo cp /etc/squid/squid.conf \"$tmp\" && "+
+			"sudo sed -i 's|include %s|include %s.candidate|' \"$tmp\"; "+
+			"if ! sudo squid -f \"$tmp\" -k parse >/dev/null 2>&1; then sudo squid -f \"$tmp\" -k parse 2>&1 | tail -n 5; sudo rm -f \"$tmp\"; echo VALIDATE_FAILED; exit 3; fi; "+
+			"sudo rm -f \"$tmp\"; sudo mv %s.candidate %s; sudo squid -k reconfigure",
+		finalPath, finalPath, shellPath(finalPath), shellPath(finalPath))
 	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("include-swap", script), 120*time.Second)
 	if err != nil {
+		Logf("include-swap %s exec error: %v", finalPath, err)
 		return err
 	}
 	if exit != 0 {
+		Logf("include-swap %s FAILED exit=%d stderr=%q", finalPath, exit, stderr)
 		return fmt.Errorf("include swap for %s failed (exit %d): %s", finalPath, exit, stderr)
 	}
+	Logf("include-swap %s OK (validated via candidate include)", finalPath)
 	return nil
 }
 

@@ -14,6 +14,12 @@ const (
 	TemplateMemoryBytes      = 2 << 30
 	TemplateCPUs             = 2
 
+	// Gateway clone sizing (§10 clone step): the gateway needs more than the
+	// template-build baseline — ssl_bump minting under parallel restores and
+	// the readiness window both starve on 2 vCPU / 2 GiB.
+	TemplateGatewayMemoryBytes = 4 << 30
+	TemplateGatewayCPUs        = 4
+
 	DefaultWorkspaceDiskSizeBytes = 50 << 30
 	DefaultSandboxCPUs            = 8
 	DefaultSandboxMemoryBytes     = 16 << 30

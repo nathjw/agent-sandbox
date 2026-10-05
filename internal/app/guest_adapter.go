@@ -243,27 +243,54 @@ func (g *GuestAdapter) execAgent(ctx context.Context, inner string, timeout time
 	return g.execDirect(ctx, guest.DirectAgentArgs(inner), timeout)
 }
 
+// execLabel is the one-line argv label for the log (first 2 argv elements;
+// values after that are caller bodies — never logged verbatim beyond 80 chars).
+func execLabel(argv []string) string {
+	parts := make([]string, 0, len(argv))
+	n := 0
+	for _, a := range argv {
+		if n >= 2 {
+			break
+		}
+		if len(a) > 80 {
+			a = a[:80] + "…"
+		}
+		parts = append(parts, a)
+		n++
+	}
+	return strings.Join(parts, " ")
+}
+
 func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout time.Duration) (int, string, string, error) {
+	start := time.Now()
 	c, err := g.connect(ctx)
 	if err != nil {
+		Logf("guest=%s exec connect-failed label=%q err=%v took=%s", g.VMName, execLabel(argv), err, time.Since(start).Round(time.Millisecond))
 		return 0, "", "", err
 	}
 	defer c.Close()
 	res, err := c.RunCaptured(ctx, argv, timeout)
+	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
+		Logf("guest=%s exec label=%q err=%v took=%s", g.VMName, execLabel(argv), err, took)
 		return 0, "", "", err
 	}
+	Logf("guest=%s exec label=%q exit=%d stdout=%dB stderr=%dB took=%s", g.VMName, execLabel(argv), res.ExitCode, len(res.Stdout), len(res.Stderr), took)
 	return res.ExitCode, res.Stdout, res.Stderr, nil
 }
 
 // pushText stages a file onto this VM (§09 staged-finalize).
 func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, mode, owner string) error {
+	start := time.Now()
 	c, err := g.connect(ctx)
 	if err != nil {
+		Logf("guest=%s push connect-failed path=%s err=%v", g.VMName, finalPath, err)
 		return err
 	}
 	defer c.Close()
-	return c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: strings.Contains(finalPath, "secret")})
+	err = c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: strings.Contains(finalPath, "secret")})
+	Logf("guest=%s push path=%s bytes=%d err=%v took=%s", g.VMName, finalPath, len(content), err, time.Since(start).Round(time.Millisecond))
+	return err
 }
 
 // pushScript uploads an embedded guest script to /tmp and runs it as ROOT

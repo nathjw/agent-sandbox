@@ -243,10 +243,16 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	if err := appSeedAgentConfig(env, agent, inVmPath+"/agent-home", sb); err != nil {
 		return err
 	}
-	// record (§12 tuple)
+	// stamp the seed hash (warm-run re-push gate, §11)
+	_, cfgHash, err := agentConfigFiles(env, agent)
+	if err != nil {
+		return err
+	}
+	// record (§12 tuple; agentConfigHash gates the warm re-push)
 	now := time.Now().UTC().Truncate(time.Second)
 	st.Workspaces = append(st.Workspaces, state.Workspace{
-		Name: name, InVmPath: inVmPath, HostPath: hostPath, Agent: agent, CreatedAt: now,
+		Name: name, InVmPath: inVmPath, HostPath: hostPath, Agent: agent,
+		CreatedAt: now, AgentConfigHash: cfgHash,
 	})
 	return store.Save(st)
 }
@@ -284,24 +290,12 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 
 // appSeedAgentConfig seeds the agent config/ into the workspace agent home.
 func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) error {
-	_, dir, err := agents.Load(env.StateRoot, agent)
+	files, _, err := agentConfigFiles(env, agent)
 	if err != nil {
 		return err
 	}
-	// copy the config/ files over SSH (empty config → mkdir only)
-	entries, err := os.ReadDir(filepath.Join(dir, "config"))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, "config", e.Name()))
-		if err != nil {
-			return err
-		}
-		if err := sb.pushText(context.Background(), raw, agentHome+"/"+e.Name(), "0644", "agent:agent"); err != nil {
+	for name, raw := range files {
+		if err := sb.pushText(context.Background(), raw, agentHome+"/"+name, "0644", "agent:agent"); err != nil {
 			return err
 		}
 	}
@@ -313,13 +307,42 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 			guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome))), 120*time.Second); err != nil {
 		return err
 	}
-	if strings.Contains(manifestRunShapeRefersSettings(agent), "settings.json") {
-		minimal := "{\n  \"includeCoAuthoredBy\": false\n}\n"
-		if err := sb.pushText(context.Background(), []byte(minimal), agentHome+"/settings.json", "0644", "agent:agent"); err != nil {
-			return err
+	if _, ok := files["settings.json"]; !ok {
+		m := manifestRunShapeRefersSettings(agent)
+		if strings.Contains(m, "settings.json") {
+			minimal := "{\n  \"includeCoAuthoredBy\": false\n}\n"
+			if err := sb.pushText(context.Background(), []byte(minimal), agentHome+"/settings.json", "0644", "agent:agent"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// agentConfigFiles collects the host-side agent config seed (§13):
+// <stateRoot>/agents/<agent>/config/* (top-level files only). The second
+// return is the canonical hash (state.AgentConfigHash; "" = empty seed).
+func agentConfigFiles(env *Env, agent string) (map[string][]byte, string, error) {
+	_, dir, err := agents.Load(env.StateRoot, agent)
+	if err != nil {
+		return nil, "", err
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "config"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, "", err
+	}
+	files := map[string][]byte{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "config", e.Name()))
+		if err != nil {
+			return nil, "", err
+		}
+		files[e.Name()] = raw
+	}
+	return files, state.AgentConfigHash(files), nil
 }
 
 // ---- interactive launch via ssh.exe (§11 Claude launch) ----
@@ -333,7 +356,12 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	}
 	agentHome := ws.InVmPath + "/agent-home"
 	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
-	inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), runShape)
+	// CLAUDE_USER_DIR points the agent's own env-reference convention
+	// (${CLAUDE_USER_DIR:-$HOME/.claude}) at the agent-home so config
+	// files riding the seed (status-line.py etc.) resolve by relative
+	// reference; -i bash login shell would otherwise leave it unset.
+	inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && %s",
+		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(ws.InVmPath), runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	// seedless clones keep the template hostname — the .mshome.net DNS name

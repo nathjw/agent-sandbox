@@ -22,9 +22,9 @@ type Manifest struct {
 // Required tokens in the run shape. §22 names {agentHome}/{workspace}/{args},
 // but §23's normative claude manifest carries NO {workspace}: the launch
 // wrapper handles cwd (`cd '{workspace}' && <run shape>`, §11). {agentHome}
-// is the one required token; {args} is optional-by-shape (dropped when empty).
-// (Spec correction queued for §21.)
-var runTokens = []string{"{agentHome}"}
+// is required ONLY when the agent's launch needs config files (claude's
+// --settings); TUI-first agents (codex, opencode) need none and may omit it.
+var runTokens = []string{}
 
 // Load reads + validates an agent definition from
 // <stateRoot>/agents/<name>/ (agent.json + optional config/).
@@ -50,7 +50,8 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 	return &m, dir, nil
 }
 
-// Validate enforces §13: required run/health; token coverage.
+// Validate enforces §13: required run/health; token coverage (none enforced —
+// {agentHome} is optional: TUI-first agents without config seeds omit it).
 func (m *Manifest) Validate() error {
 	if m.Run == "" {
 		return fmt.Errorf("agent.json: run is required")

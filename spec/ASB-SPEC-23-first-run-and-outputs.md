@@ -10,9 +10,39 @@ The first `asb` invocation on a host performs, in order, before the command's ow
 1. Create the `~/.asb/` skeleton (§host-layout tree; missing dirs created as touched —
    `profiles/`, `agents/`, `logs/` created eagerly; the rest lazily).
 2. Seed `~/.asb/profiles/default/` IF ABSENT — never overwritten once present:
-   - `ports.json`:
+   - `ports.json` (safe toolchain-adjacent additions on top of the §13 baked
+     defaults — cert revocation endpoints, NuGet/feedz, Terraform registry,
+     Go module proxy, MCP catalogs, tool docs):
      ```json
-     { "hostServices": [], "networkAllow": {} }
+     {
+       "hostServices": [],
+       "networkAllow": {
+         "anthropic": [
+           "claude.ai",
+           "downloads.claude.ai",
+           "mcp-proxy.anthropic.com"
+         ],
+         "certificates": [
+           "digicert.com",
+           "*.digicert.com"
+         ],
+         "packages": [
+           "nuget.org",
+           "api.nuget.org",
+           "feedz.io",
+           "f.feedz.io",
+           "registry.terraform.io",
+           "proxy.golang.org",
+           "sum.golang.org"
+         ],
+         "mcps": [
+           "context7.com"
+         ],
+         "docs": [
+           "docs.renovatebot.com"
+         ]
+       }
+     }
      ```
    - `profile.json`:
      ```json

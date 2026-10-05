@@ -147,53 +147,11 @@ func ListAgents(stateRoot string) ([]string, error) {
 	return out, nil
 }
 
-// DefaultAllowlist is the BAKED default egress list (§13; keep exact list in
-// one table in the code).
-var DefaultAllowlist = []string{
-	"api.anthropic.com",
-	"api.github.com",
-	"github.com",
-	"codeload.github.com",
-	"raw.githubusercontent.com",
-	"objects.githubusercontent.com",
-	"release-assets.githubusercontent.com",
-	"claude.ai",
-	"downloads.claude.ai",
-	"platform.claude.com",
-	"registry.npmjs.org",
-	"pypi.org",
-	"files.pythonhosted.org",
-	"archive.ubuntu.com",
-	"security.ubuntu.com",
-	"deb.nodesource.com",
-	"dot.net",
-	"aka.ms",
-	"builds.dotnet.microsoft.com",
-	"apt.releases.hashicorp.com",
-	"cli.github.com",
-	"download.docker.com",
-	"auth.docker.io",
-	"registry-1.docker.io",
-	"production.cloudflare.docker.com",
-	"ghcr.io",
-	"mcr.microsoft.com",
-	"*.data.mcr.microsoft.com",
-	"update.code.visualstudio.com",
-	"vscode.download.prss.microsoft.com",
-	"marketplace.visualstudio.com",
-	"*.gallerycdn.vsassets.io",
-	"*.vscode-cdn.net",
-	"*.vscode-unpkg.net",
-	"www.microsoft.com",
-	"api.snapcraft.io",
-	"dashboard.snapcraft.io",
-	"*.snapcraftcontent.com",
-	"login.ubuntu.com",
-}
-
-// EffectiveAllowlist computes the union (§13 union order): defaults ∪ profile
-// networkAllow (pooled across label keys) ∪ gateway-path host-service entries
-// (`host.agent-sbx.internal:<port>`) → trim/distinct/sort (render input).
+// EffectiveAllowlist computes the profile-resolved render input (§13): the
+// profile's networkAllow (pooled across label keys) ∪ gateway-path host-service
+// entries (`host.agent-sbx.internal:<port>`) → trim/distinct/sort. There is NO
+// baked/hidden union — the FULL seeded set lives in the default profile's
+// ports.json (§23 seedAllowGroups) so an operator can fine-tune any line.
 func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 	pool := map[string]bool{}
 	add := func(e string) error {
@@ -206,11 +164,6 @@ func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 		}
 		pool[e] = true
 		return nil
-	}
-	for _, d := range DefaultAllowlist {
-		if err := add(d); err != nil {
-			return nil, err
-		}
 	}
 	// networkAllow: entries from ALL keys pooled (labels never matched, §13)
 	for _, entries := range p.NetworkAllow {

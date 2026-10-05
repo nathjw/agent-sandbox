@@ -195,3 +195,9 @@ func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	}
 	return "", fmt.Errorf("no mgmt IP for %s (KVP query failed: %v)", vmName, err)
 }
+
+// VMSSHTarget is the exported resolver for cmd/asb (vm shell and friends):
+// KVP-reported mgmt IPv4, state-recorded IP fallback.
+func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
+	return vmSSHTarget(env, vmName, stateIP)
+}

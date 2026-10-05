@@ -37,6 +37,9 @@ type Builder struct {
 	SSHKey       GuestDeps // guest channel dependency surface (below)
 	HostPubkey   string    // CLI-managed ed25519 pubkey body (§06 token)
 	BaseVhdxPath string    // ~/.asb/base/noble-...vhdx
+	// Status (optional) receives one progress line per base-image step
+	// (download %, convert, verify). Nil = silent.
+	Status func(string)
 }
 
 // GuestDeps is the guest-channel surface the builder needs (interface to keep
