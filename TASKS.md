@@ -38,11 +38,11 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [ ] F-29 (L) launchAgent renders run shape and discards it (_ = RenderRun); LaunchAgentTTY re-renders. Drop or hand it to the verb layer as the comment claims.
 - [x] F-30 (H) §04 masquerade silently never runs — FIXED (e7050e0): steps.go passes network.NormalizeMAC(mac), asserts the script exit code; script now `set -euo pipefail`; test TestMasqueradeScriptArgsAndExit asserts colon-lowercase arg + exit-1 propagation.
 - [x] F-31 (H) orEmpty("") returns '' literal — FIXED (e7050e0): orEmpty deleted; args now POSIX-single-quoted (empty collapses to empty positional, verified against real bash in TestPushScriptArgsEndToEnd / TestPushScriptEmptyOriginNotTruthy).
-- [ ] F-32 (M) all four §12 sync scripts run as ROOT; §12 mandates agent user. pushScript = RootBashScriptInvocation. Probe dubious-ownership behavior; run as agent.
+- [x] F-32 (M) sync scripts ran as ROOT — FIXED (e1929b6): all four sync scripts + the reshape fetch now run as AGENT (pushScriptAs shape 3 base64-shield, direct-agent argv); dubious-ownership moot (root never touches the workspace).
 - [x] F-33 (M) ensure-network.ps1 gets PRIVNET subnet as $EgressCidr — FIXED (070929d): stepNetwork passes 192.168.63.0/24 (egressCidr()); TestPipelineOrder pins the arg.
 - [x] F-34 (H, security) root-scope arg injection via pushScript — FIXED (e7050e0): quoteArgs POSIX-single-quotes every arg (escapeArgs deleted); $()/backticks literal (verified end-to-end vs real bash); TestPushScriptBodyArgQuoting pins the body shape.
-- [ ] F-35 (M) guest re-push merges (cp -a stage/. ws/) — files deleted on host survive; §12 mirror semantics violated on re-push. checkout-host-state.sh (reshape) embedded but never invoked — wire it for existing repos.
-- [ ] F-36 (M) thin bundles never happen — ExportBundle hardcodes peer_head="" (hostgit.go:271); ShouldThin dead. Pass destination head from syncPush.
+- [x] F-35 (M) guest re-push merged (cp -a) losing host deletions — FIXED (e1929b6): syncPush routes existing repos through reshapeGuestRepo (bundle fetch + checkout-host-state.sh); fresh create keeps the clone+move path.
+- [x] F-36 (M) thin bundles never happened — FIXED (e1929b6): ExportBundle takes peerHead; syncPull passes hostMeta.Head() (unresolvable → the script's merge-base fallback = complete bundle).
 - [ ] F-37 (M) htpdate -P flag deviates from §08 hardware-validated pin (http:// scheme-prefixed vs bare host:port) — align to §08 or re-validate + amend.
 - [ ] F-38 (M) createHyperv.WaitVMRunning maps to unconditional StartVM (create_wiring.go:73) — rerun re-runs Start-VM on live clone instead of state-gated wait.
 
