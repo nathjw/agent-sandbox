@@ -2,3 +2,7 @@
 bin/
 .e2e-state/
 asb-e2e.exe
+
+# e2e harness state roots
+.e2e-run/
+Codeagent-sandbox.e2e-run/
