@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"asb/internal/network"
 )
 
 // Fake deps recording calls (order + content assertions, §22 tier 1).
@@ -285,6 +287,28 @@ func TestNewConsolePassword(t *testing.T) {
 }
 
 // Netplan bodies byte-exact through the pipeline helpers (§04).
+// F-6: the pipeline's netplan bodies are BYTE-IDENTICAL to internal/network's
+// canonical renderers (the delegates must never drift).
+func TestPipelineNetplanDelegatesByteExact(t *testing.T) {
+	c, _ := newTestContext(&fakeDeps{})
+	c.SetGatewayMAC("00155D012345")
+	gw, _ := c.PrivnetNetplanGateway()
+	want, _ := network.PrivnetNetplan("00155D012345", "10.42.5.2", "", false)
+	if gw != want {
+		t.Errorf("gateway privnet drifted: got %q want %q", gw, want)
+	}
+	sb, _ := c.PrivnetNetplanSandbox("00155D012345")
+	wantSb, _ := network.PrivnetNetplan("00155D012345", "10.42.5.10", "10.42.5.2", true)
+	if sb != wantSb {
+		t.Errorf("sandbox privnet drifted: got %q want %q", sb, wantSb)
+	}
+	eg, _ := c.EgressNetplan("00155D012345")
+	wantEg, _ := network.EgressNetplan("00155D012345", 5)
+	if eg != wantEg {
+		t.Errorf("egress drifted: got %q want %q", eg, wantEg)
+	}
+}
+
 // F-30: the masquerade script must receive the colon-lowercase MAC (the
 // script matches $1 against /sys/class/net/*/address; the raw Hyper-V
 // 12-hex form never matched → the step silently no-opped) and a nonzero
@@ -326,17 +350,26 @@ func c2WithDeps(f *fakeDeps, base *Context) *Context {
 func TestPipelineNetplanBodies(t *testing.T) {
 	c, _ := newTestContext(&fakeDeps{})
 	c.SetGatewayMAC("00155D012345")
-	gw := c.PrivnetNetplanGateway()
+	gw, err := c.PrivnetNetplanGateway()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(gw, "macaddress: 00:15:5d:01:23:45") || strings.Contains(gw, "routes:") {
 		t.Errorf("gateway privnet shape: %s", gw)
 	}
-	sb := c.PrivnetNetplanSandbox("00155D012345")
+	sb, err := c.PrivnetNetplanSandbox("00155D012345")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"addresses: [10.42.5.10/24]", "via: 10.42.5.2", "addresses: [10.42.5.2]"} {
 		if !strings.Contains(sb, want) {
 			t.Errorf("sandbox privnet missing %q:\n%s", want, sb)
 		}
 	}
-	eg := c.EgressNetplan("00155D012345")
+	eg, err := c.EgressNetplan("00155D012345")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"mtu: 1360", "addresses: [192.168.63.5/24]", "metric: 50", "addresses: [1.1.1.1, 8.8.8.8]"} {
 		if !strings.Contains(eg, want) {
 			t.Errorf("egress missing %q:\n%s", want, eg)

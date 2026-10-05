@@ -115,7 +115,11 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	}
 	c.SetGatewayMAC(privMAC)
 	// push privnet netplan (no route/DNS, §04)
-	if err := c.Guest.GatewayPushText(ctx, []byte(c.PrivnetNetplanGateway()), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
+	body, err := c.PrivnetNetplanGateway()
+	if err != nil {
+		return fmt.Errorf("gateway privnet netplan: %w", err)
+	}
+	if err := c.Guest.GatewayPushText(ctx, []byte(body), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
 		return err
 	}
 	// read the egress NIC MAC (Hyper-V; MUST exist)
@@ -126,7 +130,11 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	// push egress netplan (static shape §04). ONE detached apply covers both
 	// pushed files (§10: the apply fires after the egress push; two back-to-
 	// back applies race the udev renames) + route-settle poll.
-	if err := c.Guest.GatewayPushText(ctx, []byte(c.EgressNetplan(mac)), "/etc/netplan/10-egress-nic.yaml", "0600", "root:root"); err != nil {
+	egBody, err := c.EgressNetplan(mac)
+	if err != nil {
+		return fmt.Errorf("gateway egress netplan: %w", err)
+	}
+	if err := c.Guest.GatewayPushText(ctx, []byte(egBody), "/etc/netplan/10-egress-nic.yaml", "0600", "root:root"); err != nil {
 		return err
 	}
 	if err := c.applyNetplanDetached(ctx, gatewaySide); err != nil {
@@ -306,7 +314,11 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	if err != nil || mac == "" {
 		return fmt.Errorf("sandbox privnet MAC lookup failed: %v", err)
 	}
-	if err := c.Guest.SandboxPushText(ctx, []byte(c.PrivnetNetplanSandbox(mac)), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
+	sbBody, err := c.PrivnetNetplanSandbox(mac)
+	if err != nil {
+		return fmt.Errorf("sandbox privnet netplan: %w", err)
+	}
+	if err := c.Guest.SandboxPushText(ctx, []byte(sbBody), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
 		return err
 	}
 	if err := c.applyNetplanDetached(ctx, sandboxSide); err != nil {
@@ -388,4 +400,18 @@ func NewConsolePassword() (string, error) {
 		out[i] = cs[int(v)%len(cs)]
 	}
 	return string(out), nil
+}
+
+func itoa2(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [4]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
 }
