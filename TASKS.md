@@ -5,6 +5,8 @@ Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 �
 ## SPEC-24 review findings (2026-10-04/05, 38 findings — investigate → fix + test, or update spec if the impl is right)
 
 Priority order from the review: F-22 → F-34/F-31/F-30 (sync/create seam) → F-10/F-24 (panics) → F-33 (NAT at create) → F-4+F-18 (exit 5 + baseline) → F-11 → F-28/F-32/F-35/F-36 (sync) → F-7/F-8 → F-9, then the M/L tail.
+
+SWEEP COMPLETE (2026-10-05): all 38 findings closed. 34 fixed in code with regression tests; 2 invalid-but-adjacent-defect-fixed (F-27 staged-vs-unstaged; F-16 spec-amended); 2 spec amendments (F-16/F-5 §22 re-point). Unit + integration tiers green (uncached); concurrent state test green -count=10. NOT covered here (needs live Hyper-V): the -suite=all e2e sweep, the elevated manprobe decision, the membership-only elevation rewrite.
 Each item: (1) investigate validity, (2) fix + regression test, or (3) if the implementation is actually correct, amend the spec instead.
 
 - [x] F-1 (M) state.Store Save/Load race on Windows — FIXED (6360342): lock file never deleted on release (waiter ACCESS_DENIED gone); rotate via copy→bak (primary never absent; failed final rename harmless). TestRotateKeepsPrimaryIntact + concurrent test green -count=8. (Tier reconciliation: test stays in the unit suite — it IS the §22 2a "real file lock" test, runs anywhere.)
