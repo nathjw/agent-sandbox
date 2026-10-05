@@ -253,17 +253,23 @@ func runCore(h *e2e.Harness) {
 	}
 	h.ExpectExit(h.Run("core-status-after-recreate", "", "vm", "status", h.FixtureID), 0, "status after recreate")
 
-	// --- throwaway: delete --forget vs default + --delete-disk ---
-	h.ExpectExit(h.Run("core-delete-forget", "", "vm", "delete", h.FixtureID, "--force", "--forget"), 0, "delete --forget")
-	if _, err := os.Stat(filepath.Join(h.Root, "sandboxes", h.FixtureID, "state.json")); !os.IsNotExist(err) {
+	// --- throwaway: delete --forget vs default + --delete-disk. Chained
+	// (-suite=all) mode uses a THROWAWAY id: the fixture must survive for
+	// the later suites (the old form forgot the shared fixture mid-chain).
+	tw := h.FixtureID
+	if h.Chained {
+		tw = h.FixtureID + "-tw"
+	}
+	h.ExpectExit(h.Run("core-delete-forget", "", "vm", "delete", tw, "--force", "--forget"), 0, "delete --forget")
+	if _, err := os.Stat(filepath.Join(h.Root, "sandboxes", tw, "state.json")); !os.IsNotExist(err) {
 		h.Failf("--forget must remove state.json")
 	}
-	if _, err := os.Stat(filepath.Join(h.Root, "ca", h.FixtureID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(h.Root, "ca", tw)); !os.IsNotExist(err) {
 		h.Failf("--forget must remove the CA dir")
 	}
-	h.ExpectExit(h.Run("core-new-throwaway", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID, "--memory", "2G"), 0, "throwaway create")
-	h.ExpectExit(h.Run("core-delete-disk", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk"), 0, "delete --delete-disk")
-	if _, err := os.Stat(filepath.Join(h.Root, "workspaces", h.FixtureID+".vhdx")); !os.IsNotExist(err) {
+	h.ExpectExit(h.Run("core-new-throwaway", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", tw, "--memory", "2G"), 0, "throwaway create")
+	h.ExpectExit(h.Run("core-delete-disk", "", "vm", "delete", tw, "--force", "--delete-disk"), 0, "delete --delete-disk")
+	if _, err := os.Stat(filepath.Join(h.Root, "workspaces", tw+".vhdx")); !os.IsNotExist(err) {
 		h.Failf("--delete-disk must remove the workspace VHDX")
 	}
 }

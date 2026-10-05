@@ -26,6 +26,9 @@ type Options struct {
 type Harness struct {
 	Opts      Options
 	Root      string // ASB_STATE_ROOT in effect
+	// Chained = one suite inside the -suite=all sweep: the fixture RIDES to
+	// later suites, so fixture-destroying tails must use a throwaway id.
+	Chained   bool
 	FixtureID string
 	KeyPath   string
 	logDir    string
