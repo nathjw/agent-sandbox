@@ -19,17 +19,17 @@ Each item: (1) investigate validity, (2) fix + regression test, or (3) if the im
 - [x] F-10 (H) `vm secret add <scope>` panics on 1 positional — FIXED (0fc366a): guard rejects non-preset 1-positional calls with exit 2; TestSecretAddSinglePositionalUsageExit.
 - [x] F-11 (M) e2e -suite=all runs core twice, other suites unreachable — FIXED (b73bfb8): runAll chains core→network→sync→mount→secrets→lifecycle over ONE retained fixture/state root; -suite=full alias added. (Live -suite=all sweep still pending — needs the elevated-manprobe decision; see open items 1/3.)
 - [ ] F-12 (M) debug surface (§23) + per-invocation file log (§02) + .hyperv-available.json documented but absent — implement or record descope in §21.
-- [ ] F-13 (L) §11 stop --all skip-non-running semantics not implemented (safe today; log-distinguishable only).
+- [x] F-13 (L) stop --all skip semantics — FIXED (a57e502): StopAll returns skipped when BOTH VMs probe Stopped; probe failure still attempts the stop (§11 fallback).
 - [ ] F-14 (L) dead/contradictory code: create.shellSQ (wrong escape, unused); run.go:269 `refreshed || true`; gateway secrets_include.go:75 `seq > 0 || true` + dead seenName; sync_impl.go:54-57 dup if; hostRepoMeta.hasWIP dead; steps.go:186,204 unconditional [debug] fprintf; verbs.go:325 `_ = err` after nil-check; EgressIP/connect-nic-to-switch/get-default-switch-host-ip/free-drive-letter/resolve-local-path orphaned (unmount drive-lookup unimplemented); vmfactory.SSHKey overlap; elevationRequiredError.verb unread.
 - [ ] F-15 (M) §10 preflight 5 interactive git-identity prompt never implemented (generic fallback only) — implement tty prompt or amend §10/§13.
 - [ ] F-16 (L) spec deviations to record via §21: readiness 60s vs §01's 30s; §22 testdata/-update convention unused; §22 e2e core lists vm-shell/code-stub tests that never existed; --stdin flag not implemented.
 - [ ] F-17 (L) hardening notes: pushScript args double-quoted ($-expansion risk); host git exitCode() no timeout; ColorAccessLine loose substring match; vm exec stdout/stderr ordering lost.
 - [x] F-18 (M) state.hostServices never stamped at create — FIXED (0fc366a): newState stamps hostServicesSnapshot(in.Profile.HostServices); TestNewStateStampsHostServicesAndIdentityHash.
-- [ ] F-19 (M) `vm secret add <scope> <name> --service <name>` documented (§14 + usage string) but unimplemented — implement (resolve port from profile ports.json → host.agent-sbx.internal:<port>).
+- [x] F-19 (M) `vm secret add --service <name>` — FIXED (a57e502): resolves the sandbox's profile hostServices → host.agent-sbx.internal:<port>; explicit --host/--port still override.
 - [x] F-20 (M) refresh.gitIdentityHash never stamped at create — FIXED (0fc366a): newState stamps it when InjectGitCredentials && identity resolved; same test.
 - [x] F-21 (M) forwarded args poison id resolution — FIXED (0fc366a): resolveExistingID now uses idArgsOnly (strips post--- args); TestIDArgsOnlyStripsForwardedArgs.
 - [x] F-22 (H, destructive) sandbox id `..` = path traversal — FIXED (91bdefb): ResolveID rejects `.`/`..` (dot-bearing ids like `...` stay legal); regression test in cli_test.go.
-- [ ] F-23 (M) §15 --force orphan-clone cleanup (suffix-scan when state missing) unimplemented — DeleteSandbox skips teardown+VHDX delete when st==nil.
+- [x] F-23 (M) --force orphan-clone cleanup — FIXED (a57e502): state-missing + --force now name-scans the VM pair (turnoff+remove) and deletes every *.vhdx in the sandbox dir through the template-parent guard.
 - [x] F-24 (M) corrupt state.json nil-deref panics workspaceList + verbResize — FIXED (0fc366a): both sites check the Load error → "no state for sandbox" exit 1.
 - [ ] F-25 (L) host bundle temp files fixed names in %TEMP% (asb-sync-host.bundle etc.) — concurrent invocations collide; use CreateTemp-style uniqueness.
 - [x] F-26 (M) `vm new myid` silently ignores positional id — FIXED (0fc366a): positional → exit 2 "use --name <id>"; TestVerbNewRejectsPositional.
