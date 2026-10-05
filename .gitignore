@@ -1,3 +1,4 @@
 # nothing excluded — full history of analysis, review, specs, artifacts
 bin/
 .e2e-state/
+asb-e2e.exe
