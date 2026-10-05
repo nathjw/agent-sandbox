@@ -8,7 +8,7 @@ Priority order from the review: F-22 → F-34/F-31/F-30 (sync/create seam) → F
 Each item: (1) investigate validity, (2) fix + regression test, or (3) if the implementation is actually correct, amend the spec instead.
 
 - [x] F-1 (M) state.Store Save/Load race on Windows — FIXED (6360342): lock file never deleted on release (waiter ACCESS_DENIED gone); rotate via copy→bak (primary never absent; failed final rename harmless). TestRotateKeepsPrimaryIntact + concurrent test green -count=8. (Tier reconciliation: test stays in the unit suite — it IS the §22 2a "real file lock" test, runs anywhere.)
-- [ ] F-2 (M) internal/app (3,515 LOC) 1.9% coverage — carve unit tests along existing seams (hostgit probing, gate composition, GuestAdapter status parsing, helpers) or extract testable units à la gate_types.go.
+- [x] F-2 (M) internal/app 1.9% coverage — PARTIAL RESOLVED (94e3aa9 + earlier): 1.9%→16.7%; all four named seams now unit-tested (hostgit probing, gate composition, GuestAdapter status parsing + hardening, helpers). The heavy verb-flow paths remain e2e-covered (dep seams documented in gate_types.go).
 - [ ] F-3 (M) §22 Tier-2 rows missing — PowerShell-runner integration vs embedded scripts; DPAPI/elevation/MPR smoke; skip-if-no-HyperV marker machinery (.hyperv-available.json).
 - [x] F-4 (H) exit 5 hostServices pre-check dead path — FIXED (0fc366a): run.go returns the exported *ElevationRequired; unexported twin deleted; test TestHostServicesPreCheckReturnsExportedType.
 - [x] F-5 (H) internal/sync dead code — RESOLVED (3c068ed): package DELETED; the live single implementation is app/gate_types.go (parser + SyncGates + dstAheadOf + mergeBaseAncestor, all unit-tested); §22 row re-pointed.
