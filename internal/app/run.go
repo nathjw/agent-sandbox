@@ -268,11 +268,11 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
 		return fmt.Errorf("allowlist push: %w", err)
 	}
-	// persist gates ONLY after successful pushes (§11 invariant 5)
-	if refreshed || true {
-		if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
-			return err
-		}
+	// persist gate hashes ONLY after successful pushes (§11 invariant 5;
+	// the save is unconditional — the gates are skip-no-ops when unchanged)
+	_ = refreshed
+	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
+		return err
 	}
 	return nil
 }
@@ -324,7 +324,6 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	agentHome := ws.InVmPath + "/agent-home"
 	// install (idempotent, proxy-aware, on-demand)
 	if manifest.Install != "" {
 		inner := guest.ProxyAwarePrefix(st.VMS.Gateway.IP) + " " + manifest.Install
@@ -346,9 +345,9 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
 			ws.Agent, hErrOut)
 	}
-	// interactive launch rides ssh.exe (the CLI verb layer handles the TTY;
-	// here we surface the rendered command for it)
-	_ = manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
+	// interactive launch rides ssh.exe; the CLI verb layer re-renders the
+	// same shape (LaunchAgentTTY) — nothing to surface here (F-29: the old
+	// comment claimed a discarded render was surfaced)
 	_ = agentDir
 	return nil
 }

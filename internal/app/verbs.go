@@ -342,7 +342,6 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	if err != nil {
 		return 1
 	}
-	_ = err
 	cmd := exec.Command(ssh, "-t", "-i", keyPath,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
 		"agent@"+target,
@@ -551,4 +550,19 @@ func teardownOrphanVMs(ctx context.Context, svc *hyperv.Service, id string) erro
 // string (' doubled).
 func psSingleQuoteArg(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
+}
+
+// ResolveMappedDrive looks up the drive letter currently mapped to the UNC
+// (§16 `vm unmount` lookup, Get-SmbMapping via the embedded
+// resolve-local-path.ps1). No mapping → "" (the unmount stays idempotent).
+func ResolveMappedDrive(unc string) string {
+	raw, err := hyperv.LoadScript("scripts/windows/resolve-local-path.ps1")
+	if err != nil {
+		return ""
+	}
+	out, err := hyperv.NewRunner().Run(context.Background(), raw, unc)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }

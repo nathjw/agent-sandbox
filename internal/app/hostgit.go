@@ -62,7 +62,6 @@ type hostRepoMeta struct {
 	branch    string
 	head      string
 	origin    string
-	hasWIP    bool
 }
 
 func (m *hostRepoMeta) IsGitRepo() bool { return m.isGitRepo }

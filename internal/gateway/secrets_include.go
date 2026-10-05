@@ -55,7 +55,6 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		fmt.Sprintf("acl asb_src src %s", sandboxIP),
 	}
 	emitted := 0
-	seenName := map[string]int{}
 	for i, b := range src {
 		if b.Missing || b.Value == "" {
 			warnings = append(warnings, fmt.Sprintf(
@@ -67,14 +66,11 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if b.Binding.TargetPort != 0 {
 			target = fmt.Sprintf("%s:%d", target, b.Binding.TargetPort)
 		}
-		// ACL name: [A-Za-z0-9_] only (others → _), prefix inject_, _<seq> suffix
+		// ACL name: [A-Za-z0-9_] only (others → _), prefix inject_; the loop
+		// index disambiguates same-name ACLs (F-14: the seenName bookkeeping
+		// was dead — the suffix is always the index)
 		base := sanitize(b.Binding.TargetHostPattern) + "_" + sanitize(b.Binding.HeaderName)
-		seq := seenName[base]
-		seenName[base] = seq + 1
-		name := "inject_" + base
-		if seq > 0 || true {
-			name = fmt.Sprintf("inject_%s_%d", base, i)
-		}
+		name := fmt.Sprintf("inject_%s_%d", base, i)
 		portACL := ""
 		if b.Binding.TargetPort != 0 {
 			portACL = fmt.Sprintf("_port\nacl %s_port port %d", name, b.Binding.TargetPort)

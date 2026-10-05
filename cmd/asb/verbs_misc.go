@@ -442,10 +442,17 @@ func verbMount(env *app.Env, verb string, args []string) int {
 	}
 	_, flags, _ := splitFlags(args)
 	drive := smbmount.NormalizeDrive(flagOrEmpty(flags, "drive"))
-	if drive == "" {
-		drive = smbmount.HighestFreeDrive(driveTaken)
+	if verb == "unmount" && drive == "" {
+		// §16: unmount without --drive resolves the currently-mapped letter
+		// from the UNC via Get-SmbMapping (embedded resolve-local-path.ps1);
+		// nothing mapped → idempotent no-op (still stops smbd guest-side).
+		unc := fmt.Sprintf("\\\\%s.mshome.net\\data", st.VMS.Sandbox.Name)
+		drive = app.ResolveMappedDrive(unc)
 	}
 	if verb == "mount" {
+		if drive == "" {
+			drive = smbmount.HighestFreeDrive(driveTaken)
+		}
 		if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
