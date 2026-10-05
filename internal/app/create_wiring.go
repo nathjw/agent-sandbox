@@ -11,6 +11,7 @@ import (
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
+	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -65,6 +66,11 @@ func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
 		h.cx.names.PrivateSw, h.cx.gatewayIP, h.cx.names.EgressSw, "192.168.63.0/24", "192.168.63.1", ports)
 }
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
+	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun
+	// re-ran Start-VM on a LIVE clone instead of waiting on its state).
+	if state, err := h.o.hyperv.GetVMState(ctx, vm); err == nil && state == hyperv.VMRunning {
+		return nil
+	}
 	return h.o.hyperv.StartVM(ctx, vm) // Start-VM + bounded wait-Running
 }
 func (h *createHyperv) GetNicMac(ctx context.Context, vm, sw string) (string, error) {

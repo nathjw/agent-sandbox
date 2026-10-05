@@ -42,7 +42,7 @@ func TestProxyEnvFiles(t *testing.T) {
 		"/etc/pip.conf":                                   {"0644", "root:root", "proxy = http://10.42.5.2:3128"},
 		"/etc/systemd/system/docker.service.d/proxy.conf": {"0644", "root:root", `Environment="HTTPS_PROXY=http://10.42.5.2:3128"`},
 		"/home/agent/.docker/config.json":                 {"0644", "agent:agent", `"httpProxy":"http://10.42.5.2:3128"`},
-		"/etc/systemd/system/asb-htpdate.service":         {"0644", "root:root", "htpdate -F -l -s -m 300 -M 900 -P http://10.42.5.2:3128"},
+		"/etc/systemd/system/asb-htpdate.service":         {"0644", "root:root", "htpdate -F -l -s -m 300 -M 900 -P 10.42.5.2:3128"},
 	}
 	if len(files) != len(want) {
 		t.Fatalf("files = %d, want %d", len(files), len(want))
@@ -67,7 +67,7 @@ func TestHtpdateUnitFlags(t *testing.T) {
 	c := &Configurator{GatewayIP: "1.2.3.4"}
 	unit := c.htpdateUnit()
 	for _, want := range []string{
-		"-F -l -s -m 300 -M 900 -P http://1.2.3.4:3128",
+		"-F -l -s -m 300 -M 900 -P 1.2.3.4:3128",
 		"https://api.anthropic.com https://github.com https://mcr.microsoft.com",
 		"Restart=always", "RestartSec=30", "RuntimeMaxSec=900",
 		"WantedBy=multi-user.target",

@@ -63,7 +63,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/sbin/htpdate -F -l -s -m 300 -M 900 -P http://%s:3128 https://api.anthropic.com https://github.com https://mcr.microsoft.com
+ExecStart=/usr/sbin/htpdate -F -l -s -m 300 -M 900 -P %s:3128 https://api.anthropic.com https://github.com https://mcr.microsoft.com
 Restart=always
 RestartSec=30
 RuntimeMaxSec=900
