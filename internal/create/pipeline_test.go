@@ -20,7 +20,7 @@ func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
 type fakeHyperv struct{ f *fakeDeps }
 
 func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d, e string) error {
-	h.f.log("ensure-network")
+	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.63.0/24)
 	return nil
 }
 func (h *fakeHyperv) CloneSandbox(ctx context.Context) error { h.f.log("clone-sbx"); return nil }
@@ -179,7 +179,7 @@ func TestPipelineOrder(t *testing.T) {
 	}
 	// §10 order
 	want := []string{
-		"ensure-network", "clone-gw", "clone-sbx",
+		"ensure-network:192.168.63.0/24", "clone-gw", "clone-sbx",
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
 		"gw-exec", // detached netplan apply
 		"gw-exec", // route-settle poll

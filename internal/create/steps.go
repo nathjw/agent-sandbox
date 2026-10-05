@@ -44,10 +44,15 @@ func stepTemplates(ctx context.Context, c *Context) error {
 }
 
 // stepNetwork: ensure-network.ps1 (one invocation) + CIDR-octet allocation +
-// stamp hostServices snapshot (§10).
+// stamp hostServices snapshot (§10). The $4 EgressCidr arg is the EGRESS
+// plane (192.168.63.0/24 — it drives the host vNIC IP + New-NetNat's prefix;
+// F-33: the privnet subnet was passed, binding the create-time NAT to a
+// prefix no interface carries → egress dead until the first vm run
+// reconciled it). The privnet subnet is $1's switch's VM plane and never
+// enters this call.
 func stepNetwork(ctx context.Context, c *Context) error {
 	if err := c.Hyperv.EnsureNetwork(ctx, c.VMNames.PrivateSw, c.VMNames.EgressSw, c.HostIP,
-		networkSubnet(c.Octet), natName()); err != nil {
+		egressCidr(), natName()); err != nil {
 		return fmt.Errorf("ensure network: %w", err)
 	}
 	c.HostServices = c.Input.Profile.HostServices
@@ -55,6 +60,10 @@ func stepNetwork(ctx context.Context, c *Context) error {
 }
 
 func networkSubnet(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet) }
+
+// egressCidr is the shared egress plane (§constants): drives the host vNIC
+// static IP + New-NetNat's InternalIPInterfaceAddressPrefix (§01).
+func egressCidr() string { return "192.168.63.0/24" }
 
 func natName() string { return "asb-egress-nat" }
 
