@@ -59,6 +59,27 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		}
 		// prune the ssh config block (§09)
 		_ = guest.PruneSSHBlock(sshConfigPath(), "asb-"+st.VMS.Sandbox.Name)
+	} else if opts.Force {
+		// §15 teardown step 1: --force cleans ORPHAN clones by suffix-scan
+		// when state is missing (F-23: the old path skipped teardown AND VHDX
+		// deletion entirely → orphaned clone VHDXs unreachable by any verb).
+		// VMs by name-prefix (asb-sbx-<id>-* / asb-gw-<id>-*); every *.vhdx in
+		// the sandbox dir goes through DeleteCloneVhdx's template-parent
+		// guard (a non-clone disk refuses loudly).
+		if err := teardownOrphanVMs(ctx, svc, id); err != nil && !opts.Force {
+			return err
+		}
+		f := &vmfactory.Builder{StateRoot: env.StateRoot, Hyperv: svc}
+		entries, _ := os.ReadDir(env.SandboxDir(id))
+		for _, e := range entries {
+			if !strings.EqualFold(filepath.Ext(e.Name()), ".vhdx") {
+				continue
+			}
+			p := filepath.Join(env.SandboxDir(id), e.Name())
+			if err := f.DeleteCloneVhdx(ctx, p); err != nil && !opts.Force {
+				return fmt.Errorf("orphan %s: %w", e.Name(), err)
+			}
+		}
 	}
 	if opts.Forget {
 		// delete state.json + CA + sandbox secrets (§15)
@@ -513,4 +534,21 @@ func manifestRunShapeRefersSettings(agent string) string {
 		return ""
 	}
 	return m.Run
+}
+
+// teardownOrphanVMs force-removes any VM pair left behind for this sandbox
+// id when the state record is gone (§15 --force orphan cleanup): name-prefix
+// scan, stop (turnoff) + remove, best-effort.
+func teardownOrphanVMs(ctx context.Context, svc *hyperv.Service, id string) error {
+	script := fmt.Sprintf(
+		"Get-VM -Name 'asb-sbx-%s-*','asb-gw-%s-*' -ErrorAction SilentlyContinue | ForEach-Object { Stop-VM -Name $_.Name -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name $_.Name -Force -ErrorAction SilentlyContinue }",
+		psSingleQuoteArg(id), psSingleQuoteArg(id))
+	_, err := svc.Runner().Run(ctx, script)
+	return err
+}
+
+// psSingleQuoteArg makes an id literal safe inside a PowerShell single-quoted
+// string (' doubled).
+func psSingleQuoteArg(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
 }

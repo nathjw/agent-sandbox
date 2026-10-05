@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"asb/internal/guest"
+	"asb/internal/hyperv"
 	"asb/internal/state"
 )
 
@@ -348,15 +349,24 @@ func (g *GatewayAdapter) RunCheck(ctx context.Context, check readinessCheckAlias
 
 // ---- sizing application (§03 vm resize) ----
 
-// StopAll stops sandbox then gateway (§11 vm stop order).
-func (f *RunFlow) StopAll(ctx context.Context, st *state.State) error {
+// StopAll stops sandbox then gateway (§11 vm stop order). BothOff reports
+// the §11 --all skip semantics: when BOTH VMs are confirmed stopped the
+// sandbox is skipped without a StopVM round-trip (the resolve-once behavior
+// §11 names; F-13). A state probe error does NOT skip — the stop is
+// attempted anyway (the failure fallback §11 specifies).
+func (f *RunFlow) StopAll(ctx context.Context, st *state.State) (bool, error) {
 	if st.VMS == nil {
-		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
+		return false, fmt.Errorf("sandbox '%s' has no VM record", st.ID)
+	}
+	sbx, errSbx := f.Hyperv.GetVMState(ctx, st.VMS.Sandbox.Name)
+	gw, errGw := f.Hyperv.GetVMState(ctx, st.VMS.Gateway.Name)
+	if errSbx == nil && errGw == nil && sbx == hyperv.VMStopped && gw == hyperv.VMStopped {
+		return true, nil // both confirmed Off → skip
 	}
 	if err := f.Hyperv.StopVM(ctx, st.VMS.Sandbox.Name); err != nil {
-		return err
+		return false, err
 	}
-	return f.Hyperv.StopVM(ctx, st.VMS.Gateway.Name)
+	return false, f.Hyperv.StopVM(ctx, st.VMS.Gateway.Name)
 }
 
 // LoadState re-exports state loading for the verbs.

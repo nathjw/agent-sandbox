@@ -160,7 +160,7 @@ func verbStartStop(env *app.Env, verb string, args []string) int {
 			return cli.ExitFailure
 		}
 		// stop sandbox FIRST (workload quiesces before egress disappears, §11)
-		if err := flow.StopAll(ctxOf(), st); err != nil {
+		if _, err := flow.StopAll(ctxOf(), st); err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
@@ -194,9 +194,17 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 			failed++
 			continue
 		}
-		if err := flow.StopAll(ctxOf(), st); err != nil {
+		// §11 --all: skip sandboxes whose BOTH VMs are confirmed stopped
+		// (resolve-once semantics, F-13); a state probe failure still attempts
+		// the stop (the §11 failure fallback).
+		skipped, err := flow.StopAll(ctxOf(), st)
+		if err != nil {
 			c.WriteWarning("stop '%s' failed: %v", id, err)
 			failed++
+			continue
+		}
+		if skipped {
+			c.WriteLine("skipped '%s' (already stopped)", id)
 			continue
 		}
 		c.WriteLine("stopped '%s'", id)

@@ -13,6 +13,8 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/config"
+	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/secrets"
 	"asb/internal/smbmount"
@@ -332,6 +334,39 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 	scope := pos[0]
 	logical := pos[1]
 	host := flagOrEmpty(flagMapOf(args), "host")
+	svcName := flagOrEmpty(flagMapOf(args), "service")
+	if host == "" && svcName == "" {
+		c.WriteError("--host or --service is required (or use the claude/gh presets)")
+		return cli.ExitUsage
+	}
+	port := int(parseI64(flagOrEmpty(flagMapOf(args), "port")))
+	if svcName != "" {
+		// §14: resolve the profile-declared service → host.agent-sbx.internal:<port>.
+		// The scope IS the sandbox id; its profile's ports.json owns the port.
+		if port == 0 {
+			st, err := state.NewStore(env.SandboxDir(scope)).Load()
+			if err != nil {
+				c.WriteError("cannot resolve --service: no state for sandbox '%s': %v", scope, err)
+				return cli.ExitFailure
+			}
+			profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
+			if err != nil {
+				c.WriteError("cannot resolve --service: %v", err)
+				return cli.ExitFailure
+			}
+			for _, s := range profile.HostServices {
+				if s.Name == svcName {
+					port = s.Port
+					break
+				}
+			}
+			if port == 0 {
+				c.WriteError("service '%s' not declared in profile '%s' hostServices", svcName, st.Config.ProfileName)
+				return cli.ExitUsage
+			}
+		}
+		host = gateway.HostServicesHostname
+	}
 	if host == "" {
 		c.WriteError("--host is required (or use the claude/gh presets)")
 		return cli.ExitUsage
@@ -344,7 +379,6 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 	if scheme == "" {
 		scheme = "bearer"
 	}
-	port := int(parseI64(flagOrEmpty(flagMapOf(args), "port")))
 	binding := state.BindingRecord{
 		LogicalName: logical, HeaderName: header,
 		TargetHostPattern: host, TargetPort: port, Scheme: scheme,
