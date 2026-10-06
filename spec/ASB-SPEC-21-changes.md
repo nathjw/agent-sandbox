@@ -26,6 +26,19 @@ Every future spec edit appends here — this is what keeps changes simple and co
   uninstall.ps1, spec/*.md (historical §21 entries untouched).
 - New spec: ASB-SPEC-25-cobra-cli.md (plan + worklog).
 
+## 2026-10-06 — Centralized configuration repo (§26)
+
+- NEW `internal/configrepo` + `asb config set|show|pull|remove` (gate-free; §26):
+  profiles/agents pulled from a git repo (GitHub owner/repo shorthand, full URLs,
+  local paths), mirroring into `<stateRoot>/profiles` + `/agents` with
+  add/replace-never-delete, pulled commit recorded in `config-repo.json`, always `main`.
+- Implicit per-command change check (root PersistentPreRunE, BEFORE §23 first-run
+  seeding): `git ls-remote <url> main` vs the recorded commit; unchanged → no-op;
+  moved → pull + announce. Transport failure → warn + continue on the auto path,
+  hard error on `config set/pull`.
+- e2e: new `config` suite (local bare repo; also chained in `-suite=all`).
+- New spec: ASB-SPEC-26-config-repo.md.
+
 ## 2025-09-30 — Initial spec set
 
 - Specs 00–20 created by consolidating the porting analysis (source docs retired).

@@ -1,0 +1,217 @@
+// Config-repo verb tests (§26): local git repos as the remote stand-in.
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"asb/internal/app"
+	"asb/internal/cli"
+	"asb/internal/configrepo"
+
+	"github.com/spf13/cobra"
+)
+
+// initCfgRepo builds a local git repo with agents/ + profiles/ at the root,
+// clones it BARE as the remote stand-in, pushes, and returns (remote, repo).
+func initCfgRepo(t *testing.T, files map[string]string) (remote, repo string) {
+	t.Helper()
+	if _, err := exec.Command("git", "--version").Output(); err != nil {
+		t.Skip("git not available")
+	}
+	repo = filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := func(dir string, args ...string) string {
+		argv := append([]string{"-C", dir}, args...)
+		out, err := exec.Command("git", argv...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g(repo, "init", "-b", "main")
+	g(repo, "config", "user.email", "t@t")
+	g(repo, "config", "user.name", "t")
+	for name, body := range files {
+		p := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g(repo, "add", "-A")
+	g(repo, "commit", "-m", "init")
+	remote = filepath.Join(t.TempDir(), "remote")
+	g("", "clone", "--bare", repo, remote)
+	return remote, repo
+}
+
+func pushCfg(t *testing.T, repo, remote string) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", repo, "push", remote, "main").CombinedOutput()
+	if err != nil {
+		t.Fatalf("push: %s", out)
+	}
+}
+
+// The full verb surface against a local repo: set → mirrored; show → url +
+// commit; no-op auto-check on other verbs; pull repairs; remove forgets.
+func TestConfigVerbFlowLocalRepo(t *testing.T) {
+	remote, _ := initCfgRepo(t, map[string]string{
+		"agents/claude/agent.json":    `{"run":"claude --settings {agentHome}/settings.json","health":"claude --version"}`,
+		"profiles/default/ports.json": `{"networkAllow":{"test":["h.test"]}}`,
+	})
+	root := t.TempDir()
+	withEnv(t, &app.Env{StateRoot: root, Console: cli.NewConsole()})
+
+	configCmd := newConfigCmd()
+	set := findChild(t, configCmd, "set")
+	show := findChild(t, configCmd, "show")
+	pull := findChild(t, configCmd, "pull")
+	rm := findChild(t, configCmd, "remove")
+
+	// set (owner/repo shorthand must NOT apply to a path; ride verbatim)
+	if code := mapExit(runLeaf(t, set, remote)); code != 0 {
+		t.Fatalf("config set exit = %d", code)
+	}
+	mirrored := filepath.Join(root, "agents", "claude", "agent.json")
+	if _, err := os.Stat(mirrored); err != nil {
+		t.Fatalf("set did not mirror agents: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "profiles", "default", "ports.json")); err != nil {
+		t.Fatalf("set did not mirror profiles: %v", err)
+	}
+	cfg, err := configrepo.Load(root)
+	if err != nil || cfg.URL != remote || cfg.LastCommit == "" {
+		t.Fatalf("state = %+v, %v", cfg, err)
+	}
+	head := cfg.LastCommit
+
+	// show
+	if code := mapExit(runLeaf(t, show)); code != 0 {
+		t.Fatalf("config show exit = %d", code)
+	}
+
+	// auto-check no-op (same head): another verb's PreRun calls this.
+	if err := autoSyncConfig(root, env.Console); err != nil {
+		t.Fatalf("autoSyncConfig unchanged: %v", err)
+	}
+
+	// untracked local file survives an auto-sync pull
+	localOnly := filepath.Join(root, "agents", "local-only", "agent.json")
+	if err := os.MkdirAll(filepath.Dir(localOnly), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localOnly, []byte(`{"run":"KEEP"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// repo change → auto-check pulls (drive the change through a fresh
+	// worktree cloned from the bare remote, commit, push)
+	wt := filepath.Join(t.TempDir(), "wt")
+	if out, err := exec.Command("git", "clone", remote, wt).CombinedOutput(); err != nil {
+		t.Fatalf("clone wt: %s", out)
+	}
+	newAgent := filepath.Join(wt, "agents", "codex")
+	if err := os.MkdirAll(newAgent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(newAgent, "agent.json"), []byte(`{"run":"codex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("config", "user.email", "t@t")
+	g("config", "user.name", "t")
+	g("add", "-A")
+	g("commit", "-m", "codex")
+	pushCfg(t, wt, remote)
+
+	if err := autoSyncConfig(root, env.Console); err != nil {
+		t.Fatalf("autoSyncConfig after change: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "agents", "codex", "agent.json")); err != nil {
+		t.Fatalf("auto-pull missed the new agent: %v", err)
+	}
+	if _, err := os.Stat(localOnly); err != nil {
+		t.Fatalf("untracked file deleted by auto-pull: %v", err)
+	}
+	cfg2, _ := configrepo.Load(root)
+	if cfg2.LastCommit == head {
+		t.Fatalf("lastCommit not advanced: %s", cfg2.LastCommit)
+	}
+
+	// pull (force) repairs a hand edit
+	if err := os.WriteFile(mirrored, []byte(`{"run":"HACKED"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := mapExit(runLeaf(t, pull)); code != 0 {
+		t.Fatalf("config pull exit = %d", code)
+	}
+	got, _ := os.ReadFile(mirrored)
+	if !strings.Contains(string(got), "claude") {
+		t.Errorf("pull did not repair: %q", got)
+	}
+
+	// remove: state gone, files stay
+	if code := mapExit(runLeaf(t, rm)); code != 0 {
+		t.Fatalf("config remove exit = %d", code)
+	}
+	if cfg3, err := configrepo.Load(root); err != nil || cfg3 != nil {
+		t.Fatalf("post-remove state = %v, %v", cfg3, err)
+	}
+	if _, err := os.Stat(mirrored); err != nil {
+		t.Errorf("remove deleted local files: %v", err)
+	}
+}
+
+// config set with an unreachable repo fails with a git error (exit 1).
+func TestConfigSetUnreachable(t *testing.T) {
+	withEnv(t, &app.Env{StateRoot: t.TempDir(), Console: cli.NewConsole()})
+	set := findChild(t, newConfigCmd(), "set")
+	code := mapExit(runLeaf(t, set, "https://invalid.invalid/nope"))
+	if code != cli.ExitFailure {
+		t.Errorf("set unreachable exit = %d, want %d", code, cli.ExitFailure)
+	}
+}
+
+// Unconfigured verbs: show/pull/remove behave (no repo → usage/ok paths).
+func TestConfigUnconfigured(t *testing.T) {
+	withEnv(t, &app.Env{StateRoot: t.TempDir(), Console: cli.NewConsole()})
+	c := newConfigCmd()
+	if code := mapExit(runLeaf(t, findChild(t, c, "show"))); code != 0 {
+		t.Errorf("show unconfigured exit = %d, want 0", code)
+	}
+	if code := mapExit(runLeaf(t, findChild(t, c, "pull"))); code != cli.ExitUsage {
+		t.Errorf("pull unconfigured exit = %d, want 2", code)
+	}
+	if code := mapExit(runLeaf(t, findChild(t, c, "remove"))); code != 0 {
+		t.Errorf("remove unconfigured exit = %d, want 0", code)
+	}
+	// auto-check with nothing configured → silent no-op
+	if err := autoSyncConfig(env.StateRoot, env.Console); err != nil {
+		t.Errorf("autoSyncConfig unconfigured: %v", err)
+	}
+}
+
+// The config subtree is gate-free (works without the Hyper-V probe).
+func TestConfigGateFree(t *testing.T) {
+	c := newConfigCmd()
+	for _, sub := range append([]*cobra.Command{c}, c.Commands()...) {
+		if !isGateFree(sub) {
+			t.Errorf("%s not gate-free", sub.Name())
+		}
+	}
+}

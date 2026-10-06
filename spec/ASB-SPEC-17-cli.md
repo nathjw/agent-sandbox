@@ -19,11 +19,12 @@ asb shell|code|exec|ssh   (§verbs-core)
 asb gateway logs
 asb sync     push|pull [<id>] [-w <name>] [--force] [--full]
 asb secret   add|list|remove (§secrets; presets add claude|add gh)
+asb config   set|show|pull|remove (§26 centralized config repo; gate-free)
 asb mount|unmount  (§verbs-mount)
 asb version        (fang also provides --version/-v, `completion`, hidden `man`)
 ```
-Verb gating: `list`, `secret.*`, `workspace list` work WITHOUT Hyper-V/VMs
-(declarative allowlist); everything else requires the Hyper-V
+Verb gating: `list`, `secret.*`, `workspace list`, `config.*` work WITHOUT
+Hyper-V/VMs (declarative allowlist); everything else requires the Hyper-V
 probe (exit 4 when unavailable).
 
 ## Exit codes

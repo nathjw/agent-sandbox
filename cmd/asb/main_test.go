@@ -114,7 +114,7 @@ func TestShimCarriesVerbTree(t *testing.T) {
 	if !shim.Hidden {
 		t.Errorf("vm shim should be hidden")
 	}
-	for _, name := range []string{"new", "list", "run", "sync", "secret", "workspace", "mount"} {
+	for _, name := range []string{"new", "list", "run", "sync", "secret", "workspace", "mount", "config"} {
 		if findChild(t, shim, name) == nil {
 			t.Errorf("shim missing verb %q", name)
 		}

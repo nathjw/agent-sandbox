@@ -2,6 +2,22 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-06 — Centralized configuration repo (spec 26)
+
+- [x] internal/configrepo: state (config-repo.json), ExpandURL (owner/repo shorthand),
+      HeadSHA (ls-remote main), Sync (no-op check / fetch / mirror add+replace-never-delete /
+      commit record), ErrUnreachable auto-vs-explicit failure split — unit tests with REAL
+      local git repos (mirror, no-delete, no-op, change pull, missing folders, force repair)
+- [x] `asb config set|show|pull|remove` (gate-free subtree, config verbs skip the auto
+      check) + implicit per-command auto-sync hook in root PersistentPreRunE (before §23
+      first-run seeding) — cmd tests: full verb flow vs local bare remote, unconfigured
+      paths, gate-free
+- [x] e2e `config` suite (local bare repo; chained in -suite=all) — PASS live
+- [x] Live smoke: set/show/pull/remove, auto-pull on unrelated command (list), no-op
+      second run, unreachable → warn+continue (auto) / hard fail (pull), access
+      validation failure on set
+- [x] Specs: §26 new; §17 tree + gating note; §21 changelog
+
 ## 2026-10-06 — CLI rebuilt on cobra + fang (spec 25)
 
 - cmd/asb rewritten on github.com/spf13/cobra v1.10.2 + github.com/charmbracelet/fang

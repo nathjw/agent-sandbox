@@ -156,6 +156,15 @@ Common flow:
 					return fail(cli.ExitNoVMRuntime)
 				}
 			}
+			// §26 implicit config-repo sync — BEFORE first-run seeding so
+			// repo files land first (seeds only fill gaps, never overwrite).
+			// config verbs skip it (they manage the repo themselves).
+			if cmd.Parent() == nil || cmd.Parent().Name() != "config" {
+				if err := autoSyncConfig(env.StateRoot, c); err != nil {
+					c.WriteError("%v", err)
+					return fail(cli.ExitFailure)
+				}
+			}
 			// §23 first-run seeding — implicit on any command.
 			if err := env.EnsureFirstRun(); err != nil {
 				c.WriteError("first-run seeding failed: %v", err)
@@ -185,6 +194,7 @@ func wireCommands(root *cobra.Command) {
 		root.AddCommand(c)
 	}
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(newConfigCmd())
 	shim := &cobra.Command{
 		Use:    "vm",
 		Hidden: true,
@@ -197,6 +207,7 @@ func wireCommands(root *cobra.Command) {
 	for _, c := range verbCommands() {
 		shim.AddCommand(c)
 	}
+	shim.AddCommand(newConfigCmd())
 	root.AddCommand(shim)
 }
 

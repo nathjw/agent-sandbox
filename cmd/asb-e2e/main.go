@@ -74,7 +74,7 @@ func runAll(opts e2e.Options) int {
 		root = r
 	}
 	opts.Root = root
-	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle"}
+	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle", "config"}
 	total := 0
 	for i, s := range chain {
 		opts.Suite = s
@@ -154,6 +154,7 @@ func value(s string) string {
 var suiteNames = map[string]bool{
 	"core": true, "network": true, "sync": true,
 	"lifecycle": true, "secrets": true, "mount": true,
+	"config": true,
 }
 
 // runSuite dispatches one suite's test body.
@@ -171,6 +172,8 @@ func runSuite(h *e2e.Harness, suite string) {
 		runSecrets(h)
 	case "mount":
 		runMount(h)
+	case "config":
+		runConfig(h)
 	}
 }
 
