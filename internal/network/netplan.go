@@ -55,7 +55,7 @@ func PrivnetNetplan(mac, ip, gatewayIP string, isSandbox bool) (string, error) {
 	return b.String(), nil
 }
 
-// EgressNetplan renders the gateway egress shape (§04): static 192.168.63.N/24,
+// EgressNetplan renders the gateway egress shape (§04): static 192.168.64.N/24,
 // metric-50 default via the host, MTU 1360, MAP-form nameservers
 // (netplan's schema requires the map form).
 func EgressNetplan(mac string, octet int) (string, error) {
@@ -72,8 +72,8 @@ func EgressNetplan(mac string, octet int) (string, error) {
 	b.WriteString("      set-name: egress\n")
 	b.WriteString("      dhcp4: false\n")
 	b.WriteString("      mtu: 1360\n")
-	b.WriteString(fmt.Sprintf("      addresses: [192.168.63.%d/24]\n", octet))
-	b.WriteString("      routes:\n        - to: 0.0.0.0/0\n          via: 192.168.63.1\n          metric: 50\n")
+	b.WriteString(fmt.Sprintf("      addresses: [192.168.64.%d/24]\n", octet))
+	b.WriteString("      routes:\n        - to: 0.0.0.0/0\n          via: 192.168.64.1\n          metric: 50\n")
 	b.WriteString("      nameservers:\n        addresses: [1.1.1.1, 8.8.8.8]\n")
 	return b.String(), nil
 }
@@ -92,4 +92,4 @@ func SubnetFor(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet) }
 // SandboxIP / GatewayIP / EgressIP map the octet to the pinned addresses.
 func SandboxIP(octet int) string { return fmt.Sprintf("10.42.%d.10", octet) }
 func GatewayIP(octet int) string { return fmt.Sprintf("10.42.%d.2", octet) }
-func EgressIP(octet int) string  { return fmt.Sprintf("192.168.63.%d", octet) }
+func EgressIP(octet int) string  { return fmt.Sprintf("192.168.64.%d", octet) }

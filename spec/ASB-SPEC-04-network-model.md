@@ -4,8 +4,8 @@
 
 ```
                     ┌────────────────────────┐
-   10.42.N.0/24     │  gateway VM            │  egress NIC (192.168.63.N/24)
- ┌─Internal vSwitch─┤  privnet=10.42.N.2     ├─asb-egress──→ host vNIC 192.168.63.1
+   10.42.N.0/24     │  gateway VM            │  egress NIC (192.168.64.N/24)
+ ┌─Internal vSwitch─┤  privnet=10.42.N.2     ├─asb-egress──→ host vNIC 192.168.64.1
  │  asb-net-<id>    │  squid :3128 (privnet) │              └→ New-NetNat → internet
  │                  │  dnsmasq :53           │
  │ 10.42.N.10       │  mgmt NIC: Default Sw. │  (management-only)
@@ -16,8 +16,8 @@
 
 The sandbox has TWO NICs; the gateway has THREE. All sandbox egress not destined for the gateway
 is dropped at the hypervisor (§hyperv-firewall). The gateway's egress NIC rides the CLI-owned
-Internal vSwitch `asb-egress` + `New-NetNat` path, whose static host vNIC IP (`192.168.63.1`)
-never drifts. Gateway egress IP `192.168.63.<N>` (N = the sandbox's octet).
+Internal vSwitch `asb-egress` + `New-NetNat` path, whose static host vNIC IP (`192.168.64.1`)
+never drifts. Gateway egress IP `192.168.64.<N>` (N = the sandbox's octet).
 
 ## Guest interfaces (netplan)
 
@@ -38,8 +38,8 @@ Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercas
     nameservers: {addresses: [<gw>]}}}}                                          # sandbox only (gateway: none)
   ```
 - **egress** (gateway): same preamble (`match: {macaddress: M}`, `set-name: egress`),
-  `dhcp4: false`, `mtu: 1360`, `addresses: [192.168.63.N/24]`,
-  `routes: [{to: 0.0.0.0/0, via: 192.168.63.1, metric: 50}]`,
+  `dhcp4: false`, `mtu: 1360`, `addresses: [192.168.64.N/24]`,
+  `routes: [{to: 0.0.0.0/0, via: 192.168.64.1, metric: 50}]`,
   `nameservers: {addresses: [1.1.1.1, 8.8.8.8]}` (MAP form — netplan's schema requires it).
 - **management NIC** — BAKED into each template as a clone-stable name match: sandbox
   `/etc/netplan/01-asb-sandbox.yaml`; gateway `/etc/netplan/01-asb-gateway.yaml`. Both match
@@ -80,13 +80,13 @@ it. The egress route-settle poll (§guest-channel) is the safety net either way.
 ## Host-services addressing
 
 - `host.agent-sbx.internal` is a CONSTANT: the template bakes it into the gateway's
-  `/etc/hosts` → `192.168.63.1` (glibc/Squid consult hosts before DNS, so Squid's gateway→host
+  `/etc/hosts` → `192.168.64.1` (glibc/Squid consult hosts before DNS, so Squid's gateway→host
   hop uses the static, never-drifting egress address). The sandbox resolves the same name via
   the gateway's dnsmasq, which — with `no-hosts` ABSENT now that /etc/hosts is a constant —
   simply serves that one baked entry upstream-free. There is NO per-sandbox dnsmasq include,
   NO /etc/hosts rewrite dance, and NO dnsmasq/squid restarts for name records.
 - All host services are gateway-path (§config-and-agents): sandbox→Squid (privnet)→host
-  (192.168.63.1). The `direct.` hostname does not exist; NO_PROXY is the fixed
+  (192.168.64.1). The `direct.` hostname does not exist; NO_PROXY is the fixed
   `localhost,127.0.0.1`.
 
 ## Host-side network scripts (artifacts/scripts/hyperv/, positional-args, idempotent)
@@ -108,6 +108,6 @@ it. The egress route-settle poll (§guest-channel) is the safety net either way.
 EnsureHostUplink:     ensure-network.ps1 (whole stack, one invocation)
 ReconcileHostUplink:  reconcile-host-nat.ps1
 EgressNetplan:        static shape above
-EgressLockdown:       apply-firewall.ps1 (section 4 carries the host-service per-port allows to 192.168.63.1)
+EgressLockdown:       apply-firewall.ps1 (section 4 carries the host-service per-port allows to 192.168.64.1)
 EgressVSwitchName:    asb-egress
 ```

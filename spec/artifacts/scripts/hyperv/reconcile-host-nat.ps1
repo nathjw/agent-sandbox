@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($PrefixCidr -notmatch '^(\d+\.\d+\.\d+\.\d+)/(\d+)$') {
-    throw "PrefixCidr '$PrefixCidr' is not a valid IPv4 CIDR (expected e.g. '192.168.63.0/24')."
+    throw "PrefixCidr '$PrefixCidr' is not a valid IPv4 CIDR (expected e.g. '192.168.64.0/24')."
 }
 $prefixBase = $Matches[1]
 $prefixLength = [int]$Matches[2]

@@ -16,8 +16,8 @@
 #     /etc/netplan/01-asb-gateway.yaml (use-routes/use-dns false) — this script
 #     does NOT touch netplan and runs NO netplan apply (a synchronous apply
 #     would tear down the SSH control channel NIC mid-exec anyway).
-#   * The egress netplan (static 192.168.63.N/24, metric-50 default route via
-#     192.168.63.1) is pushed by the CLI BEFORE this script runs; its
+#   * The egress netplan (static 192.168.64.N/24, metric-50 default route via
+#     192.168.64.1) is pushed by the CLI BEFORE this script runs; its
 #     route-settle poll happens there.
 #   * Squid binds 0.0.0.0:3128 as baked; the INPUT lockdown below confines it
 #     to the privnet plane.

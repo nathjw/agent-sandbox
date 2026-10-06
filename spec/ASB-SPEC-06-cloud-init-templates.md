@@ -88,7 +88,7 @@ Bakes (the template is the source of truth; summary):
   persistent-connection tuning, immutable-artifact caching + the 1500 MB + 2500 MB ≤ 8 GiB
   sizing contract, `shutdown_lifetime 1s`); fail-closed placeholder allowlist include; empty
   placeholder secret include (0600 root:proxy); the constant `/etc/hosts` entry
-  (`192.168.63.1 host.agent-sbx.internal`, marker `# asb-host-services`); squid.service drop-in
+  (`192.168.64.1 host.agent-sbx.internal`, marker `# asb-host-services`); squid.service drop-in
   (`ExecStartPre=+/usr/sbin/squid -z` + spool chown) so cache init fires only when squid starts
   AFTER the CA lands.
 - runcmd: remove the first boot's MAC-pinned netplan; install/start running-kernel KVP; create

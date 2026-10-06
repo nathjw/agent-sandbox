@@ -63,7 +63,7 @@ func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.clo
 func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
 func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
 	return h.o.hyperv.ApplyFirewall(ctx, h.cx.names.SandboxVM, h.cx.names.GatewayVM,
-		h.cx.names.PrivateSw, h.cx.gatewayIP, h.cx.names.EgressSw, "192.168.63.0/24", "192.168.63.1", ports)
+		h.cx.names.PrivateSw, h.cx.gatewayIP, h.cx.names.EgressSw, "192.168.64.0/24", "192.168.64.1", ports)
 }
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
 	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun

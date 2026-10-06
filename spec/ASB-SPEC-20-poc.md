@@ -97,8 +97,8 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 ## P6 — Host NAT stack (the REAL ensure-network.ps1)
 
-1. `ensure-network.ps1 asb-net-poc asb-egress 192.168.63.1 192.168.63.0/24 asb-egress-nat` →
-   both switches + `vEthernet (asb-egress)` + IP 192.168.63.1 + NetNat present; **re-run =
+1. `ensure-network.ps1 asb-net-poc asb-egress 192.168.64.1 192.168.64.0/24 asb-egress-nat` →
+   both switches + `vEthernet (asb-egress)` + IP 192.168.64.1 + NetNat present; **re-run =
    no-op**.
 2. Hand-break the vNIC IP (`Remove-NetIPAddress`); run `reconcile-host-nat.ps1` → repaired;
    create a colliding NetNat → reconcile removes it.
@@ -124,7 +124,7 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
    (§network-model static shape, via the P1 SSH channel, DETACHED apply; re-resolve the
    management IP from Hyper-V KVP before the route poll because the DHCP lease may change);
    run `apply-egress-masquerade.sh <egress-mac>`.
-2. **PASS** = `ip route show default` → via 192.168.63.1 metric 50; guest reaches the internet
+2. **PASS** = `ip route show default` → via 192.168.64.1 metric 50; guest reaches the internet
    (`curl -sI https://cloud-images.ubuntu.com` through the MASQUERADE); saved iptables rules
    survive a VM reboot (`netfilter-persistent` re-applies).
 3. **FAIL fallbacks**: no route → the detached-apply/poll didn't settle (capture `ip route`);
@@ -134,7 +134,7 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 
 1. With the P7 pair up (clone on privnet + egress as gateway stand-in), run
    `apply-firewall.ps1 <sandbox> <gateway> <privnet-switch> 10.42.<N>.2 asb-egress
-   192.168.63.0/24 192.168.63.1 ''` — the trailing `''` is the DELIBERATE empty-argv sentinel
+   192.168.64.0/24 192.168.64.1 ''` — the trailing `''` is the DELIBERATE empty-argv sentinel
    (the escaper emits `''`, the script splits on `,-ne ''` = no host-service ports; §cli).
 2. **PASS** = from the sandbox-stand-in: `<gw>:3128`/`:53` reachable on privnet (install squid
    manually or just check the privnet ACLs allow only those ports);

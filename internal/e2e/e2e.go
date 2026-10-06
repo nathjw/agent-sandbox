@@ -362,10 +362,8 @@ func (h *Harness) wireTemplateCache() error {
 	// THIS pubkey — the fixture must present the same key). Windows OpenSSH
 	// REJECTS world-readable private keys ("Bad permissions"), so after the
 	// copy the ACL is re-tightened to the current user (icacls /inheritance:r
-	// /grant:r "$env:USERNAME:F").
-	// CLI-managed SSH key: copied with ACL PRESERVATION (Copy-Item carries
-	// the source's user-only ACL; a fresh os.WriteFile would inherit the
-	// parent dir's ACL and Windows OpenSSH rejects world-readable keys).
+	// /grant:r <whoami>:F). Copy-Item inherits the destination dir's ACL,
+	// not the source's — the tighten below is NOT optional.
 	sshDir := filepath.Join(h.Root, "ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
 		return err
@@ -380,6 +378,12 @@ func (h *Harness) wireTemplateCache() error {
 			fmt.Sprintf("Copy-Item -LiteralPath %q -Destination %q -Force", src, dst)).Run(); err != nil {
 			return fmt.Errorf("copy ssh key %s: %w", name, err)
 		}
+		// Copy-Item inherits the DESTINATION parent's ACL (the repo root's,
+		// with BUILTIN\Users + orphaned SIDs) — NOT the source's. Without
+		// this re-tighten, Windows OpenSSH rejects the key ("Bad
+		// permissions ... Permissions are too open") and every sshGuest
+		// probe in the suites fails with Permission denied.
+		tightenSSHACL(dst)
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ hardcode these; everything is referenced from here.
 | Private vSwitch (per sandbox) | `asb-net-<id>` | Internal vSwitch, no suffix |
 | Egress vSwitch | `asb-egress` | shared Internal vSwitch, CLI-owned |
 | Host NAT name | `asb-egress-nat` | Windows NetNat |
-| Egress host vNIC IP | `192.168.63.1` | static, CLI-owned, never drifts |
+| Egress host vNIC IP | `192.168.64.1` | static, CLI-owned, never drifts |
 | Workspace disk label | `asb-data` | ext4 label |
 | `.mshome.net` DNS suffix | `.mshome.net` | Default-Switch hostname of a VM |
 | Host-service hostname | `host.agent-sbx.internal` | shared by all host services |
@@ -64,15 +64,15 @@ hardcode these; everything is referenced from here.
 | Per-sandbox subnet | `10.42.<N>.0/24`, N = allocated octet [2..254] |
 | Sandbox VM IP | `10.42.<N>.10` |
 | Gateway VM IP (privnet) | `10.42.<N>.2` |
-| Shared egress subnet | `192.168.63.0/24` |
-| Gateway egress IP | `192.168.63.<N>` (reuses the sandbox octet; range [2,254]; .1 is the host) |
+| Shared egress subnet | `192.168.64.0/24` |
+| Gateway egress IP | `192.168.64.<N>` (reuses the sandbox octet; range [2,254]; .1 is the host) |
 | Egress topology | SINGLE (NAT via `asb-egress` + NetNat) — no `--network`/`--external-nic` flags |
 | Egress route metric | 50 (beats eth0's DHCP metric 100) |
 | Egress MTU | 1360 (upstream tunnel headroom) |
 | Public DNS | `1.1.1.1`, `8.8.8.8` (gateway dnsmasq upstream + egress netplan) |
 | Proxy port | `3128` (Squid, sandbox-facing only after rebind) |
 | DNS port | `53/udp` (dnsmasq) |
-| Host-services gateway hop | gateway → `192.168.63.1` (squid connects out to host services) |
+| Host-services gateway hop | gateway → `192.168.64.1` (squid connects out to host services) |
 
 ## Hyper-V extended-ACL weights (unique per direction, highest wins)
 

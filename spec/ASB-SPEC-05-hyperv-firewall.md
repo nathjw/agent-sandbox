@@ -18,7 +18,7 @@ arguments (verified on real pwsh).
 - Stateful rules require `-Protocol` (TCP or UDP) and use `-IdleSessionTimeout 3600`.
 - Each NIC section CLEARs its own NIC's rules then adds (clear-then-add keeps re-apply
   idempotent; re-adding at an existing weight fails 0x800700B7).
-- Every remote address in the rule set is a CLI-owned constant (gateway IP, 192.168.63.1,
+- Every remote address in the rule set is a CLI-owned constant (gateway IP, 192.168.64.1,
   255.255.255.255) — nothing address-dependent on the drifting Default Switch.
 
 ## NIC inventory per VM
@@ -45,10 +45,10 @@ arguments (verified on real pwsh).
    @101/102 for dnsmasq queries + SSH; OUT Deny @1, DHCP broadcast @100). Management-only: no
    egress/DNS allows (the gateway egresses exclusively via the egress NIC).
 4. **Gateway egress** (`asb-egress`): IN Allow @100 (return traffic); OUT Deny→
-   `192.168.63.0/24` @120 (isolates host vNIC + PEER GATEWAYS — lateral-pivot surface; ACLs
+   `192.168.64.0/24` @120 (isolates host vNIC + PEER GATEWAYS — lateral-pivot surface; ACLs
    match DESTINATION IP, not next-hop, so NAT'd internet is unaffected); OUT Allow
    any-destination @110 (internet egress via host NAT); OUT Deny catch-all @1; OUT per
-   gateway-path host service: Allow TCP/<port>→`192.168.63.1` @121.. (carves the port out of
+   gateway-path host service: Allow TCP/<port>→`192.168.64.1` @121.. (carves the port out of
    the /24 deny; per-port only, never a range).
 
 ## Apply points

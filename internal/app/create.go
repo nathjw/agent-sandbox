@@ -144,8 +144,8 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	if err != nil {
 		return nil, err
 	}
-	// host IP (egress static; §constants 192.168.63.1)
-	hostIP := "192.168.63.1"
+	// host IP (egress static; §constants 192.168.64.1)
+	hostIP := "192.168.64.1"
 	// CA (§10 step ca; generated up-front so the early checkpoint carries it)
 	ca, err := gateway.GenerateCA(in.ID)
 	if err != nil {

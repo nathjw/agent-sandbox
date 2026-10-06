@@ -276,7 +276,7 @@ write_files:
   - path: /etc/hosts
     append: true
     content: |
-      192.168.63.1 host.agent-sbx.internal # asb-host-services
+      192.168.64.1 host.agent-sbx.internal # asb-host-services
 
   # squid.service drop-in: initialise the on-disk cache_dir BEFORE squid first
   # starts. `squid -z` parses squid.conf to find cache_dir directives and creates

@@ -114,7 +114,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// VM state in ONE pwsh spawn (warm-run performance): both VMs batched
 	// (VMsRunning) instead of 2×(VMExists+GetVMState) = 4 spawns.
 	r.stepTimed("nat", "Reconciling host NAT (egress uplink)")
-	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.63.1", "192.168.63.0/24", "asb-egress-nat"); err != nil {
+	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.64.1", "192.168.64.0/24", "asb-egress-nat"); err != nil {
 		r.cons().warn("host NAT reconcile failed (continuing): %v", err)
 	}
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
@@ -301,7 +301,7 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 		ports = append(ports, s.Port)
 	}
 	if err := r.Hyperv.ApplyFirewall(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name,
-		st.VMS.VSwitch, st.VMS.Gateway.IP, "asb-egress", "192.168.63.0/24", "192.168.63.1", ports); err != nil {
+		st.VMS.VSwitch, st.VMS.Gateway.IP, "asb-egress", "192.168.64.0/24", "192.168.64.1", ports); err != nil {
 		return err
 	}
 	st.HostServices = resolved
@@ -369,9 +369,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		st.Security.SecretsHash = hash
 		refreshed = true
 	}
-	// allowlist: hash-gated (§11 warm-run) — the rendered body is content-
-	// addressed; an unchanged body skips the SFTP push + swap + reconfigure
-	// round-trip (~1s).
+	// allowlist: re-rendered + pushed on EVERY run (no gate, §11) — the
+	// push is cheap (SFTP include swap, ~1s) and per-run convergence means
+	// a profile edit always lands on the NEXT run without state stamps.
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
@@ -380,18 +380,12 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	ah := state.Fingerprint8(body)
-	if st.Refresh.AllowlistHash == ah {
-		Logf("allowlist unchanged (hash %s) — push skipped", ah)
-	} else {
-		if err := ga.PushAllowlistInclude(ctx, body); err != nil {
-			Logf("allowlist push FAILED: %v", err)
-			return fmt.Errorf("allowlist push: %w", err)
-		}
-		st.Refresh.AllowlistHash = ah
-		refreshed = true
-		Logf("allowlist pushed (%d entries, hash %s)", len(entries), ah)
+	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+		Logf("allowlist push FAILED: %v", err)
+		return fmt.Errorf("allowlist push: %w", err)
 	}
+	refreshed = true
+	Logf("allowlist pushed (%d entries)", len(entries))
 	// agent config re-push (per-workspace gate; §11): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's

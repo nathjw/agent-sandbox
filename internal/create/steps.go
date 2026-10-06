@@ -45,7 +45,7 @@ func stepTemplates(ctx context.Context, c *Context) error {
 
 // stepNetwork: ensure-network.ps1 (one invocation) + CIDR-octet allocation +
 // stamp hostServices snapshot (§10). The $4 EgressCidr arg is the EGRESS
-// plane (192.168.63.0/24 — it drives the host vNIC IP + New-NetNat's prefix;
+// plane (192.168.64.0/24 — it drives the host vNIC IP + New-NetNat's prefix;
 // F-33: the privnet subnet was passed, binding the create-time NAT to a
 // prefix no interface carries → egress dead until the first vm run
 // reconciled it). The privnet subnet is $1's switch's VM plane and never
@@ -63,7 +63,7 @@ func networkSubnet(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet
 
 // egressCidr is the shared egress plane (§constants): drives the host vNIC
 // static IP + New-NetNat's InternalIPInterfaceAddressPrefix (§01).
-func egressCidr() string { return "192.168.63.0/24" }
+func egressCidr() string { return "192.168.64.0/24" }
 
 func natName() string { return "asb-egress-nat" }
 
@@ -225,7 +225,7 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	deadline := time.Now().Add(60 * time.Second)
 	var wants []string
 	if s == gatewaySide {
-		wants = []string{c.GatewayIP + "/24", "192.168.63." + itoa2(c.Octet) + "/24"}
+		wants = []string{c.GatewayIP + "/24", "192.168.64." + itoa2(c.Octet) + "/24"}
 	} else {
 		wants = []string{c.SandboxIP + "/24"}
 	}

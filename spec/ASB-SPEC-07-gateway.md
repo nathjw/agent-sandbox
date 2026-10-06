@@ -87,7 +87,7 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 ## Host-services name records (baked)
 
 - The gateway TEMPLATE bakes the constant into `/etc/hosts`:
-  `192.168.63.1 host.agent-sbx.internal` (marker `# asb-host-services`). glibc/Squid consult
+  `192.168.64.1 host.agent-sbx.internal` (marker `# asb-host-services`). glibc/Squid consult
   hosts before DNS, so Squid's gateway→host hop uses the static, never-drifting egress address.
 - dnsmasq serves the same name to the sandbox via its default hosts-serving (no `no-hosts`
   override; the file is a constant). Name records are entirely template-time; the runtime name

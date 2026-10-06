@@ -8,7 +8,7 @@
 # ownership) — clear-then-add per section preserves idempotency. Stateful rules require
 # -Protocol; -IdleSessionTimeout 3600. Positional params (all from §01 constants):
 #   $1 SandboxVm  $2 GatewayVm  $3 PrivateSwitch  $4 GatewayIp  $5 EgressSwitch
-#   $6 EgressPrefix (192.168.63.0/24)  $7 HostIp (192.168.63.1)
+#   $6 EgressPrefix (192.168.64.0/24)  $7 HostIp (192.168.64.1)
 #   $8 HostServiceTcpPortsCsv ('' = none)
 param(
     [string]$SandboxVm,

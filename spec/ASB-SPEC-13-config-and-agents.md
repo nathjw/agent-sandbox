@@ -61,7 +61,7 @@ MCP catalogs, tool docs (§23 pins the exact body).
 
 - Every service is GATEWAY-PATH (via Squid): the sandbox reaches it as
   `host.agent-sbx.internal:<port>` through the proxy; the CLI auto-adds the port-scoped
-  allowlist entry and the gateway's egress lockdown carries the per-port hop to `192.168.63.1`.
+  allowlist entry and the gateway's egress lockdown carries the per-port hop to `192.168.64.1`.
   Credential injection is port-scoped (`vm secret add … --service <name>`).
 - Names unique; ports unique. `name` is a label (diagnostics + secret binding), not DNS.
 - There are NO direct (tcp/udp) host services: raw guest→host sockets are not supported.

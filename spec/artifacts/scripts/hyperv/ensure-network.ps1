@@ -3,8 +3,8 @@
 # values positional (ASB-SPEC §01):
 #   $1 PrivateSwitchName  — per-sandbox Internal vSwitch (create-if-absent)
 #   $2 EgressSwitchName   — shared egress Internal vSwitch (create-if-absent)
-#   $3 HostIp             — static IP on the egress switch's host vNIC (192.168.63.1)
-#   $4 EgressCidr         — 192.168.63.0/24
+#   $3 HostIp             — static IP on the egress switch's host vNIC (192.168.64.1)
+#   $4 EgressCidr         — 192.168.64.0/24
 #   $5 NatName            — asb-egress-nat
 # Idempotent end-to-end: re-running is a clean no-op. NEVER touches the Default Switch,
 # WinNAT, or any resource whose name does not match the passed names.
@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($EgressCidr -notmatch '^\d+\.\d+\.\d+\.\d+/(\d+)$') {
-    throw "EgressCidr '$EgressCidr' is not a valid IPv4 CIDR (expected e.g. '192.168.63.0/24')."
+    throw "EgressCidr '$EgressCidr' is not a valid IPv4 CIDR (expected e.g. '192.168.64.0/24')."
 }
 $prefixLength = [int]$Matches[1]
 

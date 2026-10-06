@@ -22,7 +22,7 @@ func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
 type fakeHyperv struct{ f *fakeDeps }
 
 func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d, e string) error {
-	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.63.0/24)
+	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.64.0/24)
 	return nil
 }
 func (h *fakeHyperv) CloneSandbox(ctx context.Context) error { h.f.log("clone-sbx"); return nil }
@@ -158,7 +158,7 @@ func newTestContext(f *fakeDeps) (*Context, *fakeStore) {
 		Octet:            5,
 		GatewayIP:        "10.42.5.2",
 		SandboxIP:        "10.42.5.10",
-		HostIP:           "192.168.63.1",
+		HostIP:           "192.168.64.1",
 		CAMaterial:       CaMaterial{CertPEM: "CERT", KeyPEM: "KEY", Fingerprint: "fp", MaterialHash: "mh"},
 		TemplateHashes:   map[string]string{"sandbox": "h1", "gateway": "h2"},
 		TemplateVhdxSbx:  "sbx.vhdx",
@@ -181,7 +181,7 @@ func TestPipelineOrder(t *testing.T) {
 	}
 	// §10 order
 	want := []string{
-		"ensure-network:192.168.63.0/24", "clone-gw", "clone-sbx",
+		"ensure-network:192.168.64.0/24", "clone-gw", "clone-sbx",
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
 		"gw-exec", // detached netplan apply
 		"gw-exec", // route-settle poll
@@ -369,7 +369,7 @@ func TestPipelineNetplanBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"mtu: 1360", "addresses: [192.168.63.5/24]", "metric: 50", "addresses: [1.1.1.1, 8.8.8.8]"} {
+	for _, want := range []string{"mtu: 1360", "addresses: [192.168.64.5/24]", "metric: 50", "addresses: [1.1.1.1, 8.8.8.8]"} {
 		if !strings.Contains(eg, want) {
 			t.Errorf("egress missing %q:\n%s", want, eg)
 		}
