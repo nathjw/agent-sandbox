@@ -1,6 +1,6 @@
 # ASB-SPEC-10: Create Pipeline (`vm new`)
 
-`asb vm new [--name <id>] --profile <name> --agent <name>
+`asb new [--name <id>] --profile <name> --agent <name>
 [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]`
 
 Defaults: id = cwd basename. `--profile` and `--agent` are REQUIRED. `-w` is NOT allowed on
@@ -31,7 +31,7 @@ new: create always provisions the `default` workspace (with the given agent). Mi
 7. Grow-only check: `--disk` < template disk baseline (15G) → refuse with
    both values.
 8. Existing state for the id with LIVE VMs → REFUSE (exit 1: "sandbox '<id>' exists — run
-   'asb vm delete <id>' first"). An orphaned state (VMs gone) is ADOPTED instead — see 9.
+   'asb delete <id>' first"). An orphaned state (VMs gone) is ADOPTED instead — see 9.
 9. EXISTING state.json for the id whose VMs no longer exist (orphaned state — the delete
    flow's teardown ran, or VMs were removed manually) → ADOPT it: replace `vms` — fresh VM-name
    suffix (fresh .mshome.net DNS), fresh Get-VM-able NICs — and PRESERVE `config`,
@@ -83,7 +83,7 @@ only take effect for later logins.
 - `vm new` does NOT launch Claude — creating a sandbox and starting a Claude session are
   separate acts. Launch via `vm run` (immediately after create, or any time later).
 - Completion banner: id, VM names, IPs, default workspace (name/inVmPath/hostPath/agent),
-  profile, ssh block/one-liner, next-step hints (launch via `asb vm run <id>`).
+  profile, ssh block/one-liner, next-step hints (launch via `asb run <id>`).
 - Console password (ALWAYS provisioned, both VMs): generate 24 chars `[A-Za-z0-9-_=+.]
   (crypto-random) → persist in `state.config.consolePassword` (PLAIN TEXT in state.json — operator
   convenience, accepted trade-off) → stage `/root/.asb-chpasswd` (0600) → `chpasswd < file &&

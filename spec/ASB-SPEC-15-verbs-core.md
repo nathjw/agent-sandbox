@@ -98,4 +98,4 @@ Allowlist changes: edit the profile's `ports.json`, then `vm run` recomputes + p
 ## Launch banner (create + run completion)
 
 Sandbox/gateway names + IPs, default workspace name/host/agent + guest path, profile, ssh
-one-liner, `asb vm code` hint, arg-forwarding hint: `asb vm run <id> -- -c`.
+one-liner, `asb code` hint, arg-forwarding hint: `asb run <id> -- -c`.

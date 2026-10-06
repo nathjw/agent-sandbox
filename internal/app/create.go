@@ -95,7 +95,7 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	}
 	if live {
 		return nil, "", vmfactory.Sizing{}, fmt.Errorf(
-			"sandbox '%s' exists — run 'asb vm delete %s' first", in.ID, in.ID)
+			"sandbox '%s' exists — run 'asb delete %s' first", in.ID, in.ID)
 	}
 	// ADOPT: preserve config/workspaces/workspaceDisk/security; replace vms
 	// (§10 preflight 9: the octet/IPs RIDE ALONG — stamp the adopted octet so

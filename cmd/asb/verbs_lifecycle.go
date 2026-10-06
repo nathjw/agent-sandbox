@@ -1,41 +1,41 @@
+// Verbs: build, list, start, stop, delete, status, resize, workspace (§03,
+// §11, §15).
 package main
 
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
 	"asb/internal/app"
 	"asb/internal/cli"
-	"asb/internal/config"
 	"asb/internal/gateway"
-	"asb/internal/guest"
 	"asb/internal/hyperv"
 	"asb/internal/state"
 	"asb/internal/vmfactory"
+
+	"github.com/spf13/cobra"
 )
 
-// ---- vm build (§03: elevated, idempotent by hash) ----
+// ---- asb build (§03: elevated, idempotent by hash) ----
 
-func verbBuild(env *app.Env, args []string) int {
+func verbBuild(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm build requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb build requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
-	_, flags, _ := splitFlags(args)
+	f := cmd.Flags()
+	force, _ := f.GetBool("force")
+	images, _ := f.GetString("images")
 	svc := env.NewHyperVService()
 	factory := newFactory(env, svc)
-	opts := vmfactory.BuildOptions{Force: hasFlag(flagSetOf(args), "force")}
-	if keys := flagOrEmpty(flags, "images"); keys != "" {
-		opts.Images = strings.Split(keys, ",")
+	opts := vmfactory.BuildOptions{Force: force}
+	if images != "" {
+		opts.Images = splitComma(images)
 	}
 	// template build needs the live guest channel for ssh-wait/cloud-init
 	deps := &app.TemplateGuestDeps{Env: env}
@@ -52,12 +52,22 @@ func verbBuild(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-func flagSetOf(args []string) map[string]bool {
-	_, _, fs := splitFlags(args)
-	return fs
+func splitComma(s string) []string {
+	var out []string
+	cur := ""
+	for _, r := range s {
+		if r == ',' {
+			out = append(out, cur)
+			cur = ""
+			continue
+		}
+		cur += string(r)
+	}
+	out = append(out, cur)
+	return out
 }
 
-// ---- vm list (§15) ----
+// ---- asb list (§15) ----
 
 type listEntry struct {
 	ID           string            `json:"id"`
@@ -77,9 +87,9 @@ type listWorkspace struct {
 	Agent    string  `json:"agent"`
 }
 
-func verbList(env *app.Env, args []string) int {
+func verbList(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	_, _, _ = splitFlags(args)
+	asJSON, _ := cmd.Flags().GetBool("json")
 	ids, err := env.ListSandboxIDs()
 	if err != nil {
 		c.WriteError("%v", err)
@@ -114,13 +124,13 @@ func verbList(env *app.Env, args []string) int {
 		}
 		entries = append(entries, e)
 	}
-	if hasFlag(flagSetOf(args), "json") {
+	if asJSON {
 		raw, _ := json.MarshalIndent(map[string]any{"sandboxes": entries}, "", "  ")
 		fmt.Fprintln(c.Out, string(raw))
 		return cli.ExitOK
 	}
 	if len(entries) == 0 {
-		c.WriteLine("no sandboxes (create one with 'asb vm new --profile default --agent claude')")
+		c.WriteLine("no sandboxes (create one with 'asb new --profile default --agent claude')")
 		return cli.ExitOK
 	}
 	fmt.Fprintf(c.Out, "%-20s %-18s %-22s %-16s %s\n", "ID", "STATUS", "VMS", "IPS", "PROFILE")
@@ -131,9 +141,9 @@ func verbList(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- vm start / vm stop (§11) ----
+// ---- asb start / asb stop (§11) ----
 
-func verbStartStop(env *app.Env, verb string, args []string) int {
+func verbStart(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
@@ -144,30 +154,7 @@ func verbStartStop(env *app.Env, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
-	_, _, flagSet := splitFlags(args)
-	if verb == "stop" {
-		if hasFlag(flagSet, "all") {
-			return stopAll(env, flow)
-		}
-		id, err := resolveExistingID(env, args)
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		st, err := flow.LoadState(id)
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		// stop sandbox FIRST (workload quiesces before egress disappears, §11)
-		if _, err := flow.StopAll(ctxOf(), st); err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		c.Success("stopped '%s'", id)
-		return cli.ExitOK
-	}
-	id, err := resolveExistingID(env, args)
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -177,6 +164,39 @@ func verbStartStop(env *app.Env, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	c.Success("started '%s'", id)
+	return cli.ExitOK
+}
+
+func verbStop(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	if err := app.GuardPlatform(); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitPlatform
+	}
+	if err := env.EnsureHostKeyWired(); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
+	if all, _ := cmd.Flags().GetBool("all"); all {
+		return stopAll(env, flow)
+	}
+	id, err := resolveExistingID(env, idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	st, err := flow.LoadState(id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	// stop sandbox FIRST (workload quiesces before egress disappears, §11)
+	if _, err := flow.StopAll(ctxOf(), st); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.Success("stopped '%s'", id)
 	return cli.ExitOK
 }
 
@@ -215,14 +235,9 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 	return cli.ExitOK
 }
 
-// resolveExistingID resolves <id> (cwd default) and checks state exists.
-func resolveExistingID(env *app.Env, args []string) (string, error) {
-	pos, _, _ := splitFlags(idArgsOnly(args))
-	id := ""
-	if len(pos) > 0 {
-		id = pos[0]
-	}
-	id, err := cli.ResolveID(id)
+// resolveExistingID resolves the <id> (cwd default) and checks state exists.
+func resolveExistingID(env *app.Env, explicit string) (string, error) {
+	id, err := cli.ResolveID(explicit)
 	if err != nil {
 		return "", err
 	}
@@ -232,36 +247,31 @@ func resolveExistingID(env *app.Env, args []string) (string, error) {
 	return id, nil
 }
 
-// idArgsOnly strips everything from the first `--` onward: post-`--` args are
-// forwarded agent/exec arguments (§11/§15), never the sandbox id. Without
-// this, `asb vm run -- -c` (the banner's own advertised form) read `-c` as
-// the id (F-21).
-func idArgsOnly(args []string) []string {
-	for i, a := range args {
-		if a == "--" {
-			return args[:i:i]
-		}
+// idOf extracts the optional <id> positional ("" → cwd basename default).
+func idOf(args []string) string {
+	if len(args) > 0 {
+		return args[0]
 	}
-	return args
+	return ""
 }
 
-// ---- vm delete (§15; elevated; preserves state by default) ----
+// ---- asb delete (§15; elevated; preserves state by default) ----
 
-func verbDelete(env *app.Env, args []string) int {
+func verbDelete(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm delete requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb delete requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
-	_, _, flagSet := splitFlags(args)
-	force := hasFlag(flagSet, "force")
-	forget := hasFlag(flagSet, "forget")
-	deleteDisk := hasFlag(flagSet, "delete-disk")
-	id, err := resolveExistingID(env, args)
+	f := cmd.Flags()
+	force, _ := f.GetBool("force")
+	forget, _ := f.GetBool("forget")
+	deleteDisk, _ := f.GetBool("delete-disk")
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil && !force {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -276,23 +286,25 @@ func verbDelete(env *app.Env, args []string) int {
 	case deleteDisk:
 		c.Success("deleted '%s' (state, CA preserved; workspace disk deleted)", id)
 	default:
-		c.Success("deleted '%s' (state, CA and workspace disk preserved — 'asb vm new %s' rebuilds the VM pair)", id, id)
+		c.Success("deleted '%s' (state, CA and workspace disk preserved — 'asb new %s' rebuilds the VM pair)", id, id)
 	}
 	return cli.ExitOK
 }
 
-// ---- vm status (§15: read-only health) ----
+// ---- asb status (§15: read-only health) ----
 
-func verbStatus(env *app.Env, args []string) int {
+func verbStatus(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	id, err := resolveExistingID(env, args)
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
 	st, err := state.NewStore(env.SandboxDir(id)).Load()
 	if err != nil {
-		c.WriteError("%v", err)
+		// Exists() passed but the file is unreadable (corrupt, no .bak) —
+		// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
 	svc := env.NewHyperVService()
@@ -334,35 +346,26 @@ func stateOrUnknown(s hyperv.VMState, err error) string {
 	return string(s)
 }
 
-func loadKey(env *app.Env) []byte {
-	paths, err := guest.EnsureHostKey(env.StateRoot)
-	if err != nil {
-		return nil
-	}
-	raw, _ := guest.LoadHostPrivateKey(paths)
-	return raw
-}
+// ---- asb resize (§15: stopped-only; grow-only; persist) ----
 
-// ---- vm resize (§15: stopped-only; grow-only; persist) ----
-
-func verbResize(env *app.Env, args []string) int {
+func verbResize(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm resize requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb resize requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
 		return cli.ExitNotElevated
 	}
-	_, flags, _ := splitFlags(args)
-	cpus := parseI64(flagOrEmpty(flags, "cpus"))
-	mem := flagOrEmpty(flags, "memory")
-	disk := flagOrEmpty(flags, "disk")
-	wsd := flagOrEmpty(flags, "workspace-disk")
+	f := cmd.Flags()
+	cpus, _ := f.GetInt64("cpus")
+	mem, _ := f.GetString("memory")
+	disk, _ := f.GetString("disk")
+	wsd, _ := f.GetString("workspace-disk")
 	if cpus == 0 && mem == "" && disk == "" && wsd == "" {
 		// no flags → print current sizing (§15)
-		id, err := resolveExistingID(env, args)
+		id, err := resolveExistingID(env, idOf(args))
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
@@ -378,7 +381,12 @@ func verbResize(env *app.Env, args []string) int {
 			st.Config.Sizing.CPUs, st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, st.Config.Sizing.WorkspaceDiskBytes)
 		return cli.ExitOK
 	}
-	if err := app.ResizeSandbox(ctxOf(), env, args, cpus, mem, disk, wsd); err != nil {
+	id, err := resolveExistingID(env, idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if err := app.ResizeSandbox(ctxOf(), env, id, cpus, mem, disk, wsd); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -386,31 +394,11 @@ func verbResize(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- vm workspace (§15) ----
+// ---- asb workspace (§15) ----
 
-func verbWorkspace(env *app.Env, args []string) int {
+func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	if len(args) == 0 {
-		c.WriteError("usage: asb vm workspace new|delete|list …")
-		return cli.ExitUsage
-	}
-	sub, rest := args[0], args[1:]
-	switch sub {
-	case "list":
-		return workspaceList(env, rest)
-	case "new":
-		return workspaceNew(env, rest)
-	case "delete":
-		return workspaceDelete(env, rest)
-	default:
-		c.WriteError("unknown workspace subverb %q", sub)
-		return cli.ExitUsage
-	}
-}
-
-func workspaceList(env *app.Env, args []string) int {
-	c := env.Console
-	id, err := resolveExistingID(env, args)
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -433,24 +421,20 @@ func workspaceList(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-func workspaceNew(env *app.Env, args []string) int {
+func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	pos, flags, _ := splitFlags(args)
-	name := flagOrEmpty(flags, "w")
-	agent := flagOrEmpty(flags, "agent")
+	f := cmd.Flags()
+	name, _ := f.GetString("workspace")
+	agent, _ := f.GetString("agent")
 	if name == "" || agent == "" {
-		c.WriteError("usage: asb vm workspace new <id> -w <name> --agent <name>")
+		c.WriteError("usage: asb workspace new [<id>] -w <name> --agent <name>")
 		return cli.ExitUsage
 	}
 	if err := cli.ValidateWorkspaceName(name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	id := ""
-	if len(pos) > 0 {
-		id = pos[0]
-	}
-	id, err := cli.ResolveID(id)
+	id, err := cli.ResolveID(idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -463,23 +447,24 @@ func workspaceNew(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-func workspaceDelete(env *app.Env, args []string) int {
+func verbWorkspaceDelete(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	_, flags, flagSet := splitFlags(args)
-	name := flagOrEmpty(flags, "w")
+	f := cmd.Flags()
+	name, _ := f.GetString("workspace")
 	if name == "" {
-		c.WriteError("usage: asb vm workspace delete <id> -w <name> [--force]")
+		c.WriteError("usage: asb workspace delete [<id>] -w <name> [--force]")
 		return cli.ExitUsage
 	}
 	if name == "default" {
-		c.WriteError("workspace 'default' cannot be deleted (the sandbox's anchor; 'asb vm delete' removes everything)")
+		c.WriteError("workspace 'default' cannot be deleted (the sandbox's anchor; 'asb delete' removes everything)")
 		return cli.ExitFailure
 	}
-	if !hasFlag(flagSet, "force") {
+	force, _ := f.GetBool("force")
+	if !force {
 		c.WriteError("refusing to delete workspace '%s' without --force", name)
 		return cli.ExitUsage
 	}
-	id, err := resolveExistingID(env, args)
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -491,8 +476,3 @@ func workspaceDelete(env *app.Env, args []string) int {
 	c.Success("workspace '%s' deleted", name)
 	return cli.ExitOK
 }
-
-var _ = config.Load
-var _ = time.Second
-var _ = filepath.Join
-var _ = os.Getenv

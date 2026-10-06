@@ -2,21 +2,25 @@
 
 ## Command tree
 
+Flat since the 2026-10-06 cobra+fang migration (§25); the old `asb vm <verb>`
+surface remains as a hidden deprecated shim.
+
 ```
-asb vm new      --profile <name> --agent <name> (§create-pipeline options)
-asb vm build    [--force] [--images <keys>]
-asb vm list     [--json]
-asb vm start|stop [<id>]        # stop also --all
-asb vm delete   [<id>] [--force] [--forget] [--delete-disk]
-asb vm status   [<id>]
-asb vm run      [<id>] [-w <name>] [-- <args…>]      # existing workspaces only; -w omitted = default
-asb vm workspace new|delete|list [<id>] (-w required; --agent required on new)
-asb vm resize   [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
-asb vm shell|code|exec|ssh   (§verbs-core)
-asb vm gateway logs
-asb vm sync     push|pull [<id>] [-w <name>] [--force] [--full]
-asb vm secret   add|list|remove (§secrets; presets add claude|add gh)
-asb vm mount|unmount  (§verbs-mount)
+asb new      --profile <name> --agent <name> (§create-pipeline options)
+asb build    [--force] [--images <keys>]
+asb list     [--json]
+asb start|stop [<id>]        # stop also --all
+asb delete   [<id>] [--force] [--forget] [--delete-disk]
+asb status   [<id>]
+asb run      [<id>] [-w <name>] [-- <args…>]      # existing workspaces only; -w omitted = default
+asb workspace new|delete|list [<id>] (-w required; --agent required on new)
+asb resize   [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
+asb shell|code|exec|ssh   (§verbs-core)
+asb gateway logs
+asb sync     push|pull [<id>] [-w <name>] [--force] [--full]
+asb secret   add|list|remove (§secrets; presets add claude|add gh)
+asb mount|unmount  (§verbs-mount)
+asb version        (fang also provides --version/-v, `completion`, hidden `man`)
 ```
 Verb gating: `list`, `secret.*`, `workspace list` work WITHOUT Hyper-V/VMs
 (declarative allowlist); everything else requires the Hyper-V

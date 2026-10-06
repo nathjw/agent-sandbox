@@ -8,7 +8,7 @@ hardcode these; everything is referenced from here.
 | Name | Value | Notes |
 |---|---|---|
 | CLI binary | `asb` | agent sandbox |
-| CLI verb prefix | `vm` | e.g. `asb vm new` |
+| CLI verb prefix | `vm` | e.g. `asb new` |
 | Sandbox VM name | `asb-sbx-<id>-<suffix>` | suffix = 6 chars `[a-z0-9]`, crypto-random, per create/recreate |
 | Gateway VM name | `asb-gw-<id>-<suffix>` | same suffix discipline |
 | Template sandbox VM base name | `asb-sbx-template` | live instances carry per-build `-<suffix>` |

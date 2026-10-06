@@ -43,7 +43,7 @@ var baseHTTPClient = &http.Client{
 // status (nullable) receives progress lines. Returns true when the image was
 // acquired by this call. The base is NEVER replaced when present — templates
 // and clones are differencing disks whose parents must stay byte-identical.
-// To re-acquire: delete the VHDX, then run 'asb vm build'.
+// To re-acquire: delete the VHDX, then run 'asb build'.
 func EnsureBaseImage(ctx context.Context, stateRoot string, status func(string)) (bool, error) {
 	if status == nil {
 		status = func(string) {}

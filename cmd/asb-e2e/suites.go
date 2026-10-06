@@ -15,9 +15,9 @@ import (
 // runCore covers the §22 core suite: template+create+run.
 func runCore(h *e2e.Harness) {
 	// --- vm build idempotency (templates fresh; 2nd run = no rebuild) ---
-	r1 := h.Run("core-build-1", "", "vm", "build")
+	r1 := h.Run("core-build-1", "", "build")
 	h.ExpectExit(r1, 0, "vm build (1st)")
-	r2 := h.Run("core-build-2", "", "vm", "build")
+	r2 := h.Run("core-build-2", "", "build")
 	h.ExpectExit(r2, 0, "vm build (2nd)")
 	if r2.Elapsed > 30e9 {
 		h.Failf("vm build 2nd run took %s — hash gate should skip rebuilding (evidence: timing)", r2.Elapsed)
@@ -83,12 +83,12 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- vm list shows it ---
-	lr := h.Run("core-list", "", "vm", "list")
+	lr := h.Run("core-list", "", "list")
 	h.ExpectExit(lr, 0, "vm list")
 	h.ExpectOut(lr, h.FixtureID, "vm list shows fixture")
 
 	// --- list --json shape (§23) ---
-	lj := h.Run("core-list-json", "", "vm", "list", "--json")
+	lj := h.Run("core-list-json", "", "list", "--json")
 	h.ExpectExit(lj, 0, "vm list --json")
 	var listDoc struct {
 		Sandboxes []struct {
@@ -119,10 +119,10 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- usage exits (§10/§23) ---
-	h.ExpectExit(h.Run("core-new-noprofile", "", "vm", "new", "--agent", "claude"), 2, "new without --profile")
-	h.ExpectExit(h.Run("core-new-noagent", "", "vm", "new", "--profile", "default"), 2, "new without --agent")
-	h.ExpectExit(h.Run("core-new-w", "", "vm", "new", "--profile", "default", "--agent", "claude", "-w", "x"), 2, "new with -w")
-	h.ExpectExit(h.Run("core-new-live", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID), 1, "new on LIVE sandbox refuses")
+	h.ExpectExit(h.Run("core-new-noprofile", "", "new", "--agent", "claude"), 2, "new without --profile")
+	h.ExpectExit(h.Run("core-new-noagent", "", "new", "--profile", "default"), 2, "new without --agent")
+	h.ExpectExit(h.Run("core-new-w", "", "new", "--profile", "default", "--agent", "claude", "-w", "x"), 2, "new with -w")
+	h.ExpectExit(h.Run("core-new-live", "", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID), 1, "new on LIVE sandbox refuses")
 
 	// --- in-guest checks: cloud-init disabled + empty instances ---
 	sbxIP := h.SandboxMgmtIP()
@@ -168,19 +168,19 @@ func runCore(h *e2e.Harness) {
 	if er.Exit != 7 {
 		h.Failf("vm exec exit propagation: got %d, want 7", er.Exit)
 	}
-	h.ExpectExit(h.Run("core-exec-noargs", "", "vm", "exec", h.FixtureID), 2, "vm exec no command")
+	h.ExpectExit(h.Run("core-exec-noargs", "", "exec", h.FixtureID), 2, "vm exec no command")
 
 	// --- vm run: agent health + launch (claude --version then run shape) ---
 	// the agent run is interactive; verify via a direct in-guest health probe
 	// (§22 core asserts the run path — use `vm run` with an immediate-exit arg)
-	rr := h.Run("core-run-agent", "", "vm", "run", h.FixtureID, "--", "--version")
+	rr := h.Run("core-run-agent", "", "run", h.FixtureID, "--", "--version")
 	if rr.Exit != 0 {
 		h.Failf("vm run --version exit %d (stderr: %s)", rr.Exit, oneLineOut(rr.Stderr))
 	}
 	h.ExpectOut(rr, "claude", "vm run prints claude version")
 
 	// run -w missing → clear error (run cannot create, §12)
-	er2 := h.Run("core-run-missing-ws", "", "vm", "run", h.FixtureID, "-w", "nope")
+	er2 := h.Run("core-run-missing-ws", "", "run", h.FixtureID, "-w", "nope")
 	if er2.Exit == 0 || !strings.Contains(er2.Stderr+er2.Stdout, "does not exist") {
 		h.Failf("vm run -w missing: exit %d (want non-zero + 'does not exist')", er2.Exit)
 	}
@@ -194,11 +194,11 @@ func runCore(h *e2e.Harness) {
 	}
 	_, secretM1 := gw("sudo stat -c %Y /etc/squid/secret.conf")
 	_, allowM1 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
-	w1 := h.Run("core-warm-run-1", "", "vm", "run", h.FixtureID, "--", "--version")
+	w1 := h.Run("core-warm-run-1", "", "run", h.FixtureID, "--", "--version")
 	h.ExpectExit(w1, 0, "warm run 1")
 	_, secretM2 := gw("sudo stat -c %Y /etc/squid/secret.conf")
 	_, allowM2 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
-	w2 := h.Run("core-warm-run-2", "", "vm", "run", h.FixtureID, "--", "--version")
+	w2 := h.Run("core-warm-run-2", "", "run", h.FixtureID, "--", "--version")
 	h.ExpectExit(w2, 0, "warm run 2")
 	_, secretM3 := gw("sudo stat -c %Y /etc/squid/secret.conf")
 	_, allowM3 := gw("sudo stat -c %Y /etc/squid/allowlist.conf")
@@ -210,27 +210,27 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- vm ssh: block print + --write idempotent ---
-	sr := h.Run("core-ssh-print", "", "vm", "ssh", h.FixtureID)
+	sr := h.Run("core-ssh-print", "", "ssh", h.FixtureID)
 	h.ExpectExit(sr, 0, "vm ssh print")
 	h.ExpectOut(sr, "mshome.net", "vm ssh one-liner")
-	h.Run("core-ssh-write", "", "vm", "ssh", h.FixtureID, "--write")
+	h.Run("core-ssh-write", "", "ssh", h.FixtureID, "--write")
 	before := sshConfigCount()
-	h.Run("core-ssh-write-2", "", "vm", "ssh", h.FixtureID, "--write")
+	h.Run("core-ssh-write-2", "", "ssh", h.FixtureID, "--write")
 	if sshConfigCount() != before {
 		h.Failf("vm ssh --write not idempotent (blocks: %d → %d)", before, sshConfigCount())
 	}
 
 	// --- vm code (stub on PATH) ---
-	h.ExpectExit(h.Run("core-code-missing", "", "vm", "code", h.FixtureID), 1, "vm code without code CLI")
+	h.ExpectExit(h.Run("core-code-missing", "", "code", h.FixtureID), 1, "vm code without code CLI")
 
 	// --- vm resize: running→refuse; stopped→apply ---
-	rrz := h.Run("core-resize-running", "", "vm", "resize", h.FixtureID, "--workspace-disk", "60G")
+	rrz := h.Run("core-resize-running", "", "resize", h.FixtureID, "--workspace-disk", "60G")
 	if rrz.Exit == 0 {
 		h.Failf("resize while running must fail (exit 0)")
 	}
-	h.ExpectExit(h.Run("core-resize-stop", "", "vm", "stop", h.FixtureID), 0, "stop for resize")
-	h.ExpectExit(h.Run("core-resize-apply", "", "vm", "resize", h.FixtureID, "--workspace-disk", "60G"), 0, "resize --workspace-disk")
-	h.ExpectExit(h.Run("core-resize-start", "", "vm", "start", h.FixtureID), 0, "start after resize")
+	h.ExpectExit(h.Run("core-resize-stop", "", "stop", h.FixtureID), 0, "stop for resize")
+	h.ExpectExit(h.Run("core-resize-apply", "", "resize", h.FixtureID, "--workspace-disk", "60G"), 0, "resize --workspace-disk")
+	h.ExpectExit(h.Run("core-resize-start", "", "start", h.FixtureID), 0, "start after resize")
 
 	// --- delete→new recreate (state survives; fresh suffix; /data survives) ---
 	markerRes := sshGuestRetryRe(h, h.SandboxMgmtIP, "echo e2e-data-marker-$$ > /data/workspace/default/e2e-marker.txt; cat /data/workspace/default/e2e-marker.txt")
@@ -239,8 +239,8 @@ func runCore(h *e2e.Harness) {
 		h.Failf("marker write on /data failed: %q", oneLineOut(marker))
 	}
 	suffixBefore := vmSuffix(h)
-	h.ExpectExit(h.Run("core-delete", "", "vm", "delete", h.FixtureID, "--force"), 0, "delete (preserve)")
-	h.ExpectExit(h.Run("core-new-recreate", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID, "--memory", "2G"), 0, "new (adopt)")
+	h.ExpectExit(h.Run("core-delete", "", "delete", h.FixtureID, "--force"), 0, "delete (preserve)")
+	h.ExpectExit(h.Run("core-new-recreate", "", "new", "--profile", "default", "--agent", "claude", "--name", h.FixtureID, "--memory", "2G"), 0, "new (adopt)")
 	suffixAfter := vmSuffix(h)
 	if suffixBefore == "" || suffixBefore == suffixAfter {
 		h.Failf("recreate must use a FRESH suffix (%q → %q)", suffixBefore, suffixAfter)
@@ -251,7 +251,7 @@ func runCore(h *e2e.Harness) {
 	if !strings.Contains(marker2, "e2e-data-marker") {
 		h.Failf("/data marker did not survive recreate: %q", oneLineOut(marker2))
 	}
-	h.ExpectExit(h.Run("core-status-after-recreate", "", "vm", "status", h.FixtureID), 0, "status after recreate")
+	h.ExpectExit(h.Run("core-status-after-recreate", "", "status", h.FixtureID), 0, "status after recreate")
 
 	// --- throwaway: delete --forget vs default + --delete-disk. Chained
 	// (-suite=all) mode uses a THROWAWAY id: the fixture must survive for
@@ -260,15 +260,15 @@ func runCore(h *e2e.Harness) {
 	if h.Chained {
 		tw = h.FixtureID + "-tw"
 	}
-	h.ExpectExit(h.Run("core-delete-forget", "", "vm", "delete", tw, "--force", "--forget"), 0, "delete --forget")
+	h.ExpectExit(h.Run("core-delete-forget", "", "delete", tw, "--force", "--forget"), 0, "delete --forget")
 	if _, err := os.Stat(filepath.Join(h.Root, "sandboxes", tw, "state.json")); !os.IsNotExist(err) {
 		h.Failf("--forget must remove state.json")
 	}
 	if _, err := os.Stat(filepath.Join(h.Root, "ca", tw)); !os.IsNotExist(err) {
 		h.Failf("--forget must remove the CA dir")
 	}
-	h.ExpectExit(h.Run("core-new-throwaway", "", "vm", "new", "--profile", "default", "--agent", "claude", "--name", tw, "--memory", "2G"), 0, "throwaway create")
-	h.ExpectExit(h.Run("core-delete-disk", "", "vm", "delete", tw, "--force", "--delete-disk"), 0, "delete --delete-disk")
+	h.ExpectExit(h.Run("core-new-throwaway", "", "new", "--profile", "default", "--agent", "claude", "--name", tw, "--memory", "2G"), 0, "throwaway create")
+	h.ExpectExit(h.Run("core-delete-disk", "", "delete", tw, "--force", "--delete-disk"), 0, "delete --delete-disk")
 	if _, err := os.Stat(filepath.Join(h.Root, "workspaces", tw+".vhdx")); !os.IsNotExist(err) {
 		h.Failf("--delete-disk must remove the workspace VHDX")
 	}

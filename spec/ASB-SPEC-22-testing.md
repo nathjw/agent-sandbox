@@ -74,8 +74,8 @@ drives the REAL `asb` binary)
 ### Harness
 
 - **One shared sandbox per suite, not per test**: a suite-scoped fixture (`TestMain`) runs
-  `asb vm new` ONCE (fixture profile + fixture agent) and tears down with
-  `asb vm delete --force --delete-disk` after. Tests within a suite run sequentially against it
+  `asb new` ONCE (fixture profile + fixture agent) and tears down with
+  `asb delete --force --delete-disk` after. Tests within a suite run sequentially against it
   (state-mutating tests) or in parallel where read-only (`list`, `ssh`, `logs`, `status`).
 - Fixture id prefix `asb-e2e-` + short suffix; fixtures name an explicit profile + agent (a fixture-local profile/agent is written into
   `~/.asb/profiles|agents` by the harness).

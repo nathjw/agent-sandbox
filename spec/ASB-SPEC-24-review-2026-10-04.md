@@ -167,7 +167,7 @@ suffix + marker only).
 
 ### F-10 (H) — `vm secret add <scope> <name> …` panics on a one-positional call
 `secretAdd` (cmd/asb/verbs_misc.go:330) guards `len(pos) == 0` then reads `pos[0]` (scope) and
-`pos[1]` (name) without a length check between. `asb vm secret add global` → index-out-of-range
+`pos[1]` (name) without a length check between. `asb secret add global` → index-out-of-range
 panic (stack trace, exit 2 by accident of the runtime, not by the usage contract). One-line
 guard; add a usage-exit table test.
 
@@ -385,7 +385,7 @@ evidence (F-28).
   verb's own usage string but has no implementation. *(N-2)*
 - **F-20 (M)** `refresh.gitIdentityHash` is never stamped at create (§10 step `bootstrap`
   says to stamp it); the first `vm run` always re-applies git identity. *(N-5)*
-- **F-21 (M)** forwarded args poison id resolution: `asb vm run -- -c` (the banner's own
+- **F-21 (M)** forwarded args poison id resolution: `asb run -- -c` (the banner's own
   advertised form) reads `-c` as the sandbox id instead of defaulting to the cwd basename —
   `splitFlags` folds post-`--` args into positionals and `resolveExistingID` takes `pos[0]`.
   *(N-7)*
@@ -403,7 +403,7 @@ evidence (F-28).
 - **F-25 (L)** host bundle temp files use fixed names in %TEMP% (`asb-sync-host.bundle`,
   `asb-sync-index`, `asb-sync.bundle`) — concurrent invocations collide; single-user CLI, so
   L. *(N-21)*
-- **F-26 (M)** `vm new` silently ignores a positional id (`asb vm new myid …` creates the cwd
+- **F-26 (M)** `vm new` silently ignores a positional id (`asb new myid …` creates the cwd
   basename's sandbox); should be exit 2 per §10 (`--name` only). *(N-43)*
 - **F-27 (M)** host pull loses WIP deletions: guest `install-repo-bundle.sh` replays via
   `cherry-pick -n` + `reset -q` (deletions land), but host `installHostBundle` replays via

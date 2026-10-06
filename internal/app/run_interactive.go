@@ -22,7 +22,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	if st.VMS == nil {
 		r.endStep()
-		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb vm new %s'", opts.ID, opts.ID)
+		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", opts.ID, opts.ID)
 	}
 	profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
 	if err != nil {
@@ -59,7 +59,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	ws := st.WorkspaceByName(opts.Workspace)
 	if ws == nil {
 		r.endStep()
-		return nil, fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
+		return nil, fmt.Errorf("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first",
 			opts.Workspace, st.ID, opts.Workspace)
 	}
 	// step 6: agent install (idempotent) + health check BEFORE the TTY

@@ -85,7 +85,7 @@ func joinCSV(items []string) string {
 func TemplateVhdxFor(stateRoot string, bi *state.BuildInfo, key string) (string, error) {
 	info := bi.Get(key)
 	if info == nil || info.TemplateVmName == "" {
-		return "", fmt.Errorf("no template built for %q — run 'asb vm build' first", key)
+		return "", fmt.Errorf("no template built for %q — run 'asb build' first", key)
 	}
 	return filepath.Join(TemplateDir(stateRoot), info.TemplateVmName+".vhdx"), nil
 }

@@ -3,6 +3,29 @@
 Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
 Every future spec edit appends here — this is what keeps changes simple and complete.
 
+## 2026-10-06 — CLI rebuilt on cobra + fang (flat verb tree; §25)
+
+- github.com/spf13/cobra v1.10.2 + github.com/charmbracelet/fang v1.0.0 added; the
+  hand-rolled `splitFlags` parser (cmd/asb + internal/app `splitArgs`) DELETED — all
+  flags are pflag-native now (unknown command/flag → styled fang error + exit 2).
+- Command tree FLATTENED: `asb vm <verb>` → `asb <verb>` (§17 tree rewritten). The old
+  surface remains as a HIDDEN deprecated `asb vm` shim reusing the same constructors
+  (bare `asb vm` prints the deprecation hint + exit 2).
+- fang front-end: styled help/usage/errors, automatic `--version`/`-v` (from the build
+  version stamp), `completion` command, hidden `man` command. Exit codes UNCHANGED
+  (§01: 0/1/2/3/4/5): verbs keep returning ints via the `exitCode` sentinel; framework
+  errors map to 2.
+- Gating moved to the root PersistentPreRunE: platform guard (3) + Hyper-V probe (4)
+  for everything except the read-only allowlist (`list`, `secret *`, `workspace list`);
+  first-run seeding (§23) on every command; per-invocation file log (§02) named from
+  the command path (`vm-new` legacy / `new` flat).
+- `app.ResizeSandbox` signature: raw `args []string` → resolved `id string` (the old
+  parser leak); `resolveIDFrom`/`posFirst`/`splitArgs` deleted.
+- e2e harness (cmd/asb-e2e + internal/e2e) argv updated to the flat surface.
+- All user-facing `asb vm …` strings updated across internal/app, vmfactory, gateway,
+  uninstall.ps1, spec/*.md (historical §21 entries untouched).
+- New spec: ASB-SPEC-25-cobra-cli.md (plan + worklog).
+
 ## 2025-09-30 — Initial spec set
 
 - Specs 00–20 created by consolidating the porting analysis (source docs retired).
@@ -759,7 +782,7 @@ will go green when the hop works.
 
 ## 2026-10-05 — `vm build` now acquires the base image (first-run setup)
 
-- §vm-factory "Base image" was spec'd but never implemented: `asb vm build` (and the
+- §vm-factory "Base image" was spec'd but never implemented: `asb build` (and the
   `templates` step of `vm new`) assumed `~/.asb/base/noble-server-cloudimg-amd64.vhdx`
   already existed and failed loudly otherwise. NEW `internal/vmfactory/baseimage.go`:
   `EnsureBaseImage(ctx, stateRoot, status)` runs at the TOP of `Builder.Build` —

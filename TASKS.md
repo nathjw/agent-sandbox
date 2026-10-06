@@ -2,6 +2,14 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-06 — CLI rebuilt on cobra + fang (spec 25)
+
+- cmd/asb rewritten on github.com/spf13/cobra v1.10.2 + github.com/charmbracelet/fang
+  v1.0.0: flat verb tree (`asb new`, not `asb vm new`), pflag everywhere, styled
+  help/errors, `completion` + hidden `man`, `--version`. Hidden `asb vm` shim keeps the
+  old surface working (deprecation hint, exit 2). Exit codes unchanged (§01). See
+  spec/ASB-SPEC-25-cobra-cli.md for the full worklog; §21 has the changelog entry.
+
 ## SPEC-24 review findings (2026-10-04/05, 38 findings — investigate → fix + test, or update spec if the impl is right)
 
 Priority order from the review: F-22 → F-34/F-31/F-30 (sync/create seam) → F-10/F-24 (panics) → F-33 (NAT at create) → F-4+F-18 (exit 5 + baseline) → F-11 → F-28/F-32/F-35/F-36 (sync) → F-7/F-8 → F-9, then the M/L tail.

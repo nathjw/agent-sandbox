@@ -112,12 +112,9 @@ func sshConfigPath() string {
 
 // ---- resize (§15/§03: Stopped-only; grow-only; persist) ----
 
-// ResizeSandbox applies cpu/memory/disk/workspace-disk changes.
-func ResizeSandbox(ctx context.Context, env *Env, args []string, cpus int64, mem, disk, wsd string) error {
-	id, err := resolveIDFrom(args)
-	if err != nil {
-		return err
-	}
+// ResizeSandbox applies cpu/memory/disk/workspace-disk changes. The id is
+// resolved by the verb (cobra positional + cwd default) before this call.
+func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, disk, wsd string) error {
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
 	if err != nil {
@@ -134,7 +131,7 @@ func ResizeSandbox(ctx context.Context, env *Env, args []string, cpus int64, mem
 			return err
 		}
 		if s == hyperv.VMRunning || s == hyperv.VMPaused || s == hyperv.VMSaved {
-			return fmt.Errorf("VM must be stopped to resize ('asb vm stop %s' first)", id)
+			return fmt.Errorf("VM must be stopped to resize ('asb stop %s' first)", id)
 		}
 	}
 	// resolve new sizing (grow-only vs persisted, §03)
@@ -193,17 +190,6 @@ func ResizeSandbox(ctx context.Context, env *Env, args []string, cpus int64, mem
 	return store.Save(st)
 }
 
-func resolveIDFrom(args []string) (string, error) {
-	pos, _, _ := splitArgs(args)
-	return cliResolveID(posFirst(pos))
-}
-
-func posFirst(pos []string) string {
-	if len(pos) > 0 {
-		return pos[0]
-	}
-	return ""
-}
 
 // ---- workspace new / delete (§12 provision procedure) ----
 
@@ -420,33 +406,6 @@ func findSSHExe() string {
 		}
 	}
 	return "ssh"
-}
-
-// splitArgs is the CLI-side flag splitter (mirrors cmd/asb; kept here for the
-// app-level entry points above).
-func splitArgs(args []string) (pos []string, flags map[string]string, flagSet map[string]bool) {
-	flags = map[string]string{}
-	flagSet = map[string]bool{}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			pos = append(pos, args[i+1:]...)
-			return pos, flags, flagSet
-		}
-		if strings.HasPrefix(a, "--") || (strings.HasPrefix(a, "-") && len(a) == 2) {
-			name := strings.TrimLeft(a, "-")
-			flagSet[name] = true
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				flags[name] = args[i+1]
-				i++
-			} else {
-				flags[name] = ""
-			}
-			continue
-		}
-		pos = append(pos, a)
-	}
-	return pos, flags, flagSet
 }
 
 // ---- templates guest deps (vm build needs the live channel) ----

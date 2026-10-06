@@ -237,7 +237,7 @@ func (h *Harness) Fixture() {
 	// fixture inside a shared host's RAM budget (§01 template sizing floor).
 	// RAM-failure retry: the host may be running other suites' VMs; one
 	// retry after cleanup gives a clean window.
-	res := h.Run("fixture-new", "", "vm", "new", "--profile", "default", "--agent", "claude",
+	res := h.Run("fixture-new", "", "new", "--profile", "default", "--agent", "claude",
 		"--name", id, "--memory", "2G")
 	if res.Exit != 0 && (strings.Contains(res.Stderr, "Insufficient system resources") || strings.Contains(res.Stderr, "Not enough memory")) {
 		fmt.Fprintf(os.Stderr, "[e2e] fixture create hit RAM limits; cleaning orphans + retrying once\n")
@@ -245,7 +245,7 @@ func (h *Harness) Fixture() {
 		// a just-stopped template VM (vm build ran moments before) holds its
 		// memory grant briefly — wait it out before the retry
 		time.Sleep(60 * time.Second)
-		res = h.Run("fixture-new-retry", "", "vm", "new", "--profile", "default", "--agent", "claude",
+		res = h.Run("fixture-new-retry", "", "new", "--profile", "default", "--agent", "claude",
 			"--name", id, "--memory", "2G")
 	}
 	if res.Exit != 0 {
@@ -269,7 +269,7 @@ func (h *Harness) TeardownVMs() {
 	if h.FixtureID == "" {
 		return
 	}
-	h.Run("fixture-teardown-vms", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
+	h.Run("fixture-teardown-vms", "", "delete", h.FixtureID, "--force", "--delete-disk")
 }
 
 // Teardown removes the fixture (delete --force --delete-disk unless -keep).
@@ -281,7 +281,7 @@ func (h *Harness) Teardown() {
 		fmt.Fprintf(os.Stderr, "[e2e] -keep: fixture %s retained (state root %s)\n", h.FixtureID, h.Root)
 		return
 	}
-	h.Run("fixture-delete", "", "vm", "delete", h.FixtureID, "--force", "--delete-disk")
+	h.Run("fixture-delete", "", "delete", h.FixtureID, "--force", "--delete-disk")
 	// a failed run RETAINS the state root (logs are the debugging surface);
 	// -keep retains it on success too
 	if h.Opts.Root == "" && len(h.failures) == 0 && !h.fatal {
@@ -292,7 +292,7 @@ func (h *Harness) Teardown() {
 // ExecIn runs a captured command in the fixture's sandbox via `vm exec`
 // (workspace default). Returns the RunResult.
 func (h *Harness) ExecIn(cmdline string) RunResult {
-	return h.Run("exec", "", "vm", "exec", h.FixtureID, "--", cmdline)
+	return h.Run("exec", "", "exec", h.FixtureID, "--", cmdline)
 }
 
 // StateJSON reads the fixture's state.json (raw).
@@ -405,7 +405,7 @@ func tightenSSHACL(path string) {
 func copyTree(src, dst string) error {
 	info, err := os.Stat(src)
 	if os.IsNotExist(err) {
-		return fmt.Errorf("%s missing from the template cache (run 'asb vm build' once in ~/.asb first)", src)
+		return fmt.Errorf("%s missing from the template cache (run 'asb build' once in ~/.asb first)", src)
 	}
 	if err != nil {
 		return err

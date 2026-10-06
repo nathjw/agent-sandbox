@@ -162,7 +162,7 @@ func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force,
 	}
 	ws := st.WorkspaceByName(wsName)
 	if ws == nil {
-		return fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
+		return fmt.Errorf("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first",
 			wsName, id, wsName)
 	}
 	hostPath, err := HostPathForWorkspace(ws)

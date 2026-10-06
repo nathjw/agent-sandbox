@@ -160,9 +160,9 @@ Sandbox '<id>' is ready.
                host: C:\repos\my-project
   ssh          ssh -i "<key>" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL
                  agent@<sandboxVm>.mshome.net
-  next         asb vm run <id>            (launch the workspace agent)
-               asb vm run <id> -- -c      (forward args to the agent)
-               asb vm code <id>           (VS Code Remote-SSH)
+  next         asb run <id>            (launch the workspace agent)
+               asb run <id> -- -c      (forward args to the agent)
+               asb code <id>           (VS Code Remote-SSH)
 ```
 
 ## Version & build stamping
@@ -187,6 +187,6 @@ Sandbox '<id>' is ready.
   zip for the pinned version, extracts `asb.exe` to `%LOCALAPPDATA%\asb\bin`, adds that dir to
   the user PATH (registry), prints `asb version` to verify.
 - `uninstall.ps1`: removes the PATH entry + the bin dir. Does NOT touch `~/.asb/` (state,
-  secrets, disks survive; explicit `asb vm delete --forget` / disk cleanup is the operator's act).
+  secrets, disks survive; explicit `asb delete --forget` / disk cleanup is the operator's act).
 - Release layout (CI): `asb_<version>_windows_amd64.zip` containing `asb.exe` +
   `install.ps1`/`uninstall.ps1` are separate repo-root scripts fetched by the one-liner.

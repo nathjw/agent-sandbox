@@ -1,3 +1,5 @@
+// Verbs: ssh/code/shell/exec (§15), gateway logs, secret (§14),
+// mount/unmount (§16).
 package main
 
 import (
@@ -9,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"asb/internal/app"
 	"asb/internal/cli"
@@ -19,18 +20,39 @@ import (
 	"asb/internal/secrets"
 	"asb/internal/smbmount"
 	"asb/internal/state"
+
+	"github.com/spf13/cobra"
 )
 
-// ---- vm ssh / code / shell / exec (§15) ----
+// ---- asb ssh / code / shell / exec (§15) ----
 
-func verbInteractive(env *app.Env, verb string, args []string) int {
+func verbSSH(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "ssh", args)
+}
+
+func verbCode(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "code", args)
+}
+
+func verbShell(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "shell", args)
+}
+
+func verbExec(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "exec", args)
+}
+
+func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 	c := env.Console
-	_, flags, flagSet := splitFlags(args)
-	wsName := flagOrEmpty(flags, "w")
+	wsName, _ := cmd.Flags().GetString("workspace")
 	if wsName == "" {
 		wsName = "default"
 	}
-	id, err := resolveExistingID(env, args)
+	// dash-aware id extraction: post-`--` args are forwarded command args
+	// (§15 exec), NEVER the sandbox id (F-21) — `asb exec -- ls` infers the
+	// id from the cwd basename.
+	idArg, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
+	id, err := resolveExistingID(env, idArg)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -41,12 +63,12 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	if st.VMS == nil {
-		c.WriteError("sandbox '%s' has no VM record — recreate with 'asb vm new'", id)
+		c.WriteError("sandbox '%s' has no VM record — recreate with 'asb new'", id)
 		return cli.ExitFailure
 	}
 	ws := st.WorkspaceByName(wsName)
 	if ws == nil {
-		c.WriteError("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first", wsName, id, wsName)
+		c.WriteError("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first", wsName, id, wsName)
 		return cli.ExitFailure
 	}
 	keyPath := keyPathOf(env)
@@ -54,7 +76,7 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 	switch verb {
 	case "ssh":
 		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)
-		if hasFlag(flagSet, "write") {
+		if write, _ := cmd.Flags().GetBool("write"); write {
 			cfgPath := sshConfigPath()
 			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
 				c.WriteError("%v", err)
@@ -93,21 +115,13 @@ func verbInteractive(env *app.Env, verb string, args []string) int {
 		return runSSHInteractiveTarget(keyPath, target, inner)
 	case "exec":
 		// captured exec as agent (shape 2); the command rides AFTER a literal
-		// `--` only — `vm exec <id>` alone is a usage error (§15: exit 2)
-		idx := -1
-		for i, a := range args {
-			if a == "--" {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 || idx == len(args)-1 {
-			c.WriteError("vm exec requires a command after '--'")
+		// `--` — `asb exec <id>` alone is a usage error (§15: exit 2)
+		if len(fwd) == 0 {
+			c.WriteError("asb exec requires a command after '--'")
 			return cli.ExitUsage
 		}
-		pos := args[idx+1:]
 		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
-		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(pos, " "))
+		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(fwd, " "))
 		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
 		if err != nil {
 			c.WriteError("%v", err)
@@ -170,21 +184,35 @@ func runTTY(name string, args ...string) int {
 	return cli.ExitOK
 }
 
-// ---- vm gateway logs (§15; ssh.exe streaming, colour-coded) ----
+// findSSH / execCmd / jsonOut helpers (ssh.exe locator per §09).
+func findSSH() string { return app.FindSSH() }
 
-func verbGateway(env *app.Env, args []string) int {
+func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
+
+func jsonOut(v any) string {
+	raw, _ := json.MarshalIndent(v, "", "  ")
+	return string(raw)
+}
+
+// driveTaken reports whether a drive letter is in use (WMI-free check via
+// GetDriveType on candidate letters).
+func driveTaken(letter string) bool {
+	// '\\?\X:' query via Windows; a simple heuristic: path exists check
+	_, err := os.Stat(letter + string(os.PathSeparator))
+	return err == nil
+}
+
+// flagString is a nil-tolerant flag read (some verbs share readers).
+func flagString(cmd *cobra.Command, name string) string {
+	v, _ := cmd.Flags().GetString(name)
+	return v
+}
+
+// ---- asb gateway logs (§15; ssh.exe streaming, colour-coded) ----
+
+func verbGatewayLogs(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	// subverb grammar: `asb vm gateway logs [<id>]` (§17)
-	if len(args) == 0 || args[0] != "logs" {
-		c.WriteError("usage: asb vm gateway logs [<id>]")
-		return cli.ExitUsage
-	}
-	pos, _, _ := splitFlags(args[1:])
-	id := ""
-	if len(pos) > 0 {
-		id = pos[0]
-	}
-	id, err := cli.ResolveID(id)
+	id, err := cli.ResolveID(idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -212,120 +240,19 @@ func verbGateway(env *app.Env, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- vm secret (§14) ----
+// ---- asb secret (§14) ----
 
-func verbSecret(env *app.Env, args []string) int {
+func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	if len(args) == 0 {
-		c.WriteError("usage: asb vm secret add|list|remove …")
-		return cli.ExitUsage
-	}
-	sub, rest := args[0], args[1:]
 	store := secrets.NewStore(env.StateRoot)
-	switch sub {
-	case "add":
-		return secretAdd(env, store, rest)
-	case "list":
-		scope := scopeOf(rest)
-		bindings, err := store.List(scope)
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		if hasFlag(flagSetOf(rest), "json") {
-			type jsonBinding struct {
-				TargetHostPattern string `json:"targetHostPattern"`
-				HeaderName        string `json:"headerName"`
-				Scheme            string `json:"scheme"`
-				BasicUsername     string `json:"basicUsername,omitempty"`
-			}
-			type jsonSecret struct {
-				LogicalName string        `json:"logicalName"`
-				Bindings    []jsonBinding `json:"bindings"`
-			}
-			out := map[string]any{"scope": scopeName(scope), "secrets": []jsonSecret{}}
-			// pointers SLICE: build the full list first, then store the deref'd
-			// values — appending *js before Bindings is filled produced
-			// `bindings: null` for every secret (bug #14, found by the e2e
-			// secrets suite's §23 binding-metadata assertion).
-			order := []*jsonSecret{}
-			seen := map[string]*jsonSecret{}
-			for _, b := range bindings {
-				js, ok := seen[b.LogicalName]
-				if !ok {
-					js = &jsonSecret{LogicalName: b.LogicalName}
-					seen[b.LogicalName] = js
-					order = append(order, js)
-				}
-				js.Bindings = append(js.Bindings, jsonBinding{
-					TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
-					Scheme: b.Scheme, BasicUsername: b.BasicUsername,
-				})
-			}
-			secretList := make([]jsonSecret, 0, len(order))
-			for _, js := range order {
-				secretList = append(secretList, *js)
-			}
-			out["secrets"] = secretList
-			fmt.Fprintln(c.Out, jsonOut(out))
-			return cli.ExitOK
-		}
-		byLogical := map[string][]state.BindingRecord{}
-		for _, b := range bindings {
-			byLogical[b.LogicalName] = append(byLogical[b.LogicalName], b)
-		}
-		for name, bs := range byLogical {
-			c.WriteLine("%s (%d bindings)", name, len(bs))
-			for _, b := range bs {
-				c.WriteLine("  %s → %s [%s]", b.HeaderName, b.TargetHostPattern, b.Scheme)
-			}
-		}
-		return cli.ExitOK
-	case "remove":
-		pos, _, _ := splitFlags(rest)
-		if len(pos) < 2 {
-			c.WriteError("usage: asb vm secret remove <scope> <name>")
-			return cli.ExitUsage
-		}
-		if err := store.Remove(scopeToken(pos[0]), pos[1]); err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		c.Success("secret '%s' removed from %s", pos[1], pos[0])
-		return cli.ExitOK
-	}
-	c.WriteError("unknown secret subverb %q", sub)
-	return cli.ExitUsage
-}
-
-func scopeOf(args []string) string {
-	pos, _, _ := splitFlags(args)
-	if len(pos) > 0 && pos[0] != "global" && pos[0] != "claude" && pos[0] != "gh" {
-		return pos[0]
-	}
-	return secrets.GlobalScope
-}
-
-func scopeToken(s string) string {
-	if s == "global" {
-		return secrets.GlobalScope
-	}
-	return s
-}
-
-func scopeName(scope string) string { return scope }
-
-// secretAdd handles presets (claude/gh → global only) + the generic form.
-func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
-	c := env.Console
-	pos, _, _ := splitFlags(args)
-	if len(pos) == 0 || (pos[0] != "claude" && pos[0] != "gh" && len(pos) < 2) {
+	f := cmd.Flags()
+	if len(args) == 0 || (args[0] != "claude" && args[0] != "gh" && len(args) < 2) {
 		// generic form needs <scope> <name>; presets need only the preset name
-		c.WriteError("usage: asb vm secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
+		c.WriteError("usage: asb secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
 	}
 	// presets: global scope only (§14)
-	switch pos[0] {
+	switch args[0] {
 	case "claude", "gh":
 		value, err := readSecretValue()
 		if err != nil {
@@ -334,7 +261,7 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 		}
 		var logical string
 		var bindings []state.BindingRecord
-		if pos[0] == "claude" {
+		if args[0] == "claude" {
 			logical, bindings = secrets.PresetClaude()
 		} else {
 			logical, bindings = secrets.PresetGH()
@@ -347,15 +274,15 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 		return cli.ExitOK
 	}
 	// generic form
-	scope := pos[0]
-	logical := pos[1]
-	host := flagOrEmpty(flagMapOf(args), "host")
-	svcName := flagOrEmpty(flagMapOf(args), "service")
+	scope := args[0]
+	logical := args[1]
+	host, _ := f.GetString("host")
+	svcName, _ := f.GetString("service")
 	if host == "" && svcName == "" {
 		c.WriteError("--host or --service is required (or use the claude/gh presets)")
 		return cli.ExitUsage
 	}
-	port := int(parseI64(flagOrEmpty(flagMapOf(args), "port")))
+	port, _ := f.GetInt("port")
 	if svcName != "" {
 		// §14: resolve the profile-declared service → host.agent-sbx.internal:<port>.
 		// The scope IS the sandbox id; its profile's ports.json owns the port.
@@ -387,18 +314,19 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 		c.WriteError("--host is required (or use the claude/gh presets)")
 		return cli.ExitUsage
 	}
-	header := flagOrEmpty(flagMapOf(args), "header")
+	header, _ := f.GetString("header")
 	if header == "" {
 		header = "Authorization"
 	}
-	scheme := flagOrEmpty(flagMapOf(args), "scheme")
+	scheme, _ := f.GetString("scheme")
 	if scheme == "" {
 		scheme = "bearer"
 	}
+	username, _ := f.GetString("username")
 	binding := state.BindingRecord{
 		LogicalName: logical, HeaderName: header,
 		TargetHostPattern: host, TargetPort: port, Scheme: scheme,
-		BasicUsername: flagOrEmpty(flagMapOf(args), "username"),
+		BasicUsername: username,
 	}
 	value, err := readSecretValue()
 	if err != nil {
@@ -413,9 +341,94 @@ func secretAdd(env *app.Env, store *secrets.Store, args []string) int {
 	return cli.ExitOK
 }
 
-func flagMapOf(args []string) map[string]string {
-	_, flags, _ := splitFlags(args)
-	return flags
+// ---- asb secret list / remove ----
+
+func verbSecretList(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	store := secrets.NewStore(env.StateRoot)
+	scope := scopeOf(args)
+	bindings, err := store.List(scope)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+		type jsonBinding struct {
+			TargetHostPattern string `json:"targetHostPattern"`
+			HeaderName        string `json:"headerName"`
+			Scheme            string `json:"scheme"`
+			BasicUsername     string `json:"basicUsername,omitempty"`
+		}
+		type jsonSecret struct {
+			LogicalName string        `json:"logicalName"`
+			Bindings    []jsonBinding `json:"bindings"`
+		}
+		out := map[string]any{"scope": scope, "secrets": []jsonSecret{}}
+		// pointers SLICE: build the full list first, then store the deref'd
+		// values — appending *js before Bindings is filled produced
+		// `bindings: null` for every secret (bug #14, found by the e2e
+		// secrets suite's §23 binding-metadata assertion).
+		order := []*jsonSecret{}
+		seen := map[string]*jsonSecret{}
+		for _, b := range bindings {
+			js, ok := seen[b.LogicalName]
+			if !ok {
+				js = &jsonSecret{LogicalName: b.LogicalName}
+				seen[b.LogicalName] = js
+				order = append(order, js)
+			}
+			js.Bindings = append(js.Bindings, jsonBinding{
+				TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
+				Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+			})
+		}
+		secretList := make([]jsonSecret, 0, len(order))
+		for _, js := range order {
+			secretList = append(secretList, *js)
+		}
+		out["secrets"] = secretList
+		fmt.Fprintln(c.Out, jsonOut(out))
+		return cli.ExitOK
+	}
+	byLogical := map[string][]state.BindingRecord{}
+	for _, b := range bindings {
+		byLogical[b.LogicalName] = append(byLogical[b.LogicalName], b)
+	}
+	for name, bs := range byLogical {
+		c.WriteLine("%s (%d bindings)", name, len(bs))
+		for _, b := range bs {
+			c.WriteLine("  %s → %s [%s]", b.HeaderName, b.TargetHostPattern, b.Scheme)
+		}
+	}
+	return cli.ExitOK
+}
+
+func verbSecretRemove(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	store := secrets.NewStore(env.StateRoot)
+	scope, name := args[0], args[1]
+	if err := store.Remove(scopeToken(scope), name); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.Success("secret '%s' removed from %s", name, scope)
+	return cli.ExitOK
+}
+
+// scopeOf: the first positional names the scope unless it is a preset name
+// (§14 global scope default).
+func scopeOf(args []string) string {
+	if len(args) > 0 && args[0] != "global" && args[0] != "claude" && args[0] != "gh" {
+		return args[0]
+	}
+	return secrets.GlobalScope
+}
+
+func scopeToken(s string) string {
+	if s == "global" {
+		return secrets.GlobalScope
+	}
+	return s
 }
 
 // readSecretValue reads the value from stdin (never argv; §14 UX).
@@ -438,11 +451,11 @@ func readSecretValue() (string, error) {
 	return strings.TrimRight(string(raw), "\r\n"), nil
 }
 
-// ---- vm mount / unmount (§16) — wired via internal/smbmount ----
+// ---- asb mount / unmount (§16) — wired via internal/smbmount ----
 
-func verbMount(env *app.Env, verb string, args []string) int {
+func verbMount(cmd *cobra.Command, verb string, args []string) int {
 	c := env.Console
-	id, err := resolveExistingID(env, args)
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -456,8 +469,7 @@ func verbMount(env *app.Env, verb string, args []string) int {
 		c.WriteError("sandbox '%s' has no VM record", id)
 		return cli.ExitFailure
 	}
-	_, flags, _ := splitFlags(args)
-	drive := smbmount.NormalizeDrive(flagOrEmpty(flags, "drive"))
+	drive := smbmount.NormalizeDrive(flagString(cmd, "drive"))
 	if verb == "unmount" && drive == "" {
 		// §16: unmount without --drive resolves the currently-mapped letter
 		// from the UNC via Get-SmbMapping (embedded resolve-local-path.ps1);
@@ -473,7 +485,7 @@ func verbMount(env *app.Env, verb string, args []string) int {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		c.WriteLine("heavy IO guidance: builds/npm installs are faster in-VM ('asb vm code' / 'asb vm shell'); 'asb vm mount' is for host-editor/browse.")
+		c.WriteLine("heavy IO guidance: builds/npm installs are faster in-VM ('asb code' / 'asb shell'); 'asb mount' is for host-editor/browse.")
 		return cli.ExitOK
 	}
 	if err := app.UnmountSandbox(ctxOf(), env, st, drive); err != nil {
@@ -481,24 +493,4 @@ func verbMount(env *app.Env, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	return cli.ExitOK
-}
-
-var _ = time.Second
-
-// findSSH / execCmd / jsonOut helpers (ssh.exe locator per §09).
-func findSSH() string { return app.FindSSH() }
-
-func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
-
-func jsonOut(v any) string {
-	raw, _ := json.MarshalIndent(v, "", "  ")
-	return string(raw)
-}
-
-// driveTaken reports whether a drive letter is in use (WMI-free check via
-// GetDriveType on candidate letters).
-func driveTaken(letter string) bool {
-	// '\?\X:' query via Windows; a simple heuristic: path exists check
-	_, err := os.Stat(letter + string(os.PathSeparator))
-	return err == nil
 }

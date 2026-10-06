@@ -1,6 +1,6 @@
-﻿# uninstall.ps1 — asb uninstaller (ASB-SPEC §23 first-run-and-outputs).
+# uninstall.ps1 — asb uninstaller (ASB-SPEC §23 first-run-and-outputs).
 # Removes the PATH entry + the bin dir. Does NOT touch ~/.asb/ (state,
-# secrets, disks survive; explicit `asb vm delete --forget` / disk cleanup is
+# secrets, disks survive; explicit `asb delete --forget` / disk cleanup is
 # the operator's act).
 $ErrorActionPreference = 'Stop'
 
@@ -27,4 +27,4 @@ if (Test-Path $binDir) {
 }
 
 Write-Host "asb uninstalled. ~/.asb/ (state, secrets, workspace disks) was NOT touched;"
-Write-Host "clean it explicitly with 'asb vm delete <id> --forget --delete-disk' if desired."
+Write-Host "clean it explicitly with 'asb delete <id> --forget --delete-disk' if desired."

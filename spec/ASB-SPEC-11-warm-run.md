@@ -7,7 +7,7 @@
    (There is NO lockdown drift guard: every ACL address is a CLI-owned constant — §hyperv-firewall.)
 3. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
 4. Gateway warnings (never fatal): readiness probe (poll; not-ready → "Gateway '<id>' is not
-   serving: <check>. Egress will fail until it recovers — run 'asb vm status <id>'…") + disk
+   serving: <check>. Egress will fail until it recovers — run 'asb status <id>'…") + disk
    health (§gateway).
 5. **Sandbox VM** start.
 6. Clock push both guests: `sudo date -u -s @<epoch>` (best-effort; Hyper-V Time Sync is
@@ -29,7 +29,7 @@
 2. Start VMs (gateway-first sequence as §warm-run, including guards/clock/drift warnings).
 2.5 **hostServices pre-check (BEFORE any VM starts)**: resolve the profile's hostServices; if
    the resolved set ≠ `state.hostServices`: unelevated → print remediation
-   ("hostServices changed — re-run elevated: asb vm run <id>") + exit 5; elevated → re-run
+   ("hostServices changed — re-run elevated: asb run <id>") + exit 5; elevated → re-run
    `apply-firewall.ps1` (idempotent clear-then-add) + persist the new set, then continue.
 3. Warm refresh — hash-gated, persist hash ONLY after successful push; null/missing hash =
    force push. The hash gates ARE the fast path: an unchanged sandbox re-pushes nothing, so

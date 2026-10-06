@@ -109,7 +109,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 		return nil, err
 	}
 	if st.VMS == nil {
-		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb vm new %s'", id, id)
+		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
 	// VM state in ONE pwsh spawn (warm-run performance): both VMs batched
 	// (VMsRunning) instead of 2×(VMExists+GetVMState) = 4 spawns.
@@ -128,11 +128,11 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	sbRunning, sbFound := states[st.VMS.Sandbox.Name]
 	if !gwFound {
 		r.endStep()
-		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", st.VMS.Gateway.Name)
+		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb new'", st.VMS.Gateway.Name)
 	}
 	if !sbFound {
 		r.endStep()
-		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", st.VMS.Sandbox.Name)
+		return st, fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb new'", st.VMS.Sandbox.Name)
 	}
 	warm := gwRunning && sbRunning
 	if !gwRunning {
@@ -176,7 +176,7 @@ func (r *RunFlow) startVM(ctx context.Context, name string) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb vm new'", name)
+		return fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb new'", name)
 	}
 	state, err := r.Hyperv.GetVMState(ctx, name)
 	if err == nil && state == hyperv.VMRunning {
@@ -188,7 +188,7 @@ func (r *RunFlow) startVM(ctx context.Context, name string) error {
 func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
 	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
 	if err := ga.ReadinessProbe(ctx); err != nil {
-		r.cons().warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb vm status %s'", st.ID, err, st.ID)
+		r.cons().warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb status %s'", st.ID, err, st.ID)
 	}
 	if ok, warn := ga.DiskHealth(ctx); !ok {
 		r.cons().warn("%s", warn)
@@ -212,7 +212,7 @@ func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
 	factory := &vmfactoryAlias{env: r.Env}
 	if current, err := factory.sandboxHash(); err == nil && current != "" &&
 		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
-		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb vm delete %s' + 'asb vm new %s')", st.ID, st.ID)
+		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb delete %s' + 'asb new %s')", st.ID, st.ID)
 	}
 	// CA expired/expiring (§constants: 30-day window)
 	if ca, err := loadCAFromDisk(r.Env.CADir(st.ID)); err == nil && ca != nil {
@@ -267,7 +267,7 @@ func (r *RunFlow) vmrun(ctx context.Context, opts RunOptions) (*state.State, err
 	ws := st.WorkspaceByName(opts.Workspace)
 	if ws == nil {
 		r.endStep()
-		return st, fmt.Errorf("workspace '%s' does not exist; run 'asb vm workspace new %s -w %s --agent <agent>' first",
+		return st, fmt.Errorf("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first",
 			opts.Workspace, st.ID, opts.Workspace)
 	}
 	// step 6: launch the workspace's recorded agent
@@ -294,7 +294,7 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 		// exported type: the CLI layer type-asserts *ElevationRequired for the
 		// pinned exit 5 (§11 step 2.5) — the old unexported twin made the
 		// assert always-false and the path dead (F-4)
-		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb vm run %s", st.ID)}
+		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb run %s", st.ID)}
 	}
 	ports := make([]int, 0, len(resolved))
 	for _, s := range resolved {

@@ -60,7 +60,7 @@ doesn't).
 
 ### N-7 (M) — forwarded args poison id resolution on `vm run -- <args>` with no explicit id (NEW)
 `splitFlags` (cmd/asb/vm.go:81) folds everything after `--` into `positional`. With
-`asb vm run -- -c` (the banner's own advertised usage!) `resolveExistingID` reads `pos[0]` =
+`asb run -- -c` (the banner's own advertised usage!) `resolveExistingID` reads `pos[0]` =
 `-c` as the sandbox ID → "-c" passes the charset regex → exit 1 "no state for sandbox '-c'"
 instead of §17's cwd-basename default. `verbRun` uses the same `args` for both id resolution
 and `forwardedArgs`. Fix: id resolution must exclude post-`--` positionals (e.g. resolve from
@@ -74,9 +74,9 @@ matches §14's canonical form exactly (gh's 3 bindings share one value hash by d
 ### N-12 (H) — sandbox id `..` is a path traversal into the state root (NEW, highest priority)
 `SandboxIDRE = [A-Za-z0-9._-]+` (cli.go:28) accepts `..`; `ValidateWorkspaceName` explicitly
 rejects `.`/`..` (cli.go:63) but `ResolveID` does not. Consequences:
-- `asb vm new --name .. …` → `SandboxDir = <root>/sandboxes/.. = <root>` → state.json written
+- `asb new --name .. …` → `SandboxDir = <root>/sandboxes/.. = <root>` → state.json written
   into the state root; CA written to `<root>/ca/..`; the sandbox "owns" the whole tree.
-- `asb vm delete .. --forget` → `os.RemoveAll(<root>/sandboxes/..)` + `os.RemoveAll(<root>/ca/..)`
+- `asb delete .. --forget` → `os.RemoveAll(<root>/sandboxes/..)` + `os.RemoveAll(<root>/ca/..)`
   = **deletes the entire ~/.asb tree** (all sandboxes, secrets, templates, SSH keys).
 - Adopt/refuse preflight, `vm status ..`, `vm exec ..` all resolve against the root too.
 Fix: reject `.`/`..` in `ResolveID` (mirror the workspace check) + regression test. F-10-style
@@ -173,7 +173,7 @@ sizing follows §21 (explicit flags override, persisted values ride along).
 
 ### N-43 (M) — `vm new` silently ignores a positional id (NEW)
 `verbNew` resolves the id only from `--name`; a stray positional
-(`asb vm new myid --profile … --agent …`) is silently dropped and the cwd basename is used —
+(`asb new myid --profile … --agent …`) is silently dropped and the cwd basename is used —
 the operator creates a differently-named sandbox than typed. Should be exit 2 (§10: `--name`
 is the only id form on new).
 

@@ -1,41 +1,36 @@
+// Verbs: run (§11) + sync (§12).
 package main
 
 import (
-	"strings"
-
 	"asb/internal/app"
 	"asb/internal/cli"
+
+	"github.com/spf13/cobra"
 )
 
-// ---- vm run (§11) ----
+// ---- asb run (§11) ----
 
-func verbRun(env *app.Env, args []string) int {
+func verbRun(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	_, flags, _ := splitFlags(args)
-	wsName := flagOrEmpty(flags, "w")
+	id, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
+	wsName := flagString(cmd, "workspace")
 	if wsName == "" {
 		wsName = "default"
-	}
-	if err := app.GuardPlatform(); err != nil {
-		c.WriteError("%v", err)
-		return cli.ExitPlatform
 	}
 	if err := env.EnsureHostKeyWired(); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	id, err := resolveExistingID(env, args)
+	idResolved, err := resolveExistingID(env, id)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	// -- separates forwarded agent args
-	fwd := forwardedArgs(args)
 	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
 	// §11 step 2.5 pinned order: hostServices pre-check BEFORE any VM start.
 	// The flow's vmrun implements the full sequence with that ordering.
 	st, err := flow.RunInteractive(ctxOf(), app.RunOptions{
-		ID: id, Workspace: wsName, AgentArgs: fwd, Launch: true,
+		ID: idResolved, Workspace: wsName, AgentArgs: fwd, Launch: true,
 	})
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
@@ -51,36 +46,18 @@ func verbRun(env *app.Env, args []string) int {
 	return app.LaunchAgentTTY(env, st, ws, fwd)
 }
 
-func forwardedArgs(args []string) []string {
-	for i, a := range args {
-		if a == "--" {
-			return args[i+1:]
-		}
-	}
-	return nil
-}
+// ---- asb sync (§12) ----
 
-// ---- vm sync (§12) ----
-
-func verbSync(env *app.Env, args []string) int {
+func verbSync(cmd *cobra.Command, direction string, args []string) int {
 	c := env.Console
-	if len(args) == 0 {
-		c.WriteError("usage: asb vm sync push|pull [<id>] [-w <name>] [--force] [--full]")
-		return cli.ExitUsage
-	}
-	direction, rest := args[0], args[1:]
-	if direction != "push" && direction != "pull" {
-		c.WriteError("unknown sync direction %q (push|pull)", direction)
-		return cli.ExitUsage
-	}
-	_, flags, flagSet := splitFlags(rest)
-	wsName := flagOrEmpty(flags, "w")
+	f := cmd.Flags()
+	wsName := flagString(cmd, "workspace")
 	if wsName == "" {
 		wsName = "default"
 	}
-	force := hasFlag(flagSet, "force")
-	full := hasFlag(flagSet, "full")
-	id, err := resolveExistingID(env, rest)
+	force, _ := f.GetBool("force")
+	full, _ := f.GetBool("full")
+	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -92,5 +69,3 @@ func verbSync(env *app.Env, args []string) int {
 	c.Success("sync %s complete", direction)
 	return cli.ExitOK
 }
-
-var _ = strings.TrimSpace

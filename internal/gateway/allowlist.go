@@ -56,7 +56,7 @@ func RenderAllowlist(entries []string) (string, error) {
 	sort.Ints(ports) // default group (0) first, then ascending
 
 	var sb strings.Builder
-	sb.WriteString("# asb allowlist include (generated; rendered by asb vm run/new)\n")
+	sb.WriteString("# asb allowlist include (generated; rendered by asb run/new)\n")
 	sb.WriteString("# The pushed include OWNS the entire access policy; trailing deny all closes it.\n")
 	sb.WriteString("# dstdomain args are UNQUOTED (quoted tokens match literally incl. quote chars).\n")
 	for _, port := range ports {

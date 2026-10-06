@@ -1,9 +1,9 @@
+// Verb: new (§10 create pipeline) + shared wiring.
 package main
 
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,68 +14,26 @@ import (
 	"asb/internal/cli"
 	"asb/internal/config"
 	"asb/internal/create"
-	"asb/internal/firstrun"
-	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/hyperv"
-	"asb/internal/network"
-	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/vmfactory"
+
+	"github.com/spf13/cobra"
 )
 
-// ---- shared wiring ----
-
-// newFlow wires the concrete services for one invocation.
-func newFlow(env *app.Env) *app.CreateOrchestrator {
-	paths, err := guest.EnsureHostKey(env.StateRoot)
-	if err != nil {
-		return nil
-	}
-	key, _ := guest.LoadHostPrivateKey(paths)
-	pub, _ := guest.ReadHostPublicKey(paths)
-	svc := env.NewHyperVService()
-	factory := &vmfactory.Builder{
-		Hyperv:       svc,
-		StateRoot:    env.StateRoot,
-		ArtifactsFS:  app.Artifacts(),
-		Version:      cli.Version(),
-		SSHKey:       nil, // wired when template build runs (needs live guest)
-		HostPubkey:   pub,
-		BaseVhdxPath: baseVhdxPath(env),
-		Status:       func(line string) { env.Console.Info("%s", line) },
-	}
-	_ = factory
-	return app.NewCreateOrchestrator(env, svc, factory, key, pub, env.Console, nil, nil)
-}
-
-func baseVhdxPath(env *app.Env) string {
-	return filepath.Join(env.StateRoot, "base", vmfactory.BaseImageName)
-}
-
-// ---- vm new (§10) ----
-
-func verbNew(env *app.Env, args []string) int {
+func verbNew(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	pos, flags, flagSet := splitFlags(args)
-	// §10: the id comes ONLY from --name — a stray positional is silently
-	// dropped otherwise and the cwd basename silently used instead (F-26).
-	if len(pos) > 0 {
-		c.WriteError("vm new takes no positional id (use --name <id>)")
-		return cli.ExitUsage
-	}
-	// §10: --profile and --agent REQUIRED (exit 2); -w NOT allowed (exit 2)
-	profileName := flagOrEmpty(flags, "profile")
-	agentName := flagOrEmpty(flags, "agent")
+	f := cmd.Flags()
+	// §10: --profile and --agent REQUIRED (exit 2) — with the available
+	// sets named in the error (discoverability).
+	profileName, _ := f.GetString("profile")
+	agentName, _ := f.GetString("agent")
 	if profileName == "" || agentName == "" {
 		avail, _ := config.List(env.StateRoot)
 		agentAvail, _ := agents.List(env.StateRoot)
-		c.WriteError("asb vm new requires --profile <name> and --agent <name> (available profiles: %s; agents: %s)",
+		c.WriteError("asb new requires --profile <name> and --agent <name> (available profiles: %s; agents: %s)",
 			strings.Join(avail, ", "), strings.Join(agentAvail, ", "))
-		return cli.ExitUsage
-	}
-	if hasFlag(flagSet, "w") {
-		c.WriteError("-w is not allowed on vm new (create always provisions the default workspace)")
 		return cli.ExitUsage
 	}
 	// id resolution + elevation + platform (§10 preflight 1-2)
@@ -84,10 +42,11 @@ func verbNew(env *app.Env, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb vm new requires Hyper-V administration privileges: run from an elevated shell OR add your user to the Hyper-V Administrators group (then re-login). (Read-only verbs need no elevation.)")
+		c.WriteError("asb new requires Hyper-V administration privileges: run from an elevated shell OR add your user to the Hyper-V Administrators group (then re-login). (Read-only verbs need no elevation.)")
 		return cli.ExitNotElevated
 	}
-	id, err := cli.ResolveID(flagOrEmpty(flags, "name"))
+	name, _ := f.GetString("name")
+	id, err := cli.ResolveID(name)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -112,14 +71,18 @@ func verbNew(env *app.Env, args []string) int {
 	ident := resolveGitIdentity(env, hostPath, c)
 	keyBytes := loadKey(env)
 	orch := app.NewCreateOrchestrator(env, svc, factory, keyBytes, factoryPubkey(factory), env.Console, nil, nil)
+	cpus, _ := f.GetInt64("cpus")
+	memory, _ := f.GetString("memory")
+	disk, _ := f.GetString("disk")
+	wsd, _ := f.GetString("workspace-disk")
 	st, err := orch.Run(ctxOf(), &app.CreateInput{
 		ID:                id,
 		Profile:           profile,
 		Agent:             agentName,
-		CPUsFlag:          parseI64(flagOrEmpty(flags, "cpus")),
-		MemoryFlag:        flagOrEmpty(flags, "memory"),
-		DiskFlag:          flagOrEmpty(flags, "disk"),
-		WorkspaceDiskFlag: flagOrEmpty(flags, "workspace-disk"),
+		CPUsFlag:          cpus,
+		MemoryFlag:        memory,
+		DiskFlag:          disk,
+		WorkspaceDiskFlag: wsd,
 		HostPath:          hostPath,
 		GitIdentity:       create.GitIdentity{Name: ident.Name, Email: ident.Email},
 	})
@@ -152,18 +115,11 @@ func newFactory(env *app.Env, svc *hyperv.Service) *vmfactory.Builder {
 	}
 }
 
-func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }
-
-func parseI64(s string) int64 {
-	var n int64
-	for _, ch := range s {
-		if ch < '0' || ch > '9' {
-			return 0
-		}
-		n = n*10 + int64(ch-'0')
-	}
-	return n
+func baseVhdxPath(env *app.Env) string {
+	return filepath.Join(env.StateRoot, "base", vmfactory.BaseImageName)
 }
+
+func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }
 
 // hostPathOf returns the cwd as a git repo dir when it is one (§12 implicit
 // source); nil otherwise.
@@ -236,6 +192,16 @@ func keyPathOf(env *app.Env) string {
 	return filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 }
 
+// loadKey loads the CLI-managed host key bytes (nil when missing).
+func loadKey(env *app.Env) []byte {
+	paths, err := guest.EnsureHostKey(env.StateRoot)
+	if err != nil {
+		return nil
+	}
+	raw, _ := guest.LoadHostPrivateKey(paths)
+	return raw
+}
+
 // printBanner renders the create completion banner (§23 exact layout).
 func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string) {
 	if st == nil || st.VMS == nil {
@@ -253,9 +219,9 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string
 	fmt.Fprintf(c.Out, "  workspace    default → /data/workspace/default  (agent: %s)\n", wsAgent(ws, agent))
 	fmt.Fprintf(c.Out, "               host: %s\n", hostLine)
 	fmt.Fprintf(c.Out, "  ssh          %s\n", guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name))
-	fmt.Fprintf(c.Out, "  next         asb vm run %s            (launch the workspace agent)\n", st.ID)
-	fmt.Fprintf(c.Out, "               asb vm run %s -- -c      (forward args to the agent)\n", st.ID)
-	fmt.Fprintf(c.Out, "               asb vm code %s           (VS Code Remote-SSH)\n", st.ID)
+	fmt.Fprintf(c.Out, "  next         asb run %s            (launch the workspace agent)\n", st.ID)
+	fmt.Fprintf(c.Out, "               asb run %s -- -c      (forward args to the agent)\n", st.ID)
+	fmt.Fprintf(c.Out, "               asb code %s           (VS Code Remote-SSH)\n", st.ID)
 }
 
 func wsAgent(ws *state.Workspace, fallback string) string {
@@ -267,10 +233,3 @@ func wsAgent(ws *state.Workspace, fallback string) string {
 
 // ctxOf returns a fresh context (verbs are one-shot).
 func ctxOf() context.Context { return context.Background() }
-
-var _ = firstrun.Ensure
-var _ = gateway.GenerateCA
-var _ = network.AllocateOctet
-var _ = secrets.NewStore
-var _ = json.Marshal
-var _ = strings.TrimSpace

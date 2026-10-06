@@ -84,7 +84,7 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
   first `vm run`.)
 - `vm run`/`shell`/`exec`/`code`/`sync`/`workspace delete|list` operate on EXISTING
   workspaces only: missing → clear error ("workspace '<name>' does not exist; run
-  'asb vm workspace new <id> -w <name> --agent <agent>' first").
+  'asb workspace new <id> -w <name> --agent <agent>' first").
 - `vm workspace delete <id> -w <name>`: refuse `default` (the sandbox's anchor; `vm delete`
   removes everything). Confirm + `--force`; removes `<inVmPath>` incl. agent-home and the
   state record.
