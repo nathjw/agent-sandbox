@@ -424,12 +424,10 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	f := cmd.Flags()
+	// -w/--workspace + --agent are cobra-required (usage error + help before
+	// RunE); only the semantic checks remain here.
 	name, _ := f.GetString("workspace")
 	agent, _ := f.GetString("agent")
-	if name == "" || agent == "" {
-		c.WriteError("usage: asb workspace new [<id>] -w <name> --agent <name>")
-		return cli.ExitUsage
-	}
 	if err := cli.ValidateWorkspaceName(name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -450,11 +448,8 @@ func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 func verbWorkspaceDelete(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	f := cmd.Flags()
+	// -w/--workspace is cobra-required (usage error + help before RunE).
 	name, _ := f.GetString("workspace")
-	if name == "" {
-		c.WriteError("usage: asb workspace delete [<id>] -w <name> [--force]")
-		return cli.ExitUsage
-	}
 	if name == "default" {
 		c.WriteError("workspace 'default' cannot be deleted (the sandbox's anchor; 'asb delete' removes everything)")
 		return cli.ExitFailure

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"asb/internal/app"
@@ -121,5 +122,24 @@ func TestShimCarriesVerbTree(t *testing.T) {
 	}
 	if findChild(t, root, "run") == nil || findChild(t, root, "run") == findChild(t, root, "vm") {
 		t.Errorf("root verb tree missing or aliased")
+	}
+}
+
+// Workspace new/delete missing flags are COBRA usage errors (styled error +
+// exit 2 before RunE), not hand-rolled verb errors.
+func TestWorkspaceRequiredFlagsCobraEnforced(t *testing.T) {
+	ws := newWorkspaceCmd()
+	for _, tc := range []struct{ verb, flag string }{
+		{"new", "workspace"}, {"new", "agent"}, {"delete", "workspace"},
+	} {
+		sub := findChild(t, ws, tc.verb)
+		if err := sub.ParseFlags([]string{}); err != nil {
+			t.Fatalf("%s: %v", tc.verb, err)
+		}
+		if err := sub.ValidateRequiredFlags(); err == nil {
+			t.Errorf("%s: missing --%s accepted", tc.verb, tc.flag)
+		} else if !strings.Contains(err.Error(), tc.flag) {
+			t.Errorf("%s: error %v does not name --%s", tc.verb, err, tc.flag)
+		}
 	}
 }

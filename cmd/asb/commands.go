@@ -159,6 +159,8 @@ func newWorkspaceCmd() *cobra.Command {
 	}
 	wn.Flags().StringP("workspace", "w", "", "workspace name (required)")
 	wn.Flags().String("agent", "", "agent to seed the workspace with (required)")
+	_ = wn.MarkFlagRequired("workspace")
+	_ = wn.MarkFlagRequired("agent")
 	wn.RunE = runVerb(verbWorkspaceNew)
 	wd := &cobra.Command{
 		Use:   "delete [<id>]",
@@ -167,6 +169,7 @@ func newWorkspaceCmd() *cobra.Command {
 	}
 	wd.Flags().StringP("workspace", "w", "", "workspace name (required)")
 	wd.Flags().Bool("force", false, "delete without the confirmation guard")
+	_ = wd.MarkFlagRequired("workspace")
 	wd.RunE = runVerb(verbWorkspaceDelete)
 	c.AddCommand(wn, wd, list)
 	return c
