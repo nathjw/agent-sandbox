@@ -64,8 +64,11 @@
 typed GuestCommandTimeout (named VM + duration; never a raw cancel). Streaming variant
 `RunStreaming(vm, cmd, onLine)` for log tails in-process. Proxy-aware exec wrapper
 (`RunAgentCommand(vm, inner, opts)`) prepends
-`env HTTP_PROXY=http://<gw>:3128 HTTPS_PROXY=… NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`
+`env http_proxy=http://<gw>:3128 https_proxy=… HTTP_PROXY=http://<gw>:3128 HTTPS_PROXY=… no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`
 to the shape-2 argv — used by repo clone, tooling installs, anything touching the network as agent.
+BOTH env cases (2026-10-07): curl honors `http_proxy` ONLY in lowercase (uppercase is ignored
+for http:// URLs — CGI-security measure); other tools read one case or the other. Both cases
+carry the same gateway value.
 
 ## File push/pull (staged-finalize contract — preserve exactly)
 

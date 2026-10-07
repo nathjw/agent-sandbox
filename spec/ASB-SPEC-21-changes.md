@@ -3,6 +3,24 @@
 Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
 Every future spec edit appends here — this is what keeps changes simple and complete.
 
+## 2026-10-07 — Proxy env in BOTH cases (curl ignores uppercase http_proxy; §08/§09)
+
+- Finding (audit): the sandbox env set ONLY uppercase `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`.
+  curl honors `http_proxy` ONLY in lowercase (uppercase is ignored for `http://` URLs — a
+  deliberate CGI-security measure), so every plain `curl http://…` inside the sandbox
+  bypassed the gateway proxy entirely (HTTPS was covered; plain HTTP was not). Other tools
+  read one case or the other.
+  FIX: BOTH env cases set everywhere (same value):
+  - `internal/sandbox/proxy.go` proxyEnvFiles: `/etc/environment` (6 vars),
+    `/etc/profile.d/proxy.sh` (6 exports), docker.service.d/proxy.conf (6 Environment=) —
+    http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY/no_proxy/NO_PROXY.
+  - `internal/guest/shapes.go` ProxyAwarePrefix: the exec-wrapper env prefix now sets both
+    cases (used by repo clone, tooling installs, every proxy-aware exec).
+  - Tests updated: `TestProxyEnvFiles` asserts both cases per env file;
+    `TestProxyAwareWrapper` asserts both cases in the prefix.
+  - Specs: §08 file table + both-cases note; §09 wrapper line.
+- htpdate unit uses the explicit `-P <gw>:3128` flag (case-independent) — unchanged.
+
 ## 2026-10-07 — Egress hardening: default-deny DNS gate + IPv6 assertions (§07/§08/§13)
 
 - Finding 1 (HIGH, audit): the gateway dnsmasq forwarded EVERYTHING upstream

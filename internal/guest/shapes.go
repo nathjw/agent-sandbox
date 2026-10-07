@@ -63,11 +63,14 @@ func POSIXSingleQuote(v string) string {
 }
 
 // ProxyAwarePrefix composes the proxy-aware exec wrapper env prefix (§09):
-// HTTP(S)_PROXY at the gateway, fixed NO_PROXY, CA path for Node.
+// proxy at the gateway in BOTH env cases (curl honors `http_proxy` only in
+// lowercase — uppercase HTTP_PROXY is ignored for http:// URLs, a CGI-security
+// measure; other tools read one case or the other), fixed NO_PROXY both cases,
+// CA path for Node.
 func ProxyAwarePrefix(gatewayIP string) string {
 	return fmt.Sprintf(
-		"env HTTP_PROXY=http://%s:3128 HTTPS_PROXY=http://%s:3128 NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt",
-		gatewayIP, gatewayIP)
+		"env http_proxy=http://%s:3128 https_proxy=http://%s:3128 HTTP_PROXY=http://%s:3128 HTTPS_PROXY=http://%s:3128 no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1 NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt",
+		gatewayIP, gatewayIP, gatewayIP, gatewayIP)
 }
 
 // ProxyAwareAgentCommand wraps inner as a proxy-aware agent command:

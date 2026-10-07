@@ -26,15 +26,26 @@ type Pusher interface {
 type timeoutDur = int64
 
 // ProxyEnvFiles renders the §08 table (NO_PROXY fixed localhost,127.0.0.1).
+//
+// BOTH env cases are set everywhere: curl honors `http_proxy` ONLY in
+// lowercase (uppercase HTTP_PROXY is ignored for http:// URLs — a deliberate
+// CGI-security measure in curl), while `HTTPS_PROXY`/`NO_PROXY` work in both
+// cases; other tools read one case or the other (wget/gem read lowercase,
+// many Java/Go/Python tools read uppercase). Setting both cases makes every
+// proxy-honoring tool route through the gateway regardless of its
+// convention. The two cases carry the SAME value — NO_PROXY is also set in
+// both cases for the same reason.
 func (c *Configurator) proxyEnvFiles() []pushFile {
 	gw := c.GatewayIP
 	proxy := "http://" + gw + ":3128"
 	ca := "/usr/local/share/ca-certificates/asb-ca.crt"
 	return []pushFile{
 		{path: "/etc/environment", mode: "0644", owner: "root:root", body: fmt.Sprintf(
-			"HTTP_PROXY=%s\nHTTPS_PROXY=%s\nNO_PROXY=localhost,127.0.0.1\n", proxy, proxy)},
+			"http_proxy=%s\nhttps_proxy=%s\nHTTP_PROXY=%s\nHTTPS_PROXY=%s\nno_proxy=localhost,127.0.0.1\nNO_PROXY=localhost,127.0.0.1\n",
+			proxy, proxy, proxy, proxy)},
 		{path: "/etc/profile.d/proxy.sh", mode: "0755", owner: "root:root", body: fmt.Sprintf(
-			"export HTTP_PROXY=%s\nexport HTTPS_PROXY=%s\nexport NO_PROXY=localhost,127.0.0.1\n", proxy, proxy)},
+			"export http_proxy=%s\nexport https_proxy=%s\nexport HTTP_PROXY=%s\nexport HTTPS_PROXY=%s\nexport no_proxy=localhost,127.0.0.1\nexport NO_PROXY=localhost,127.0.0.1\n",
+			proxy, proxy, proxy, proxy)},
 		{path: "/etc/apt/apt.conf.d/95proxy", mode: "0644", owner: "root:root", body: fmt.Sprintf(
 			"Acquire::http::Proxy \"%s\";\nAcquire::https::Proxy \"%s\";\n", proxy, proxy)},
 		{path: "/etc/skel/.npmrc", mode: "0644", owner: "root:root", body: fmt.Sprintf(
@@ -42,7 +53,8 @@ func (c *Configurator) proxyEnvFiles() []pushFile {
 		{path: "/etc/pip.conf", mode: "0644", owner: "root:root", body: fmt.Sprintf(
 			"[global]\nproxy = %s\n", proxy)},
 		{path: "/etc/systemd/system/docker.service.d/proxy.conf", mode: "0644", owner: "root:root", body: fmt.Sprintf(
-			"[Service]\nEnvironment=\"HTTP_PROXY=%s\"\nEnvironment=\"HTTPS_PROXY=%s\"\nEnvironment=\"NO_PROXY=localhost,127.0.0.1\"\n", proxy, proxy)},
+			"[Service]\nEnvironment=\"http_proxy=%s\"\nEnvironment=\"https_proxy=%s\"\nEnvironment=\"HTTP_PROXY=%s\"\nEnvironment=\"HTTPS_PROXY=%s\"\nEnvironment=\"no_proxy=localhost,127.0.0.1\"\nEnvironment=\"NO_PROXY=localhost,127.0.0.1\"\n",
+			proxy, proxy, proxy, proxy)},
 		{path: "/home/agent/.docker/config.json", mode: "0644", owner: "agent:agent", body: fmt.Sprintf(
 			`{"proxies":{"default":{"httpProxy":"%s","httpsProxy":"%s","noProxy":"localhost,127.0.0.1"}}}`+"\n", proxy, proxy)},
 		{path: "/etc/systemd/system/asb-htpdate.service", mode: "0644", owner: "root:root", body: c.htpdateUnit()},

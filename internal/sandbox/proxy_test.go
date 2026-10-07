@@ -31,11 +31,14 @@ func (f *fakePusher) PushScript(ctx context.Context, scriptName string, args ...
 }
 
 // §08 file table: paths/modes/owners + proxy content; htpdate flags exact.
+// BOTH env cases pinned: curl ignores uppercase http_proxy for http:// URLs
+// (CGI security); other tools read one case or the other — both cases must
+// carry the gateway (2026-10-07).
 func TestProxyEnvFiles(t *testing.T) {
 	c := &Configurator{GatewayIP: "10.42.5.2"}
 	files := c.proxyEnvFiles()
 	want := map[string]struct{ mode, owner, contains string }{
-		"/etc/environment":                                {"0644", "root:root", "HTTP_PROXY=http://10.42.5.2:3128"},
+		"/etc/environment":                                {"0644", "root:root", "http_proxy=http://10.42.5.2:3128"},
 		"/etc/profile.d/proxy.sh":                         {"0755", "root:root", "export NO_PROXY=localhost,127.0.0.1"},
 		"/etc/apt/apt.conf.d/95proxy":                     {"0644", "root:root", `Acquire::http::Proxy "http://10.42.5.2:3128";`},
 		"/etc/skel/.npmrc":                                {"0644", "root:root", "cafile=/usr/local/share/ca-certificates/asb-ca.crt"},
@@ -58,6 +61,26 @@ func TestProxyEnvFiles(t *testing.T) {
 		}
 		if !strings.Contains(f.body, w.contains) {
 			t.Errorf("%s body missing %q:\n%s", f.path, w.contains, f.body)
+		}
+	}
+	// env files must carry BOTH cases (lowercase = curl for http://; uppercase
+	// = the other convention-readers); NO_PROXY both cases too. Shape differs:
+	// /etc/environment is bare KEY=value, profile.d/docker drop-in use exports/
+	// Environment= assignments — assert on the bare key name in all shapes.
+	bodyOf := func(path string) string {
+		for _, f := range files {
+			if f.path == path {
+				return f.body
+			}
+		}
+		return ""
+	}
+	for _, path := range []string{"/etc/environment", "/etc/profile.d/proxy.sh", "/etc/systemd/system/docker.service.d/proxy.conf"} {
+		body := bodyOf(path)
+		for _, want := range []string{"http_proxy=", "https_proxy=", "HTTP_PROXY=", "HTTPS_PROXY=", "no_proxy=", "NO_PROXY="} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q (both env cases required):\n%s", path, want, body)
+			}
 		}
 	}
 }

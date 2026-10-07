@@ -3,16 +3,24 @@
 Per-sandbox files pushed to the sandbox VM over SSH (staged-finalize per §guest-channel).
 Templated with `<gatewayIp>` and port 3128; NO_PROXY = `localhost,127.0.0.1` (fixed; the `direct.` hostname does not exist).
 
+**BOTH env cases (2026-10-07)**: the proxy + no-proxy vars are set in UPPERCASE **and**
+lowercase in every env file and exec wrapper. curl honors `http_proxy` ONLY in lowercase
+(uppercase `HTTP_PROXY` is ignored for `http://` URLs — a deliberate CGI-security measure);
+`HTTPS_PROXY`/`NO_PROXY` work in both; other tools read one case or the other (wget/gem/
+older Unix tools read lowercase; many Java/Go/Python tools read uppercase). Both cases carry
+the SAME value so every proxy-honoring tool routes through the gateway regardless of
+convention.
+
 ## Files (mode / owner / content)
 
 | Guest path | Mode | Owner | Content |
 |---|---|---|---|
-| `/etc/environment` | 0644 | root | `HTTP_PROXY=http://<gw>:3128` / `HTTPS_PROXY=…` / `NO_PROXY=…` |
-| `/etc/profile.d/proxy.sh` | 0755 | root | same three, `export`ed |
+| `/etc/environment` | 0644 | root | `http_proxy=http://<gw>:3128` / `https_proxy=…` / `HTTP_PROXY=…` / `HTTPS_PROXY=…` / `no_proxy=…` / `NO_PROXY=…` |
+| `/etc/profile.d/proxy.sh` | 0755 | root | same six, `export`ed |
 | `/etc/apt/apt.conf.d/95proxy` | 0644 | root | `Acquire::http::Proxy "http://<gw>:3128";` + https |
 | `/etc/skel/.npmrc` | 0644 | root | `proxy=` / `https-proxy=` / `cafile=/usr/local/share/ca-certificates/asb-ca.crt` |
 | `/etc/pip.conf` | 0644 | root | `[global] proxy = http://<gw>:3128` |
-| `/etc/systemd/system/docker.service.d/proxy.conf` | 0644 | root | `[Service] Environment="HTTP_PROXY=…"` ×3 (daemon pulls through gateway) |
+| `/etc/systemd/system/docker.service.d/proxy.conf` | 0644 | root | `[Service] Environment="…"` ×6: http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY/no_proxy/NO_PROXY (daemon pulls through gateway) |
 | `/etc/systemd/system/asb-htpdate.service` | 0644 | root | unit below |
 | `/home/agent/.docker/config.json` | 0644 | agent:agent | `{"proxies":{"default":{"httpProxy":…,"httpsProxy":…,"noProxy":…}}}` (container egress) |
 

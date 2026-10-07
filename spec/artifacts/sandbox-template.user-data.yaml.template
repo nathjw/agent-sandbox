@@ -93,7 +93,8 @@ write_files:
   # ssh exec … sudo -iu agent …) all source /etc/profile, which sources
   # /etc/profile.d/*.sh. ASB-SPEC §sandbox-config continues to write
   # /etc/environment + /etc/profile.d/proxy.sh per-sandbox for the GATEWAY-templated
-  # HTTP_PROXY/HTTPS_PROXY/NO_PROXY values; the constants below live ONLY here.
+  # proxy values (both env cases — curl ignores uppercase http_proxy for http:// URLs,
+  # §sandbox-config); the constants below live ONLY here.
   - path: /etc/profile.d/asb-env.sh
     permissions: "0o755"
     owner: root:root
@@ -156,7 +157,7 @@ write_files:
   #
   # Why here and not /etc/environment, the other file pam_env reads: /etc/environment is
   # owned per-sandbox by ASB-SPEC §sandbox-config, which OVERWRITES it wholesale with
-  # the gateway-templated HTTP_PROXY/HTTPS_PROXY/NO_PROXY. Anything baked into it here
+  # the gateway-templated proxy env (both cases). Anything baked into it here
   # would be clobbered on the first `vm run`. pam_env.conf keeps the existing ownership
   # split intact: the template owns the constants, the installer owns the per-sandbox values.
   #

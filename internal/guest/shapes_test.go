@@ -66,8 +66,13 @@ func TestDirectAgentArgs(t *testing.T) {
 func TestProxyAwareWrapper(t *testing.T) {
 	prefix := ProxyAwarePrefix("10.42.5.2")
 	for _, want := range []string{
+		// BOTH cases: curl ignores uppercase for http:// URLs (CGI security);
+		// other tools read one case or the other.
+		"http_proxy=http://10.42.5.2:3128",
+		"https_proxy=http://10.42.5.2:3128",
 		"HTTP_PROXY=http://10.42.5.2:3128",
 		"HTTPS_PROXY=http://10.42.5.2:3128",
+		"no_proxy=localhost,127.0.0.1",
 		"NO_PROXY=localhost,127.0.0.1",
 		"NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt",
 	} {
@@ -79,12 +84,12 @@ func TestProxyAwareWrapper(t *testing.T) {
 	if len(argv) != 3 || argv[0] != "bash" || argv[1] != "-lc" {
 		t.Errorf("proxy-aware argv = %v", argv)
 	}
-	if !strings.HasPrefix(argv[2], "env HTTP_PROXY=") {
+	if !strings.HasPrefix(argv[2], "env http_proxy=") {
 		t.Errorf("inner not raw: %s", argv[2])
 	}
 	// the join layer quotes the whole inner as one unit
 	line := joinSSHCommand(argv)
-	if !strings.Contains(line, `-lc 'env HTTP_PROXY=http://10.42.5.2:3128`) {
+	if !strings.Contains(line, `-lc 'env http_proxy=http://10.42.5.2:3128`) {
 		t.Errorf("joined: %s", line)
 	}
 }
