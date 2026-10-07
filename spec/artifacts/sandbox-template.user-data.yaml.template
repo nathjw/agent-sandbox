@@ -23,6 +23,10 @@ packages:
   # unzip: extracts the official protoc release archive in the Grpc.Tools arm64
   # protoc workaround below (runcmd). Not shipped in the base cloud image.
   - unzip
+  # dnsutils (dig): the egress-guard hook asserts the DNS gate end-to-end on
+  # every login (allowlisted name resolves, random name NXDOMAINs, direct
+  # upstream is dropped) — dig is the probe (§gateway DNS gate hardening).
+  - dnsutils
   # Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image ships
   # the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter IPAddresses
   # stays empty and the CLI cannot discover guest IPs host-side. The daemon comes from
@@ -69,6 +73,13 @@ write_files:
             match:
               name: "eth0"
             dhcp4: true
+            dhcp4-overrides:
+              # DNS rides the privnet resolver ONLY (the gateway dnsmasq, pushed
+              # netplan 01-private-nic.yaml nameservers). The mgmt NIC's DHCP
+              # nameserver would hand the VM a second resolver that bypasses the
+              # DNS allowlist gate (§gateway DNS gate) — same treatment as the
+              # gateway's own mgmt NIC (01-asb-gateway.yaml).
+              use-dns: false
             optional: true
   # 2. Tell cloud-init to NEVER render its own netplan (on the template OR any clone): with
   #    #1 above carrying the actual config, cloud-init's renderer would just re-create the
@@ -203,6 +214,50 @@ write_files:
     owner: root:root
     content: |
       {{include:shared/asb-sql.sh}}
+  # Egress-guard health check (§gateway DNS gate hardening): asserts the FULL
+  # containment posture on every login — IPv6 off, DNS gate (allowlisted
+  # resolves / random NXDOMAIN / direct upstream dropped), HTTP 403/200 — and
+  # writes a VERDICT marker to /var/log/asb/egress-guard.log for monitoring.
+  # Best-effort like asb-sql.sh: bounded probes, failures logged, login never
+  # breaks.
+  - path: /etc/profile.d/asb-guard.sh
+    permissions: "0o755"
+    owner: root:root
+    content: |
+      {{include:shared/asb-guard.sh}}
+  # --- IPv6 hardening (§gateway DNS gate / 2026-10-07 audit Finding 2) ------
+  # The IPv4 egress posture (proxy allowlist + DNS gate) is only as strong as
+  # IPv6 is OFF: at audit time v6 was inert-by-accident (no global address, no
+  # default route, accept_ra 0) with an ALL-OPEN ip6tables rulebook — any drift
+  # (docker ipv6:true, an IPv6 compose network, accept_ra flipped back) would
+  # silently bypass the entire containment story. Assert v6 OFF at the sysctl
+  # layer so drift cannot bring it up. If a component genuinely needs IPv6
+  # later, the rule is: keep v6 enabled but MIRROR the full IPv4 rule set into
+  # ip6tables with FORWARD policy DROP first — the rules must exist before v6
+  # traffic can.
+  - path: /etc/sysctl.d/99-asb-hardening.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      # asb sandbox egress hardening (2026-10-07): IPv6 off (the IPv4 posture —
+      # HTTP proxy allowlist + default-deny DNS gate — has no v6 counterpart;
+      # an enabled v6 with an empty ip6tables rulebook is a silent bypass).
+      net.ipv6.conf.all.disable_ipv6 = 1
+      net.ipv6.conf.default.disable_ipv6 = 1
+      net.ipv6.conf.all.forwarding = 0
+      net.ipv6.conf.eth0.accept_ra = 0
+      net.ipv6.conf.eth0.autoconf = 0
+  # Docker: pin IPv6 OFF in the daemon config so a daemon upgrade or a hand-
+  # edited config (ipv6:true, an IPv6-enabled compose network) cannot silently
+  # bring v6 networking up inside the sandbox. The file is MERGE-key (single
+  # key) — an operator extending it later keeps the ipv6 key.
+  - path: /etc/docker/daemon.json
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      {
+        "ipv6": false
+      }
 runcmd:
   # --- sudo DNS-death fix (measured on the gateway: sudo -n true = 10 s) ----
   # sudo resolves the LOCAL HOSTNAME on every invocation; without a hosts
@@ -212,6 +267,20 @@ runcmd:
   # write covers template + clones.
   - 'sed -i "/127.0.1.1/d" /etc/hosts'
   - 'echo "127.0.1.1 $(hostname)" >> /etc/hosts'
+  # --- Egress hardening apply (2026-10-07 audit) -----------------------------
+  # Apply the IPv6-off sysctl NOW (the write_files copy lands on next reboot
+  # otherwise; the template build must itself run with the hardened posture so
+  # the hash gate stamps a compliant image). Fail loudly: a sysctl that cannot
+  # apply is a template defect, not a transient.
+  - 'sysctl --system'
+  - |
+    set -eu
+    test "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" = "1"
+    test "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = "0"
+  # Docker daemon config: restart applies ipv6:false (the unit is enabled-
+  # not-started here; the restart at bake proves the JSON parses before the
+  # hash gate stamps the image).
+  - 'dockerd --validate-config --config-file /etc/docker/daemon.json 2>/dev/null || python3 -c "import json;json.load(open(\"/etc/docker/daemon.json\"))"'
   # --- Clone/seed correctness + host IP discovery (ASB PoC findings) -----------------------
   # Remove cloud-init's MAC-pinned netplan render (this boot rendered it before
   # 99-asb-disable-network-config.cfg could take effect for FUTURE boots; the file exists

@@ -133,15 +133,27 @@ func TestDiskHealth(t *testing.T) {
 
 func TestReadinessChecklistOrder(t *testing.T) {
 	checks := ReadinessChecklist("10.42.5.2")
-	if len(checks) != 4 {
-		t.Fatalf("want 4 checks")
+	// 4 base checks + 2 DNS-gate checks (§gateway 2026-10-07)
+	if len(checks) != 6 {
+		t.Fatalf("want 6 checks, got %d", len(checks))
 	}
-	if checks[0].Name != "squid-active" || checks[3].Name != "deny-fires" {
+	if checks[0].Name != "squid-active" || checks[3].Name != "deny-fires" ||
+		checks[4].Name != "dns-gate-refuses" || checks[5].Name != "dns-gate-forwards" {
 		t.Errorf("check order: %v", checks)
 	}
 	// deny-fires trusts the CA (hardware-validated)
 	if !strings.Contains(checks[3].Cmd, "--cacert /etc/squid/ssl_cert/asb-ca.pem") {
 		t.Errorf("deny probe must trust the CA: %s", checks[3].Cmd)
+	}
+	// DNS-gate checks: bounded (never hang the run), default-deny asserted
+	if !strings.Contains(checks[4].Cmd, "+time=2") || !strings.Contains(checks[5].Cmd, "+time=2") {
+		t.Errorf("dns probes must be time-bounded")
+	}
+	if !strings.Contains(checks[4].Cmd, "$RANDOM") {
+		t.Errorf("refuse probe must use a random non-allowlisted name: %s", checks[4].Cmd)
+	}
+	if !strings.Contains(checks[5].Cmd, "github.com") {
+		t.Errorf("forward probe must use a seed-allowlisted name: %s", checks[5].Cmd)
 	}
 	// short-circuit: first failure wins
 	verdicts := []ReadinessVerdict{

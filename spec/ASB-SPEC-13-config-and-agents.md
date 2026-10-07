@@ -93,3 +93,10 @@ vscode.download.prss.microsoft.com, marketplace.visualstudio.com, *.gallerycdn.v
 *.vscode-cdn.net, *.vscode-unpkg.net, www.microsoft.com, api.snapcraft.io,
 dashboard.snapcraft.io, *.snapcraftcontent.com, login.ubuntu.com.
 (Keep the exact list in one table in the code.)
+**DoH/DoT rule (2026-10-07)**: DNS-over-HTTPS/TLS provider domains (cloudflare-dns.com,
+dns.google, one.one.one.one, … — the `validateNoDohDoT` table) are NEVER allowlistable: both
+renderers (HTTP + DNS) fail loudly on them. A DoH entry would re-open the arbitrary-resolution
+channel over TLS (bypasses the dnsmasq gate entirely; indistinguishable from allowed HTTPS at
+the MITM except by SNI). Sandbox-side DoH is rejected by policy; gateway-side resolution is
+the asb answer if a component ever needs it. The same entry set renders the default-deny DNS
+gate (§gateway) — HTTP and DNS policy cannot drift apart.

@@ -25,6 +25,7 @@ type GatewayAdapter struct {
 const (
 	squidAllowlistPath   = "/etc/squid/allowlist.conf"
 	squidSecretPath      = "/etc/squid/secret.conf"
+	dnsmasqDNSAllowlist  = "/etc/dnsmasq.d/asb-allowlist.conf"
 	caPemPath            = "/etc/squid/ssl_cert/asb-ca.pem"
 	proxyPort            = "3128"
 	gatewayProbeTimeout  = 60 * time.Second
@@ -93,6 +94,41 @@ func (g *GatewayAdapter) PushAllowlistInclude(ctx context.Context, body string) 
 // PushSecretInclude: mode 0600 root:proxy (secret bytes inline; §gateway).
 func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) error {
 	return g.pushInclude(ctx, body, squidSecretPath, "0600", "root:proxy", true)
+}
+
+// PushDNSAllowlist pushes the dnsmasq include (§gateway DNS gate): the same
+// candidate-validate-swap pattern as the squid includes, with a dnsmasq
+// config-test (dnsmasq --test) instead of squid -k parse, then a dnsmasq
+// reconfigure (SIGHUP is the documented hot-reload for conf-dir files; the
+// full restart is the fallback if the daemon ever stops mid-swap).
+func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) error {
+	if err := g.Guest.pushText(ctx, []byte(body), dnsmasqDNSAllowlist+".candidate", "0644", "root:root"); err != nil {
+		return fmt.Errorf("push %s.candidate: %w", dnsmasqDNSAllowlist, err)
+	}
+	script := fmt.Sprintf(
+		"tmp=$(mktemp /tmp/dns-validate.XXXXXX); sudo cp /etc/dnsmasq.d/asb-allowlist.conf.candidate \"$tmp\"; "+
+			// dnsmasq --test validates a config file path (exits 0/1); pass the
+			// candidate DIRECTLY — it is standalone include content, no main-file
+			// rewrite needed (unlike squid's include-inside-main validation).
+			"if ! sudo dnsmasq --test \"$tmp\" >/dev/null 2>&1; then sudo dnsmasq --test \"$tmp\" 2>&1 | tail -n 5; sudo rm -f \"$tmp\"; echo VALIDATE_FAILED; exit 3; fi; "+
+			"sudo rm -f \"$tmp\"; sudo mv /etc/dnsmasq.d/asb-allowlist.conf.candidate %s; "+
+			// hot-reload: conf-dir files re-read on SIGHUP; restart only if the
+			// unit is not active (covers a stopped daemon without masking a
+			// config error as success).
+			"if systemctl is-active --quiet dnsmasq; then sudo systemctl kill -s HUP dnsmasq; else sudo systemctl restart dnsmasq; fi; "+
+			"sleep 1; systemctl is-active --quiet dnsmasq",
+		shellPath(dnsmasqDNSAllowlist))
+	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("dns-swap", script), 120*time.Second)
+	if err != nil {
+		Logf("dns-swap exec error: %v", err)
+		return err
+	}
+	if exit != 0 {
+		Logf("dns-swap FAILED exit=%d stderr=%q", exit, stderr)
+		return fmt.Errorf("dns include swap failed (exit %d): %s", exit, stderr)
+	}
+	Logf("dns-swap OK (validated via dnsmasq --test, HUP reloaded)")
+	return nil
 }
 
 // pushInclude is the include deployment pattern (§07): push <final>.candidate

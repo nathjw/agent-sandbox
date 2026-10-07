@@ -164,6 +164,12 @@ func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
 	return gateway.RenderAllowlist(entries)
 }
 
+// RenderDNSAllowlist renders the dnsmasq include from the SAME merged set
+// (§gateway DNS gate).
+func (g *createGatewayDeps) RenderDNSAllowlist(entries []string) (string, error) {
+	return gateway.RenderDNSAllowlist(entries)
+}
+
 func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingSource, sandboxIP string) (string, []string, error) {
 	src := make([]gateway.SecretSource, 0, len(bindings))
 	for _, b := range bindings {
@@ -181,6 +187,11 @@ func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingS
 
 func (g *createGatewayDeps) PushAllowlistInclude(ctx context.Context, body string) error {
 	return g.o.gwAdapter.PushAllowlistInclude(ctx, body)
+}
+
+// PushDNSAllowlist pushes the dnsmasq include (§gateway DNS gate).
+func (g *createGatewayDeps) PushDNSAllowlist(ctx context.Context, body string) error {
+	return g.o.gwAdapter.PushDNSAllowlist(ctx, body)
 }
 
 func (g *createGatewayDeps) PushSecretInclude(ctx context.Context, body string) error {

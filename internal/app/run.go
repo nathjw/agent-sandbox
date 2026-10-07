@@ -386,6 +386,19 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	}
 	refreshed = true
 	Logf("allowlist pushed (%d entries)", len(entries))
+	// DNS gate include (§gateway 2026-10-07): re-rendered + pushed on EVERY
+	// run alongside the HTTP allowlist — lockstep is the invariant (a policy
+	// edit must never leave HTTP and DNS disagreeing), and the push is cheap
+	// (staged swap + dnsmasq HUP, ~1s).
+	dnsBody, err := gateway.RenderDNSAllowlist(entries)
+	if err != nil {
+		return fmt.Errorf("dns allowlist render: %w", err)
+	}
+	if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
+		Logf("dns allowlist push FAILED: %v", err)
+		return fmt.Errorf("dns allowlist push: %w", err)
+	}
+	Logf("dns allowlist pushed (%d entries)", len(entries))
 	// agent config re-push (per-workspace gate; §11): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's

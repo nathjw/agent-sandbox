@@ -53,6 +53,25 @@ Baked env placeholders (`…-injected-by-gateway`) + the real CA cert (`asb-ca.c
 template/pushed files; the gateway injects real credentials in-flight. Node/uv/curl trust the CA
 via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env for non-login shells.
 
+## Egress hardening (2026-10-07 audit — template-baked)
+
+- **IPv6 off (defense-in-depth, Finding 2)**: `/etc/sysctl.d/99-asb-hardening.conf` sets
+  `net.ipv6.conf.{all,default}.disable_ipv6=1`, `all.forwarding=0`, `eth0.{accept_ra,autoconf}=0`;
+  applied in runcmd at bake (asserted hard — a non-applying sysctl fails the template build).
+  At audit time v6 was inert only BY ACCIDENT (no global addr, no route, empty ip6tables) —
+  any drift (docker `ipv6:true`, an IPv6 compose net, accept_ra flipped) would silently bypass
+  the IPv4 posture. If v6 is ever genuinely needed: mirror the full IPv4 ruleset into ip6tables
+  with FORWARD policy DROP FIRST — the rules must exist before v6 traffic can.
+- **Docker IPv6 pinned off**: `/etc/docker/daemon.json` bakes `{"ipv6": false}` (validated at
+  bake; merge-key for operators extending it).
+- **Mgmt NIC contributes no resolver**: `01-asb-sandbox.yaml` sets `dhcp4-overrides.use-dns:
+  false` — DNS rides the privnet resolver (gateway dnsmasq, DNS-gated §gateway) exclusively.
+- **Egress-guard hook**: `/etc/profile.d/asb-guard.sh` (best-effort, never breaks login; bounded
+  5s probes) asserts on every login and writes `/var/log/asb/egress-guard.log` (marker file,
+  last-run verdict): no global v6 addr / no v6 default route / forwarding 0; DNS allowlisted
+  resolves + random name NXDOMAIN + direct `@8.8.8.8` dropped; HTTP 403 (non-allowlisted) /
+  200 (allowlisted). Probe domains pinned to the §13 seed (github.com, mcr.microsoft.com).
+
 ## Workspace disk (guest prep — `artifacts/scripts/guest/prepare-workspace-disk.sh`)
 
 Run as root (RootBashScriptInvocation, §guest-channel) with positional args

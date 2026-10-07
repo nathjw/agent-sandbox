@@ -12,16 +12,36 @@ import (
 	"asb/internal/e2e"
 )
 
-// runNetwork covers the §22 network suite: gateway + allowlist + hostServices.
+// runNetwork covers the §22 network suite: gateway + allowlist + hostServices
+// + the default-deny DNS gate (§gateway 2026-10-07).
 func runNetwork(h *e2e.Harness) {
-	// --- vm status: 4 readiness checks pass ---
+	// --- vm status: readiness checks pass (incl. the DNS-gate pair) ---
 	st := h.Run("network-status", "", "status", h.FixtureID)
 	h.ExpectExit(st, 0, "vm status")
-	for _, check := range []string{"squid-active", "proxy-listen", "config-parse", "deny-fires"} {
+	for _, check := range []string{"squid-active", "proxy-listen", "config-parse", "deny-fires",
+		"dns-gate-refuses", "dns-gate-forwards"} {
 		line := "[" + check + "]"
 		if !strings.Contains(st.Stdout, "[ok] "+check) {
 			h.Failf("status check %s not ok (out: %s)", line, oneLineOut(st.Stdout))
 		}
+	}
+
+	// --- DNS gate end-to-end (§gateway 2026-10-07 acceptance criteria) ------
+	// From INSIDE the sandbox: allowlisted name resolves; random
+	// non-allowlisted name fails fast (NXDOMAIN/REFUSED — never a timeout);
+	// raw DNS to an external resolver is dropped by the NIC ACL.
+	dns := h.ExecIn("bash -c 'dig +time=3 +tries=1 +short github.com A | head -1; echo rc=$?'")
+	if !strings.Contains(dns.Stdout, ".") {
+		h.Failf("dns gate: allowlisted github.com did not resolve from the sandbox (out: %s)", oneLineOut(dns.Stdout))
+	}
+	rnd := fmt.Sprintf("asb-e2e-%d.invalid", time.Now().UnixNano())
+	deny := h.ExecIn(fmt.Sprintf("bash -c 'dig +time=3 +tries=1 %s A | grep -cE \"NXDOMAIN|REFUSED|SERVFAIL\" || true'", rnd))
+	if !strings.Contains(deny.Stdout, "1") {
+		h.Failf("dns gate: random name %s was not NXDOMAIN/REFUSED (channel OPEN?) (out: %s)", rnd, oneLineOut(deny.Stdout))
+	}
+	ext := h.ExecIn("bash -c 'dig +time=3 +tries=1 @8.8.8.8 +short github.com A; echo rc=$?'")
+	if strings.Contains(ext.Stdout, "rc=0") && strings.Contains(ext.Stdout, ".") {
+		h.Failf("dns gate: direct upstream @8.8.8.8 was reachable from the sandbox (NIC ACL gap)")
 	}
 
 	// --- vm gateway logs streams (traffic via exec curl) ---

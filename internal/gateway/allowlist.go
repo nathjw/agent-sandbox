@@ -23,6 +23,13 @@ const HostServicesHostname = "host.agent-sbx.internal"
 // apex-exclusion suppressed when the apex is listed exactly; UNQUOTED
 // dstdomain args (quoted tokens match literally — silently deny everything).
 func RenderAllowlist(entries []string) (string, error) {
+	// DoH/DoT guard (§gateway DNS gate): a DoH provider on the HTTP allowlist
+	// would hand the arbitrary-resolution channel back over TLS. Checked here
+	// AND in RenderDNSAllowlist (both consume the same merged set; the guard
+	// is cheap and failing loudly at render beats a silent policy hole).
+	if err := validateNoDohDoT(entries); err != nil {
+		return "", err
+	}
 	// parse all (loud errors name the entry)
 	parsed := make([]config.AllowEntry, 0, len(entries))
 	seen := map[string]bool{}

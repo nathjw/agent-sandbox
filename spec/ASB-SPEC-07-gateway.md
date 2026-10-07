@@ -92,6 +92,43 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 - dnsmasq serves the same name to the sandbox via its default hosts-serving (no `no-hosts`
   override; the file is a constant). Name records are entirely template-time; the runtime name
   path needs no pushes or restarts.
+
+## DNS gate — default-deny allowlisted resolver (2026-10-07 hardening)
+
+The sandbox's ONLY resolver is the gateway dnsmasq (:53 on privnet; the sandbox privnet netplan
+sets `nameservers: [gatewayIP]`, and the mgmt NIC DHCP contributes NO resolver — `use-dns: false`
+in both templates' mgmt netplan). Until 2026-10-07 dnsmasq forwarded EVERYTHING upstream
+(`server=1.1.1.1/8.8.8.8`), which was a complete allowlist bypass: recursive resolution of
+arbitrary attacker-chosen names (DNS-tunnel exfil, base32 labels). Now:
+
+- `internal.conf` (baked) owns interface/listen/cache only — NO upstream servers, `no-resolv`.
+- `/etc/dnsmasq.d/asb-allowlist.conf` (rendered include) owns ALL forwarding:
+  `address=/#/` catch-all (NXDOMAIN, fast — never a timeout) + `server=/<dom>/<upstream>`
+  per allowlisted domain per upstream + `log-queries` (tunnel attempts = NXDOMAIN bursts in
+  the journal; bounded by the 200M journald cap). Rendered from the SAME merged entry set as
+  the HTTP allowlist (`RenderDNSAllowlist`): trim/distinct/sort → domains (wildcards
+  apex-inclusive, port-scoped entries collapse to their host, exacts covered by wildcards
+  dropped, `host.agent-sbx.internal` excluded — it is /etc/hosts-served). Upstreams fixed:
+  1.1.1.1, 8.8.8.8 (`DNSUpstreams`; drift-proof egress-NAT path).
+- Deployment: SAME candidate-validate-swap pattern as the squid includes
+  (`PushDNSAllowlist`): push `.candidate` (0644 root:root) → `dnsmasq --test <candidate>`
+  validate → swap → HUP reconfigure (restart fallback). Pushed on create step `gateway-proxy`
+  AND on EVERY warm run alongside the HTTP allowlist — lockstep is the invariant.
+- Fail-closed: the baked placeholder include (no `server=` lines + catch-all) NXDOMAINs
+  everything until the first push lands.
+- DoH/DoT guard: `validateNoDohDoT` rejects DNS-over-HTTPS/TLS provider domains in BOTH
+  renders (HTTP + DNS) — a DoH entry on the allowlist would re-open the arbitrary-resolution
+  channel over TLS (indistinguishable from allowed HTTPS at the MITM except by SNI). DoH
+  needs resolve gateway-side, never sandbox-side.
+- Protocol coverage: the config applies to UDP AND TCP/53. The sandbox NIC ACL permits only
+  UDP/53 to the gateway, so sandbox TCP-DNS is dropped upstream of dnsmasq (truncated
+  responses needing TCP fail — accepted; allowlisted A/AAAA fit UDP).
+- Readiness + status assert the gate: `dns-gate-refuses` (random name → NXDOMAIN/REFUSED)
+  and `dns-gate-forwards` (github.com resolves) joined the 6-check list.
+- Sandbox-side assertion: `/etc/profile.d/asb-guard.sh` (best-effort, marker file
+  `/var/log/asb/egress-guard.log`) validates DNS (resolve/NXDOMAIN/direct-drop), HTTP
+  (403/200), and IPv6-off on every login.
+
 ## Gateway readiness probe (poll 1 s, deadline 30 s, first-failure short-circuit, ordered)
 
 Run on the gateway VM via SSH (user `agent`):
@@ -102,7 +139,11 @@ Run on the gateway VM via SSH (user `agent`):
    -w '%{http_code}' --max-time 5 -x http://<gatewayIp>:3128 https://probe.invalid/` → stdout
    == `403` (proves policy is live
    end-to-end)
-Timeout → typed error naming the failed check. `vm status` runs all four without
+5. dns-gate-refuses: `dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A` →
+   NXDOMAIN/REFUSED/SERVFAIL (the default-deny DNS include is live; §gateway DNS gate)
+6. dns-gate-forwards: `dig +time=2 +tries=1 @127.0.0.1 github.com A +short` → an A record
+   (the include's server= lines are live; github.com is §13-seed).
+Timeout → typed error naming the failed check. `vm status` runs all six without
 short-circuit (one row per check). `vm start` polls it for warnings only (never fails start).
 
 ## Gateway disk health (warnings on start/status)

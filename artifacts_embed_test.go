@@ -31,6 +31,7 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"scripts/hyperv/teardown-sandbox.ps1",
 		"scripts/windows/free-drive-letter.ps1",
 		"scripts/windows/resolve-local-path.ps1",
+		"shared/asb-guard.sh",
 		"shared/asb-sql.sh",
 		"shared/setup-sql.sh",
 		"shared/workspace-CLAUDE.md",

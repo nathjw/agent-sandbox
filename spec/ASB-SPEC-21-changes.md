@@ -3,6 +3,58 @@
 Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
 Every future spec edit appends here — this is what keeps changes simple and complete.
 
+## 2026-10-07 — Egress hardening: default-deny DNS gate + IPv6 assertions (§07/§08/§13)
+
+- Finding 1 (HIGH, audit): the gateway dnsmasq forwarded EVERYTHING upstream
+  (`server=1.1.1.1/8.8.8.8` in the baked `internal.conf`) — recursive resolution of arbitrary
+  names was a complete HTTP-allowlist bypass (DNS-tunnel exfil; verified: `dig
+  tunnel-test.example.com` submitted for upstream recursion while HTTP 403'd).
+  FIX: dnsmasq is now a default-deny allowlist forwarder.
+  - gateway template: `internal.conf` stripped of the bare `server=` lines (interface/cache
+    only + `no-resolv`); new fail-closed `/etc/dnsmasq.d/asb-allowlist.conf` placeholder
+    (`address=/#/` + `log-queries`, no servers → everything NXDOMAIN until pushed).
+  - `internal/gateway/dns_allowlist.go` (NEW): `RenderDNSAllowlist` renders the include from
+    the SAME merged entry set as the HTTP allowlist (wildcards apex-inclusive `/.dom/`,
+    port-scoped entries collapse to host, wildcard-covered exacts dropped,
+    host.agent-sbx.internal excluded — /etc/hosts-served); `address=/#/` catch-all first
+    (NXDOMAIN fast, most-specific server= beats it), `log-queries` for tunnel-attempt
+    detection; upstreams fixed 1.1.1.1/8.8.8.8 (`DNSUpstreams`). Byte-deterministic.
+  - `internal/gateway/doh_guard.go` (NEW): `validateNoDohDoT` rejects DoH/DoT provider
+    domains in BOTH renders (HTTP + DNS; wildcards too) — a DoH entry would re-open the
+    channel over TLS (bypasses dnsmasq; indistinguishable from allowed HTTPS except by SNI).
+  - Deployment rides the §07 include pattern: `GatewayAdapter.PushDNSAllowlist` (candidate →
+    `dnsmasq --test` validate → swap → HUP, restart fallback); create step `gateway-proxy`
+    pushes it right after the HTTP allowlist; warm refresh re-renders + pushes on EVERY run
+    (lockstep with HTTP — no hash gate, convergence).
+  - Pipeline `GatewayDeps` gained `RenderDNSAllowlist` + `PushDNSAllowlist` (create fake
+    updated; call order pinned in TestPipelineOrder).
+  - Readiness list 4 → 6 checks (`dns-gate-refuses`: random name → NXDOMAIN/REFUSED;
+    `dns-gate-forwards`: github.com resolves; both time-bounded 2s); `ReadinessScript`
+    extended; `vm status` walks all six; e2e `network` suite asserts the three §gateway
+    acceptance criteria in-sandbox (resolve / NXDOMAIN / direct @8.8.8.8 dropped).
+- Finding 2 (MEDIUM, audit): IPv6 filtering was an empty shell (all ip6tables chains empty,
+  FORWARD ACCEPT) — v6 inert only by accident. FIX (sandbox template, defense-in-depth):
+  - `/etc/sysctl.d/99-asb-hardening.conf` baked: `net.ipv6.conf.{all,default}.disable_ipv6=1`,
+    `all.forwarding=0`, `eth0.{accept_ra,autoconf}=0`; applied at bake in runcmd with a HARD
+    assert (`/proc/sys` values must read 1/0 — a non-applying sysctl fails the template build).
+  - `/etc/docker/daemon.json` baked `{"ipv6": false}` (validated at bake via
+    dockerd --validate-config, JSON-parse fallback) — daemon upgrades/config drift cannot
+    silently enable v6 networking.
+  - If v6 is ever needed: mirror the full IPv4 ruleset into ip6tables + FORWARD DROP FIRST
+    (spec §08) — rules must exist before v6 traffic can.
+- Sandbox resolver hygiene: `01-asb-sandbox.yaml` mgmt netplan gained
+  `dhcp4-overrides.use-dns: false` (mirrors the gateway's own mgmt NIC) — the DHCP-provided
+  resolver would be a second, ungated resolver path.
+- `dnsutils` added to the sandbox packages (dig probes for the guard hook).
+- `spec/artifacts/shared/asb-guard.sh` (NEW) + `/etc/profile.d/asb-guard.sh`: best-effort
+  login hook (never breaks login; 5s-bounded probes) asserting the FULL posture and writing
+  `/var/log/asb/egress-guard.log` (marker file, last-run VERDICT): v6 no-global-addr /
+  no-default-route / forwarding-0; DNS allowlisted-resolves / random-NXDOMAIN /
+  direct-dropped; HTTP 403/200 regression guard. Probe domains pinned to the §13 seed.
+- Embed parity test gained `shared/asb-guard.sh`; `cmd/tplcheck` re-run (both templates
+  render + parse). Specs amended: §07 (DNS gate section + 6-check readiness), §08 (egress
+  hardening section), §13 (DoH/DoT rule).
+
 ## 2026-10-06 — CLI rebuilt on cobra + fang (flat verb tree; §25)
 
 - github.com/spf13/cobra v1.10.2 + github.com/charmbracelet/fang v1.0.0 added; the

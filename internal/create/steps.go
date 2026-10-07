@@ -286,6 +286,16 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 	if err := c.Gateway.PushAllowlistInclude(ctx, body); err != nil {
 		return fmt.Errorf("allowlist push: %w", err)
 	}
+	// DNS gate include (§gateway 2026-10-07): the SAME merged entry set
+	// rendered for dnsmasq — HTTP and DNS policy cannot drift apart. Pushed
+	// BEFORE readiness so the sandbox's first resolution already runs gated.
+	dnsBody, err := c.Gateway.RenderDNSAllowlist(entries)
+	if err != nil {
+		return fmt.Errorf("dns allowlist render: %w", err)
+	}
+	if err := c.Gateway.PushDNSAllowlist(ctx, dnsBody); err != nil {
+		return fmt.Errorf("dns allowlist push: %w", err)
+	}
 	// merged secret include (single-pass) + stamp secretsHash
 	secretBody, warnings, err := c.Gateway.RenderSecretInclude(c.secretSources, c.SandboxIP)
 	if err != nil {

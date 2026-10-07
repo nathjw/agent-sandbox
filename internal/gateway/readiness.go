@@ -37,6 +37,24 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "403" },
 			Desc: "bumped HTTPS deny returns 403 (policy live end-to-end)",
 		},
+		{
+			// DNS gate (§gateway 2026-10-07): dnsmasq must REFUSE a
+			// non-allowlisted name (the default-deny include is live). Fast-fail
+			// NXDOMAIN/REFUSED — never a timeout.
+			Name: "dns-gate-refuses",
+			Cmd:  "dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A | grep -qE 'NXDOMAIN|REFUSED|SERVFAIL' && echo pass || echo fail",
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
+			Desc: "DNS gate refuses non-allowlisted names (default-deny include live)",
+		},
+		{
+			// DNS gate forward path: an allowlisted name (github.com is in the
+			// §13 seed) resolves through dnsmasq — proves the include's server=
+			// lines are live, not just the catch-all.
+			Name: "dns-gate-forwards",
+			Cmd:  "dig +time=2 +tries=1 @127.0.0.1 github.com A +short | grep -qE '^[0-9]+\\.' && echo pass || echo fail",
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
+			Desc: "DNS gate forwards allowlisted names (github.com)",
+		},
 	}
 }
 
@@ -60,6 +78,10 @@ ss -ltn 'sport = :3128' 2>/dev/null | grep -q ':3128' && echo "CHECK proxy-liste
 if squid -k parse >/dev/null 2>&1; then echo "CHECK config-parse pass"; else echo "CHECK config-parse fail"; fi
 code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' --max-time 5 -x http://%s:3128 https://probe.invalid/ 2>/dev/null)
 [ "$code" = "403" ] && echo "CHECK deny-fires pass" || echo "CHECK deny-fires fail code=$code"
+# DNS gate (§gateway 2026-10-07): catch-all refuses a random name; allowlisted
+# github.com (§13 seed) still forwards. Bounded probes — never hang the run.
+if dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A 2>/dev/null | grep -qE 'NXDOMAIN|REFUSED|SERVFAIL'; then echo "CHECK dns-gate-refuses pass"; else echo "CHECK dns-gate-refuses fail"; fi
+if dig +time=2 +tries=1 @127.0.0.1 github.com A +short 2>/dev/null | grep -qE '^[0-9]+\.'; then echo "CHECK dns-gate-forwards pass"; else echo "CHECK dns-gate-forwards fail"; fi
 exit 0
 `, gatewayIP)
 }
@@ -69,7 +91,7 @@ exit 0
 // Unknown/missing lines → a synthetic config-parse failure (never silently
 // pass: an empty output means the exec itself failed).
 func ReadinessVerdictFromScript(out string) error {
-	want := []string{"squid-active", "proxy-listen", "config-parse", "deny-fires"}
+	want := []string{"squid-active", "proxy-listen", "config-parse", "deny-fires", "dns-gate-refuses", "dns-gate-forwards"}
 	seen := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(strings.TrimSpace(line))

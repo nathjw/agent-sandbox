@@ -166,11 +166,15 @@ type ExecResult struct {
 	Stderr   string
 }
 
-// GatewayDeps configures the gateway VM (§07/§08).
+// GatewayDeps configures the gateway VM (§07/§08). PushDNSAllowlist is the
+// default-deny DNS gate (§gateway 2026-10-07): the dnsmasq include rendered
+// from the SAME merged entry set as the HTTP allowlist.
 type GatewayDeps interface {
 	RenderAllowlist(entries []string) (string, error)
+	RenderDNSAllowlist(entries []string) (string, error)
 	RenderSecretInclude(bindings []SecretBindingSource, sandboxIP string) (string, []string, error)
 	PushAllowlistInclude(ctx context.Context, body string) error
+	PushDNSAllowlist(ctx context.Context, body string) error
 	PushSecretInclude(ctx context.Context, body string) error
 	ReadinessProbe(ctx context.Context) error
 	InstallCA(ctx context.Context) error

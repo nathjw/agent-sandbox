@@ -84,12 +84,20 @@ func (g *fakeGateway) RenderAllowlist(entries []string) (string, error) {
 	g.f.log("render-allowlist")
 	return "allowlist-body", nil
 }
+func (g *fakeGateway) RenderDNSAllowlist(entries []string) (string, error) {
+	g.f.log("render-dns-allowlist")
+	return "dns-allowlist-body", nil
+}
 func (g *fakeGateway) RenderSecretInclude(b []SecretBindingSource, ip string) (string, []string, error) {
 	g.f.log("render-secrets")
 	return "secret-body", nil, nil
 }
 func (g *fakeGateway) PushAllowlistInclude(ctx context.Context, body string) error {
 	g.f.log("push-allowlist")
+	return nil
+}
+func (g *fakeGateway) PushDNSAllowlist(ctx context.Context, body string) error {
+	g.f.log("push-dns-allowlist")
 	return nil
 }
 func (g *fakeGateway) PushSecretInclude(ctx context.Context, body string) error {
@@ -186,7 +194,8 @@ func TestPipelineOrder(t *testing.T) {
 		"gw-exec", // detached netplan apply
 		"gw-exec", // route-settle poll
 		"gw-script:scripts/guest/apply-egress-masquerade.sh 00:15:5d:01:23:45",
-		"gw-ca", "render-allowlist", "push-allowlist", "render-secrets", "push-secrets", "readiness",
+		"gw-ca", "render-allowlist", "push-allowlist", "render-dns-allowlist", "push-dns-allowlist",
+		"render-secrets", "push-secrets", "readiness",
 		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "sbx-exec", // apply + settle poll
 		"proxy-env", "ca-trust",
 		"git-identity", "firewall",

@@ -90,15 +90,13 @@ write_files:
   # dnsmasq config — `privnet` is the static interface name the orchestrator's
   # netplan push will assign to the Internal vSwitch NIC. dnsmasq still SERVES the
   # sandbox on privnet (`interface=privnet` + `bind-dynamic` so it starts even if
-  # the interface isn't up yet on the clone's first boot); it only FORWARDS upstream
-  # to fixed public resolvers.
-  #
-  # Upstream resolution FORWARDS ONLY to the public resolvers 1.1.1.1 (Cloudflare)
-  # and 8.8.8.8 (Google), reached over the CLI-owned egress NAT via the gateway's
-  # egress-NIC default route. `no-resolv` stops dnsmasq reading /etc/resolv.conf so
-  # it never inherits the host-provided DNS — the egress NAT path is drift-proof
-  # because the egress NAT's host vNIC IP never changes. Trade-off accepted: no
-  # VPN-internal name resolution — the gateway only needs public endpoints.
+  # the interface isn't up yet on the clone's first boot). It NEVER forwards
+  # upstream on its own: upstream forwarding is owned ENTIRELY by the rendered
+  # /etc/dnsmasq.d/asb-allowlist.conf include (the default-deny DNS gate, §gateway).
+  # `no-resolv` stops dnsmasq reading /etc/resolv.conf so it can never inherit the
+  # host-provided DNS or any other resolver — with no bare `server=` and no resolv
+  # source, the unrendered include fails CLOSED (everything NXDOMAIN until the
+  # allowlist push lands).
   - path: /etc/dnsmasq.d/internal.conf
     permissions: "0o644"
     owner: root:root
@@ -106,9 +104,24 @@ write_files:
       interface=privnet
       bind-dynamic
       no-resolv
-      server=1.1.1.1
-      server=8.8.8.8
       cache-size=1000
+
+  # Fail-closed DNS allowlist placeholder — until the orchestrator's push
+  # lands (create step gateway-proxy), dnsmasq has NO upstream servers and
+  # NO forwarding rules: every query returns NXDOMAIN (the `address=/#/`
+  # catch-all below makes that explicit and fast rather than implicit).
+  # Must mirror the include contract of the rendered include (same file name,
+  # same directive vocabulary) so a swapped-in render is byte-compatible.
+  - path: /etc/dnsmasq.d/asb-allowlist.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      # asb DNS allowlist — FAIL-CLOSED placeholder until the policy pusher
+      # pushes the per-sandbox render on first vm new (§gateway DNS gate).
+      # No server= lines: nothing is forwarded upstream; the catch-all
+      # NXDOMAINs everything. The rendered include (same path) replaces this.
+      address=/#/
+      log-queries
 
   # Squid main config — bakes the hardware-validated shape. The two include files
   # below (allowlist.conf + secret.conf) ship as deny-all placeholders so the
