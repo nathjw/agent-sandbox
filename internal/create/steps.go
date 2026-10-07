@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -215,7 +214,7 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 		run = c.Guest.SandboxExec
 	}
 	res, err := run(ctx, []string{"bash", "-lc", cmd}, 60*time.Second)
-	fmt.Fprintf(os.Stderr, "[debug] netplan apply rc=%d out=%q err=%q cmderr=%v\n",
+	c.Console.Info("[debug] netplan apply rc=%d out=%q err=%q cmderr=%v",
 		res.ExitCode, res.Stdout, res.Stderr, err)
 	if err != nil {
 		return fmt.Errorf("detached netplan apply: %w", err)
@@ -233,7 +232,7 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	for {
 		r, perr := run(ctx, []string{"bash", "-lc", probe}, 15*time.Second)
 		if perr == nil && r.ExitCode == 0 {
-			fmt.Fprintf(os.Stderr, "[debug] settle poll passed: %v\n", wants)
+			c.Console.Info("[debug] settle poll passed: %v", wants)
 			return nil
 		}
 		if time.Now().After(deadline) {
