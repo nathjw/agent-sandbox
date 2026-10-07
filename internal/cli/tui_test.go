@@ -7,27 +7,30 @@ import (
 	"testing"
 )
 
-// TestTaskDebugEcho pins the --debug contract: with SetDebug(true), every
-// line routed into the active task view is ALSO echoed plainly to stdout —
-// the rolling 4-line view drops history, the echo does not (§23 timing).
-func TestTaskDebugEcho(t *testing.T) {
+// TestTaskDebugPlainMode pins the --debug contract: Task runs PLAIN under
+// debug (no rolling view) — every line reaches stdout, nothing is dropped
+// (§23 timing history), and there is no interleaved TUI frame to corrupt it.
+func TestTaskDebugPlainMode(t *testing.T) {
 	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
 	c.SetDebug(true)
-	c.Task("Preparing sandbox 'x'", func(th *TaskHandle) error {
+	err := c.Task("Preparing sandbox 'x'", func(th *TaskHandle) error {
 		for i := 1; i <= 6; i++ {
 			th.Line("step %d done", i)
 		}
 		return nil
 	})
+	if err != nil {
+		t.Fatalf("task failed: %v", err)
+	}
 	out := c.Out.(*strings.Builder).String()
 	for i := 1; i <= 6; i++ {
 		if !strings.Contains(out, fmt.Sprintf("step %d done", i)) {
-			t.Fatalf("debug echo lost line %d:\n%s", i, out)
+			t.Fatalf("debug plain output lost line %d:\n%s", i, out)
 		}
 	}
-	// without debug, the rolling view swallows history (echo off, and the
-	// plain-mode direct-print path doesn't apply since stderr is... a Builder,
-	// i.e. non-tty → plain mode anyway; so pin the tty-echo difference only)
+	if strings.Contains(c.Err.(*strings.Builder).String(), "✓") {
+		t.Fatal("debug mode must not render a TUI frame on stderr")
+	}
 }
 
 func TestParseStatusLine(t *testing.T) {

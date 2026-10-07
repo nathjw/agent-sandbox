@@ -36,24 +36,15 @@ type TaskHandle struct {
 	ch       chan taskMsg // nil = plain mode (direct console lines)
 	console  *Console
 	lastEmit time.Time // plain-mode progress throttle
-	echo     bool      // --debug: also print every line to stdout (full history)
 }
 
 // Line reports a mid-flight status line. Lines carrying a percent pattern
 // (base-image download, qemu-img -p convert) are converted into progress
-// updates; everything else is shown as-is. With echo (--debug) every line is
-// ALSO printed plainly to stdout so the full history survives the rolling
-// task view.
+// updates; everything else is shown as-is.
 func (t *TaskHandle) Line(format string, args ...any) {
 	msg := format
 	if len(args) > 0 { // pre-formatted strings must survive a second % pass
 		msg = fmt.Sprintf(format, args...)
-	}
-	t.mu.Lock()
-	echo := t.echo
-	t.mu.Unlock()
-	if echo {
-		fmt.Fprintf(t.console.Out, "%s\n", msg)
 	}
 	if pct, text, ok := parseStatusLine(msg); ok {
 		t.Progress(pct, text)
@@ -99,20 +90,19 @@ func (t *TaskHandle) send(m taskMsg) bool {
 	return true
 }
 
-// Task runs fn under the task UI (or plain lines when stderr is not a tty).
-// While the TUI is active, console writes (Info/Warn/Step) are routed into
-// the task view as status lines; plain mode keeps direct printing.
-// Under --debug (Console.SetDebug) every routed line is ALSO echoed plainly
-// to stdout, so debug history (§23 timing lines) survives the rolling view.
-// fn's error is returned unchanged.
+// Task runs fn under the task UI (or plain lines when stderr is not a tty,
+// or ALWAYS under --debug: the full history of [step] lines and §23 timing
+// output is the point of debug mode, so no rolling view). While the TUI is
+// active, console writes (Info/Warn/Step) route into the task view as status
+// lines. fn's error is returned unchanged; fn runs exactly once.
 func (c *Console) Task(label string, fn func(t *TaskHandle) error) error {
-	if !isTTYWriter(c.Err) {
+	if c.debug || !isTTYWriter(c.Err) {
 		c.Info("%s", label)
 		return fn(&TaskHandle{console: c, lastEmit: time.Now().Add(-2 * time.Second)})
 	}
 
 	ch := make(chan taskMsg, 128)
-	t := &TaskHandle{ch: ch, console: c, lastEmit: time.Now(), echo: c.debug}
+	t := &TaskHandle{ch: ch, console: c, lastEmit: time.Now()}
 	c.setActive(t)
 	defer c.setActive(nil)
 
