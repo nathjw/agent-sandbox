@@ -159,6 +159,7 @@ Sandbox '<id>' is ready.
   workspace    default → /data/workspace/default  (agent: claude)
                host: C:\repos\my-project
   ssh          ssh -i "<key>" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL
+                 -o ServerAliveInterval=30 -o ServerAliveCountMax=6
                  agent@<sandboxVm>.mshome.net
   next         asb run <id>            (launch the workspace agent)
                asb run <id> -- -c      (forward args to the agent)

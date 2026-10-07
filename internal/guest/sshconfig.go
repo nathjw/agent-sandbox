@@ -29,6 +29,10 @@ const (
 )
 
 // RenderSSHBlock renders the per-sandbox block (exact text, §09).
+// ServerAliveInterval 30 keeps traffic flowing through the mgmt NIC's
+// stateful ACL (IdleSessionTimeout 3600: an idle flow state entry expires
+// after 1h and packets are then silently dropped — an idle session would
+// freeze); CountMax 6 (~3 min of dead air) detects a dead VM promptly.
 func RenderSSHBlock(alias, vmName, keyPath string) string {
 	return fmt.Sprintf(`%s
 Host %s
@@ -38,12 +42,15 @@ Host %s
     IdentitiesOnly yes
     StrictHostKeyChecking no
     UserKnownHostsFile NUL
+    ServerAliveInterval 30
+    ServerAliveCountMax 6
 %s`, sshBlockStart, alias, vmName, keyPath, sshBlockEnd)
 }
 
 // SSHOneLiner is the connection one-liner printed by vm ssh/banner.
+// Keepalives match RenderSSHBlock (stateful ACL idle timeout, §05).
 func SSHOneLiner(keyPath, vmName string) string {
-	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@%s.mshome.net`,
+	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@%s.mshome.net`,
 		keyPath, vmName)
 }
 

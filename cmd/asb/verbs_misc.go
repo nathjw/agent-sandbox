@@ -154,8 +154,12 @@ func runSSHInteractive(keyPath, vmName, inner string) int {
 
 func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	ssh := findSSH()
+	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (§05
+	// IdleSessionTimeout 3600) so an idle shell/run session never freezes,
+	// and detects a dead VM within ~3 min.
 	cmd := execCmd(ssh, "-t", "-i", keyPath,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
 		"agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

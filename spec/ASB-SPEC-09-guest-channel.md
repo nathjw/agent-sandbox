@@ -32,9 +32,15 @@
       IdentitiesOnly yes
       StrictHostKeyChecking no
       UserKnownHostsFile NUL
+      ServerAliveInterval 30
+      ServerAliveCountMax 6
   # End asb
   ```
-  Pruned on `vm delete` (marker-block delete).
+  Pruned on `vm delete` (marker-block delete). The keepalive options (2026-10-07)
+  refresh the mgmt-NIC stateful ACL flow entry (§05 `-IdleSessionTimeout 3600`) —
+  without them an idle session's flow state expires after 1h and subsequent packets
+  are silently dropped (session freezes, no disconnect). CountMax 6 ≈ 3 min dead-air
+  detection when the VM is actually gone.
 
 ## The FOUR guest invocation shapes (choosing wrong breaks scripts)
 

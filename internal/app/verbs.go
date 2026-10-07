@@ -379,6 +379,7 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	}
 	cmd := exec.Command(ssh, "-t", "-i", keyPath,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
 		"agent@"+target,
 		"bash", "-lc", guest.POSIXSingleQuote(inner))
 	cmd.Stdin = os.Stdin

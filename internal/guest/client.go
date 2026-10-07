@@ -45,6 +45,10 @@ func Dial(ctx context.Context, host string, port int, user string, privKey []byt
 	}
 	tcpConn := conn.(*net.TCPConn)
 	_ = tcpConn.SetKeepAlive(true)
+	// 30s TCP keepalive: refreshes the stateful ACL flow entry (§05
+	// IdleSessionTimeout 3600) even when the session is idle (gateway logs
+	// tail), so long-lived in-process sessions never idle out of the mgmt path.
+	_ = tcpConn.SetKeepAlivePeriod(30 * time.Second)
 	c, chans, reqs, err := gossh.NewClientConn(conn, net.JoinHostPort(host, fmt.Sprintf("%d", port)), cfg)
 	if err != nil {
 		_ = conn.Close()

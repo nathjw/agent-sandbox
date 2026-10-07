@@ -147,7 +147,10 @@ func TestSSHBlockLifecycle(t *testing.T) {
 
 func TestSSHOneLiner(t *testing.T) {
 	got := SSHOneLiner(`C:\k`, "vm1")
-	want := `ssh -i "C:\k" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@vm1.mshome.net`
+	// keepalives pinned (2026-10-07): ServerAlive 30s×6 refreshes the mgmt
+	// NIC stateful ACL entry (§05 IdleSessionTimeout 3600) so idle sessions
+	// don't freeze after 1h.
+	want := `ssh -i "C:\k" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@vm1.mshome.net`
 	if got != want {
 		t.Errorf("one-liner = %s", got)
 	}
