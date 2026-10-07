@@ -384,7 +384,11 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	// leave a blank line after the agent session so the next shell prompt
+	// starts clean (the agent may leave the cursor mid-line).
+	fmt.Fprintln(os.Stdout)
+	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()
 		}

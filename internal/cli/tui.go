@@ -126,6 +126,9 @@ func (c *Console) Task(label string, fn func(t *TaskHandle) error) error {
 		c.Info("%s", label)
 		return <-errCh
 	}
+	// always leave a blank line after the task's final frame so the next
+	// shell prompt / verb output starts clean.
+	fmt.Fprint(c.Err, "\n")
 	return <-errCh
 }
 
