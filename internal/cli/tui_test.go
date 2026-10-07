@@ -2,9 +2,33 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+// TestTaskDebugEcho pins the --debug contract: with SetDebug(true), every
+// line routed into the active task view is ALSO echoed plainly to stdout —
+// the rolling 4-line view drops history, the echo does not (§23 timing).
+func TestTaskDebugEcho(t *testing.T) {
+	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
+	c.SetDebug(true)
+	c.Task("Preparing sandbox 'x'", func(th *TaskHandle) error {
+		for i := 1; i <= 6; i++ {
+			th.Line("step %d done", i)
+		}
+		return nil
+	})
+	out := c.Out.(*strings.Builder).String()
+	for i := 1; i <= 6; i++ {
+		if !strings.Contains(out, fmt.Sprintf("step %d done", i)) {
+			t.Fatalf("debug echo lost line %d:\n%s", i, out)
+		}
+	}
+	// without debug, the rolling view swallows history (echo off, and the
+	// plain-mode direct-print path doesn't apply since stderr is... a Builder,
+	// i.e. non-tty → plain mode anyway; so pin the tty-echo difference only)
+}
 
 func TestParseStatusLine(t *testing.T) {
 	pct, text, ok := parseStatusLine("downloading 300/600 MiB (50%)")

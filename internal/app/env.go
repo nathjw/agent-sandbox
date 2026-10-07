@@ -42,7 +42,9 @@ func ResolveEnv(debugFlag bool) *Env {
 	}
 	debug := debugFlag || os.Getenv("ASB_DEBUG") == "1"
 	globalEnvStateRoot = root
-	return &Env{StateRoot: root, Debug: debug, Console: cli.NewConsole()}
+	c := cli.NewConsole()
+	c.SetDebug(debug)
+	return &Env{StateRoot: root, Debug: debug, Console: c}
 }
 
 // GuardPlatform enforces Windows-only (§overview: every verb exits early,

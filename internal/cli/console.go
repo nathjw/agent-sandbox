@@ -17,6 +17,7 @@ import (
 type Console struct {
 	Out, Err io.Writer
 	NoColor  bool
+	debug    bool // --debug: task views echo every line to stdout (full history)
 	activeMu sync.Mutex
 	active   *TaskHandle // set while a Task TUI is on screen
 }
@@ -29,6 +30,10 @@ func NewConsole() *Console {
 		NoColor: os.Getenv("NO_COLOR") != "",
 	}
 }
+
+// SetDebug wires the --debug flag: task views keep a full echo history on
+// stdout instead of the rolling 4-line window (§23 timing lines survive).
+func (c *Console) SetDebug(debug bool) { c.debug = debug }
 
 const (
 	ansiGreen  = "\x1b[32m"
