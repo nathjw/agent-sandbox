@@ -108,6 +108,18 @@ write_files:
       # (/usr/share/dotnet, symlinked to /usr/local/bin/dotnet). Both are genuine constants.
       export DOTNET_ROOT=/usr/share/dotnet
       export PATH="$PATH:/home/agent/.dotnet/tools"
+      # Go + Rust toolchains (installed in runcmd to /usr/local): /usr/local/bin
+      # already carries the go/gofmt + cargo/rustc/rustup shims, but the
+      # build-caches must live under the AGENT's home so workspaces stay
+      # self-contained and the immutable /usr/local tree stays read-only in
+      # practice. GOROOT is auto-detected by the go binary; GOPATH is the
+      # standard ~agent/go. Rust uses the unmanaged container layout baked by
+      # rustup (RUSTUP_HOME/CARGO_HOME); without them exported, a rustup shim
+      # cannot locate its toolchain when invoked from a non-login session.
+      export GOPATH="/home/agent/go"
+      export PATH="$PATH:/home/agent/go/bin"
+      export RUSTUP_HOME=/usr/local/rustup
+      export CARGO_HOME=/usr/local/cargo
       export VM_SANDBOX=true
       export SQL_IntegrationTest_Instance=localhost
       export SQL_IntegrationTest_Username=sa
@@ -245,6 +257,59 @@ runcmd:
 
   # pnpm via npm.
   - 'npm install -g pnpm'
+
+  # Go SDK — pinned go1.27.1 tarball from go.dev/dl (vendor-official), SHA-256
+  # verified per-arch before extraction. Installs to /usr/local/go (the
+  # documented tarball default); /usr/local/bin symlinks put go/gofmt on the
+  # standard PATH without an env-file dependency. Pinned because the template
+  # is an immutable image (freshness is hash-driven, not self-updating).
+  # Version bump: https://go.dev/VERSION?m=text → update the version in BOTH
+  # sha256 cases below (hashes from https://dl.google.com/go/<tarball>.sha256).
+  - |
+    set -eu
+    arch=$(dpkg --print-architecture)
+    case $arch in
+      amd64) goarch=amd64; gosha=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445;;
+      arm64) goarch=arm64; gosha=3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec;;
+      *) echo "unsupported arch $arch for go install"; exit 1;;
+    esac
+    tar=go1.27.1.linux-${goarch}.tar.gz
+    curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/${tar}"
+    echo "${gosha}  /tmp/go.tgz" | sha256sum --check --strict
+    rm -rf /usr/local/go
+    tar -C /usr/local -xzf /tmp/go.tgz
+    rm -f /tmp/go.tgz
+    ln -sf /usr/local/go/bin/go /usr/local/bin/go
+    ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+    go version
+
+  # Rust — pinned rustup-init (0.100.0), SHA-256 verified per-arch, then a
+  # NON-INTERACTIVE system-wide install with the unmanaged container layout:
+  # RUSTUP_HOME=/usr/local/rustup, CARGO_HOME=/usr/local/cargo (documented
+  # rustup container pattern). --profile minimal skips docs (image size);
+  # --no-modify-path because asb-env.sh owns PATH (cargo/rustc shims are
+  # symlinked into /usr/local/bin directly). Toolchain = stable at bake time.
+  # Version bump: hashes from
+  # https://static.rust-lang.org/rustup/dist/<triple>/rustup-init.sha256.
+  - |
+    set -eu
+    arch=$(dpkg --print-architecture)
+    case $arch in
+      amd64) triple=x86_64-unknown-linux-gnu; rsha=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71;;
+      arm64) triple=aarch64-unknown-linux-gnu; rsha=15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433;;
+      *) echo "unsupported arch $arch for rust install"; exit 1;;
+    esac
+    curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/dist/${triple}/rustup-init"
+    echo "${rsha}  /tmp/rustup-init" | sha256sum --check --strict
+    chmod 0755 /tmp/rustup-init
+    export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+    /tmp/rustup-init -y --default-toolchain stable --profile minimal --no-modify-path
+    rm -f /tmp/rustup-init
+    chmod -R a+rX /usr/local/rustup /usr/local/cargo
+    ln -sf /usr/local/cargo/bin/rustc /usr/local/bin/rustc
+    ln -sf /usr/local/cargo/bin/cargo /usr/local/bin/cargo
+    ln -sf /usr/local/cargo/bin/rustup /usr/local/bin/rustup
+    cargo --version
 
   # uv via the OFFICIAL astral.sh installer.
   # Env vars (https://docs.astral.sh/uv/reference/installer/):

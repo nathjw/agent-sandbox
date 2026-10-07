@@ -146,9 +146,13 @@ func runCore(h *e2e.Harness) {
 		pnpm --version >/dev/null 2>&1 && echo pnpm-ok;
 		uv --version >/dev/null 2>&1 && echo uv-ok;
 		pwsh --version >/dev/null 2>&1 && echo pwsh-ok;
-		csharpier --version >/dev/null 2>&1 && echo csharpier-ok'`)
+		csharpier --version >/dev/null 2>&1 && echo csharpier-ok;
+		go version >/dev/null 2>&1 && echo go-ok;
+		cargo --version >/dev/null 2>&1 && echo cargo-ok;
+		rustc --version >/dev/null 2>&1 && echo rustc-ok'`)
 	for _, mark := range []string{"docker-ok", "sql-image-ok", "claude-ok", "dotnet-ok", "node-ok",
-		"terraform-ok", "gh-ok", "pnpm-ok", "uv-ok", "pwsh-ok", "csharpier-ok"} {
+		"terraform-ok", "gh-ok", "pnpm-ok", "uv-ok", "pwsh-ok", "csharpier-ok",
+		"go-ok", "cargo-ok", "rustc-ok"} {
 		if !strings.Contains(out, mark) {
 			h.Failf("toolchain missing %s (out: %s)", mark, oneLineOut(out))
 		}

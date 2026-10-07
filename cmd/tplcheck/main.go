@@ -1,0 +1,84 @@
+package main
+
+// Render-then-parse check for BOTH cloud-init templates (run on template
+// edits): expands each through the real renderer (includes + pubkey token)
+// and parses the result as YAML, catching indent/tab/format errors before a
+// 20-minute template build fails on them.
+//
+//	go run ./cmd/tplcheck
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+
+	"asb/internal/app"
+	"asb/internal/artifacts"
+
+	"gopkg.in/yaml.v3"
+)
+
+func main() {
+	var root fs.FS = app.Artifacts()
+	failed := false
+	for _, name := range []string{
+		"sandbox-template.user-data.yaml.template",
+		"gateway-template.user-data.yaml.template",
+	} {
+		if err := check(name, root); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			failed = true
+		}
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+func check(name string, root fs.FS) error {
+	file, err := fs.ReadFile(root, name)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+	raw, err := artifacts.Render(string(file), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
+	if err != nil {
+		return fmt.Errorf("render: %w", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		fmt.Fprintf(os.Stderr, "---\n%s\n", snippet(raw))
+		return fmt.Errorf("yaml parse: %w", err)
+	}
+	keys := make([]string, 0, len(doc))
+	for k := range doc {
+		keys = append(keys, k)
+	}
+	fmt.Printf("%s: renders + parses as YAML OK (%d bytes; keys: %v)\n", name, len(raw), keys)
+	return nil
+}
+
+// snippet prints the lines around the first error location reported by yaml.
+func snippet(s string) string {
+	const max = 40
+	lines := splitLines(s)
+	if len(lines) > max {
+		lines = lines[:max]
+	}
+	out := ""
+	for i, l := range lines {
+		out += fmt.Sprintf("%4d: %s\n", i+1, l)
+	}
+	return out
+}
+
+func splitLines(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
