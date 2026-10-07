@@ -2,8 +2,11 @@
 package main
 
 import (
+	"fmt"
+
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/state"
 
 	"github.com/spf13/cobra"
 )
@@ -28,10 +31,10 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
 	// §11 step 2.5 pinned order: hostServices pre-check BEFORE any VM start.
-	// The flow's vmrun implements the full sequence with that ordering.
-	st, err := flow.RunInteractive(ctxOf(), app.RunOptions{
-		ID: idResolved, Workspace: wsName, AgentArgs: fwd, Launch: true,
-	})
+	// The flow's RunInteractive implements the full sequence with that
+	// ordering; a tty gets the task TUI (spinner + live [step-id] lines),
+	// pipes get the plain step lines as before.
+	st, err := runInteractiveTask(c, flow, idResolved, wsName, fwd)
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
 			c.WriteError("%s", elev.Remediation)
@@ -42,8 +45,21 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	}
 	// interactive launch rides ssh.exe; the flow prepared everything
 	ws := st.WorkspaceByName(wsName)
-	c.WriteLine("launching %s in workspace '%s' …", ws.Agent, wsName)
+	c.WriteLine("\nlaunching %s in workspace '%s' …\n", ws.Agent, wsName)
 	return app.LaunchAgentTTY(env, st, ws, fwd)
+}
+
+// runInteractiveTask wraps RunInteractive in the cli task TUI.
+func runInteractiveTask(c *cli.Console, flow *app.RunFlow, id, ws string, fwd []string) (*state.State, error) {
+	var st *state.State
+	err := c.Task(fmt.Sprintf("Preparing sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		var err error
+		st, err = flow.RunInteractive(ctxOf(), app.RunOptions{
+			ID: id, Workspace: ws, AgentArgs: fwd, Launch: true,
+		})
+		return err
+	})
+	return st, err
 }
 
 // ---- asb sync (§12) ----

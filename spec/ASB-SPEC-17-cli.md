@@ -50,9 +50,13 @@ new. Reserved id `_global` rejected. Sandbox id charset `[A-Za-z0-9._-]+`.
 
 ## Console UX
 
-- Step headers `[step-id] <description>` (create uses the stable step IDs; §create-pipeline).
-- Spinner with live status text (plain `\r`-rewrite; no TUI dependency); `Spin(label, fn)` sets
-  `status.Status = "…"` mid-flight.
+- Step headers `[step-id] <description>` (create uses the stable step IDs; §create-pipeline);
+  the step id is color-tinted on a tty (plain text unchanged for pipes/NO_COLOR).
+- Long operations run under `Task(label, fn)`: on a tty a bubbletea v2 mini-TUI
+  (spinner + spring-animated progress bar + rolling status lines; percent-bearing
+  status lines drive the bar); non-tty/NO_COLOR contexts print the label once and
+  plain status lines (progress throttled to one line per 2s). Supersedes the former
+  `Spin(label, fn)` `\r`-rewrite spinner (removed 2026-10-06; §25 cobra-cli/fang stack).
 - WriteLine (info) / WriteWarning / WriteError (stderr) channels; success lines plain.
 - Colors: green allow/2xx, red deny/5xx, yellow warnings (gateway logs colour-coding §verbs-core).
 - `--debug` flag → verbose file-log level + command argv logging (secret values redacted).

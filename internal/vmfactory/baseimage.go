@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -95,7 +96,7 @@ func EnsureBaseImage(ctx context.Context, stateRoot string, status func(string))
 	// leave a half-written file at the real path (the next run would skip it)
 	tmpVhdx := vhdx + ".tmp"
 	status("converting qcow2 → vhdx (qemu-img convert -O vhdx -o subformat=dynamic)")
-	if err := convertQcow2ToVhdx(ctx, imgPath, tmpVhdx); err != nil {
+	if err := convertQcow2ToVhdx(ctx, imgPath, tmpVhdx, status); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
 		return false, fmt.Errorf("qemu-img convert: %w", err)
@@ -308,20 +309,73 @@ func writePartETag(part, etag string) {
 
 func removePartETag(part string) { _ = os.Remove(part + ".etag") }
 
-// convertQcow2ToVhdx runs qemu-img convert (§vm-factory): qcow2 → dynamic VHDX.
-func convertQcow2ToVhdx(ctx context.Context, src, dst string) error {
+// convertQcow2ToVhdx runs qemu-img convert (§vm-factory): qcow2 → dynamic
+// VHDX. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
+// status as throttled percent lines; stderr errors keep the last frame.
+func convertQcow2ToVhdx(ctx context.Context, src, dst string, status func(string)) error {
 	exe, err := exec.LookPath("qemu-img")
 	if err != nil {
 		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite (§vm-factory)")
 	}
 	cmd := exec.CommandContext(ctx, exe,
 		"convert", "-p", "-f", "qcow2", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)
-	var stderr strings.Builder // -p progress and errors both land on stderr
-	cmd.Stderr = &stderr
+	// -p progress and errors both land on stderr; forward \r-frames as
+	// throttled status lines ((42.00/100%) → "converting 42%").
+	cmd.Stderr = &progressWriter{status: status, throttle: 2 * time.Second}
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%w: %s", err, lastProgressLine(stderr.String()))
+		tail.mu.Lock()
+		last := tail.val
+		tail.mu.Unlock()
+		return fmt.Errorf("%w: %s", err, lastProgressLine(last))
 	}
 	return nil
+}
+
+// progressWriter tees qemu-img stderr: \r-separated percent frames are
+// forwarded to status (throttled); everything else + the last frame is kept
+// for error reporting.
+type progressWriter struct {
+	status   func(string)
+	throttle time.Duration
+	buf      strings.Builder // current \r-frame accumulator
+	last     string          // last forwarded percent frame
+	lastEmit time.Time
+	mu       sync.Mutex
+}
+
+// tail is the last progress frame of the most recent convert (error context).
+var tail struct {
+	mu  sync.Mutex
+	val string
+}
+
+func (w *progressWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	s := w.buf.String()
+	w.buf.Reset()
+	// qemu-img -p emits "(NN.NN/100%)\r" frames; errors arrive with \n.
+	for _, seg := range strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		if strings.Contains(seg, "/100%)") {
+			tail.mu.Lock()
+			tail.val = seg
+			tail.mu.Unlock()
+			if time.Since(w.lastEmit) >= w.throttle && seg != w.last {
+				w.last = seg
+				w.lastEmit = time.Now()
+				w.status("converting " + seg)
+			}
+			continue
+		}
+		// non-progress stderr (warnings/errors): pass through once
+		w.status(seg)
+	}
+	return len(p), nil
 }
 
 // lastProgressLine returns the last non-empty segment of \r-separated

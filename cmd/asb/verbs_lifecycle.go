@@ -13,6 +13,7 @@ import (
 	"asb/internal/state"
 	"asb/internal/vmfactory"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 )
 
@@ -39,7 +40,9 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 	}
 	// template build needs the live guest channel for ssh-wait/cloud-init
 	deps := &app.TemplateGuestDeps{Env: env}
-	hashes, err := factory.BuildWithGuests(ctxOf(), opts, deps)
+	hashes, err := runTemplateTask(env, func() (map[string]string, error) {
+		return factory.BuildWithGuests(ctxOf(), opts, deps)
+	})
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -133,11 +136,16 @@ func verbList(cmd *cobra.Command, args []string) int {
 		c.WriteLine("no sandboxes (create one with 'asb new --profile default --agent claude')")
 		return cli.ExitOK
 	}
-	fmt.Fprintf(c.Out, "%-20s %-18s %-22s %-16s %s\n", "ID", "STATUS", "VMS", "IPS", "PROFILE")
+	plain := c.NoColor || !cli.IsTTY(c.Out)
+	headers := []string{"ID", "STATUS", "VMS", "IPS", "PROFILE"}
+	widths := []int{20, 18, 22, 16}
+	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
-		fmt.Fprintf(c.Out, "%-20s %-18s %-22s %-16s %s\n",
-			e.ID, e.Status, e.VMs["sandbox"]+"/"+e.VMs["gateway"], e.IPs["sandbox"], e.Profile)
+		rows = append(rows, []string{
+			e.ID, e.Status, e.VMs["sandbox"]+"/"+e.VMs["gateway"], e.IPs["sandbox"], e.Profile,
+		})
 	}
+	fmt.Fprint(c.Out, cli.RenderTable(headers, rows, widths, plain))
 	return cli.ExitOK
 }
 
@@ -159,11 +167,20 @@ func verbStart(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if _, err := flow.Start(ctxOf(), id); err != nil {
+	// task TUI on a tty (spinner + the flow's [step-id] lines as live
+	// status); the same plain step lines when piped (§11 output unchanged).
+	err = c.Task(fmt.Sprintf("Starting sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		_, err := flow.Start(ctxOf(), id)
+		return err
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("started '%s'", id)
+	// tty: the ✓ task frame IS the summary; pipes keep the plain line.
+	if !cli.IsTTY(c.Out) {
+		c.Success("started '%s'", id)
+	}
 	return cli.ExitOK
 }
 
@@ -192,11 +209,19 @@ func verbStop(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	// stop sandbox FIRST (workload quiesces before egress disappears, §11)
-	if _, err := flow.StopAll(ctxOf(), st); err != nil {
+	// task TUI on a tty (spinner); plain when piped (§11 output unchanged).
+	err = c.Task(fmt.Sprintf("Stopping sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		_, err := flow.StopAll(ctxOf(), st)
+		return err
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("stopped '%s'", id)
+	// tty: the ✓ task frame IS the summary; pipes keep the plain line.
+	if !cli.IsTTY(c.Out) {
+		c.Success("stopped '%s'", id)
+	}
 	return cli.ExitOK
 }
 
@@ -216,8 +241,14 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 		}
 		// §11 --all: skip sandboxes whose BOTH VMs are confirmed stopped
 		// (resolve-once semantics, F-13); a state probe failure still attempts
-		// the stop (the §11 failure fallback).
-		skipped, err := flow.StopAll(ctxOf(), st)
+		// the stop (the §11 failure fallback). One task per sandbox: the label
+		// names the id, the task result line lands inside the task view.
+		skipped := false
+		err = c.Task(fmt.Sprintf("Stopping '%s'", id), func(t *cli.TaskHandle) error {
+			var err error
+			skipped, err = flow.StopAll(ctxOf(), st)
+			return err
+		})
 		if err != nil {
 			c.WriteWarning("stop '%s' failed: %v", id, err)
 			failed++
@@ -227,7 +258,9 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 			c.WriteLine("skipped '%s' (already stopped)", id)
 			continue
 		}
-		c.WriteLine("stopped '%s'", id)
+		if !cli.IsTTY(c.Out) {
+			c.WriteLine("stopped '%s'", id)
+		}
 	}
 	if failed > 0 {
 		return cli.ExitFailure
@@ -276,17 +309,23 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if err := app.DeleteSandbox(ctxOf(), env, id, app.DeleteOptions{Force: force, Forget: forget, DeleteDisk: deleteDisk}); err != nil {
-		c.WriteError("%v", err)
+	delErr := c.Task(fmt.Sprintf("Deleting sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		return app.DeleteSandbox(ctxOf(), env, id, app.DeleteOptions{Force: force, Forget: forget, DeleteDisk: deleteDisk})
+	})
+	if delErr != nil {
+		c.WriteError("%v", delErr)
 		return cli.ExitFailure
 	}
-	switch {
-	case forget:
-		c.Success("deleted '%s' (state, CA and sandbox secrets forgotten)", id)
-	case deleteDisk:
-		c.Success("deleted '%s' (state, CA preserved; workspace disk deleted)", id)
-	default:
-		c.Success("deleted '%s' (state, CA and workspace disk preserved — 'asb new %s' rebuilds the VM pair)", id, id)
+	// tty: the ✓ task frame IS the summary; pipes keep the plain line.
+	if !cli.IsTTY(c.Out) {
+		switch {
+		case forget:
+			c.Success("deleted '%s' (state, CA and sandbox secrets forgotten)", id)
+		case deleteDisk:
+			c.Success("deleted '%s' (state, CA preserved; workspace disk deleted)", id)
+		default:
+			c.Success("deleted '%s' (state, CA and workspace disk preserved — 'asb new %s' rebuilds the VM pair)", id, id)
+		}
 	}
 	return cli.ExitOK
 }
@@ -326,7 +365,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			if pass {
 				mark = "ok"
 			}
-			c.WriteLine("  [%s] %s", mark, check.Name)
+			c.WriteLine("  %s %s", statusMark(mark), check.Name)
 		}
 		if ok, warn := ga.DiskHealth(ctxOf()); !ok {
 			c.WriteWarning("%s", warn)
@@ -344,6 +383,20 @@ func stateOrUnknown(s hyperv.VMState, err error) string {
 		return "Unknown"
 	}
 	return string(s)
+}
+
+// statusMark renders the "[ok]"/"[FAIL]" readiness mark (text preserved for
+// pipes/e2e); green/red on a color tty.
+func statusMark(mark string) string {
+	s := "[" + mark + "]"
+	if env.Console.NoColor || !cli.IsTTY(env.Console.Out) {
+		return s
+	}
+	col := lipgloss.Color("196")
+	if mark == "ok" {
+		col = lipgloss.Color("46")
+	}
+	return lipgloss.NewStyle().Foreground(col).Bold(true).Render(s)
 }
 
 // ---- asb resize (§15: stopped-only; grow-only; persist) ----
@@ -410,14 +463,16 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
-	fmt.Fprintf(c.Out, "%-16s %-8s %s\n", "NAME", "AGENT", "HOST PATH")
+	plain := c.NoColor || !cli.IsTTY(c.Out)
+	rows := make([][]string, 0, len(st.Workspaces))
 	for _, w := range st.Workspaces {
 		host := "-"
 		if w.HostPath != nil {
 			host = *w.HostPath
 		}
-		fmt.Fprintf(c.Out, "%-16s %-8s %s\n", w.Name, w.Agent, host)
+		rows = append(rows, []string{w.Name, w.Agent, host})
 	}
+	fmt.Fprint(c.Out, cli.RenderTable([]string{"NAME", "AGENT", "HOST PATH"}, rows, []int{16, 8}, plain))
 	return cli.ExitOK
 }
 

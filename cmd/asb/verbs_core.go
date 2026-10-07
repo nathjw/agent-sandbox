@@ -75,16 +75,22 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	memory, _ := f.GetString("memory")
 	disk, _ := f.GetString("disk")
 	wsd, _ := f.GetString("workspace-disk")
-	st, err := orch.Run(ctxOf(), &app.CreateInput{
-		ID:                id,
-		Profile:           profile,
-		Agent:             agentName,
-		CPUsFlag:          cpus,
-		MemoryFlag:        memory,
-		DiskFlag:          disk,
-		WorkspaceDiskFlag: wsd,
-		HostPath:          hostPath,
-		GitIdentity:       create.GitIdentity{Name: ident.Name, Email: ident.Email},
+	// the create pipeline rides the task TUI on a tty (spinner + live
+	// [step-id] lines); pipes keep the plain step lines (§10 output).
+	var st *state.State
+	err = c.Task(fmt.Sprintf("Creating sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		st, err = orch.Run(ctxOf(), &app.CreateInput{
+			ID:                id,
+			Profile:           profile,
+			Agent:             agentName,
+			CPUsFlag:          cpus,
+			MemoryFlag:        memory,
+			DiskFlag:          disk,
+			WorkspaceDiskFlag: wsd,
+			HostPath:          hostPath,
+			GitIdentity:       create.GitIdentity{Name: ident.Name, Email: ident.Email},
+		})
+		return err
 	})
 	if err != nil {
 		c.WriteError("create failed: %v", err)
@@ -94,11 +100,29 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// ensureTemplates runs the template build-if-changed (§vm-factory) with the
-// live guest channel wired for the ssh-wait/cloud-init/finalize sequence.
+// ensureTemplates runs the template build-if-changed (§vm-factory) under the
+// task TUI (spinner + progress for download/convert; plain lines otherwise),
+// with the live guest channel wired for the ssh-wait/cloud-init/finalize
+// sequence. Status lines route through Console.Info → the active task.
 func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.Env) error {
-	_, err := factory.BuildWithGuests(ctx, vmfactory.BuildOptions{}, &app.TemplateGuestDeps{Env: env})
+	_, err := runTemplateTask(env, func() (map[string]string, error) {
+		return factory.BuildWithGuests(ctx, vmfactory.BuildOptions{}, &app.TemplateGuestDeps{Env: env})
+	})
 	return err
+}
+
+// runTemplateTask wraps a vmfactory build in the cli task UI. The builder's
+// Status func (wired to Console.Info in newFactory) lands in the task view:
+// percent lines drive the progress bar, everything else becomes a status
+// line. Non-tty contexts print the same plain lines as before.
+func runTemplateTask(env *app.Env, fn func() (map[string]string, error)) (map[string]string, error) {
+	var hashes map[string]string
+	err := env.Console.Task("Preparing template images", func(t *cli.TaskHandle) error {
+		hs, ferr := fn()
+		hashes = hs
+		return ferr
+	})
+	return hashes, err
 }
 
 func newFactory(env *app.Env, svc *hyperv.Service) *vmfactory.Builder {
@@ -202,7 +226,8 @@ func loadKey(env *app.Env) []byte {
 	return raw
 }
 
-// printBanner renders the create completion banner (§23 exact layout).
+// printBanner renders the create completion banner (§23 exact layout on
+// plain output; lipgloss panel on a color tty).
 func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string) {
 	if st == nil || st.VMS == nil {
 		return
@@ -212,16 +237,24 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string
 	if ws != nil && ws.HostPath != nil {
 		hostLine = *ws.HostPath
 	}
-	fmt.Fprintf(c.Out, "\nSandbox '%s' is ready.\n\n", st.ID)
-	fmt.Fprintf(c.Out, "  sandbox VM   %s   %s   %s\n", st.VMS.Sandbox.Name, st.VMS.Sandbox.IP, "Running")
-	fmt.Fprintf(c.Out, "  gateway VM   %s    %s   %s\n", st.VMS.Gateway.Name, st.VMS.Gateway.IP, "Running")
-	fmt.Fprintf(c.Out, "  profile      %s\n", profile)
-	fmt.Fprintf(c.Out, "  workspace    default → /data/workspace/default  (agent: %s)\n", wsAgent(ws, agent))
-	fmt.Fprintf(c.Out, "               host: %s\n", hostLine)
-	fmt.Fprintf(c.Out, "  ssh          %s\n", guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name))
-	fmt.Fprintf(c.Out, "  next         asb run %s            (launch the workspace agent)\n", st.ID)
-	fmt.Fprintf(c.Out, "               asb run %s -- -c      (forward args to the agent)\n", st.ID)
-	fmt.Fprintf(c.Out, "               asb code %s           (VS Code Remote-SSH)\n", st.ID)
+	next := []string{
+		fmt.Sprintf("asb run %s            (launch the workspace agent)", st.ID),
+		fmt.Sprintf("asb run %s -- -c      (forward args to the agent)", st.ID),
+		fmt.Sprintf("asb code %s           (VS Code Remote-SSH)", st.ID),
+	}
+	c.Banner(cli.BannerData{
+		ID:            st.ID,
+		Profile:       profile,
+		Agent:         wsAgent(ws, agent),
+		SandboxVM:     st.VMS.Sandbox.Name,
+		SandboxIP:     st.VMS.Sandbox.IP,
+		GatewayVM:     st.VMS.Gateway.Name,
+		GatewayIP:     st.VMS.Gateway.IP,
+		WorkspacePath: "/data/workspace/default",
+		HostPath:      hostLine,
+		SSHLine:       guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name),
+		NextCmds:      next,
+	})
 }
 
 func wsAgent(ws *state.Workspace, fallback string) string {
