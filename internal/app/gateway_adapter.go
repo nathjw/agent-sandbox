@@ -193,7 +193,7 @@ func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 	}
 }
 
-// probeOnce runs ALL four checks in ONE exec (§gateway combined script;
+// probeOnce runs ALL checks in ONE exec (§gateway combined script;
 // warm-run performance: one SSH round-trip instead of four).
 func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	exit, stdout, _, err := g.Guest.execRoot(ctx,
@@ -204,7 +204,34 @@ func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	if exit != 0 {
 		return fmt.Errorf("probe exit %d", exit)
 	}
-	return gateway.ReadinessVerdictFromScript(stdout)
+	// the CHECK lines ARE the verdict — log them verbatim (the 151B blob was
+	// previously reduced to a byte count, hiding which check failed and what
+	// the derived probe domain/journal verdict were)
+	Logf("gateway=%s readiness-checks out> %s", g.Guest.VMName, indentLog(stdout))
+	verr := gateway.ReadinessVerdictFromScript(stdout)
+	if verr != nil {
+		// diagnostics FIRST-CLASS: capture the live state the failing check
+		// depends on (include content, dnsmasq --test, journal tail, dig
+		// probes) into the invocation log — the 151B CHECK stdout alone said
+		// nothing about WHY the gate failed (cross-host debugging lesson).
+		diagExit, diagOut, diagErr, diagExecErr := g.Guest.execRoot(ctx,
+			guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 60*time.Second)
+		Logf("gateway=%s readiness-diag exit=%d out> %s err> %s (exec err=%v)",
+			g.Guest.VMName, diagExit, indentLog(diagOut), indentLog(diagErr), diagExecErr)
+	}
+	return verr
+}
+
+// indentLog keeps multi-line diagnostic blobs on indented lines.
+func indentLog(s string) string {
+	if s == "" {
+		return "-"
+	}
+	s = strings.TrimRight(s, "\n")
+	if len(s) > 4000 {
+		s = s[len(s)-4000:]
+	}
+	return "\n      " + strings.ReplaceAll(s, "\n", "\n      ")
 }
 
 // DiskHealth reports gateway rootfs health (§gateway).

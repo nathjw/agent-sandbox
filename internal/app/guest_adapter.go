@@ -265,18 +265,55 @@ func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout ti
 	start := time.Now()
 	c, err := g.connect(ctx)
 	if err != nil {
-		Logf("guest=%s exec connect-failed label=%q err=%v took=%s", g.VMName, execLabel(argv), err, time.Since(start).Round(time.Millisecond))
+		Logf("guest=%s exec connect-failed argv=%q err=%v took=%s", g.VMName, logArgv(argv), err, time.Since(start).Round(time.Millisecond))
 		return 0, "", "", err
 	}
 	defer c.Close()
 	res, err := c.RunCaptured(ctx, argv, timeout)
 	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
-		Logf("guest=%s exec label=%q err=%v took=%s", g.VMName, execLabel(argv), err, took)
+		Logf("guest=%s exec argv=%q err=%v took=%s", g.VMName, logArgv(argv), err, took)
 		return 0, "", "", err
 	}
-	Logf("guest=%s exec label=%q exit=%d stdout=%dB stderr=%dB took=%s", g.VMName, execLabel(argv), res.ExitCode, len(res.Stdout), len(res.Stderr), took)
+	// FULL content in the invocation log (never the console): byte counts
+	// alone made failures opaque (e.g. a readiness script's 151B stdout held
+	// the per-check verdicts). Capped: 2KB per stream, tails kept (errors
+	// live at the end). argv values after the first two are caller bodies —
+	// each capped at 200 chars, secret-bearing bodies are sha-stamped by the
+	// caller (the log surface contract, §host-layout redaction).
+	Logf("guest=%s exec argv=%q exit=%d took=%s\n  out> %s\n  err> %s",
+		g.VMName, logArgv(argv), res.ExitCode, took,
+		logStream(res.Stdout), logStream(res.Stderr))
 	return res.ExitCode, res.Stdout, res.Stderr, nil
+}
+
+// logArgv renders the argv for the log: first two elements verbatim (capped
+// 200), the rest (bodies) capped 200 each, whitespace squashed to keep the
+// line-count stable.
+func logArgv(argv []string) string {
+	parts := make([]string, 0, len(argv))
+	for _, a := range argv {
+		a = strings.Join(strings.Fields(a), " ")
+		if len(a) > 200 {
+			a = a[:200] + "…"
+		}
+		parts = append(parts, a)
+	}
+	return strings.Join(parts, " | ")
+}
+
+// logStream caps a captured stream for the log: up to 2KB from the tail
+// (errors live at the end), newlines indented for grep-ability.
+func logStream(s string) string {
+	if s == "" {
+		return "-"
+	}
+	s = strings.TrimRight(s, "\n")
+	const max = 2048
+	if len(s) > max {
+		s = "…(" + fmt.Sprintf("%d", len(s)-max) + "B) " + s[len(s)-max:]
+	}
+	return strings.ReplaceAll(s, "\n", "\n      ")
 }
 
 // pushText stages a file onto this VM (§09 staged-finalize).
@@ -290,6 +327,14 @@ func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, 
 	defer c.Close()
 	err = c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: strings.Contains(finalPath, "secret")})
 	Logf("guest=%s push path=%s bytes=%d err=%v took=%s", g.VMName, finalPath, len(content), err, time.Since(start).Round(time.Millisecond))
+	if err == nil {
+		// pushed content head for diagnostics (2KB tail-safe cap; secret
+		// paths are restricted by the PushOpt flag above and their callers
+		// log only fingerprints — the §host-layout redaction contract).
+		if !strings.Contains(finalPath, "secret") {
+			Logf("guest=%s pushed-content path=%s %s", g.VMName, finalPath, logStream(string(content)))
+		}
+	}
 	return err
 }
 

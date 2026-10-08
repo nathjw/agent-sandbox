@@ -255,6 +255,36 @@ func newGatewayCmd() *cobra.Command {
 	}
 	logs.RunE = runVerb(verbGatewayLogs)
 	c.AddCommand(logs)
+	shell := &cobra.Command{
+		Use:     "shell [<id>]",
+		Aliases: []string{"sh"},
+		Short:   "interactive login shell on the gateway VM (agent user)",
+		Long: `Interactive login shell on the GATEWAY VM (as agent). For inspecting
+squid/dnsmasq state: config files under /etc/squid + /etc/dnsmasq.d, the
+journal (journalctl -u dnsmasq / -u squid), dig probes on 127.0.0.1, and the
+access log tail.`,
+		Args: cobra.MaximumNArgs(1),
+	}
+	shell.RunE = runVerb(verbGatewayShell)
+	c.AddCommand(shell)
+	ssh := &cobra.Command{
+		Use:   "ssh [<id>]",
+		Short: "print the ssh one-liner for the gateway VM",
+		Args:  cobra.MaximumNArgs(1),
+	}
+	ssh.RunE = runVerb(verbGatewaySSH)
+	c.AddCommand(ssh)
+	diag := &cobra.Command{
+		Use:   "diag [<id>]",
+		Short: "run the DNS/proxy diagnostic bundle on the gateway VM",
+		Long: `Runs the readiness diagnostic bundle on the gateway and prints it:
+dnsmasq unit/listeners/config-test, the asb-allowlist include, the journal
+tail, and live dig probes (include-derived domain, github.com, a random name,
+direct-to-upstream). Use when gateway readiness or DNS behaviour looks wrong.`,
+		Args: cobra.MaximumNArgs(1),
+	}
+	diag.RunE = runVerb(verbGatewayDiag)
+	c.AddCommand(diag)
 	return c
 }
 

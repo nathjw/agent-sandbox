@@ -48,29 +48,19 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 			Desc: "DNS gate refuses non-allowlisted names (default-deny include live)",
 		},
 		{
-			// DNS gate forward path: a domain FROM THE LIVE INCLUDE must reach
-			// an upstream. The include legitimately varies per profile (the e2e
-			// edit-cycle empties it entirely), so the probe name derives from
-			// the pushed include (exact entry's apex, else a random subdomain
-			// of a wildcard). With ZERO allowlisted domains there is nothing to
-			// forward — the maximally-restrictive gate IS the pass state — so
-			// the check passes trivially (the catch-all refusal is asserted by
-			// dns-gate-refuses). The verdict reads dnsmasq's OWN log
-			// (log-queries is baked into the include): `forwarded <name> to …`
-			// proves the forward path; `cached <name> is …` also proves it —
-			// dnsmasq's cache only holds FORWARDED answers, and the readiness
-			// poll itself primes the cache on its first pass (a repeated poll
-			// would otherwise read "cached" and fail on the missing
-			// "forwarded" line — run-9 lesson). The catch-all verdict is
-			// `config <name> is NXDOMAIN`. Bounded probes; journal scoped.
+			// DNS gate forward path — see ReadinessScript for the full
+			// rationale (live-include-derived probe, journal verdict,
+			// empty-policy passes). The CHECK-style detail rides the output
+			// so `vm status` shows WHICH domain was probed and the verdict.
 			Name: "dns-gate-forwards",
-			Cmd: `n=$(grep -c '^server=/' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null || echo 0); [ "$n" -eq 0 ] && { echo pass; exit 0; }; ` +
+			Cmd: `n=$(grep -c '^server=/' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null || echo 0); [ "$n" -eq 0 ] && { echo "pass (empty-include)"; exit 0; }; ` +
 				`d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf | sed 's|^server=/||; s|/.*||'); ` +
 				`if [ -z "$d" ]; then w=$(grep -m1 '^server=/\.' /etc/dnsmasq.d/asb-allowlist.conf | sed 's|^server=/\.||; s|/.*||'); [ -n "$w" ] && d="asb-fwd-$RANDOM.$w"; fi; ` +
-				`[ -n "$d" ] || { echo pass; exit 0; }; ` +
+				`[ -n "$d" ] || { echo "pass (empty-include)"; exit 0; }; ` +
 				`dig +time=2 +tries=1 @127.0.0.1 "$d" A >/dev/null 2>&1; ` +
-				`journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -qE "forwarded $d to|cached $d is" && echo pass || echo fail`,
-			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
+				`verd=$(journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -E "forwarded $d to|cached $d is" | tail -1); ` +
+				`if [ -n "$verd" ]; then echo "pass domain=$d"; else echo "fail domain=$d journal-verdict=none"; fi`,
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.HasPrefix(strings.TrimSpace(out), "pass") },
 			Desc: "DNS gate forwards allowlisted names (from the live include; empty policy passes)",
 		},
 	}
@@ -84,7 +74,50 @@ type ReadinessCheck struct {
 	Desc string
 }
 
-// ReadinessScript is the ONE-EXEC combined probe (§gateway, warm-run
+// ReadinessDiagScript is the diagnostic bundle executed ON READINESS FAILURE
+// (2026-10-08): everything needed to see WHY a check failed, in one exec —
+// include contents, dnsmasq config test, resolver state, live journal tail,
+// and the dig probes with full output. Logged to the invocation log (never
+// the console); contains no secret material (allowlist domains + journal
+// lines are policy data, not credentials).
+func ReadinessDiagScript() string {
+	return `set +x
+echo "=== dnsmasq unit ==="
+systemctl is-active dnsmasq 2>&1
+ps aux | grep '[d]nsmasq' | head -2
+echo "=== /etc/dnsmasq.d listing ==="
+ls -la /etc/dnsmasq.d/ 2>&1
+echo "=== internal.conf ==="
+cat /etc/dnsmasq.d/internal.conf 2>&1
+echo "=== asb-allowlist.conf (head 25) ==="
+head -25 /etc/dnsmasq.d/asb-allowlist.conf 2>&1
+echo "=== server= line count ==="
+grep -c '^server=/' /etc/dnsmasq.d/asb-allowlist.conf 2>&1
+echo "=== dnsmasq --test ==="
+dnsmasq --test 2>&1 | tail -3
+echo "=== listeners :53 ==="
+ss -lunp 2>/dev/null | grep ':53' | head -6
+echo "=== resolv.conf (gateway) ==="
+cat /run/dnsmasq/resolv.conf 2>/dev/null || cat /etc/resolv.conf 2>&1 | head -4
+echo "=== journal tail (dnsmasq, last 30) ==="
+journalctl -u dnsmasq -n 30 --no-pager 2>&1 | tail -30
+echo "=== dig: include-derived domain ==="
+d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/||; s|/.*||')
+echo "derived-domain=$d"
+if [ -n "$d" ]; then
+  dig +time=2 +tries=1 @127.0.0.1 "$d" A +noall +comments 2>&1 | grep -E 'status:|ANSWER:|AUTHORITY:' | head -3
+fi
+echo "=== dig: github.com ==="
+dig +time=2 +tries=1 @127.0.0.1 github.com A +noall +comments 2>&1 | grep -E 'status:|ANSWER:|AUTHORITY:' | head -3
+echo "=== dig: random (expect NXDOMAIN) ==="
+dig +time=2 +tries=1 @127.0.0.1 asb-diag-$RANDOM.invalid A +noall +comments 2>&1 | grep -E 'status:' | head -2
+echo "=== dig: upstream direct from gateway ==="
+dig +time=2 +tries=1 @1.1.1.1 github.com A +noall +comments 2>&1 | grep -E 'status:' | head -2
+echo "=== egress check ==="
+ping -c1 -W2 1.1.1.1 2>&1 | tail -1
+echo "=== END DIAG ==="
+`
+}
 // performance): all four checks in a single bash script — one SSH round-trip
 // instead of four (~3s saved on every warm vm run). Output contract: one
 // "CHECK <name> <pass|fail> [detail]" line per check; the caller's predicate
@@ -107,8 +140,10 @@ code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http
 if dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A +noall +comments 2>/dev/null | grep -qE 'status: (NXDOMAIN|REFUSED|SERVFAIL)'; then echo "CHECK dns-gate-refuses pass"; else echo "CHECK dns-gate-refuses fail"; fi
 d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/||; s|/.*||')
 if [ -z "$d" ]; then w=$(grep -m1 '^server=/\.' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/\.||; s|/.*||'); [ -n "$w" ] && d="asb-fwd-$RANDOM.$w"; fi
-if [ -z "$d" ]; then echo "CHECK dns-gate-forwards pass"; else
-  if dig +time=2 +tries=1 @127.0.0.1 "$d" A >/dev/null 2>&1 && journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -qE "forwarded $d to|cached $d is"; then echo "CHECK dns-gate-forwards pass"; else echo "CHECK dns-gate-forwards fail"; fi
+if [ -z "$d" ]; then echo "CHECK dns-gate-forwards pass (empty-include)"; else
+  dig +time=2 +tries=1 @127.0.0.1 "$d" A >/dev/null 2>&1
+  verd=$(journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -E "forwarded $d to|cached $d is" | tail -1)
+  if [ -n "$verd" ]; then echo "CHECK dns-gate-forwards pass domain=$d verdict=$(echo "$verd" | sed 's/.*dnsmasq\[[0-9]*\]: //')"; else echo "CHECK dns-gate-forwards fail domain=$d journal-verdict=none"; fi
 fi
 exit 0
 `, gatewayIP)

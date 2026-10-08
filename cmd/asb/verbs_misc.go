@@ -215,6 +215,97 @@ func flagString(cmd *cobra.Command, name string) string {
 
 // ---- asb gateway logs (§15; ssh.exe streaming, colour-coded) ----
 
+// gatewayState loads the sandbox state and returns the gateway VM name.
+func gatewayState(id string) (*state.State, error) {
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		return nil, fmt.Errorf("no state for sandbox '%s'", id)
+	}
+	if st.VMS == nil {
+		return nil, fmt.Errorf("sandbox '%s' has no VM record", id)
+	}
+	return st, nil
+}
+
+// verbGatewayShell: interactive login shell on the GATEWAY VM (§15 same TTY
+// hand-off shape as `asb shell`; the gateway's agent user owns squid/dnsmasq
+// diagnostics via sudo).
+func verbGatewayShell(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	id, err := cli.ResolveID(idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	st, err := gatewayState(id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	keyPath := keyPathOf(env)
+	target, err := app.VMSSHTarget(env, st.VMS.Gateway.Name, st.VMS.Gateway.IP)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.WriteLine("connecting to gateway '%s' …", st.VMS.Gateway.Name)
+	return runSSHInteractiveTarget(keyPath, target, "exec bash -l")
+}
+
+// verbGatewaySSH prints the gateway ssh one-liner (the direct-connection
+// escape hatch for terminals that want their own ssh).
+func verbGatewaySSH(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	id, err := cli.ResolveID(idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	st, err := gatewayState(id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	target, err := app.VMSSHTarget(env, st.VMS.Gateway.Name, st.VMS.Gateway.IP)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPathOf(env), target))
+	return cli.ExitOK
+}
+
+// verbGatewayDiag runs the readiness diagnostic bundle on the gateway and
+// prints the full output (same script the readiness failure path logs).
+func verbGatewayDiag(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	id, err := cli.ResolveID(idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	st, err := gatewayState(id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
+	exit, out, errOut, err := g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 120_000_000_000) // 120s (int64-ns timeout alias, §guest-channel)
+	fmt.Fprint(c.Out, out)
+	if errOut != "" {
+		fmt.Fprint(os.Stderr, errOut)
+	}
+	if err != nil {
+		c.WriteError("diag exec: %v", err)
+		return cli.ExitFailure
+	}
+	if exit != 0 {
+		c.WriteError("diag exit %d", exit)
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
 func verbGatewayLogs(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	id, err := cli.ResolveID(idOf(args))
