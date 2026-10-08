@@ -33,6 +33,9 @@ $prefixLength = [int]$Matches[2]
 # ours reverted to APIPA. Clear the $HostIp holder from every OTHER interface (never the Default Switch)
 # before touching ours.
 $vnicAlias = "vEthernet ($SwitchName)"
+# DHCP OFF on our vNIC (2026-10-08 cross-host finding — see ensure-network.ps1
+# section 4): the churn that APIPA'd the vNIC away cannot recur once disabled.
+Set-NetIPInterface -InterfaceAlias $vnicAlias -Dhcp Enabled:$false -ErrorAction SilentlyContinue
 $hostIpHolder = Get-NetIPAddress -IPAddress $HostIp -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.InterfaceAlias -ne $vnicAlias }
 if ($hostIpHolder) {

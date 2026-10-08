@@ -48,6 +48,13 @@ if (-not (Get-NetAdapter -InterfaceAlias $vnicAlias -ErrorAction SilentlyContinu
 # vSwitch (or a stale post-reboot assignment) owns the address while ours reverted to APIPA
 # after a host reboot. Clear the $HostIp holder from every OTHER vEthernet interface (never
 # the Default Switch), then clear-then-add on OUR vNIC (APIPA reverts included).
+# DHCP OFF on our vNIC (2026-10-08 cross-host finding): an Internal vNIC is DHCP-enabled by
+# default; on host network churn (reboot, NIC re-enumeration, ANOTHER tool's vSwitch storm —
+# the failing host carried ~10 vEthernet adapters) the vNIC re-requests DHCP, goes APIPA,
+# and the STATIC IP is lost — the gateway's default route (via 192.168.64.1) then points at
+# nothing and the sandbox has no internet (npm 503 / dig dead). With DHCP disabled the
+# static IP cannot be displaced.
+Set-NetIPInterface -InterfaceAlias $vnicAlias -Dhcp Enabled:$false -ErrorAction SilentlyContinue
 $hostIpHolder = Get-NetIPAddress -IPAddress $HostIp -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.InterfaceAlias -ne $vnicAlias }
 if ($hostIpHolder) {

@@ -25,6 +25,10 @@ func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d, e string) er
 	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.64.0/24)
 	return nil
 }
+func (h *fakeHyperv) ReconcileHostNAT(ctx context.Context, a, b, c, d string) error {
+	h.f.log("reconcile-nat:" + c)
+	return nil
+}
 func (h *fakeHyperv) CloneSandbox(ctx context.Context) error { h.f.log("clone-sbx"); return nil }
 func (h *fakeHyperv) CloneGateway(ctx context.Context) error { h.f.log("clone-gw"); return nil }
 func (h *fakeHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
@@ -189,7 +193,7 @@ func TestPipelineOrder(t *testing.T) {
 	}
 	// §10 order
 	want := []string{
-		"ensure-network:192.168.64.0/24", "clone-gw", "clone-sbx",
+		"ensure-network:192.168.64.0/24", "reconcile-nat:192.168.64.0/24", "clone-gw", "clone-sbx",
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
 		"gw-exec", // detached netplan apply
 		"gw-exec", // route-settle poll

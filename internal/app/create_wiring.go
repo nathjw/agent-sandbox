@@ -59,6 +59,9 @@ type createHyperv struct {
 func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, natName string) error {
 	return h.o.hyperv.EnsureNetwork(ctx, privateSw, egressSw, hostIP, cidr, natName)
 }
+func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, cidr, natName string) error {
+	return h.o.hyperv.ReconcileHostNAT(ctx, egressSw, hostIP, cidr, natName)
+}
 func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.cloneSandbox(ctx) }
 func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
 func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {

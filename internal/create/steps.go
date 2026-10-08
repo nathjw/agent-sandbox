@@ -54,6 +54,15 @@ func stepNetwork(ctx context.Context, c *Context) error {
 		egressCidr(), natName()); err != nil {
 		return fmt.Errorf("ensure network: %w", err)
 	}
+	// RECONCILE at create too (2026-10-08 cross-host finding): ensure is
+	// create-if-absent; the REPAIR (re-assert the static vNIC IP when host
+	// churn APIPA'd it away, remove colliding NetNats, re-bind the NAT
+	// prefix) ran only at vm start/run — an `asb new` on a churned host
+	// baked a dead egress path into the whole create. Reconcile is a clean
+	// no-op on a healthy stack.
+	if err := c.Hyperv.ReconcileHostNAT(ctx, c.VMNames.EgressSw, c.HostIP, egressCidr(), natName()); err != nil {
+		return fmt.Errorf("reconcile host NAT: %w", err)
+	}
 	c.HostServices = c.Input.Profile.HostServices
 	return nil
 }
