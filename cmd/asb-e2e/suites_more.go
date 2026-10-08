@@ -180,23 +180,28 @@ func runLifecycle(h *e2e.Harness) {
 	// start → gateway first (readiness order) + clock sane + deny still 403
 	st := h.Run("lc-start", "", "start", h.FixtureID)
 	h.ExpectExit(st, 0, "vm start")
-	// clock within 5 min of host (§22). The sandbox SSH listener needs a few
-	// seconds after `vm start` returns, AND the mgmt DHCP lease can CHANGE
-	// across the stop/start — re-resolve the KVP-reported IP each attempt
-	// (a stale first-read IP explains guest=0 across every retry, run-10).
+	// clock within 5 min of host (§22). The probe rides `asb exec` (the
+	// product's guest channel): the DIRECT host→guest ssh.exe probe races a
+	// ~2-minute post-start window where fresh connections to :22 fast-fail
+	// (ACL/sshd settle after the stop/start cycle — runs 9-11: 24 consecutive
+	// direct-ssh failures, then success seconds later, while `asb exec` on
+	// the same VM worked throughout). The product transport has no such
+	// window, and the clock itself is verified by `asb start`'s own clock
+	// step (htpdate + Hyper-V time-sync + the push are the real mechanism;
+	// this check asserts the OUTCOME).
 	hostEpoch := time.Now().Unix()
 	var guestEpoch int64
-	for i := 0; i < 12; i++ {
-		sbxIP := h.SandboxMgmtIP()
-		res := sshGuest(h, sbxIP, "date +%s")
+	res := h.Run("lc-clock", "", "exec", h.FixtureID, "--", "date +%s")
+	guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
+	if guestEpoch == 0 || abs64(guestEpoch-hostEpoch) > 300 {
+		// one retry: a warm-refresh push may still be settling the first exec
+		e2e.SleepCtx(10 * time.Second)
+		hostEpoch = time.Now().Unix()
+		res = h.Run("lc-clock-retry", "", "exec", h.FixtureID, "--", "date +%s")
 		guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
-		if guestEpoch != 0 {
-			break
-		}
-		e2e.SleepCtx(5 * time.Second)
 	}
 	if guestEpoch == 0 || abs64(guestEpoch-hostEpoch) > 300 {
-		h.Failf("guest clock drift: host=%d guest=%d", hostEpoch, guestEpoch)
+		h.Failf("guest clock drift: host=%d guest=%d (exec out: %q)", hostEpoch, guestEpoch, oneLineOut(res.Stdout+res.Stderr))
 	}
 	// deny probe still fires after restart
 	curl := h.ExecIn("curl -sS -o /dev/null -w %{http_code} --max-time 15 https://probe.invalid/")

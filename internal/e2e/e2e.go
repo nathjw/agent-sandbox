@@ -306,10 +306,15 @@ func (h *Harness) StateJSON() []byte {
 }
 
 // SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 via Hyper-V KVP
-// (pwsh, elevated context inherited from the harness process).
+// (pwsh, elevated context inherited from the harness process). The sandbox
+// has TWO NICs (mgmt on the Default Switch + privnet 10.42.x.x); the adapter
+// enumeration order is not stable across a stop/start cycle, so the switch
+// is filtered EXPLICITLY — an unfiltered [0] can return the privnet adapter
+// (10.42.x.10), which the host cannot reach, and the clock probe fails all
+// retries (run-11 lesson).
 func (h *Harness) SandboxMgmtIP() string {
 	out, err := exec.Command("pwsh", "-NoProfile", "-Command",
-		fmt.Sprintf("(Get-VMNetworkAdapter asb-sbx-%s-*)[0].IPAddresses[0]", h.FixtureID)).Output()
+		fmt.Sprintf("(Get-VMNetworkAdapter -VMName 'asb-sbx-%s-*' | Where-Object SwitchName -eq 'Default Switch')[0].IPAddresses[0]", h.FixtureID)).Output()
 	if err != nil {
 		h.Failf("resolve sandbox mgmt IP: %v", err)
 		return ""
