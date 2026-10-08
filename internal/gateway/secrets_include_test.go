@@ -140,12 +140,13 @@ func TestDiskHealth(t *testing.T) {
 
 func TestReadinessChecklistOrder(t *testing.T) {
 	checks := ReadinessChecklist("10.42.5.2")
-	// 4 base checks + 2 DNS-gate checks (§gateway 2026-10-07)
-	if len(checks) != 6 {
-		t.Fatalf("want 6 checks, got %d", len(checks))
+	// 4 base + upstream-egress + 2 DNS-gate checks (§gateway 2026-10-07/08)
+	if len(checks) != 7 {
+		t.Fatalf("want 7 checks, got %d", len(checks))
 	}
 	if checks[0].Name != "squid-active" || checks[3].Name != "deny-fires" ||
-		checks[4].Name != "dns-gate-refuses" || checks[5].Name != "dns-gate-forwards" {
+		checks[4].Name != "upstream-egress" ||
+		checks[5].Name != "dns-gate-refuses" || checks[6].Name != "dns-gate-forwards" {
 		t.Errorf("check order: %v", checks)
 	}
 	// deny-fires trusts the CA (hardware-validated)
@@ -153,15 +154,19 @@ func TestReadinessChecklistOrder(t *testing.T) {
 		t.Errorf("deny probe must trust the CA: %s", checks[3].Cmd)
 	}
 	// DNS-gate checks: bounded (never hang the run), default-deny asserted
-	if !strings.Contains(checks[4].Cmd, "+time=2") || !strings.Contains(checks[5].Cmd, "+time=2") {
+	if !strings.Contains(checks[5].Cmd, "+time=2") || !strings.Contains(checks[6].Cmd, "+time=2") {
 		t.Errorf("dns probes must be time-bounded")
 	}
-	if !strings.Contains(checks[4].Cmd, "$RANDOM") {
-		t.Errorf("refuse probe must use a random non-allowlisted name: %s", checks[4].Cmd)
+	if !strings.Contains(checks[5].Cmd, "$RANDOM") {
+		t.Errorf("refuse probe must use a random non-allowlisted name: %s", checks[5].Cmd)
 	}
 	// the forward probe derives its name from the LIVE include (policy-agnostic)
-	if !strings.Contains(checks[5].Cmd, "dnsmasq.d/asb-allowlist.conf") || !strings.Contains(checks[5].Cmd, "server=/") {
-		t.Errorf("forward probe must derive its name from the live include: %s", checks[5].Cmd)
+	if !strings.Contains(checks[6].Cmd, "dnsmasq.d/asb-allowlist.conf") || !strings.Contains(checks[6].Cmd, "server=/") {
+		t.Errorf("forward probe must derive its name from the live include: %s", checks[6].Cmd)
+	}
+	// the egress probe is TCP (not ICMP/dig): dead host routing must fail it
+	if !strings.Contains(checks[4].Cmd, "/dev/tcp/1.1.1.1/443") {
+		t.Errorf("egress probe must test TCP to an upstream: %s", checks[4].Cmd)
 	}
 	// short-circuit: first failure wins
 	verdicts := []ReadinessVerdict{

@@ -38,6 +38,17 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 			Desc: "bumped HTTPS deny returns 403 (policy live end-to-end)",
 		},
 		{
+			// upstream egress (2026-10-08 cross-host finding): the gateway's
+			// own internet path. WinNAT follows the HOST routing table —
+			// multiple physical NICs on the same L2 (or a VPN) can steer NAT'd
+			// packets out the wrong interface where they die. Must precede the
+			// DNS checks: dead egress voids every forward verdict.
+			Name: "upstream-egress",
+			Cmd:  "timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null && echo pass || echo fail",
+			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
+			Desc: "gateway -> internet (host NAT/routing; multi-NIC hosts)",
+		},
+		{
 			// DNS gate (§gateway 2026-10-07): dnsmasq must REFUSE a
 			// non-allowlisted name (the default-deny include is live). Fast-fail
 			// NXDOMAIN/REFUSED — never a timeout. Header-only match
@@ -129,6 +140,14 @@ ss -ltn 'sport = :3128' 2>/dev/null | grep -q ':3128' && echo "CHECK proxy-liste
 if squid -k parse >/dev/null 2>&1; then echo "CHECK config-parse pass"; else echo "CHECK config-parse fail"; fi
 code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' --max-time 5 -x http://%s:3128 https://probe.invalid/ 2>/dev/null)
 [ "$code" = "403" ] && echo "CHECK deny-fires pass" || echo "CHECK deny-fires fail code=$code"
+# upstream egress (2026-10-08, cross-host finding): the gateway's own path to
+# the internet — TCP 1.1.1.1:443 via bash /dev/tcp (no TLS-verify dependency).
+# WinNAT follows the HOST routing table: with multiple physical NICs on the
+# same L2 (or a VPN), NAT'd packets can leave via the wrong interface and die.
+# This must come BEFORE the DNS checks — dead egress makes every forward
+# verdict meaningless, and the npm-503-style downstream failure it produces is
+# opaque (the fix is host-side: 'asb host diag' / routing metric steering).
+if timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null; then echo "CHECK upstream-egress pass"; else echo "CHECK upstream-egress fail (no gateway->internet path: host NAT/routing — run 'asb host diag')"; fi
 # DNS gate (§gateway 2026-10-07): catch-all refuses a random name; a domain
 # FROM THE LIVE INCLUDE forwards. The forward probe name is derived from the
 # pushed include itself (first server=/dom/) — the allowlist legitimately
@@ -154,7 +173,7 @@ exit 0
 // Unknown/missing lines → a synthetic config-parse failure (never silently
 // pass: an empty output means the exec itself failed).
 func ReadinessVerdictFromScript(out string) error {
-	want := []string{"squid-active", "proxy-listen", "config-parse", "deny-fires", "dns-gate-refuses", "dns-gate-forwards"}
+	want := []string{"squid-active", "proxy-listen", "config-parse", "deny-fires", "upstream-egress", "dns-gate-refuses", "dns-gate-forwards"}
 	seen := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(strings.TrimSpace(line))

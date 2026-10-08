@@ -3,6 +3,24 @@
 Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
 Every future spec edit appends here — this is what keeps changes simple and complete.
 
+## 2026-10-08 — Host-side egress diagnostics (cross-host failure: two LAN NICs, same L2)
+
+- Finding (second host, two physical NICs on the same switch): the gateway had NO internet
+  path — `dig @1.1.1.1` empty, `ping 1.1.1.1` empty, npm 503 (squid's own error page), while
+  VM↔host paths (SSH, proxy, DNS gate) were perfect. WinNAT follows the HOST routing table:
+  with two default-capable adapters on the same L2, NAT'd packets can leave via the wrong
+  interface and die. The readiness flow caught it only as an opaque dns-gate-forwards fail.
+- `upstream-egress` readiness check added (position 5, BEFORE the DNS checks): TCP
+  `1.1.1.1:443` via `bash /dev/tcp` from the gateway — dead host routing fails the run
+  FAST with a pointer to `asb host diag` (readiness list 6 → 7; verdict walker updated).
+- `asb host diag` (NEW, read-only, pwsh direct): dumps the asb-egress vNIC IP, all NetNat
+  entries (ours + collisions), `Find-NetRoute 1.1.1.1` (the egress path WinNAT uses),
+  all up-adapters with default-route metrics (multi-NIC visibility), and a host ICMP probe.
+- `gateway diag` extended: the include/journal/dig bundle now also asserts egress (ping +
+  direct-upstream dig) — already present; the check order above makes the verdicts
+  actionable in the readiness stream itself.
+- Spec §07 readiness list updated to the 7-check order.
+
 ## 2026-10-07 — Proxy env in BOTH cases (curl ignores uppercase http_proxy; §08/§09)
 
 - Finding (audit): the sandbox env set ONLY uppercase `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`.

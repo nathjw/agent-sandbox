@@ -144,11 +144,17 @@ Run on the gateway VM via SSH (user `agent`):
    -w '%{http_code}' --max-time 5 -x http://<gatewayIp>:3128 https://probe.invalid/` → stdout
    == `403` (proves policy is live
    end-to-end)
-5. dns-gate-refuses: `dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A` →
+5. upstream-egress: `timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443'` → exit 0 (the
+   gateway's own internet path — WinNAT follows the HOST routing table; on multi-NIC
+   hosts (two LAN connections to the same switch) NAT'd packets can leave via the wrong
+   interface and die — the 2026-10-08 cross-host failure: every forward dead while
+   VM↔host paths were perfect). Remediation: `asb host diag` (host-side NAT/route/adapter
+   dump) + steering the egress route metric.
+6. dns-gate-refuses: `dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A` →
    NXDOMAIN/REFUSED/SERVFAIL (the default-deny DNS include is live; §gateway DNS gate)
-6. dns-gate-forwards: `dig +time=2 +tries=1 @127.0.0.1 github.com A +short` → an A record
-   (the include's server= lines are live; github.com is §13-seed).
-Timeout → typed error naming the failed check. `vm status` runs all six without
+7. dns-gate-forwards: probe name derived from the LIVE include → `forwarded|cached` in the
+   dnsmasq journal (the include's policy legitimately varies; empty include = pass).
+Timeout → typed error naming the failed check. `vm status` runs all seven without
 short-circuit (one row per check). `vm start` polls it for warnings only (never fails start).
 
 ## Gateway disk health (warnings on start/status)

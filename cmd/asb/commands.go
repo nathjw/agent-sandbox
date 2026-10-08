@@ -6,6 +6,14 @@
 package main
 
 import (
+	"encoding/base64"
+	"fmt"
+	"os/exec"
+	"strings"
+	"unicode/utf16"
+
+	"asb/internal/cli"
+
 	"github.com/spf13/cobra"
 )
 
@@ -26,6 +34,7 @@ func verbCommands() []*cobra.Command {
 		newSSHCmd(),
 		newExecCmd(),
 		newGatewayCmd(),
+		newHostCmd(),
 		newSyncCmd(),
 		newSecretCmd(),
 		newMountCmd("mount"),
@@ -242,8 +251,7 @@ The command rides AFTER a literal --:
 	return c
 }
 
-func newGatewayCmd() *cobra.Command {
-	c := &cobra.Command{
+func newGatewayCmd() *cobra.Command {	c := &cobra.Command{
 		Use:   "gateway",
 		Short: "gateway VM operations",
 		RunE:  parentRun,
@@ -286,6 +294,70 @@ direct-to-upstream). Use when gateway readiness or DNS behaviour looks wrong.`,
 	diag.RunE = runVerb(verbGatewayDiag)
 	c.AddCommand(diag)
 	return c
+}
+
+// newHostCmd groups the HOST-side diagnostics and repairs (the egress stack
+// lives on the host: vEthernet (asb-egress) vNIC + NetNat — the 2026-10-08
+// cross-host failure was host routing with multiple physical NICs on the
+// same L2, where WinNAT followed the wrong egress interface).
+func newHostCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "host",
+		Short: "host-side diagnostics and egress-stack repairs",
+		RunE:  parentRun,
+	}
+	diag := &cobra.Command{
+		Use:   "diag",
+		Short: "dump the host egress stack state (vNIC, NAT, routes, adapters)",
+		Long: `Dumps everything that governs the gateway's internet path on the HOST:
+the asb-egress vNIC and its IP, the NetNat entries (ours + collisions), the
+egress route, all physical adapters (default route metrics — on multi-NIC
+hosts WinNAT follows the wrong interface), and an ICMP probe to an upstream.
+Read-only; safe to run anytime. Elevation is required for the full picture.`,
+		Args: cobra.NoArgs,
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
+	}
+	c.AddCommand(diag)
+	return c
+}
+
+// verbHostDiag dumps the host egress stack state (read-only).
+func verbHostDiag(cmd *cobra.Command) int {
+	c := env.Console
+	c.WriteLine("%s", "=== vEthernet (asb-egress) vNIC ===")
+	c.WriteLine("%s", runPS("Get-NetIPAddress -InterfaceAlias 'vEthernet (asb-egress)' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object IPAddress,PrefixLength,InterfaceAlias | Format-Table -AutoSize | Out-String"))
+	c.WriteLine("%s", "=== NetNat entries ===")
+	c.WriteLine("%s", runPS("Get-NetNat -ErrorAction SilentlyContinue | Select-Object Name,InternalIPInterfaceAddressPrefix | Format-Table -AutoSize | Out-String"))
+	c.WriteLine("%s", "=== route to 1.1.1.1 (the egress path WinNAT uses) ===")
+	c.WriteLine("%s", runPS("Find-NetRoute -RemoteIPAddress 1.1.1.1 -ErrorAction SilentlyContinue | Select-Object -First 4 | Out-String"))
+	c.WriteLine("%s", "=== physical adapters (default-route metrics; multi-NIC hosts) ===")
+	c.WriteLine("%s", runPS("Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' } | ForEach-Object { [pscustomobject]@{ Alias=$_.InterfaceAlias; IPv4=($_.IPv4DefaultGateway.NextHop -join ','); Metric=$_.NetAdapter.InterfaceMetric; LinkSpeed=$_.NetAdapter.LinkSpeed } } | Format-Table -AutoSize | Out-String"))
+	c.WriteLine("%s", "=== ICMP probe (host -> upstream) ===")
+	c.WriteLine("%s", runPS("$r = Test-Connection 1.1.1.1 -Count 1 -Quiet -ErrorAction SilentlyContinue; \"ping 1.1.1.1: $r\""))
+	return cli.ExitOK
+}
+
+// runPS runs one read-only PowerShell snippet DIRECTLY (host diag needs no
+// Hyper-V module and should work without the gate; fang/cobra already handle
+// elevation for the IP/NAT reads). Returns trimmed stdout; a failure prints
+// the error line inline (one dead section must not kill the whole dump).
+func runPS(script string) string {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 2*len(u))
+	for i, v := range u {
+		b[2*i] = byte(v)
+		b[2*i+1] = byte(v >> 8)
+	}
+	enc := base64.StdEncoding.EncodeToString(b)
+	c := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc)
+	out, err := c.Output()
+	if err != nil {
+		if len(out) > 0 {
+			return strings.TrimSpace(string(out)) // partial output beats nothing
+		}
+		return fmt.Sprintf("(ps error: %v)", err)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func newSyncCmd() *cobra.Command {
