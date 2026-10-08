@@ -97,27 +97,34 @@ func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) err
 }
 
 // PushDNSAllowlist pushes the dnsmasq include (§gateway DNS gate): the same
-// candidate-validate-swap pattern as the squid includes, with a dnsmasq
-// config-test (dnsmasq --test) instead of squid -k parse, then a dnsmasq
-// reconfigure (SIGHUP is the documented hot-reload for conf-dir files; the
-// full restart is the fallback if the daemon ever stops mid-swap).
+// staged-swap pattern as the squid includes with a dnsmasq --test validation.
+// dnsmasq --test takes NO file argument (a positional arg is "junk found in
+// command line" — PoC-verified on the e2e gateway); it validates the default
+// config set, which on Ubuntu INCLUDES /etc/dnsmasq.d via the systemd unit's
+// `-7 /etc/dnsmasq.d,...` argument (the stock dnsmasq.conf's conf-dir is
+// commented out; the unit supplies it). So validation is: back up the live
+// file → swap the candidate in → dnsmasq --test → on failure ROLL BACK (the
+// running daemon is untouched either way — HUP happens only on success — but
+// a rollback keeps the on-disk state consistent for a later unit restart).
 func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) error {
 	if err := g.Guest.pushText(ctx, []byte(body), dnsmasqDNSAllowlist+".candidate", "0644", "root:root"); err != nil {
 		return fmt.Errorf("push %s.candidate: %w", dnsmasqDNSAllowlist, err)
 	}
 	script := fmt.Sprintf(
-		"tmp=$(mktemp /tmp/dns-validate.XXXXXX); sudo cp /etc/dnsmasq.d/asb-allowlist.conf.candidate \"$tmp\"; "+
-			// dnsmasq --test validates a config file path (exits 0/1); pass the
-			// candidate DIRECTLY — it is standalone include content, no main-file
-			// rewrite needed (unlike squid's include-inside-main validation).
-			"if ! sudo dnsmasq --test \"$tmp\" >/dev/null 2>&1; then sudo dnsmasq --test \"$tmp\" 2>&1 | tail -n 5; sudo rm -f \"$tmp\"; echo VALIDATE_FAILED; exit 3; fi; "+
-			"sudo rm -f \"$tmp\"; sudo mv /etc/dnsmasq.d/asb-allowlist.conf.candidate %s; "+
-			// hot-reload: conf-dir files re-read on SIGHUP; restart only if the
-			// unit is not active (covers a stopped daemon without masking a
-			// config error as success).
-			"if systemctl is-active --quiet dnsmasq; then sudo systemctl kill -s HUP dnsmasq; else sudo systemctl restart dnsmasq; fi; "+
-			"sleep 1; systemctl is-active --quiet dnsmasq",
-		shellPath(dnsmasqDNSAllowlist))
+		// backup → swap-in → validate the FULL live set → rollback on failure.
+		// --test exits nonzero on a config error and prints the offending line.
+		"sudo cp -a %s /tmp/asb-dns-live-backup 2>/dev/null; "+
+			"sudo mv /etc/dnsmasq.d/asb-allowlist.conf.candidate %s; "+
+			"if ! sudo dnsmasq --test >/tmp/dns-test.out 2>&1; then sudo tail -n 5 /tmp/dns-test.out; sudo mv /tmp/asb-dns-live-backup %s 2>/dev/null; sudo rm -f /tmp/dns-test.out; echo VALIDATE_FAILED; exit 3; fi; "+
+			"sudo rm -f /tmp/dns-test.out /tmp/asb-dns-live-backup; "+
+			// RESTART (not HUP): the PoC found SIGHUP re-reads hosts/resolv but
+			// does NOT reliably re-scan the conf-dir FILE SET — the very first
+			// push (placeholder → rendered include, same path new content) left
+			// dnsmasq serving the OLD config after HUP (e2e-verified: readiness
+			// NXDOMAIN'd github.com until a restart). dnsmasq is a stateless
+			// resolver; a restart is ~100ms and the swap is already validated.
+			"sudo systemctl restart dnsmasq; sleep 1; systemctl is-active --quiet dnsmasq",
+		shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist))
 	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("dns-swap", script), 120*time.Second)
 	if err != nil {
 		Logf("dns-swap exec error: %v", err)
@@ -127,7 +134,7 @@ func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) erro
 		Logf("dns-swap FAILED exit=%d stderr=%q", exit, stderr)
 		return fmt.Errorf("dns include swap failed (exit %d): %s", exit, stderr)
 	}
-	Logf("dns-swap OK (validated via dnsmasq --test, HUP reloaded)")
+	Logf("dns-swap OK (validated via dnsmasq --test, unit restarted)")
 	return nil
 }
 

@@ -40,20 +40,38 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 		{
 			// DNS gate (§gateway 2026-10-07): dnsmasq must REFUSE a
 			// non-allowlisted name (the default-deny include is live). Fast-fail
-			// NXDOMAIN/REFUSED — never a timeout.
+			// NXDOMAIN/REFUSED — never a timeout. Header-only match
+			// (+noall +comments) so the predicate is answer-shape agnostic.
 			Name: "dns-gate-refuses",
-			Cmd:  "dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A | grep -qE 'NXDOMAIN|REFUSED|SERVFAIL' && echo pass || echo fail",
+			Cmd:  "dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A +noall +comments | grep -qE 'status: (NXDOMAIN|REFUSED|SERVFAIL)' && echo pass || echo fail",
 			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
 			Desc: "DNS gate refuses non-allowlisted names (default-deny include live)",
 		},
 		{
-			// DNS gate forward path: an allowlisted name (github.com is in the
-			// §13 seed) resolves through dnsmasq — proves the include's server=
-			// lines are live, not just the catch-all.
+			// DNS gate forward path: a domain FROM THE LIVE INCLUDE must reach
+			// an upstream. The include legitimately varies per profile (the e2e
+			// edit-cycle empties it entirely), so the probe name derives from
+			// the pushed include (exact entry's apex, else a random subdomain
+			// of a wildcard). With ZERO allowlisted domains there is nothing to
+			// forward — the maximally-restrictive gate IS the pass state — so
+			// the check passes trivially (the catch-all refusal is asserted by
+			// dns-gate-refuses). The verdict reads dnsmasq's OWN log
+			// (log-queries is baked into the include): `forwarded <name> to …`
+			// proves the forward path; `cached <name> is …` also proves it —
+			// dnsmasq's cache only holds FORWARDED answers, and the readiness
+			// poll itself primes the cache on its first pass (a repeated poll
+			// would otherwise read "cached" and fail on the missing
+			// "forwarded" line — run-9 lesson). The catch-all verdict is
+			// `config <name> is NXDOMAIN`. Bounded probes; journal scoped.
 			Name: "dns-gate-forwards",
-			Cmd:  "dig +time=2 +tries=1 @127.0.0.1 github.com A +short | grep -qE '^[0-9]+\\.' && echo pass || echo fail",
+			Cmd: `n=$(grep -c '^server=/' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null || echo 0); [ "$n" -eq 0 ] && { echo pass; exit 0; }; ` +
+				`d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf | sed 's|^server=/||; s|/.*||'); ` +
+				`if [ -z "$d" ]; then w=$(grep -m1 '^server=/\.' /etc/dnsmasq.d/asb-allowlist.conf | sed 's|^server=/\.||; s|/.*||'); [ -n "$w" ] && d="asb-fwd-$RANDOM.$w"; fi; ` +
+				`[ -n "$d" ] || { echo pass; exit 0; }; ` +
+				`dig +time=2 +tries=1 @127.0.0.1 "$d" A >/dev/null 2>&1; ` +
+				`journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -qE "forwarded $d to|cached $d is" && echo pass || echo fail`,
 			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
-			Desc: "DNS gate forwards allowlisted names (github.com)",
+			Desc: "DNS gate forwards allowlisted names (from the live include; empty policy passes)",
 		},
 	}
 }
@@ -78,10 +96,20 @@ ss -ltn 'sport = :3128' 2>/dev/null | grep -q ':3128' && echo "CHECK proxy-liste
 if squid -k parse >/dev/null 2>&1; then echo "CHECK config-parse pass"; else echo "CHECK config-parse fail"; fi
 code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' --max-time 5 -x http://%s:3128 https://probe.invalid/ 2>/dev/null)
 [ "$code" = "403" ] && echo "CHECK deny-fires pass" || echo "CHECK deny-fires fail code=$code"
-# DNS gate (§gateway 2026-10-07): catch-all refuses a random name; allowlisted
-# github.com (§13 seed) still forwards. Bounded probes — never hang the run.
-if dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A 2>/dev/null | grep -qE 'NXDOMAIN|REFUSED|SERVFAIL'; then echo "CHECK dns-gate-refuses pass"; else echo "CHECK dns-gate-refuses fail"; fi
-if dig +time=2 +tries=1 @127.0.0.1 github.com A +short 2>/dev/null | grep -qE '^[0-9]+\.'; then echo "CHECK dns-gate-forwards pass"; else echo "CHECK dns-gate-forwards fail"; fi
+# DNS gate (§gateway 2026-10-07): catch-all refuses a random name; a domain
+# FROM THE LIVE INCLUDE forwards. The forward probe name is derived from the
+# pushed include itself (first server=/dom/) — the allowlist legitimately
+# varies per profile (the e2e edit-cycle narrows it to one domain), so a
+# hardcoded name (github.com) asserted policy content, not the mechanism, and
+# failed on narrowed policies. Header-only matches (+noall +comments) are
+# answer-shape agnostic (CNAME chains in +short broke the IP grep); bounded
+# probes — never hang the run.
+if dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A +noall +comments 2>/dev/null | grep -qE 'status: (NXDOMAIN|REFUSED|SERVFAIL)'; then echo "CHECK dns-gate-refuses pass"; else echo "CHECK dns-gate-refuses fail"; fi
+d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/||; s|/.*||')
+if [ -z "$d" ]; then w=$(grep -m1 '^server=/\.' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/\.||; s|/.*||'); [ -n "$w" ] && d="asb-fwd-$RANDOM.$w"; fi
+if [ -z "$d" ]; then echo "CHECK dns-gate-forwards pass"; else
+  if dig +time=2 +tries=1 @127.0.0.1 "$d" A >/dev/null 2>&1 && journalctl -u dnsmasq -n 40 --no-pager 2>/dev/null | grep -qE "forwarded $d to|cached $d is"; then echo "CHECK dns-gate-forwards pass"; else echo "CHECK dns-gate-forwards fail"; fi
+fi
 exit 0
 `, gatewayIP)
 }

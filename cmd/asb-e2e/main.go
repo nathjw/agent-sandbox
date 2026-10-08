@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"asb/internal/e2e"
 )
@@ -132,12 +134,29 @@ func coreFixtureID(root string) string {
 	if err != nil {
 		return ""
 	}
+	// NEWEST state.json wins, MINUS the core suite's throwaway ("-tw") and
+	// any stale corpses: the first-match pick resurrected a deleted-VM corpse
+	// (run-7 lesson); newest-mtime alone picked the throwaway whose teardown
+	// leaves its dir behind (run-8 lesson).
+	var best string
+	var bestTime time.Time
 	for _, e := range entries {
-		if len(e.Name()) > len("asb-e2e-core-") && e.Name()[:len("asb-e2e-core-")] == "asb-e2e-core-" {
-			return e.Name()
+		n := e.Name()
+		if len(n) <= len("asb-e2e-core-") || n[:len("asb-e2e-core-")] != "asb-e2e-core-" {
+			continue
+		}
+		if strings.HasSuffix(n, "-tw") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if best == "" || info.ModTime().After(bestTime) {
+			best, bestTime = n, info.ModTime()
 		}
 	}
-	return ""
+	return best
 }
 
 func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }

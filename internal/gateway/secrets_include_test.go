@@ -152,8 +152,9 @@ func TestReadinessChecklistOrder(t *testing.T) {
 	if !strings.Contains(checks[4].Cmd, "$RANDOM") {
 		t.Errorf("refuse probe must use a random non-allowlisted name: %s", checks[4].Cmd)
 	}
-	if !strings.Contains(checks[5].Cmd, "github.com") {
-		t.Errorf("forward probe must use a seed-allowlisted name: %s", checks[5].Cmd)
+	// the forward probe derives its name from the LIVE include (policy-agnostic)
+	if !strings.Contains(checks[5].Cmd, "dnsmasq.d/asb-allowlist.conf") || !strings.Contains(checks[5].Cmd, "server=/") {
+		t.Errorf("forward probe must derive its name from the live include: %s", checks[5].Cmd)
 	}
 	// short-circuit: first failure wins
 	verdicts := []ReadinessVerdict{

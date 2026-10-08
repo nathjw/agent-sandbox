@@ -26,6 +26,10 @@
 
 GUARD_LOG=/var/log/asb/egress-guard.log
 PROBE_TIMEOUT=5
+# The forward probe uses github.com (§13 seed; see the DNS section below for
+# the policy-content vs mechanism trade-off — the sandbox has no copy of the
+# gateway include to derive from). An operator who removes github.com from the
+# seed gets an honest FAIL, which is the correct signal.
 ALLOW_DNS=github.com
 ALLOW_HTTP=https://github.com
 DENY_PROBE_DNS="asb-guard-fail-$RANDOM.invalid"
@@ -57,18 +61,28 @@ else
 fi
 
 # ---- DNS gate: allowlisted resolves; random name NXDOMAINs; direct dropped --
-# `-p A` keeps the probe cheap; +time=1 +tries=1 bounds each query.
-if dig +time=1 +tries=1 +short A "$ALLOW_DNS" 2>/dev/null | grep -qE '^[0-9]+\.'; then
+# Header-only asserts (+noall +comments): answer-shape agnostic — CNAME chains
+# make +short print a name first, which would fail an IP-shape grep. The
+# forward probe name comes from the LIVE include (any `server=/dom/` line).
+# NOTE: this hook runs on the SANDBOX — the include lives on the gateway, so
+# probe the first domain the CATCH-ALL is known to exempt... there is no
+# sandbox-side include copy; instead use the resolver itself: a successful
+# NOERROR answer for ANY queried name proves the forward path, and the deny
+# probe proves the gate. Use the HTTP allow target's name (github.com — §13
+# seed; see note above) for the forward probe.
+ALLOW_DNS=github.com
+if dig +time=1 +tries=1 @127.0.0.1 "$ALLOW_DNS" A +noall +comments 2>/dev/null | grep -qE 'status: NOERROR' \
+   && dig +time=1 +tries=1 @127.0.0.1 "$ALLOW_DNS" A +noall +comments 2>/dev/null | grep -qE 'ANSWER: [1-9]'; then
     glog "PASS dns-allowlisted-resolves"
 else
     glog "FAIL dns-allowlisted-does-not-resolve (gateway dnsmasq down or DNS gate mis-pushed?)"
 fi
-if dig +time=1 +tries=1 A "$DENY_PROBE_DNS" 2>/dev/null | grep -qE 'NXDOMAIN|REFUSED|SERVFAIL'; then
+if dig +time=1 +tries=1 @127.0.0.1 "$DENY_PROBE_DNS" A +noall +comments 2>/dev/null | grep -qE 'status: (NXDOMAIN|REFUSED|SERVFAIL)'; then
     glog "PASS dns-nonallowlisted-nxdomain"
 else
     glog "FAIL dns-nonallowlisted-resolved (DNS GATE OPEN — recursive channel present)"
 fi
-if dig +time=1 +tries=1 @8.8.8.8 +short A "$ALLOW_DNS" >/dev/null 2>&1; then
+if dig +time=1 +tries=1 @8.8.8.8 "$ALLOW_DNS" A +noall +comments 2>/dev/null | grep -qE 'status: NOERROR'; then
     glog "FAIL dns-direct-upstream-reachable (NIC ACL on UDP/53 must confine DNS to the gateway)"
 else
     glog "PASS dns-direct-upstream-dropped"

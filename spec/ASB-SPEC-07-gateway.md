@@ -111,8 +111,13 @@ arbitrary attacker-chosen names (DNS-tunnel exfil, base32 labels). Now:
   dropped, `host.agent-sbx.internal` excluded — it is /etc/hosts-served). Upstreams fixed:
   1.1.1.1, 8.8.8.8 (`DNSUpstreams`; drift-proof egress-NAT path).
 - Deployment: SAME candidate-validate-swap pattern as the squid includes
-  (`PushDNSAllowlist`): push `.candidate` (0644 root:root) → `dnsmasq --test <candidate>`
-  validate → swap → HUP reconfigure (restart fallback). Pushed on create step `gateway-proxy`
+  (`PushDNSAllowlist`): push `.candidate` (0644 root:root) → backup the live file →
+  swap the candidate in → `dnsmasq --test` (NO file argument — a positional arg is "junk
+  found in command line"; it validates the default config set, which on Ubuntu INCLUDES
+  /etc/dnsmasq.d via the systemd unit's `-7` argument, the stock dnsmasq.conf conf-dir being
+  commented out) → ROLLBACK on failure → **restart dnsmasq** (NOT SIGHUP: HUP re-reads
+  hosts/resolv but does NOT reliably re-scan the conf-dir FILE SET — the first push left the
+  old config serving after HUP, e2e-verified 2026-10-07). Pushed on create step `gateway-proxy`
   AND on EVERY warm run alongside the HTTP allowlist — lockstep is the invariant.
 - Fail-closed: the baked placeholder include (no `server=` lines + catch-all) NXDOMAINs
   everything until the first push lands.

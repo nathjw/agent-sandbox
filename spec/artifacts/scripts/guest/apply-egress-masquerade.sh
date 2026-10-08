@@ -65,6 +65,21 @@ iptables -C FORWARD -i "$PRIVNET_IF" -o "$egress_if" -j ACCEPT 2>/dev/null \
 iptables -C FORWARD -i "$egress_if" -o "$PRIVNET_IF" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
   || iptables -A FORWARD -i "$egress_if" -o "$PRIVNET_IF" -m state --state RELATED,ESTABLISHED -j ACCEPT
 
+# --- DNS-forward block (§gateway DNS gate, 2026-10-07) ----------------------
+# The sandbox privnet NIC ACL gates UDP/53 to the gateway only at the L2/L3
+# ACL layer for directly-addressed traffic, but a routed flow (sandbox default
+# route → gateway → FORWARD privnet→egress → MASQUERADE) reaches ANY external
+# resolver — audit-verified (dig @8.8.8.8 from the sandbox answered NOERROR).
+# dnsmasq's OWN upstream queries originate locally (OUTPUT chain) and are
+# unaffected. Port 53 must therefore never be FORWARDED in either protocol.
+# Insert BEFORE the privnet→egress ACCEPT (position matters: the -C-guarded
+# ACCEPT may already exist from a prior run, so REJECT rules are inserted at
+# the top of FORWARD, and idempotently — dedup via -C first).
+for proto in udp tcp; do
+  iptables -C FORWARD -i "$PRIVNET_IF" -p "$proto" --dport 53 -j REJECT 2>/dev/null \
+    || iptables -I FORWARD 1 -i "$PRIVNET_IF" -p "$proto" --dport 53 -j REJECT
+done
+
 # --- Lock down INPUT + FORWARD arriving on the egress NIC (SECURITY) --------
 # The template's INPUT chain only ADDS `-i privnet` ACCEPTs on a default-ACCEPT policy, so the
 # egress NIC is wide open. Scope a conntrack-based lockdown to THIS NIC (never privnet/loopback/

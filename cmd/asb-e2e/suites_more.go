@@ -27,20 +27,23 @@ func runNetwork(h *e2e.Harness) {
 	}
 
 	// --- DNS gate end-to-end (§gateway 2026-10-07 acceptance criteria) ------
-	// From INSIDE the sandbox: allowlisted name resolves; random
-	// non-allowlisted name fails fast (NXDOMAIN/REFUSED — never a timeout);
-	// raw DNS to an external resolver is dropped by the NIC ACL.
-	dns := h.ExecIn("bash -c 'dig +time=3 +tries=1 +short github.com A | head -1; echo rc=$?'")
-	if !strings.Contains(dns.Stdout, ".") {
+	// From INSIDE the sandbox: allowlisted name resolves (header-only assert —
+	// CNAME chains make +short print a name first, which would fail an IP
+	// grep); random non-allowlisted name fails fast (NXDOMAIN/REFUSED — never
+	// a timeout); raw DNS to an external resolver is dropped by the NIC ACL.
+	// The resolve probe RETRIES: a warm-refresh DNS swap (dnsmasq restart)
+	// immediately before can answer REFUSED for one query (run-9 lesson).
+	dns := h.ExecIn("bash -c 'for i in 1 2 3 4; do dig +time=2 +tries=1 github.com A +noall +comments | grep -cE \"status: NOERROR\" && exit 0; sleep 1; done; echo 0'")
+	if !strings.Contains(dns.Stdout, "1") {
 		h.Failf("dns gate: allowlisted github.com did not resolve from the sandbox (out: %s)", oneLineOut(dns.Stdout))
 	}
 	rnd := fmt.Sprintf("asb-e2e-%d.invalid", time.Now().UnixNano())
-	deny := h.ExecIn(fmt.Sprintf("bash -c 'dig +time=3 +tries=1 %s A | grep -cE \"NXDOMAIN|REFUSED|SERVFAIL\" || true'", rnd))
+	deny := h.ExecIn(fmt.Sprintf("bash -c 'dig +time=3 +tries=1 %s A +noall +comments | grep -cE \"status: (NXDOMAIN|REFUSED|SERVFAIL)\" || true'", rnd))
 	if !strings.Contains(deny.Stdout, "1") {
 		h.Failf("dns gate: random name %s was not NXDOMAIN/REFUSED (channel OPEN?) (out: %s)", rnd, oneLineOut(deny.Stdout))
 	}
-	ext := h.ExecIn("bash -c 'dig +time=3 +tries=1 @8.8.8.8 +short github.com A; echo rc=$?'")
-	if strings.Contains(ext.Stdout, "rc=0") && strings.Contains(ext.Stdout, ".") {
+	ext := h.ExecIn("bash -c 'dig +time=3 +tries=1 @8.8.8.8 github.com A +noall +comments 2>/dev/null | grep -cE \"status: NOERROR\" || true'")
+	if strings.Contains(ext.Stdout, "1") {
 		h.Failf("dns gate: direct upstream @8.8.8.8 was reachable from the sandbox (NIC ACL gap)")
 	}
 
@@ -183,7 +186,7 @@ func runLifecycle(h *e2e.Harness) {
 	hostEpoch := time.Now().Unix()
 	sbxIP := h.SandboxMgmtIP()
 	var guestEpoch int64
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 15; i++ {
 		res := sshGuest(h, sbxIP, "date +%s")
 		guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
 		if guestEpoch != 0 {
