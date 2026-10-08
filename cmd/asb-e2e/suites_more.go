@@ -181,12 +181,13 @@ func runLifecycle(h *e2e.Harness) {
 	st := h.Run("lc-start", "", "start", h.FixtureID)
 	h.ExpectExit(st, 0, "vm start")
 	// clock within 5 min of host (§22). The sandbox SSH listener needs a few
-	// seconds after `vm start` returns — retry the probe until it answers
-	// (harness race, not a product issue).
+	// seconds after `vm start` returns, AND the mgmt DHCP lease can CHANGE
+	// across the stop/start — re-resolve the KVP-reported IP each attempt
+	// (a stale first-read IP explains guest=0 across every retry, run-10).
 	hostEpoch := time.Now().Unix()
-	sbxIP := h.SandboxMgmtIP()
 	var guestEpoch int64
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 12; i++ {
+		sbxIP := h.SandboxMgmtIP()
 		res := sshGuest(h, sbxIP, "date +%s")
 		guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
 		if guestEpoch != 0 {

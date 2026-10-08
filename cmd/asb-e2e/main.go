@@ -78,6 +78,15 @@ func runAll(opts e2e.Options) int {
 	opts.Root = root
 	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle", "config"}
 	total := 0
+	// Reseed the default profile: the config suite (LAST) leaves its test
+	// ports.json behind, and a stale `networkAllow` poisons the NEXT sweep's
+	// allowlist/DNS render (runs 9-10 lesson: a cfg-e2e.test-only include
+	// failed the network suite's github.com assertions). Deleting the file
+	// makes firstrun reseed it (never-overwrite only guards EXISTING files).
+	if err := os.Remove(filepath.Join(root, "profiles", "default", "ports.json")); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "harness: reseed profile: %v\n", err)
+		return 1
+	}
 	for i, s := range chain {
 		opts.Suite = s
 		if i > 0 {
