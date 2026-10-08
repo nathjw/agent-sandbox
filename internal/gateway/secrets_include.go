@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"asb/internal/state"
@@ -63,8 +64,18 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 			continue
 		}
 		target := b.Binding.TargetHostPattern
-		if b.Binding.TargetPort != 0 {
-			target = fmt.Sprintf("%s:%d", target, b.Binding.TargetPort)
+		port := b.Binding.TargetPort
+		// defense-in-depth: a stored pattern carrying `host:port` (records
+		// written before the secret-add ingest split) splits here — a
+		// host:port value in dstdomain never matches (Squid dstdomain is
+		// hostname-only).
+		if port == 0 {
+			if idx := strings.LastIndexByte(target, ':'); idx >= 0 {
+				if p, err := strconv.Atoi(target[idx+1:]); err == nil && p >= 1 && p <= 65535 {
+					port = p
+					target = target[:idx]
+				}
+			}
 		}
 		// ACL name: [A-Za-z0-9_] only (others → _), prefix inject_; the loop
 		// index disambiguates same-name ACLs (F-14: the seenName bookkeeping
@@ -72,12 +83,16 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		base := sanitize(b.Binding.TargetHostPattern) + "_" + sanitize(b.Binding.HeaderName)
 		name := fmt.Sprintf("inject_%s_%d", base, i)
 		portACL := ""
-		if b.Binding.TargetPort != 0 {
-			portACL = fmt.Sprintf("_port\nacl %s_port port %d", name, b.Binding.TargetPort)
+		if port != 0 {
+			// dstdomain matches HOSTNAMES only — a `host:port` value in
+			// dstdomain is a literal string that never matches a parsed
+			// Host/URI (e2e-verified 2026-10-07: the port-scoped header
+			// injection silently never fired). Host scoping rides dstdomain
+			// with the BARE host; port scoping rides the separate port ACL.
 			portACL = name + "_port"
 			lines = append(lines,
-				fmt.Sprintf("acl %s dstdomain %s", name, target), // UNQUOTED
-				fmt.Sprintf("acl %s port %d", portACL, b.Binding.TargetPort))
+				fmt.Sprintf("acl %s dstdomain %s", name, target), // UNQUOTED, bare host
+				fmt.Sprintf("acl %s port %d", portACL, port))
 		} else {
 			lines = append(lines, fmt.Sprintf("acl %s dstdomain %s", name, target))
 		}
@@ -85,7 +100,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if err != nil {
 			warnings = append(warnings, err.Error())
 			// remove the ACL lines just added for this skipped binding
-			if b.Binding.TargetPort != 0 {
+			if port != 0 {
 				lines = lines[:len(lines)-2]
 			} else {
 				lines = lines[:len(lines)-1]

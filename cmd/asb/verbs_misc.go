@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"asb/internal/app"
@@ -317,6 +318,18 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	if host == "" {
 		c.WriteError("--host is required (or use the claude/gh presets)")
 		return cli.ExitUsage
+	}
+	// host:port in --host splits into pattern+port (§14: `--host <h>` where h
+	// may carry the port). Without the split the pattern rides verbatim into
+	// the Squid dstdomain — which matches HOSTNAMES only — and the binding
+	// silently never fires (e2e-verified 2026-10-07).
+	if port == 0 {
+		if i := strings.LastIndexByte(host, ':'); i >= 0 {
+			if p, err := strconv.Atoi(host[i+1:]); err == nil && p >= 1 && p <= 65535 {
+				port = p
+				host = host[:i]
+			}
+		}
 	}
 	header, _ := f.GetString("header")
 	if header == "" {

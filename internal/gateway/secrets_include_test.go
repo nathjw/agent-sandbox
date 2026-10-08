@@ -71,8 +71,15 @@ func TestRenderSecretIncludePortScoped(t *testing.T) {
 	if !strings.Contains(out, "port 4000") {
 		t.Errorf("port ACL missing:\n%s", out)
 	}
-	if !strings.Contains(out, "dstdomain host.agent-sbx.internal:4000") {
-		t.Errorf("target with port:\n%s", out)
+	// dstdomain must carry the BARE host — a host:port value never matches a
+	// parsed Host/URI (Squid dstdomain is hostname-only; e2e-verified
+	// 2026-10-07: the port-scoped injection silently never fired). Port
+	// scoping rides the separate port ACL.
+	if strings.Contains(out, "dstdomain host.agent-sbx.internal:4000") {
+		t.Errorf("dstdomain must NOT embed the port:\n%s", out)
+	}
+	if !strings.Contains(out, "dstdomain host.agent-sbx.internal\n") {
+		t.Errorf("bare-host dstdomain missing:\n%s", out)
 	}
 }
 
