@@ -53,8 +53,9 @@ if (-not (Get-NetAdapter -InterfaceAlias $vnicAlias -ErrorAction SilentlyContinu
 # the failing host carried ~10 vEthernet adapters) the vNIC re-requests DHCP, goes APIPA,
 # and the STATIC IP is lost — the gateway's default route (via 192.168.64.1) then points at
 # nothing and the sandbox has no internet (npm 503 / dig dead). With DHCP disabled the
-# static IP cannot be displaced.
-Set-NetIPInterface -InterfaceAlias $vnicAlias -Dhcp Enabled:$false -ErrorAction SilentlyContinue
+# static IP cannot be displaced. -Dhcp is an ENUM parameter (Disabled|Enabled), NOT a
+# switch — `Enabled:$false` fails the parameter transform (live-verified).
+Set-NetIPInterface -InterfaceAlias $vnicAlias -Dhcp Disabled -ErrorAction SilentlyContinue
 $hostIpHolder = Get-NetIPAddress -IPAddress $HostIp -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.InterfaceAlias -ne $vnicAlias }
 if ($hostIpHolder) {
