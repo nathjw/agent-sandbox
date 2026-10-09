@@ -99,6 +99,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			c.WriteError("the VS Code CLI ('code') was not found on PATH")
 			return cli.ExitFailure
 		}
+		c.Success("opening VS Code → ssh-remote+%s (%s)", alias, ws.InVmPath)
 		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
 	case "shell":
 		// ssh -t <target> direct login shell as agent (§15; no fallback).
@@ -108,7 +109,12 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
 		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",
 			guest.POSIXSingleQuote(ws.InVmPath+"/agent-home"), guest.POSIXSingleQuote(ws.InVmPath))
-		target, err := app.VMSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+		var target string
+		err := c.Task(fmt.Sprintf("Connecting to sandbox '%s'", id), func(t *cli.TaskHandle) error {
+			var err error
+			target, err = app.VMSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+			return err
+		})
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
@@ -121,9 +127,15 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			c.WriteError("asb exec requires a command after '--'")
 			return cli.ExitUsage
 		}
-		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
-		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(fwd, " "))
-		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
+		var exit int
+		var stdout, stderr string
+		err := c.Task(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
+			g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
+			inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(fwd, " "))
+			var err error
+			exit, stdout, stderr, err = g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
+			return err
+		})
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
@@ -243,12 +255,16 @@ func verbGatewayShell(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	keyPath := keyPathOf(env)
-	target, err := app.VMSSHTarget(env, st.VMS.Gateway.Name, st.VMS.Gateway.IP)
+	var target string
+	err = c.Task(fmt.Sprintf("Connecting to gateway '%s'", id), func(t *cli.TaskHandle) error {
+		var err error
+		target, err = app.VMSSHTarget(env, st.VMS.Gateway.Name, st.VMS.Gateway.IP)
+		return err
+	})
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.WriteLine("connecting to gateway '%s' …", st.VMS.Gateway.Name)
 	return runSSHInteractiveTarget(keyPath, target, "exec bash -l")
 }
 
@@ -290,7 +306,13 @@ func verbGatewayDiag(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)}
-	exit, out, errOut, err := g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 120_000_000_000) // 120s (int64-ns timeout alias, §guest-channel)
+	var out, errOut string
+	var exit int
+	err = c.Task(fmt.Sprintf("Running gateway diagnostics '%s'", id), func(t *cli.TaskHandle) error {
+		var err error
+		exit, out, errOut, err = g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 120_000_000_000) // 120s (int64-ns timeout alias, §guest-channel)
+		return err
+	})
 	fmt.Fprint(c.Out, out)
 	if errOut != "" {
 		fmt.Fprint(os.Stderr, errOut)
@@ -324,6 +346,15 @@ func verbGatewayLogs(cmd *cobra.Command, args []string) int {
 	}
 	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)}
 	color := !c.NoColor
+	// the task covers the CONNECT only — the stream itself is unbounded
+	// (tail -F until Ctrl-C) and must not own the spinner.
+	err = c.Task(fmt.Sprintf("Connecting to gateway logs '%s'", id), func(t *cli.TaskHandle) error {
+		return g.Reach(ctxOf())
+	})
+	if err != nil {
+		c.WriteError("gateway unreachable: %v", err)
+		return cli.ExitFailure
+	}
 	_, err = g.Stream(ctxOf(),
 		"sudo tail -F -n 100 /var/log/squid/access.log",
 		func(line string) {

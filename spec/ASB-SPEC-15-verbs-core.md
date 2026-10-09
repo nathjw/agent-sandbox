@@ -27,7 +27,20 @@ Ensure ssh block → launch `code --remote ssh-remote+<alias> /data/workspace/<w
 ## `vm shell [<id>] [-w <name>]`
 
 Interactive: `ssh -t <alias>` (direct login shell as agent; same env as Claude). Require-exists
-workspace. (No fallback transport — the in-box ssh.exe is the path.)
+workspace. (No fallback transport — the in-box ssh.exe is the transport.)
+
+Task TUI (§23 feedback parity, 2026-10-09): the dial-target resolution (KVP IP probe) rides
+a `Connecting to sandbox '<id>'` task (spinner on a tty; plain line otherwise) — a VM that
+is booting used to leave the verb silent for seconds. `vm exec` runs its captured exec
+inside a `Running on sandbox '<id>'` task (captured output prints after the frame);
+`vm gateway shell` mirrors shell with a `Connecting to gateway` task; `vm gateway diag`
+runs its 120 s diag exec inside a `Running gateway diagnostics` task; `vm gateway logs`
+probes reachability inside a `Connecting to gateway logs` task (the `tail -F` stream itself
+stays OUTSIDE the task — unbounded streams must not own the spinner). `vm code` prints a
+one-line `opening VS Code → …` confirmation before the TTY hand-off. `vm resize` wraps the
+apply+in-guest-grow in a `Resizing sandbox '<id>'` task; `asb host natfix` wraps the repair
+in a task; `workspace new/delete` ride tasks (bundle push + seed / delete). Instant verbs
+(secret add/remove, config, list, status) keep their existing success/table output.
 
 ## `vm exec [<id>] [-w <name>] -- <cmd…>`
 

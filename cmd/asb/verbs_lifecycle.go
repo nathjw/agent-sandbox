@@ -439,7 +439,10 @@ func verbResize(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if err := app.ResizeSandbox(ctxOf(), env, id, cpus, mem, disk, wsd); err != nil {
+	err = c.Task(fmt.Sprintf("Resizing sandbox '%s' (apply + in-guest disk grow)", id), func(t *cli.TaskHandle) error {
+		return app.ResizeSandbox(ctxOf(), env, id, cpus, mem, disk, wsd)
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -492,7 +495,10 @@ func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	if err := app.WorkspaceNew(ctxOf(), env, id, name, agent, hostPathOf()); err != nil {
+	err = c.Task(fmt.Sprintf("Provisioning workspace '%s' (bundle push + agent-home seed)", name), func(t *cli.TaskHandle) error {
+		return app.WorkspaceNew(ctxOf(), env, id, name, agent, hostPathOf())
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -519,7 +525,10 @@ func verbWorkspaceDelete(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if err := app.WorkspaceDelete(ctxOf(), env, id, name); err != nil {
+	err = c.Task(fmt.Sprintf("Deleting workspace '%s'", name), func(t *cli.TaskHandle) error {
+		return app.WorkspaceDelete(ctxOf(), env, id, name)
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}

@@ -343,7 +343,10 @@ shows the vNIC IP or NAT drifted. Elevation is required.`,
 // create still reconciles at the §10 network step.
 func verbHostNATFix(cmd *cobra.Command) int {
 	c := env.Console
-	if err := app.RunHostNATFix(ctxOf(), env); err != nil {
+	err := c.Task("Repairing host egress stack (vNIC IP, NAT, prefix)", func(t *cli.TaskHandle) error {
+		return app.RunHostNATFix(ctxOf(), env)
+	})
+	if err != nil {
 		c.WriteError("host NAT repair failed: %v", err)
 		return cli.ExitFailure
 	}
