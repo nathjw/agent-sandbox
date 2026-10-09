@@ -23,6 +23,11 @@ type RunFlow struct {
 	Hyperv  *hyperv.Service
 	Console ConsoleI
 
+	// Snap is the invocation-scoped VM facts cache (state + mgmt IP from ONE
+	// pwsh spawn; §15 hot path). Nil until RunInteractive entry (standalone
+	// start/stop keep the per-call resolver).
+	Snap *VMSnapshot
+
 	// ForceAgentInstall (--force-agent-install): re-run agent install+health
 	// even when the workspace's stamp matches the live sandbox VM (§11 step 6).
 	ForceAgentInstall bool
@@ -156,6 +161,22 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
 	var states map[string]bool
 	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
+		if r.Snap != nil {
+			// snapshot-backed: the invocation already holds both VMs' facts
+			// (zero spawns). Not-found semantics preserved: a VM absent from
+			// the snapshot AND not resolvable live is omitted from the map
+			// (the caller treats absence as not-found, §11).
+			states = map[string]bool{}
+			for _, name := range []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name} {
+				running, err := r.Snap.Running(ctx, name)
+				if err != nil {
+					Logf("vm-query %s: %v (treated as not found)", name, err)
+					continue
+				}
+				states[name] = running
+			}
+			return nil
+		}
 		var e error
 		states, e = r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
 		return e
@@ -630,8 +651,13 @@ func HostPathForWorkspace(ws *state.Workspace) (string, error) {
 	return *ws.HostPath, nil
 }
 
-// resolveVMIP resolves the management IPv4 via KVP (§04; RunFlow's service).
+// resolveVMIP resolves the management IPv4 (§04): through the invocation
+// snapshot when one is wired (cache hit = zero spawns; miss = one live query
+// that refreshes the cache), else the per-call KVP query (standalone verbs).
 func (r *RunFlow) resolveVMIP(vm string) (string, error) {
+	if r.Snap != nil {
+		return r.Snap.IP(context.Background(), vm)
+	}
 	if r.Hyperv == nil {
 		r.Hyperv = r.Env.NewHyperVService()
 	}

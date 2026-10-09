@@ -184,7 +184,9 @@ func sprintf(format string, args ...any) string {
 
 // vmSSHTarget resolves the SSH dial target: the KVP-reported mgmt IPv4 (the
 // .mshome.net name does not register for seedless clones, §04); falls back to
-// the state-recorded IP.
+// the state-recorded IP. Hot-path form: pass a VMSnapshot (cache-backed,
+// zero spawns on a hit); without one it builds a single-VM snapshot (one
+// spawn, cached for this call).
 func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	svc := env.NewHyperVService()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -200,7 +202,16 @@ func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 }
 
 // VMSSHTarget is the exported resolver for cmd/asb (vm shell and friends):
-// KVP-reported mgmt IPv4, state-recorded IP fallback.
+// KVP-reported mgmt IPv4, state-recorded IP fallback. Builds a one-VM
+// snapshot first (ONE pwsh spawn, cached) — the same facts the per-dial
+// resolver fetched, without a second spawn when both the state probe and the
+// dial target resolve together.
 func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
-	return vmSSHTarget(env, vmName, stateIP)
+	snap := appSnapshot(env, vmName)
+	return VMSSHTargetWith(snap, env, vmName, stateIP)
+}
+
+// appSnapshot builds a one-VM snapshot (hot-path entry; §23 spawn budget).
+func appSnapshot(env *Env, vmName string) *VMSnapshot {
+	return NewVMSnapshot(context.Background(), env.NewHyperVService(), vmName)
 }

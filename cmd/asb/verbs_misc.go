@@ -121,7 +121,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			c.WriteError("asb exec requires a command after '--'")
 			return cli.ExitUsage
 		}
-		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
+		g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
 		inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(fwd, " "))
 		exit, stdout, stderr, err := g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
 		if err != nil {
@@ -289,7 +289,7 @@ func verbGatewayDiag(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
+	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)}
 	exit, out, errOut, err := g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 120_000_000_000) // 120s (int64-ns timeout alias, §guest-channel)
 	fmt.Fprint(c.Out, out)
 	if errOut != "" {
@@ -322,7 +322,7 @@ func verbGatewayLogs(cmd *cobra.Command, args []string) int {
 		c.WriteError("sandbox '%s' has no VM record", id)
 		return cli.ExitFailure
 	}
-	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()}
+	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)}
 	color := !c.NoColor
 	_, err = g.Stream(ctxOf(),
 		"sudo tail -F -n 100 /var/log/squid/access.log",

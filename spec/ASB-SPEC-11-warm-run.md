@@ -2,8 +2,18 @@
 
 ## `vm start [<id>]` (unelevated)
 
+0. **VM snapshot (2026-10-09, §15 hot path)**: `vm run`'s flow takes ONE Hyper-V snapshot
+   at entry (`VMSnapshot`, `internal/app/vmsnapshot.go`): state + mgmt IPv4 for BOTH VMs in
+   a single pwsh spawn (`SnapshotVMs`, `name|state|ip`). Every dialer in the invocation —
+   readiness probe, warm refresh pushes, agent install/health, the TTY launch — resolves
+   its IP through the cache (hit = zero spawns); a stopped VM reports no adapter IP, so the
+   first post-start lookup takes one live query and caches it; not-found is negatively
+   cached. Standalone `vm start` (no snapshot wired) keeps the per-call resolver.
 1. Load state (none → "No state for sandbox '<id>'", exit 1).
 2. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
+   The VM state query rides the snapshot when wired (`Running()` per VM, cache-backed);
+   the standalone path batches via `VMsRunning` (one spawn, now a thin wrapper over
+   `SnapshotVMs`).
    (The host-uplink NAT reconcile MOVED to the explicit `asb host natfix` verb, 2026-10-09 —
    a host-churn repair is not a per-start step; create still reconciles at the §10 network
    step. There is NO lockdown drift guard: every ACL address is a CLI-owned constant —

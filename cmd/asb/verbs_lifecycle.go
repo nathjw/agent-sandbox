@@ -354,7 +354,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 		}
 		// four gateway readiness checks WITHOUT short-circuit (§15)
 		ga := &app.GatewayAdapter{
-			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIP()},
+			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)},
 			GatewayIP: st.VMS.Gateway.IP,
 		}
 		c.WriteLine("gateway readiness:")

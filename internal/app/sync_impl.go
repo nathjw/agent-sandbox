@@ -227,7 +227,11 @@ func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force,
 		return err
 	}
 	c.Info("sync %s: workspace '%s' (%s ⇄ %s)", direction, ws.Name, hostPath, ws.InVmPath)
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
+	// ONE Hyper-V snapshot for the verb (§15 hot path): the reachability
+	// probe + every in-guest exec dial the snapshot's IP (zero spawns on a
+	// hit) instead of a fresh Get-VMNetworkAdapter pwsh spawn per resolve.
+	snap := snapshotFor(ctx, env, st)
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: snap.ResolveIP()}
 	// reachability probe before any transfer (§12 step 1)
 	if err := syncStep(env.Debug, c, "reach", "SSH reachability probe", func() error {
 		return sb.Reach(ctx)

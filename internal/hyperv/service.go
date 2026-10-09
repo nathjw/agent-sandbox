@@ -72,31 +72,67 @@ func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 }
 
 // VMsRunning reports each named VM's presence+Running in ONE pwsh spawn
-// (warm-run performance: Get-VM batch ≈ 1 spawn instead of 2×(exists+state)).
+// (thin wrapper over SnapshotVMs — the hot-path snapshot shares the spawn).
 // Returns name→running; a missing VM is absent from the map (caller treats
 // absence as not-found).
 func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bool, error) {
-	quoted := make([]string, 0, len(names))
-	for _, n := range names {
-		quoted = append(quoted, psSingleQuote(n))
-	}
-	script := fmt.Sprintf("$want = @(%s); Get-VM -ErrorAction SilentlyContinue | Where-Object { $want -contains $_.Name } | ForEach-Object { \"{0}|{1}\" -f $_.Name, $_.State }",
-		strings.Join(quoted, ","))
-	out, err := s.runner.Run(ctx, script)
+	snap, err := s.SnapshotVMs(ctx, names)
 	if err != nil {
 		return nil, err
 	}
 	res := map[string]bool{}
+	for name, info := range snap {
+		res[name] = info.State == VMRunning
+	}
+	return res, nil
+}
+
+// VMInfo is one VM's hot-path facts from a single snapshot: presence, state,
+// and the KVP-reported management IPv4 (§04).
+type VMInfo struct {
+	Found bool
+	State VMState
+	IP    string
+}
+
+// SnapshotVMs returns state + mgmt IPv4 for the named VMs in ONE pwsh spawn
+// (hot-path §15: every SSH dial used to re-resolve the IP through its own
+// Get-VMNetworkAdapter spawn ≈ 3 s and state checks were separate spawns;
+// one snapshot per verb entry collapses 2N spawns to 1). Output lines are
+// "name|state|ip" (ip may be empty; a VM that does not exist reports
+// NotFound and Found=false). Hyper-V module cmdlets on purpose — the same
+// IP source the per-dial resolver used (KVP-reported adapter addresses).
+func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]VMInfo, error) {
+	quoted := make([]string, 0, len(names))
+	for _, n := range names {
+		quoted = append(quoted, psSingleQuote(n))
+	}
+	script := fmt.Sprintf(`foreach ($n in @(%s)) {
+  $vm = Get-VM -Name $n -ErrorAction SilentlyContinue
+  $state = if ($vm) { $vm.State } else { 'NotFound' }
+  $ip = (Get-VMNetworkAdapter -VMName $n -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\d+\.\d+\.\d+\.\d+' } | Select-Object -First 1)
+  "{0}|{1}|{2}" -f $n, $state, $ip
+}`, strings.Join(quoted, ","))
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]VMInfo{}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 2)
-		if len(parts) != 2 {
+		parts := strings.SplitN(line, "|", 3)
+		if len(parts) != 3 {
 			continue
 		}
-		res[parts[0]] = mapVMState(parts[1]) == VMRunning
+		info := VMInfo{IP: strings.TrimSpace(parts[2])}
+		if parts[1] != "NotFound" {
+			info.Found = true
+			info.State = mapVMState(parts[1])
+		}
+		res[parts[0]] = info
 	}
 	return res, nil
 }

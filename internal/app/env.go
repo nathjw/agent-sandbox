@@ -166,6 +166,15 @@ func (e *Env) ResolveVMIP() func(string) (string, error) {
 	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
 }
 
+// ResolveVMIPSnapshot returns a cache-backed resolver for ONE VM (§15 hot
+// path for standalone verbs: shell/exec/logs/diag dial repeatedly and each
+// dial used to spawn its own Get-VMNetworkAdapter query; the first resolve
+// takes one spawn, the rest hit the cache).
+func (e *Env) ResolveVMIPSnapshot(vmName string) func(string) (string, error) {
+	snap := NewVMSnapshot(context.Background(), e.NewHyperVService(), vmName)
+	return snap.ResolveIP()
+}
+
 // globalEnvStateRoot is set by ResolveEnv (agent-seed helper reads it; the
 // CLI is single-invocation so a package-level is safe).
 var globalEnvStateRoot string

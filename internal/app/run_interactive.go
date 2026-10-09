@@ -29,6 +29,13 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		r.endStep()
 		return nil, err
 	}
+	// ONE Hyper-V snapshot for the whole invocation (§15 hot path, 2026-10-09):
+	// state + mgmt IP for BOTH VMs in a single pwsh spawn. Every dialer
+	// (readiness, warm refresh, agent install, launch) resolves its IP from
+	// this cache — the per-dial Get-VMNetworkAdapter spawn (≈3 s each) is
+	// gone. VMs started later re-resolve lazily (the snapshot's miss path
+	// does one live query and caches it).
+	r.Snap = snapshotFor(ctx, r.Env, st)
 	// step 2.5: hostServices pre-check BEFORE any VM starts (§21 C7)
 	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
 		return r.hostServicesPreCheck(ctx, st, profile)
@@ -38,6 +45,8 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	// steps 2-7: start sequence (gateway first + warnings + clock + drift)
 	// — Start owns the nat/gateway/sandbox/clock timing windows internally.
+	// Post-start IPs are re-resolved lazily through the snapshot (a stopped
+	// VM reports no adapter IP; the miss path refreshes the cache once).
 	if _, err := r.Start(ctx, opts.ID); err != nil {
 		r.endStep()
 		return nil, err

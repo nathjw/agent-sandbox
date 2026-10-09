@@ -199,6 +199,17 @@ Sandbox '<id>' is ready.
   divergence / stash / transfer (push: with inline leg progress — host export, SFTP push
   size, guest install; pull: export / transfer) + a completion line with branch + 12-hex
   head. File log: `timing sync=<phase> took=…` + `timing sync-leg=<leg> took=…`.
+- **Hyper-V spawn budget (2026-10-09)**: hot paths (run/shell/exec/sync/logs/diag/stop)
+  resolve VM state + mgmt IP through an INVOCATION-SCOPED snapshot (`internal/app/
+  vmsnapshot.go`): `hyperv.Service.SnapshotVMs` returns state + IP for N VMs in ONE pwsh
+  spawn (`name|state|ip` lines), `VMSnapshot` serves every later lookup from memory with a
+  live-query miss path (a stopped VM reports no adapter IP; the first post-start lookup
+  pays one spawn and caches it; negative results — not-found — are cached too). Every SSH
+  dial previously re-resolved its IP through its own ≈3 s `Get-VMNetworkAdapter` spawn;
+  the run flow now takes one snapshot at entry and `resolveVMIP` is cache-backed. Create is
+  EXEMPT (its VMs do not exist until mid-pipeline; it keeps the live resolver). CIM
+  (root\virtualization\v2) remains a future variant if the cmdlet path ever needs replacing
+  — the snapshot shape does not change.
 - Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
   tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
 
