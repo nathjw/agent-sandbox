@@ -448,11 +448,8 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	if err != nil {
 		return 1
 	}
-	cmd := exec.Command(ssh, "-t", "-i", keyPath,
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
-		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
-		"agent@"+target,
-		"bash", "-lc", guest.POSIXSingleQuote(inner))
+	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(SSHInteractiveOpts(), "agent@"+target,
+		"bash", "-lc", guest.POSIXSingleQuote(inner))...)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -467,6 +464,21 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 		return 1
 	}
 	return 0
+}
+
+// SSHInteractiveOpts is the ssh.exe option set for TTY hand-offs (run/shell/
+// gateway shell). Single source of truth so the spawn sites stay in
+// lockstep. LogLevel=ERROR suppresses ssh's WARNING-level chatter ("Warning:
+// Permanently added … to the list of known hosts") — that warning fires on
+// EVERY interactive verb because the CLI dials bare IPs with a CLI-managed
+// key and a NUL known-hosts file; real errors (connection refused, auth
+// failure) are ERROR level and still print.
+func SSHInteractiveOpts() []string {
+	return []string{
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "LogLevel=ERROR",
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
+	}
 }
 
 func findSSHExe() string {

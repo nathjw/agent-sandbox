@@ -165,15 +165,28 @@ func runSSHInteractive(keyPath, vmName, inner string) int {
 	return runSSHInteractiveTarget(keyPath, vmName+".mshome.net", inner)
 }
 
+// sshInteractiveOpts is the ssh.exe option set for TTY hand-offs (run/shell/
+// gateway shell). Single source of truth so the spawn sites stay in
+// lockstep. LogLevel=ERROR suppresses ssh's WARNING-level chatter ("Warning:
+// Permanently added … to the list of known hosts") — that warning fires on
+// EVERY interactive verb because the CLI dials bare IPs with a CLI-managed
+// key and a NUL known-hosts file; real errors (connection refused, auth
+// failure) are ERROR level and still print.
+func sshInteractiveOpts() []string {
+	return []string{
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "LogLevel=ERROR",
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
+	}
+}
+
 func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	ssh := findSSH()
 	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (§05
 	// IdleSessionTimeout 3600) so an idle shell/run session never freezes,
 	// and detects a dead VM within ~3 min.
-	cmd := execCmd(ssh, "-t", "-i", keyPath,
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
-		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
-		"agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))
+	args := append([]string{"-t", "-i", keyPath}, app.SSHInteractiveOpts()...)
+	cmd := execCmd(ssh, append(args, "agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
