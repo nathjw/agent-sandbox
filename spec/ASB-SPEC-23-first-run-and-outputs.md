@@ -194,6 +194,11 @@ Sandbox '<id>' is ready.
   All lines also land in the invocation file log (`timing sub=…`, `powershell took=…`,
   `guest=… exec … took=…`) regardless of `--debug` — the file log remains the primary
   diagnostic surface; the console mirror is the at-a-glance view.
+- **`asb sync` phase timings (2026-10-09)**: every §12 phase announces (`sync: <what>`)
+  and, under `--debug`, prints `[sync.<phase>] done in <d>`. Phases: reach / inspect /
+  divergence / stash / transfer (push: with inline leg progress — host export, SFTP push
+  size, guest install; pull: export / transfer) + a completion line with branch + 12-hex
+  head. File log: `timing sync=<phase> took=…` + `timing sync-leg=<leg> took=…`.
 - Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
   tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
 

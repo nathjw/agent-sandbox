@@ -38,6 +38,17 @@ repo already exists (fetch bundle objects, then checkout -B/checkout -- .).
 
 ## `vm sync push [<id>] [--force] [--full]` (host → VM) / `pull` (VM → host)
 
+Progress + timing surface (2026-10-09, §23): every phase announces itself to the console
+(`sync: <what>`) and is timed — under `--debug` each phase also prints
+`[sync.<phase>] done in <d>` (`FAILED in <d>` on error). Phases: reach (SSH probe),
+inspect (both sides), divergence (merge-base probe), stash (--force), transfer
+(export → SFTP → install; the push transfer reports its three LEGS inline: host bundle
+export, SFTP push with KB size, guest install), export (pull: guest bundle export, thin
+vs peer HEAD). A completion line carries the branch + 12-hex head
+(`pushed <host> → <vm> (branch X @ abc123def456)` / `pulled …`). Every duration lands in
+the invocation file log (`timing sync=<phase> took=…`, `timing sync-leg=<leg> took=…`,
+`timing sync=<dir> total took=…`) regardless of --debug.
+
 1. Resolve id (cwd default); the host side is ALWAYS the active workspace's `hostPath`
    (refuse when it is null); state must be Ready; reachability probe (SSH) before any transfer.
 2. Inspect BOTH sides (`inspect-repo.sh` in-guest; host `git` directly).

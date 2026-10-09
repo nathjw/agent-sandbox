@@ -174,6 +174,9 @@ type collectorConsole struct{ f func(string, ...any) }
 func (c collectorConsole) Step(id, d string)       {}
 func (c collectorConsole) Info(f string, a ...any) {}
 func (c collectorConsole) Warn(f string, a ...any) { c.f(f, a...) }
+func (c collectorConsole) Success(f string, a ...any) {
+	c.f(f, a...)
+}
 
 func sprintf(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)

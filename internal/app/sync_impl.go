@@ -32,23 +32,53 @@ func (s *syncDepsImpl) ProvisionWorkspaceRepo(ctx context.Context, inVmPath stri
 	if hostPath == nil || *hostPath == "" {
 		return nil // empty workspace
 	}
-	return PushHostRepo(ctx, s.env, s.st, *hostPath, inVmPath, false)
+	return PushHostRepo(ctx, s.env, s.st, *hostPath, inVmPath, false, nil)
 }
+
+// syncProgress is the per-leg progress sink for PushHostRepo (nil = silent;
+// the create pipeline passes a console, sync passes the verb console + debug
+// flag via syncStep wrappers inside).
+type syncProgress interface {
+	Leg(what string)
+}
+
+// consoleProgress adapts ConsoleI to syncProgress.
+type consoleProgress struct{ c ConsoleI }
+
+func (p consoleProgress) Leg(what string) { p.c.Info("sync: %s", what) }
 
 // PushHostRepo exports the host repo (host git) → SFTP → install in-guest
 // (§12 export/install). existingRepo selects the destination mechanism: the
 // fresh-clone+move path (create/provision) or the §12 reshape variant
 // (checkout-host-state.sh; F-35: the old path cp -a MERGED into the existing
 // workspace, so host-deleted files survived every re-push).
-func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVmPath string, existingRepo bool) error {
+// prog (nullable) reports the three transfer legs: host export, SFTP push,
+// guest install.
+func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVmPath string, existingRepo bool, prog syncProgress) error {
+	start := time.Now()
+	logLeg := func(name string) func() { // per-leg timing helper
+		t0 := time.Now()
+		return func() { Logf("timing sync-leg=%s took=%s", name, time.Since(t0).Round(time.Millisecond)) }
+	}
+	if prog != nil {
+		prog.Leg("exporting host bundle (WIP snapshot + refs)")
+	}
+	done := logLeg("export")
 	bundle, meta, err := exportHostBundle(hostPath)
+	done()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = osRemove(bundle) }()
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// SFTP push the bundle to /tmp/asb-sync.bundle
-	if err := sb.PushBundle(ctx, bundle, "/tmp/asb-sync.bundle"); err != nil {
+	if prog != nil {
+		prog.Leg(fmt.Sprintf("SFTP push bundle (%d KB)", mustReadFile(bundle)/1024))
+	}
+	done = logLeg("sftp-push")
+	err = sb.PushBundle(ctx, bundle, "/tmp/asb-sync.bundle")
+	done()
+	if err != nil {
 		return err
 	}
 	if existingRepo {
@@ -56,12 +86,22 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 		// semantics: deletions + full tree reshape, untracked agent-home/
 		// untouched): fetch the bundle's refs into the guest repo, then run
 		// checkout-host-state.sh (branch/head/snapshot arrive in the bundle).
-		if err := reshapeGuestRepo(ctx, sb, inVmPath, meta); err != nil {
-			return err
+		if prog != nil {
+			prog.Leg("installing in-guest (bundle fetch + reshape to host state)")
+		}
+		done = logLeg("install")
+		rerr := reshapeGuestRepo(ctx, sb, inVmPath, meta)
+		done()
+		if rerr != nil {
+			return rerr
 		}
 		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
 			"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
+		Logf("timing sync=push-transfer total took=%s", time.Since(start).Round(time.Millisecond))
 		return nil
+	}
+	if prog != nil {
+		prog.Leg("installing in-guest (staged clone + move into workspace)")
 	}
 	// install via the guest script (root argv; §12 install contract)
 	// The workspace dir already holds agent-home/ (§12 provision order), so
@@ -72,6 +112,7 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	stage := "asb-clone-" + randHex6()
 	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
 		meta["origin"], meta["branch"], meta["head"], meta["snapshot"]}
+	done = logLeg("install")
 	exit, stdout, stderr, err := sb.pushScriptAs(ctx, false, "scripts/guest/install-repo-bundle.sh", args...)
 	if err != nil {
 		return err
@@ -99,7 +140,17 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	// staged bundle removed by a SEPARATE rm (never chained, §12)
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
 		"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
+	Logf("timing sync=push-transfer total took=%s", time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// mustReadFile returns the file size in bytes (0 on error — progress only).
+func mustReadFile(p string) int {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return 0
+	}
+	return int(fi.Size())
 }
 
 // reshapeGuestRepo applies the host bundle to an EXISTING guest repo (§12
@@ -155,7 +206,13 @@ func exitCode(name string, args ...string) (int, error) {
 
 // SyncRun implements vm sync push|pull (§12): resolve workspace hostPath →
 // inspect both sides → gates → transfer.
+//
+// Progress + timing surface (§23): every phase is announced to the console
+// and timed; under --debug each phase also prints "[sync.<phase>] done in
+// <d>" / "[sync.<phase>] FAILED in <d>". All durations land in the
+// invocation file log regardless ("timing sync=<phase> took=…").
 func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force, full bool, c ConsoleI) error {
+	start := time.Now()
 	st, err := state.NewStore(env.SandboxDir(id)).Load()
 	if err != nil {
 		return err
@@ -169,27 +226,64 @@ func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force,
 	if err != nil {
 		return err
 	}
+	c.Info("sync %s: workspace '%s' (%s ⇄ %s)", direction, ws.Name, hostPath, ws.InVmPath)
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// reachability probe before any transfer (§12 step 1)
-	if err := sb.Reach(ctx); err != nil {
+	if err := syncStep(env.Debug, c, "reach", "SSH reachability probe", func() error {
+		return sb.Reach(ctx)
+	}); err != nil {
 		return fmt.Errorf("sandbox unreachable: %w", err)
 	}
 	switch direction {
 	case "push":
-		return syncPush(ctx, env, st, ws, hostPath, force, full, sb, c)
+		err = syncPush(ctx, env, st, ws, hostPath, force, full, sb, c)
 	case "pull":
-		return syncPull(ctx, env, st, ws, hostPath, force, full, sb, c)
+		err = syncPull(ctx, env, st, ws, hostPath, force, full, sb, c)
+	default:
+		err = fmt.Errorf("unknown direction %q", direction)
 	}
-	return fmt.Errorf("unknown direction %q", direction)
+	Logf("timing sync=%s total took=%s", direction, time.Since(start).Round(time.Millisecond))
+	return err
 }
 
-func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspace, hostPath string, force, full bool, sb *GuestAdapter, c ConsoleI) error {
-	// inspect BOTH sides (§12 step 2)
-	guestMeta, err := sb.InspectRepo(ctx, ws.InVmPath)
+// syncStep times ONE sync phase (the §23 debug mirror for the §12 verb):
+// console Info always ("sync: <what>"), "[sync.<phase>] done in <d>" under
+// --debug, file-log timing line always. Mirrors RunFlow.SubStep for a verb
+// that has no step windows of its own.
+func syncStep(debug bool, c ConsoleI, phase, what string, fn func() error) error {
+	start := time.Now()
+	c.Info("sync: %s", what)
+	err := fn()
+	d := time.Since(start).Round(time.Millisecond)
 	if err != nil {
+		Logf("timing sync=%s took=%s err=%v", phase, d, err)
+		if debug {
+			c.Info("[sync.%s] FAILED in %s: %v", phase, d, err)
+		}
 		return err
 	}
-	hostMeta := inspectHostRepo(hostPath)
+	Logf("timing sync=%s took=%s", phase, d)
+	if debug {
+		c.Info("[sync.%s] done in %s", phase, d)
+	}
+	return nil
+}
+func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspace, hostPath string, force, full bool, sb *GuestAdapter, c ConsoleI) error {
+	debug := env.Debug
+	// inspect BOTH sides (§12 step 2)
+	var guestMeta *syncMetadata
+	var hostMeta *hostRepoMeta
+	if err := syncStep(debug, c, "inspect", "inspecting guest + host repos (branch/head/dirty/origin)", func() error {
+		var err error
+		guestMeta, err = sb.InspectRepo(ctx, ws.InVmPath)
+		if err != nil {
+			return err
+		}
+		hostMeta = inspectHostRepo(hostPath)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if os.Getenv("ASB_DEBUG") != "" || os.Getenv("ASB_SYNC_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "[syncdebug] host: repo=%v dirty=%v branch=%q head=%q origin=%q | guest: repo=%v dirty=%v branch=%q head=%q origin=%q\n",
 			hostMeta.IsGitRepo(), hostMeta.IsDirty(), hostMeta.Branch(), hostMeta.Head(), hostMeta.Origin(),
@@ -202,15 +296,21 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	// otherwise = the SRC head is unknown to the guest = the normal forward
 	// case (the host has commits the guest lacks) → allow. Exit mapping in
 	// mergeBaseAncestor; transport errors fail closed via dstAheadOf.
-	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
-		exit, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("divergence",
-			fmt.Sprintf("cd %s && git cat-file -e '%s' 2>/dev/null || exit 3; git merge-base --is-ancestor '%s' '%s'",
-				ws.InVmPath, dst, dst, src)), 30*time.Second)
-		if err != nil {
-			return false, err
-		}
-		return mergeBaseAncestor(exit)
-	}, guestMeta.Head(), hostMeta.Head())
+	var dstAhead bool
+	if err := syncStep(debug, c, "divergence", "divergence probe (merge-base in-guest)", func() error {
+		dstAhead = dstAheadOf(func(dst, src string) (bool, error) {
+			exit, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("divergence",
+				fmt.Sprintf("cd %s && git cat-file -e '%s' 2>/dev/null || exit 3; git merge-base --is-ancestor '%s' '%s'",
+					ws.InVmPath, dst, dst, src)), 30*time.Second)
+			if err != nil {
+				return false, err
+			}
+			return mergeBaseAncestor(exit)
+		}, guestMeta.Head(), hostMeta.Head())
+		return nil
+	}); err != nil {
+		return err
+	}
 	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full, dstAhead)
 	if !allow {
 		return fmt.Errorf("sync push refused: %s (use --force to stash the destination, or --full)", reason)
@@ -221,17 +321,32 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	}
 	// --force: stash the destination first (recoverable, §12 step 5)
 	if force && guestMeta.IsGitRepo() {
-		if err := sb.GuestStash(ctx, ws.InVmPath); err != nil {
+		if err := syncStep(debug, c, "stash", "stashing guest destination (--force; recoverable)", func() error {
+			return sb.GuestStash(ctx, ws.InVmPath)
+		}); err != nil {
 			c.Warn("guest stash failed (continuing): %v", err)
 		}
 	}
-	return PushHostRepo(ctx, env, st, hostPath, ws.InVmPath, guestMeta.IsGitRepo())
+	// transfer: export → SFTP → install (§12 export/install)
+	if err := syncStep(debug, c, "transfer", "export bundle → SFTP push → install in-guest", func() error {
+		return PushHostRepo(ctx, env, st, hostPath, ws.InVmPath, guestMeta.IsGitRepo(), consoleProgress{c: c})
+	}); err != nil {
+		return err
+	}
+	c.Success("pushed %s → %s (branch %s @ %s)", hostPath, ws.InVmPath, hostMeta.Branch(), shortHead(hostMeta.Head()))
+	return nil
 }
 
 func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspace, hostPath string, force, full bool, sb *GuestAdapter, c ConsoleI) error {
-	hostMeta := inspectHostRepo(hostPath)
-	guestMeta, err := sb.InspectRepo(ctx, ws.InVmPath)
-	if err != nil {
+	debug := env.Debug
+	var guestMeta *syncMetadata
+	var hostMeta *hostRepoMeta
+	if err := syncStep(debug, c, "inspect", "inspecting host + guest repos (branch/head/dirty/origin)", func() error {
+		var err error
+		hostMeta = inspectHostRepo(hostPath)
+		guestMeta, err = sb.InspectRepo(ctx, ws.InVmPath)
+		return err
+	}); err != nil {
 		return err
 	}
 	// §12 step 3 divergence probe for pull: does the HOST hold commits the
@@ -239,16 +354,22 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	// head). cat-file -e gates the dst object (exit 3 = fail closed); ≥2 =
 	// the guest head is unknown to the host = the guest is ahead (forward
 	// case for a pull) → allow.
-	dstAhead := dstAheadOf(func(dst, src string) (bool, error) {
-		if ec, _ := exitCode("git", "-C", hostPath, "cat-file", "-e", dst); ec != 0 {
-			return false, fmt.Errorf("host cannot resolve its own head %s", dst)
-		}
-		exit, err := exitCode("git", "-C", hostPath, "merge-base", "--is-ancestor", dst, src)
-		if err != nil {
-			return false, err
-		}
-		return mergeBaseAncestor(exit)
-	}, hostMeta.Head(), guestMeta.Head())
+	var dstAhead bool
+	if err := syncStep(debug, c, "divergence", "divergence probe (merge-base host-side)", func() error {
+		dstAhead = dstAheadOf(func(dst, src string) (bool, error) {
+			if ec, _ := exitCode("git", "-C", hostPath, "cat-file", "-e", dst); ec != 0 {
+				return false, fmt.Errorf("host cannot resolve its own head %s", dst)
+			}
+			exit, err := exitCode("git", "-C", hostPath, "merge-base", "--is-ancestor", dst, src)
+			if err != nil {
+				return false, err
+			}
+			return mergeBaseAncestor(exit)
+		}, hostMeta.Head(), guestMeta.Head())
+		return nil
+	}); err != nil {
+		return err
+	}
 	allow, inSync, reason := SyncGates(guestMeta, hostMeta, force, full, dstAhead)
 	if !allow {
 		return fmt.Errorf("sync pull refused: %s (use --force to stash the destination, or --full)", reason)
@@ -258,7 +379,9 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 		return nil
 	}
 	if force && hostMeta.IsGitRepo() {
-		if err := hostStash(hostPath); err != nil {
+		if err := syncStep(debug, c, "stash", "stashing host destination (--force; recoverable)", func() error {
+			return hostStash(hostPath)
+		}); err != nil {
 			c.Warn("host stash failed (continuing): %v", err)
 		}
 	}
@@ -266,16 +389,36 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	// Thin bundle when the destination HEAD is resolvable guest-side (§12:24):
 	// the export bounds the delta at the host's HEAD. An unresolvable HEAD →
 	// complete bundle (the export script's merge-base fallback).
-	bundlePath, meta, err := sb.ExportBundle(ctx, ws.InVmPath, hostMeta.Head())
-	if err != nil {
+	var bundlePath string
+	var meta map[string]string
+	if err := syncStep(debug, c, "export", "exporting guest bundle (WIP snapshot + refs; thin vs peer HEAD)", func() error {
+		var err error
+		bundlePath, meta, err = sb.ExportBundle(ctx, ws.InVmPath, hostMeta.Head())
+		return err
+	}); err != nil {
 		return err
 	}
 	defer func() { _ = osRemove(bundlePath) }()
 	local := bundleHostPath()
-	if err := sb.Pull(ctx, "/tmp/asb-sync.bundle", local); err != nil {
+	if err := syncStep(debug, c, "transfer", "SFTP pull bundle → install host-side (fetch + checkout + WIP replay unstaged)", func() error {
+		if err := sb.Pull(ctx, "/tmp/asb-sync.bundle", local); err != nil {
+			return err
+		}
+		return installHostBundle(local, hostPath, meta)
+	}); err != nil {
 		return err
 	}
-	return installHostBundle(local, hostPath, meta)
+	c.Success("pulled %s → %s (branch %s @ %s)", ws.InVmPath, hostPath, meta["branch"], shortHead(meta["head"]))
+	return nil
+}
+
+// shortHead renders a 12-hex HEAD for progress lines (full hash stays in the
+// invocation log; the console line is for humans).
+func shortHead(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
 }
 
 func bundleHostPath() string {

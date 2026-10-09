@@ -59,6 +59,7 @@ type ConsoleI interface {
 	Step(id, desc string)
 	Info(format string, args ...any)
 	Warn(format string, args ...any)
+	Success(format string, args ...any)
 }
 
 // multiGuest routes create.GuestDeps calls to the right VM adapter.
