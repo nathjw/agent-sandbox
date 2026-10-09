@@ -176,6 +176,11 @@ Common flow:
 			theInvLog = firstrun.OpenInvLog(env.StateRoot, invVerb(cmd))
 			if env.Debug {
 				theInvLog.Line("debug=1 state_root=%s", env.StateRoot)
+				// --debug console mirror: guest-exec + pwsh timing lines ride
+				// the Info channel (visible inside the task view; §23)
+				app.SetDebugConsole(func(format string, args ...any) {
+					env.Console.Info(format, args...)
+				})
 			}
 			app.SetInvLog(theInvLog)
 			return nil

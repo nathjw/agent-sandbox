@@ -266,6 +266,7 @@ func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout ti
 	c, err := g.connect(ctx)
 	if err != nil {
 		Logf("guest=%s exec connect-failed argv=%q err=%v took=%s", g.VMName, logArgv(argv), err, time.Since(start).Round(time.Millisecond))
+		debugConsolef("[ssh] %s connect-failed took=%s: %v", g.VMName, time.Since(start).Round(time.Millisecond), err)
 		return 0, "", "", err
 	}
 	defer c.Close()
@@ -273,8 +274,12 @@ func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout ti
 	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		Logf("guest=%s exec argv=%q err=%v took=%s", g.VMName, logArgv(argv), err, took)
+		debugConsolef("[ssh] %s exec FAILED took=%s: %v", g.VMName, took, err)
 		return 0, "", "", err
 	}
+	// §23 debug timing: every guest exec is timed + mirrored to the console
+	// under --debug (the SSH round-trip dominates guest-side steps).
+	debugConsolef("[ssh] %s exec took=%s exit=%d", g.VMName, took, res.ExitCode)
 	// FULL content in the invocation log (never the console): byte counts
 	// alone made failures opaque (e.g. a readiness script's 151B stdout held
 	// the per-check verdicts). Capped: 2KB per stream, tails kept (errors

@@ -96,6 +96,34 @@ func (r *RunFlow) endStep() {
 	r.lastStepID = ""
 }
 
+// SubStep times ONE closure inside a step (§23 --debug timing surface):
+// always logged to the invocation file log ("timing sub=<id> took=…"), and
+// printed to the console under --debug as "[<parent>.<id>] done in <d>".
+// Lets --debug answer "what inside the step took so long" without changing
+// any behavior — nil Console or !Debug still logs the file line (the file
+// log is the primary diagnostic surface).
+func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
+	start := time.Now()
+	err := fn()
+	d := time.Since(start).Round(time.Millisecond)
+	if err != nil {
+		Logf("timing sub=%s parent=%s took=%s err=%v", id, parent, d, err)
+	} else {
+		Logf("timing sub=%s parent=%s took=%s", id, parent, d)
+	}
+	if r.Env != nil && r.Env.Debug && r.Console != nil {
+		label := parent + "." + id
+		if err != nil {
+			r.Console.Info("[%s] FAILED in %s: %v", label, d, err)
+		} else if desc != "" {
+			r.Console.Info("[%s] %s — done in %s", label, desc, d)
+		} else {
+			r.Console.Info("[%s] done in %s", label, d)
+		}
+	}
+	return err
+}
+
 // Start implements §11 vm start (unelevated): gateway first, clock push,
 // warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
@@ -119,7 +147,12 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// verb). §15 documents `asb host natfix`.)
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
-	states, err := r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
+	var states map[string]bool
+	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
+		var e error
+		states, e = r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
+		return e
+	})
 	if err != nil {
 		r.endStep()
 		return st, err
@@ -137,14 +170,18 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	warm := gwRunning && sbRunning
 	if !gwRunning {
 		Logf("start gateway=%s (cold)", st.VMS.Gateway.Name)
-		if err := r.Hyperv.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
+		if err := r.SubStep("start", "start-gateway", "cold start (Start-VM + Running wait)", func() error {
+			return r.Hyperv.StartVM(ctx, st.VMS.Gateway.Name)
+		}); err != nil {
 			r.endStep()
 			return st, err
 		}
 	}
 	if !sbRunning {
 		Logf("start sandbox=%s (cold)", st.VMS.Sandbox.Name)
-		if err := r.Hyperv.StartVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		if err := r.SubStep("start", "start-sandbox", "cold start (Start-VM + Running wait)", func() error {
+			return r.Hyperv.StartVM(ctx, st.VMS.Sandbox.Name)
+		}); err != nil {
 			r.endStep()
 			return st, err
 		}
@@ -161,13 +198,19 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// cold start (two SSH dials ≈ 2s on every warm run bought nothing)
 	if !warm {
 		r.stepTimed("clock", "Syncing guest clocks")
-		r.pushClock(ctx, st)
+		_ = r.SubStep("start", "clock", "clock push both guests (2 SSH dials)", func() error {
+			r.pushClock(ctx, st)
+			return nil
+		})
 	}
 
 	r.endStep()
 	r.endStep()
 	// drift advisories (never fatal, §11 step 7)
-	r.driftAdvisories(ctx, st)
+	_ = r.SubStep("start", "drift", "drift advisories (template hash + CA expiry)", func() error {
+		r.driftAdvisories(ctx, st)
+		return nil
+	})
 	return st, nil
 }
 
@@ -314,17 +357,25 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		hash := state.CAMaterialHash(certPEM, keyPEM)
 		if st.Security.CAMaterialHash == "" || st.Security.CAMaterialHash != hash {
 			Logf("gate=ca changed stamped=%s now=%s", state.Fingerprint8(st.Security.CAMaterialHash), state.Fingerprint8(hash))
-			if err := ga.InstallCAWith(ctx, certPEM+"\n"+keyPEM); err != nil {
-				return fmt.Errorf("gateway CA refresh: %w", err)
-			}
-			if err := sb.pushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
-				return fmt.Errorf("sandbox CA refresh: %w", err)
-			}
-			if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ca", "sudo update-ca-certificates"), 60*time.Second); err != nil {
+			err := r.SubStep("refresh", "ca", "CA re-install (gateway cert+key + sandbox cert + update-ca-certificates)", func() error {
+				if err := ga.InstallCAWith(ctx, certPEM+"\n"+keyPEM); err != nil {
+					return fmt.Errorf("gateway CA refresh: %w", err)
+				}
+				if err := sb.pushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
+					return fmt.Errorf("sandbox CA refresh: %w", err)
+				}
+				if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ca", "sudo update-ca-certificates"), 60*time.Second); err != nil {
+					return err
+				}
+				return nil
+			})
+			if err != nil {
 				return err
 			}
 			st.Security.CAMaterialHash = hash
 			refreshed = true
+		} else {
+			Logf("gate=ca unchanged (skipped)")
 		}
 	}
 	// git identity gate: sha256(name+"\n"+email)
@@ -333,11 +384,15 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		hash := state.GitIdentityHash(ident.Name, ident.Email)
 		if st.Refresh.GitIdentityHash == "" || st.Refresh.GitIdentityHash != hash {
 			sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, CertPEM: certPEM}
-			if err := sa.ApplyGitIdentity(ctx, ident.Name, ident.Email); err != nil {
+			if err := r.SubStep("refresh", "git-identity", "git identity re-apply (in-guest git config)", func() error {
+				return sa.ApplyGitIdentity(ctx, ident.Name, ident.Email)
+			}); err != nil {
 				return fmt.Errorf("git identity refresh: %w", err)
 			}
 			st.Refresh.GitIdentityHash = hash
 			refreshed = true
+		} else {
+			Logf("gate=git-identity unchanged (skipped)")
 		}
 	}
 	// secrets gate: canonical hash vs security.secretsHash → re-push merged include
@@ -347,18 +402,22 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	}
 	if st.Security.SecretsHash == "" || st.Security.SecretsHash != hash {
 		Logf("gate=secrets changed stamped=%s now=%s", state.Fingerprint8(st.Security.SecretsHash), state.Fingerprint8(hash))
-		body, warnings, err := gateway.RenderSecretInclude(src, st.VMS.Sandbox.IP)
-		if err != nil {
-			return err
-		}
-		for _, w := range warnings {
-			r.cons().warn("%s", w)
-		}
-		if err := ga.PushSecretInclude(ctx, body); err != nil {
+		if err := r.SubStep("refresh", "secrets", "secret include re-render + push (staged swap)", func() error {
+			body, warnings, err := gateway.RenderSecretInclude(src, st.VMS.Sandbox.IP)
+			if err != nil {
+				return err
+			}
+			for _, w := range warnings {
+				r.cons().warn("%s", w)
+			}
+			return ga.PushSecretInclude(ctx, body)
+		}); err != nil {
 			return fmt.Errorf("secret include refresh: %w", err)
 		}
 		st.Security.SecretsHash = hash
 		refreshed = true
+	} else {
+		Logf("gate=secrets unchanged (skipped)")
 	}
 	// allowlist gate (§11): re-rendered every run, but PUSHED only when the
 	// rendered body changed (hash of BOTH rendered includes — they derive
@@ -383,17 +442,24 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash {
 		Logf("gate=allowlist changed stamped=%s now=%s (%d entries)",
 			state.Fingerprint8(st.Refresh.AllowlistHash), state.Fingerprint8(allowHash), len(entries))
-		if err := ga.PushAllowlistInclude(ctx, body); err != nil {
-			Logf("allowlist push FAILED: %v", err)
-			return fmt.Errorf("allowlist push: %w", err)
-		}
-		if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
-			Logf("dns allowlist push FAILED: %v", err)
-			return fmt.Errorf("dns allowlist push: %w", err)
+		if err := r.SubStep("refresh", "allowlist", "allowlist push (HTTP + DNS includes, staged swaps)", func() error {
+			if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+				Logf("allowlist push FAILED: %v", err)
+				return fmt.Errorf("allowlist push: %w", err)
+			}
+			if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
+				Logf("dns allowlist push FAILED: %v", err)
+				return fmt.Errorf("dns allowlist push: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		st.Refresh.AllowlistHash = allowHash
 		refreshed = true
 		Logf("allowlist pushed (%d entries)", len(entries))
+	} else {
+		Logf("gate=allowlist unchanged (skipped)")
 	}
 	// agent config re-push (per-workspace gate; §11): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
@@ -440,7 +506,11 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 		if ws.AgentConfigHash == hashByAgent[ws.Agent] {
 			continue // unchanged
 		}
-		if err := appSeedAgentConfig(r.Env, ws.Agent, ws.InVmPath+"/agent-home", sb); err != nil {
+		wsName := ws.Name
+		agent := ws.Agent
+		if err := r.SubStep("refresh", "agent-config", "agent config re-push (workspace '"+wsName+"')", func() error {
+			return appSeedAgentConfig(r.Env, agent, ws.InVmPath+"/agent-home", sb)
+		}); err != nil {
 			return fmt.Errorf("agent config re-push (workspace '%s'): %w", ws.Name, err)
 		}
 		ws.AgentConfigHash = hashByAgent[ws.Agent]

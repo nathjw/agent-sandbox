@@ -107,6 +107,7 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 	if r.DebugLog != nil {
 		r.DebugLog(fmt.Sprintf("powershell script=%q args=%d timeout=%s", firstLine(scriptBody), len(args), defaultRunTimeout))
 	}
+	start := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, runnerBinary(), argv...)
@@ -114,6 +115,10 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	took := time.Since(start).Round(time.Millisecond)
+	if r.DebugLog != nil {
+		r.DebugLog(fmt.Sprintf("powershell took=%s script=%q args=%d", took, firstLine(scriptBody), len(args)))
+	}
 	if err != nil {
 		return stdout.String(), fmt.Errorf("powershell script %q failed: %w: %s",
 			firstLine(scriptBody), err, strings.TrimSpace(stderr.String()))

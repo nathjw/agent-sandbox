@@ -124,8 +124,15 @@ func NewService(e *Env) *hyperv.Service {
 	if e.Debug {
 		// §23 debug surface: PowerShell invocations logged (script + arg
 		// COUNT; values never logged — the redaction invariant holds because
-		// the line carries no argv values at all)
-		r.DebugLog = func(line string) { invLogLine(e, line) }
+		// the line carries no argv values at all) + TIMED: every spawn's
+		// duration is logged and mirrored to the console (the pwsh spawn
+		// cost dominates host-side steps; --debug must show it).
+		r.DebugLog = func(line string) {
+			invLogLine(e, line)
+			if e.Console != nil && strings.HasPrefix(line, "powershell took=") {
+				e.Console.Info("[pwsh] %s", strings.TrimPrefix(line, "powershell took="))
+			}
+		}
 	}
 	return hyperv.NewService(r)
 }
@@ -170,6 +177,29 @@ var invLogSink atomic.Pointer[firstrun.InvLog]
 // SetInvLog wires the per-invocation log sink (main calls this after
 // OpenInvLog; nil = the sink is off).
 func SetInvLog(l *firstrun.InvLog) { invLogSink.Store(l) }
+
+// debugConsoleSink mirrors --debug timing/diagnostic lines to the console.
+// Wired once by the CLI when --debug is on (nil = silent; the file log is
+// unaffected). Exec/pwsh timing lines ride this: host-side spawns and guest
+// SSH round-trips are where hot-path time goes, and --debug must show them
+// without trawling the invocation log.
+var debugConsoleSink atomic.Pointer[func(format string, args ...any)]
+
+// SetDebugConsole wires the --debug console mirror (nil disables).
+func SetDebugConsole(f func(format string, args ...any)) {
+	if f == nil {
+		debugConsoleSink.Store(nil)
+		return
+	}
+	debugConsoleSink.Store(&f)
+}
+
+// debugConsolef emits one debug line to the console mirror (no-op unset).
+func debugConsolef(format string, args ...any) {
+	if f := debugConsoleSink.Load(); f != nil {
+		(*f)(format, args...)
+	}
+}
 
 func invLogLine(e *Env, line string) {
 	if l := invLogSink.Load(); l != nil {

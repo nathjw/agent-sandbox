@@ -179,6 +179,21 @@ Sandbox '<id>' is ready.
   (script name + positional count — argument VALUES are never logged; the redaction invariant
   holds by construction). SSH argv logging is covered by the same no-values rule; the per-
   invocation log carries verb/exit/duration.
+- **Console timing mirror (2026-10-09)**: under `--debug` the console shows WHERE the time
+  goes, beyond the per-step `[step-id] done in <d>` lines:
+  - `[<step>.<sub>] <what> — done in <d>` — every expensive sub-step (RunFlow.SubStep):
+    vm-query / start-gateway / start-sandbox / clock / drift under `start`; hostservices;
+    per-gate sub-steps under `refresh` (ca / git-identity / secrets / allowlist /
+    agent-config — a gate SKIP only logs `gate=<x> unchanged` to the file log);
+    readiness.probe; agent.install-health. A failed sub-step prints
+    `[<step>.<sub>] FAILED in <d>: <err>`.
+  - `[pwsh] took=<d> script=<name> args=<n>` — EVERY PowerShell spawn's duration (the
+    spawn cost dominates host-side steps).
+  - `[ssh] <vm> exec took=<d> exit=<n>` — every guest SSH exec (the round-trip dominates
+    guest-side steps).
+  All lines also land in the invocation file log (`timing sub=…`, `powershell took=…`,
+  `guest=… exec … took=…`) regardless of `--debug` — the file log remains the primary
+  diagnostic surface; the console mirror is the at-a-glance view.
 - Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
   tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
 

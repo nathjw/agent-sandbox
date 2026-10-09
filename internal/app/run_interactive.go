@@ -30,7 +30,9 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		return nil, err
 	}
 	// step 2.5: hostServices pre-check BEFORE any VM starts (§21 C7)
-	if err := r.hostServicesPreCheck(ctx, st, profile); err != nil {
+	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
+		return r.hostServicesPreCheck(ctx, st, profile)
+	}); err != nil {
 		r.endStep()
 		return nil, err
 	}
@@ -49,7 +51,9 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	// step 4: gateway-readiness probe (blocking)
 	r.stepTimed("readiness", "Probing gateway readiness")
 	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
-	if err := ga.ReadinessProbe(ctx); err != nil {
+	if err := r.SubStep("readiness", "probe", "readiness checks exec (all checks in ONE guest exec; retry-poll ≤60s)", func() error {
+		return ga.ReadinessProbe(ctx)
+	}); err != nil {
 		Logf("readiness FAILED: %v", err)
 		r.endStep()
 		return nil, fmt.Errorf("gateway readiness: %w", err)
@@ -69,7 +73,9 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	if opts.Launch {
 		r.stepTimed("agent", "Verifying agent install ("+ws.Agent+")")
 		Logf("launch agent=%s workspace=%s args=%d", ws.Agent, ws.Name, len(opts.AgentArgs))
-		if err := r.launchAgent(ctx, st, ws, opts.AgentArgs); err != nil {
+		if err := r.SubStep("agent", "install-health", "agent install + health (ONE 10-min-budget exec)", func() error {
+			return r.launchAgent(ctx, st, ws, opts.AgentArgs)
+		}); err != nil {
 			r.endStep()
 			return nil, err
 		}
