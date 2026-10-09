@@ -94,6 +94,26 @@ func Map(unc, drive, user, password string) (string, error) {
 			}
 			ret = ret2
 		}
+		// A stale mapping on the target letter (e.g. a disconnected prior
+		// mount) surfaces as ERROR_ALREADY_ASSIGNED (85). Disconnect the
+		// letter and retry once so `mount` is self-healing (§16).
+		if ret == errAlreadyAssignD && drive != "" {
+			if Unmap(drive) == nil {
+				ret, _, _ = procWNetUseConnectionW.Call(
+					0,
+					uintptr(unsafe.Pointer(&nr)),
+					uintptr(unsafe.Pointer(pwPtr)),
+					uintptr(unsafe.Pointer(userPtr)),
+					uintptr(connectInteractive),
+					uintptr(unsafe.Pointer(&buf[0])),
+					uintptr(unsafe.Pointer(&bufSize)),
+					uintptr(unsafe.Pointer(&outFlags)),
+				)
+				if ret == 0 {
+					return windows.UTF16ToString(buf[:bufSize]), nil
+				}
+			}
+		}
 		return "", mprError(int(ret), unc)
 	}
 	return windows.UTF16ToString(buf[:bufSize]), nil
@@ -118,11 +138,12 @@ func Unmap(drive string) error {
 
 // MPR error codes of interest (§16: 1219 → credential-conflict message).
 const (
-	errBadNetName    = 2250 // ERROR_NO_NET_OR_BAD_PATH
-	errCredConflict  = 1219 // ERROR_SESSION_CREDENTIAL_CONFLICT
-	errAlreadyMapped = 1219 // same code surface for a conflicting drive
-	errLogonFailure  = 1326 // ERROR_LOGON_FAILURE (bad user/password)
-	errInvalidPass   = 86   // ERROR_INVALID_PASSWORD (LANMAN range)
+	errBadNetName     = 2250 // ERROR_NO_NET_OR_BAD_PATH
+	errCredConflict   = 1219 // ERROR_SESSION_CREDENTIAL_CONFLICT
+	errAlreadyMapped  = 1219 // same code surface for a conflicting drive
+	errLogonFailure   = 1326 // ERROR_LOGON_FAILURE (bad user/password)
+	errInvalidPass    = 86   // ERROR_INVALID_PASSWORD (LANMAN range)
+	errAlreadyAssignD = 85   // ERROR_ALREADY_ASSIGNED (stale mapping on letter)
 )
 
 func mprError(code int, target string) error {
