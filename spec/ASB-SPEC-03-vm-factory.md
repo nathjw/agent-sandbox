@@ -70,9 +70,30 @@ Per template spec (sandbox, gateway):
    h. **stop** — stop the VM gracefully and wait Off. Do not use `-TurnOff` after successful
       guest writes. **Invariant: template VMs are always left Stopped** —
       they are clone sources.
-   i. **seed** — delete the cidata ISO (optional) — keep for debugging under `sandboxes/.templates/`.
-4. Persist build-info: fresh suffixed live name, hash, timestamp, version. Delete the PREVIOUS
-   template VM + VHDX by the previously-persisted name (never by base name).
+   i. **seed** — the cidata ISO is kept for debugging under `sandboxes/.templates/`
+      (`<liveName>-seed.iso`); the sweep removes it once its template is no longer
+      build-info-current (referenced-but-superseded templates lose the ISO too — the
+      VM/VHDX pair is what must survive).
+4. Persist build-info: fresh suffixed live name, hash, timestamp, version. The PREVIOUS
+   template VM + VHDX is NOT deleted by pointer here any more — `SweepTemplates`
+   (`internal/vmfactory/cleanup.go`) is the single cleanup authority for template artefacts,
+   called from three sites: (a) top of `Build` (recovery — a previous build killed mid-flight
+   left a fresh-suffix VM+VHDX+ISO no pointer references), (b) after build-info persists the
+   new pointer (replaces the old pointer-only `deleteTemplateVM`), (c) after every `vm delete`
+   clone removal (`SweepAfterDelete`). Rule: KEEP every template VM + VHDX that is either the
+   CURRENT build-info template or the Hyper-V `Get-VHD` clone parent of any recorded sandbox
+   (`sandboxes/*/sandbox.vhdx` + `gateway.vhdx`); REMOVE everything else under `.templates/`
+   (stale VMs by Stop/Remove, stale VHDXs, stale seed ISOs — superseded-but-referenced ISOs
+   go too, no runtime role). This fixes three failure modes of the pointer-only delete:
+   (1) build-info loss orphaned the old pair forever, (2) a stopped clone whose parent VHDX
+   was deleted could never start again (silently bricked by the automatic `templates` step of
+   `vm new`), (3) seed ISOs accumulated without bound. Fail-safe: when the clone-parent scan
+   cannot run (Hyper-V down, pwsh spawn failure) the sweep aborts WITHOUT deleting anything —
+   cleanup prefers fail-safe over fail-fast (§22); a failed sweep never fails the build or
+   the delete (best-effort, retried by the next build/delete). Template lineage invariant:
+   an existing sandbox's clones keep working across template rebuilds — the superseded
+   template pair stays on disk until the LAST referencing sandbox is deleted, then the next
+   sweep removes it.
 5. **`vm build` requires elevation** (it drives Hyper-V: `New-VM`/`Start-VM` etc.). All
    Hyper-V-touching verbs require elevation except read-only VM queries that work unelevated;
    keep the §cli elevation matrix.

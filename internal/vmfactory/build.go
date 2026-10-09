@@ -52,6 +52,18 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if len(keys) == 0 {
 		keys = []string{state.ImageKeySandbox, state.ImageKeyGateway}
 	}
+	// recovery sweep FIRST (§vm-factory): a previous build killed mid-flight
+	// (CLI killed, power loss) left a half-built VM + VHDX + seed ISO that no
+	// pointer references — the fresh-suffix naming means this build would
+	// never look at it again. One sweep before building removes those; it is
+	// fail-safe (skips everything when the clone-parent scan cannot run) and
+	// free when there is nothing to remove. Sandbox-referenced parents are
+	// never touched, so running sandboxes are unaffected.
+	if err := b.SweepTemplates(ctx); err != nil {
+		// never block a build on cleanup (best-effort); the post-build sweep
+		// below retries with the fresh build-info in place.
+		_ = err
+	}
 	bi, err := LoadBuildInfo(b.StateRoot)
 	if err != nil {
 		return nil, err
@@ -134,10 +146,18 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	if err := b.Hyperv.StopVM(ctx, liveName); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("stop: %w", err))
 	}
-	// build-info: fresh suffixed name; delete the PREVIOUS template by its
-	// previously-persisted suffixed name (never the base name, §host-layout)
+	// build-info: fresh suffixed name; the PREVIOUS template is NOT deleted
+	// here by pointer any more — SweepTemplates (below) is the single cleanup
+	// authority. Pointer-only delete was a single point of failure (build-info
+	// loss orphaned the old VM+VHDX forever) and broke existing sandboxes: a
+	// stopped clone whose parent VHDX got deleted could never start again.
+	// The sweep keeps every template referenced by any sandbox's clone parent
+	// (lineage preserved — existing VMs keep working) and removes only
+	// unreferenced pairs. The post-build sweep runs AFTER bi.Set persists the
+	// new pointer, so the fresh templates are "current" and the superseded
+	// pair (when nothing references it) goes in the same pass.
 	if prev := bi.Get(key); prev != nil && prev.TemplateVmName != "" {
-		_ = b.deleteTemplateVM(ctx, prev.TemplateVmName)
+		_ = prev // superseded pointer replaced below; sweep owns the delete
 	}
 	bi.Set(key, &state.TemplateBuildInfo{
 		TemplateVmName: liveName,
@@ -145,6 +165,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 		BuiltAt:        time.Now().UTC(),
 		AsbVersion:     b.Version,
 	})
+	_ = b.SweepTemplates(ctx)
 	return nil
 }
 

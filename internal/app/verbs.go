@@ -57,6 +57,10 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 				return fmt.Errorf("delete %s: %w", vhdx, err)
 			}
 		}
+		// template sweep (§vm-factory): this sandbox may have been the LAST
+		// referencer of a superseded template pair — if so it is removable
+		// now. Best-effort: never fails the delete.
+		vmfactory.SweepAfterDelete(ctx, f)
 		// prune the ssh config block (§09)
 		_ = guest.PruneSSHBlock(sshConfigPath(), "asb-"+st.VMS.Sandbox.Name)
 	} else if opts.Force {
@@ -80,6 +84,9 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 				return fmt.Errorf("orphan %s: %w", e.Name(), err)
 			}
 		}
+		// template sweep (§vm-factory): same rule as the state-present path —
+		// the orphan clones just deleted may release a superseded template.
+		vmfactory.SweepAfterDelete(ctx, f)
 	}
 	if opts.Forget {
 		// delete state.json + CA + sandbox secrets (§15)

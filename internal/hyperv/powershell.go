@@ -43,6 +43,24 @@ type Runner struct {
 // NewRunner returns a runner using pwsh.
 func NewRunner() *Runner { return &Runner{binary: PwshBinary} }
 
+// runnerBinaryOverride lets tests replace the exec'd binary (suffixRandN
+// injection pattern). Nil = production pwsh.
+var runnerBinaryOverride func() string
+
+func runnerBinary() string {
+	if runnerBinaryOverride != nil {
+		return runnerBinaryOverride()
+	}
+	return PwshBinary
+}
+
+// SetRunnerBinaryForTests points every Runner.Run at a stub binary
+// (vmfactory sweep tests run on any OS). Restore with the returned reset func.
+func SetRunnerBinaryForTests(b string) (reset func()) {
+	runnerBinaryOverride = func() string { return b }
+	return func() { runnerBinaryOverride = nil }
+}
+
 // Escape renders one argument as a PowerShell SOURCE token.
 //
 //	""            → ''
@@ -91,7 +109,7 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 	}
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, r.binary, argv...)
+	cmd := exec.CommandContext(cctx, runnerBinary(), argv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
