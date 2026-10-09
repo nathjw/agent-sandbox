@@ -149,7 +149,10 @@ Run on the gateway VM via SSH (user `agent`):
    hosts (two LAN connections to the same switch) NAT'd packets can leave via the wrong
    interface and die — the 2026-10-08 cross-host failure: every forward dead while
    VM↔host paths were perfect). Remediation: `asb host diag` (host-side NAT/route/adapter
-   dump) + steering the egress route metric.
+   dump) + `asb host natfix` (NEW 2026-10-09, elevated repair: re-assert the static vNIC
+   IP after host churn/APIPA, remove colliding NetNats, re-bind the prefix — the same
+   reconcile-host-nat.ps1 the §10 network step runs at create) + steering the egress route
+   metric. The NAT reconcile no longer runs on every `vm start/run` — it is an explicit verb.
 6. dns-gate-refuses: `dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A` →
    NXDOMAIN/REFUSED/SERVFAIL (the default-deny DNS include is live; §gateway DNS gate)
 7. dns-gate-forwards: probe name derived from the LIVE include → `forwarded|cached` in the

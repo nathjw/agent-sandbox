@@ -55,7 +55,8 @@ checkpoint = persist the running state record after the step. Steps are idempote
 | `clone` | Cloning the VM pair | §vm-factory clone (parallel): differencing VHDXs, NICs cold-attached (mgmt+privnet both; +egress for the gateway), workspace VHDX ensure+attach (sandbox), sizing (sandbox: resolved cpus/memory/disk; gateway: template defaults), start both; stamp `vms` (names/ips/vSwitch/octet), `config.sizing`, `workspaceDisk`, `refresh.templateImageHash` |
 | `gateway-network` | Configuring the gateway network | cheap `cloud-init status` probe on both clones (seedless; catches a bad template; failure
       diagnostics per §vm-factory `cloud-init` anchor) → privnet netplan (no route/DNS) → read egress NIC MAC (Hyper-V; MUST exist) → egress netplan (static shape §network-model; DETACHED apply + route-settle poll) → `apply-egress-masquerade.sh <mac>` (60 s deadline; MASQUERADE + INPUT lockdown + MSS clamp + persist) |
-| `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) + stamp `security.secretsHash` → readiness probe (blocking) |
+| `gateway-proxy` | Configuring the gateway | combined PEM → squid path 0440 root:proxy → restart squid (first start; cache-init drop-in fires) → render allowlist include (§gateway) + push validate-swap-reconfigure → push merged secret include (single-pass) + stamp `security.secretsHash` → readiness probe (blocking); the wiring stamps `refresh.allowlistHash` over both rendered includes (the create push IS the first push — the first `vm run` must not re-push identical bodies; §11 allowlist gate) |
+| `gateway-health` | Checking gateway health | disk-health advisory (§gateway rootfs budget; warn-only — moved off the vm-run cold-start path 2026-10-09, a filling gateway rootfs is a create/refresh-time concern) |
 | `sandbox-config` | Configuring the sandbox | privnet netplan (static 10.42.N.10/24, route+DNS via gateway; DETACHED apply + IP poll) → §sandbox-config proxy env files + htpdate enable + docker restart-if-present → CA cert → trust store + `update-ca-certificates` |
 | `bootstrap` | Applying bootstrap | git identity apply (as agent, POSIX single-quoted values, never unescaped); stamp `refresh.gitIdentityHash` |
 | `firewall` | Applying firewall | `apply-firewall.ps1 <sandbox> <gateway> <privateSwitch> <gatewayIp> <egressSwitch> <egressPrefix> <hostIp> <hostServiceTcpPortsCsv>` — the whole composition in one invocation (§hyperv-firewall) |
@@ -63,7 +64,7 @@ checkpoint = persist the running state record after the step. Steps are idempote
 | `ready` | Saving sandbox state | final Status=Ready write |
 
 Run order: `templates → network → ca → [checkpoint] → clone → gateway-network → gateway-proxy →
-sandbox-config → bootstrap → firewall → workspace → ready`.
+gateway-health → sandbox-config → bootstrap → firewall → workspace → ready`.
 
 Rationale for the grouping: each step is one retryable unit whose sub-actions share a failure
 domain (gateway software config; sandbox software config; the workspace as a produced

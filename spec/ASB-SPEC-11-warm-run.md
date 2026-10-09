@@ -3,18 +3,23 @@
 ## `vm start [<id>]` (unelevated)
 
 1. Load state (none → "No state for sandbox '<id>'", exit 1).
-2. Host-uplink reconcile (ensure/reconcile-host-nat; best-effort; failure → warn + continue).
-   (There is NO lockdown drift guard: every ACL address is a CLI-owned constant — §hyperv-firewall.)
-3. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
-4. Gateway warnings (never fatal): readiness probe (poll; not-ready → "Gateway '<id>' is not
-   serving: <check>. Egress will fail until it recovers — run 'asb status <id>'…") + disk
-   health (§gateway).
-5. **Sandbox VM** start.
-6. Clock push both guests: `sudo date -u -s @<epoch>` (best-effort; Hyper-V Time Sync is
-   primary, htpdate steady-state).
-7. Drift advisories (never fatal): template stale (`state.refresh.templateImageHash ≠ current hash` →
+2. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
+   (The host-uplink NAT reconcile MOVED to the explicit `asb host natfix` verb, 2026-10-09 —
+   a host-churn repair is not a per-start step; create still reconciles at the §10 network
+   step. There is NO lockdown drift guard: every ACL address is a CLI-owned constant —
+   §hyperv-firewall.)
+3. **Sandbox VM** start.
+4. Clock push both guests (cold starts only; two SSH dials on a warm start bought nothing):
+   `sudo date -u -s @<epoch>` (best-effort; Hyper-V Time Sync is primary, htpdate
+   steady-state).
+5. Drift advisories (never fatal): template stale (`state.refresh.templateImageHash ≠ current hash` →
    "…lacks any fixes made since… recreate when convenient"); CA expired/expiring
    ("…every TLS connection through the gateway fails…").
+
+Gateway readiness + disk health moved to the create pipeline (§10 gateway-proxy readiness,
+blocking; §10 gateway-health disk advisory): create fails loudly on a gateway that cannot
+serve, instead of warning on every run. `asb host natfix` is the manual repair for the
+shared host egress stack (vNIC IP, NAT, prefix).
 
 ## `vm stop [<id>]` / `vm stop --all`
 
@@ -26,7 +31,7 @@
 ## `vm run [<id>] [-w <name>] [-- <claude args…>]`
 
 1. Preflight: state exists; platform guard.
-2. Start VMs (gateway-first sequence as §warm-run, including guards/clock/drift warnings).
+2. Start VMs (gateway-first sequence as §warm-run, including clock + drift advisories).
 2.5 **hostServices pre-check (BEFORE any VM starts)**: resolve the profile's hostServices; if
    the resolved set ≠ `state.hostServices`: unelevated → print remediation
    ("hostServices changed — re-run elevated: asb run <id>") + exit 5; elevated → re-run
@@ -41,16 +46,24 @@
 "+email)` vs `refresh.gitIdentityHash`: re-apply.
    - **Secrets** canonical hash (§secrets) vs `security.secretsHash`: re-push the merged secret
      include (single-pass).
-   The allowlist include is re-rendered + pushed from the profile on EVERY run (cheap, seconds;
-   no hash gate).
-4. Gateway-readiness probe (blocking; typed timeout error).
-5. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
+   - **Allowlist (HTTP + DNS, one gate)** `sha256(httpBody + NUL + dnsBody)` vs
+     `refresh.allowlistHash`: both includes are re-rendered every run but PUSHED only on a
+     hash miss (2026-10-09; previously pushed every run, ~2 s of staged swaps + HUPs). The
+     hash covers both because they derive from the SAME merged entry set — one miss pushes
+     the lockstep pair, so HTTP and DNS policy can never drift apart. Empty stamped hash
+     (sandboxes created before the gate) = push once, then converge; create stamps the gate
+     (§10) so a fresh sandbox's first run pushes nothing.
+4. Active workspace resolution: `-w <name>` (default `default`) — EXISTING workspaces only;
    `vm run` cannot create one (use `vm workspace new`). ADOPT NEVER MUTATES the workspace
    record (hostPath and agent are fixed at creation).
-6. Launch the workspace's recorded agent: resolve `~/.asb/agents/<agent>` → run
+5. Launch the workspace's recorded agent: resolve `~/.asb/agents/<agent>` → run
    `install` (idempotent, proxy-aware, on-demand for non-baked agents) → `health` check →
    interactive launch via the agent's `run` shape (`{agentHome}`, `{workspace}`, `{args}`).
    `--agent` is NOT allowed on run.
+
+(The gateway-readiness probe moved to create (§10 gateway-proxy): a gateway that cannot
+serve fails create loudly; per-run, the warm refresh's pushes would fail anyway and surface
+the same fault.)
 
 ## Claude launch (interactive TTY via ssh.exe)
 

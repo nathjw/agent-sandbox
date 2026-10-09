@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"asb/internal/app"
 	"asb/internal/cli"
 
 	"github.com/spf13/cobra"
@@ -318,10 +319,37 @@ Read-only; safe to run anytime. Elevation is required for the full picture.`,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
 	}
 	c.AddCommand(diag)
+	natfix := &cobra.Command{
+		Use:   "natfix",
+		Short: "repair the host egress stack (vNIC IP, NAT, prefix) — elevated",
+		Long: `Runs reconcile-host-nat.ps1 against the shared host egress stack:
+re-asserts the static IP on vEthernet (asb-egress) after host churn (APIPA
+steals it on multi-vSwitch hosts), removes colliding NetNat entries, and
+re-binds the NAT prefix. Run this when egress is dead and 'asb host diag'
+shows the vNIC IP or NAT drifted. Elevation is required.`,
+		Args: cobra.NoArgs,
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNATFix(cmd) }),
+	}
+	c.AddCommand(natfix)
 	return c
 }
 
-// verbHostDiag dumps the host egress stack state (read-only).
+// verbHostNATFix runs the host egress-stack repair (§15 `asb host natfix`):
+// re-assert the static vNIC IP after host churn, remove colliding NetNats,
+// re-bind the NAT prefix. Elevated (NetNat/Set-NetIPAddress need it) — the
+// same surface `asb host diag` reads. This used to run on every `asb run`
+// (moved out 2026-10-09: a host-churn repair is not a per-run hot-path step);
+// create still reconciles at the §10 network step.
+func verbHostNATFix(cmd *cobra.Command) int {
+	c := env.Console
+	if err := app.RunHostNATFix(ctxOf(), env); err != nil {
+		c.WriteError("host NAT repair failed: %v", err)
+		return cli.ExitFailure
+	}
+	c.Success("host egress stack reconciled (vNIC IP, NAT, prefix)")
+	return cli.ExitOK
+}
+
 func verbHostDiag(cmd *cobra.Command) int {
 	c := env.Console
 	c.WriteLine("%s", "=== vEthernet (asb-egress) vNIC ===")

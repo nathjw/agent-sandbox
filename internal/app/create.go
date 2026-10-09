@@ -243,6 +243,15 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// (staged /root/.asb-chpasswd → chpasswd, sshd key-only drop-in). Best-
 	// effort: a failed application warns but does not fail the create.
 	o.applyConsolePassword(ctx, st)
+	// stamp the §11 warm-refresh allowlist gate (the create push IS the first
+	// push, so the first `asb run` must not re-push identical bodies). Both
+	// rendered includes derive from the same entry set — one hash gates the
+	// lockstep pair. Re-render here (deterministic renderers, §gateway tests).
+	if httpBody, rerr := gateway.RenderAllowlist(entries); rerr == nil {
+		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
+			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
+		}
+	}
 	_ = secretsHash
 	return o.loadState(in.ID)
 }

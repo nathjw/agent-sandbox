@@ -16,6 +16,7 @@ const (
 	StepClone          = "clone"
 	StepGatewayNetwork = "gateway-network"
 	StepGatewayProxy   = "gateway-proxy"
+	StepGatewayHealth  = "gateway-health"
 	StepSandboxConfig  = "sandbox-config"
 	StepBootstrap      = "bootstrap"
 	StepFirewall       = "firewall"
@@ -26,8 +27,8 @@ const (
 // StepOrder is the defined run order (§10).
 var StepOrder = []string{
 	StepTemplates, StepNetwork, StepCA, StepClone,
-	StepGatewayNetwork, StepGatewayProxy, StepSandboxConfig,
-	StepBootstrap, StepFirewall, StepWorkspace, StepReady,
+	StepGatewayNetwork, StepGatewayProxy, StepGatewayHealth,
+	StepSandboxConfig, StepBootstrap, StepFirewall, StepWorkspace, StepReady,
 }
 
 // Input is the resolved CLI input (§10 create context, immutable).
@@ -276,6 +277,7 @@ var stepDescriptions = map[string]string{
 	StepClone:          "Cloning the VM pair",
 	StepGatewayNetwork: "Configuring the gateway network",
 	StepGatewayProxy:   "Configuring the gateway",
+	StepGatewayHealth:  "Checking gateway health",
 	StepSandboxConfig:  "Configuring the sandbox",
 	StepBootstrap:      "Applying bootstrap",
 	StepFirewall:       "Applying firewall",

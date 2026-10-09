@@ -189,14 +189,76 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 			st.WorkspaceDisk.SizeBytes = newSizing.WorkspaceDiskBytes
 		}
 	}
+	// guest-side grow (§15): a VHDX resize only re-maxes the disk host-side —
+	// the guest partition+filesystem must grow too. Previously this rode the
+	// vm-run cold-start path (removed 2026-10-09: not a hot-path step);
+	// instead the resize verb ITSELF completes the operation: start both VMs
+	// (the sandbox SSH channel needs the gateway's dnsmasq), run the
+	// idempotent prepare-disks pass in-guest (growpart+resize2fs no-ops when
+	// already full-size; covers BOTH the root disk after --disk and the data
+	// disk after --workspace-disk), then stop again — the verb's stopped-only
+	// contract holds after it returns. A grow failure warns but does not fail
+	// the resize (the host-side VHDX is already applied; the next successful
+	// grow converges).
+	resizedAny := wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
 	// persist the APPLIED values (§03)
 	st.Config.Sizing.CPUs = newSizing.CPUs
 	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes
 	st.Config.Sizing.DiskBytes = newSizing.DiskBytes
 	st.Config.Sizing.WorkspaceDiskBytes = newSizing.WorkspaceDiskBytes
-	return store.Save(st)
+	if err := store.Save(st); err != nil {
+		return err
+	}
+	if !resizedAny {
+		return nil
+	}
+	if err := growGuestDisks(ctx, env, st); err != nil {
+		Logf("warn guest disk grow failed (host VHDX resized; converges on the next successful resize/grow): %v", err)
+	}
+	return nil
 }
 
+// growGuestDisks completes a resize: start both VMs, run the idempotent
+// prepare-disks pass on the sandbox, stop again. The gateway must be up for
+// the sandbox's SSH channel (privnet DNS/gateway route). Grow-only, so this
+// also covers the root disk when --disk changed.
+func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
+	svc := env.NewHyperVService()
+	if err := svc.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
+		return fmt.Errorf("start gateway: %w", err)
+	}
+	if err := svc.StartVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		return fmt.Errorf("start sandbox: %w", err)
+	}
+	sb := &SandboxAdapter{Guest: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}}
+	if err := sb.Guest.WaitSSH(ctx, st.VMS.Sandbox.Name, 180*time.Second); err != nil {
+		return fmt.Errorf("ssh wait: %w", err)
+	}
+	prepErr := sb.PrepDisks(ctx)
+	// stop in BOTH cases: the resize contract leaves the sandbox stopped
+	// even when the in-guest grow failed (a half-applied resize must not
+	// leave VMs running the operator thinks are still stopped).
+	if err := svc.StopVM(ctx, st.VMS.Sandbox.Name); err != nil {
+		if prepErr == nil {
+			prepErr = fmt.Errorf("stop sandbox: %w", err)
+		}
+	}
+	if err := svc.StopVM(ctx, st.VMS.Gateway.Name); err != nil && prepErr == nil {
+		prepErr = fmt.Errorf("stop gateway: %w", err)
+	}
+	return prepErr
+}
+
+
+// RunHostNATFix runs the host egress-stack repair (§15 `asb host natfix`):
+// re-assert the static vNIC IP after host churn, remove colliding NetNats,
+// re-bind the NAT prefix. Elevated (NetNat/Set-NetIPAddress need it). Same
+// implementation the create pipeline's network step calls. Moved off the
+// vm-run hot path (2026-10-09): a host-churn repair is an explicit verb.
+func RunHostNATFix(ctx context.Context, env *Env) error {
+	svc := env.NewHyperVService()
+	return svc.ReconcileHostNAT(ctx, "asb-egress", "192.168.64.1", "192.168.64.0/24", "asb-egress-nat")
+}
 
 // ---- workspace new / delete (§12 provision procedure) ----
 

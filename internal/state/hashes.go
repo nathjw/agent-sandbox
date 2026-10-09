@@ -36,6 +36,14 @@ func GitIdentityHash(name, email string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// AllowlistHash: sha256(httpBody + "\x00" + dnsBody) (§11 warm refresh) —
+// BOTH includes derive from the same merged entry set, so one hash gates the
+// lockstep pair; the NUL separator keeps the two bodies unambiguous.
+func AllowlistHash(httpBody, dnsBody string) string {
+	sum := sha256.Sum256([]byte(httpBody + "\x00" + dnsBody))
+	return hex.EncodeToString(sum[:])
+}
+
 // SecretCanonicalHash canonical form (§secrets): sort bindings Ordinal by
 // (LogicalName, TargetHostPattern, HeaderName); lines
 // "Logical\tTarget\tHeader\tScheme\tBasicUser\tsha256(value)|<missing>\n";

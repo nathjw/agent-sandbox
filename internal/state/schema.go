@@ -69,6 +69,12 @@ type Security struct {
 type Refresh struct {
 	TemplateImageHash string `json:"templateImageHash"`
 	GitIdentityHash   string `json:"gitIdentityHash"`
+	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push (§11):
+	// sha256 of the RENDERED includes (merged effective entries + host-service
+	// hostnames + sandbox IP). Both includes derive from the SAME entry set,
+	// so ONE hash gates the lockstep pair; empty = never pushed (create
+	// stamped it before this field existed) → push once, then converge.
+	AllowlistHash string `json:"allowlistHash,omitempty"`
 }
 
 // Workspace is one first-class workspace (default always exists).

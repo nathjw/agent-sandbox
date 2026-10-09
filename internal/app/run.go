@@ -111,12 +111,12 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
-	// VM state in ONE pwsh spawn (warm-run performance): both VMs batched
-	// (VMsRunning) instead of 2×(VMExists+GetVMState) = 4 spawns.
-	r.stepTimed("nat", "Reconciling host NAT (egress uplink)")
-	if err := r.Hyperv.ReconcileHostNAT(ctx, "asb-egress", "192.168.64.1", "192.168.64.0/24", "asb-egress-nat"); err != nil {
-		r.cons().warn("host NAT reconcile failed (continuing): %v", err)
-	}
+	// (host NAT reconcile MOVED to `asb host natfix`, 2026-10-09: the
+	// reconcile is a host-churn repair, not a per-run step — it spawned
+	// pwsh on every `vm run`/warm start for work a healthy stack doesn't
+	// need. Create + vm start still reconcile (the §10 network step runs it
+	// at create; a cold start after host churn is repaired by the explicit
+	// verb). §15 documents `asb host natfix`.)
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
 	states, err := r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
@@ -149,36 +149,21 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			return st, err
 		}
 	}
-	// gateway warnings (never fatal, §11 step 4) — only meaningful on a cold
-	// start (a warm gateway just passed readiness on the previous run)
-	if !gwRunning {
-		r.gatewayWarnings(ctx, st)
-	}
+	// gateway warnings + readiness + disk grow are NOT vm-run steps any more
+	// (2026-10-09, §11 hot-path trim): gateway readiness + disk health belong
+	// to the create pipeline (gateway-proxy probes readiness blocking; disk
+	// health warns there — failures fail/warn at create, not per-run), and
+	// the guest disk grow runs at create (prepare-disks.sh) + at `asb resize`
+	// (the verb stops→resizes→starts→grows in-guest). Nothing runs here on
+	// the hot path except the clock push (cold-only; Hyper-V time-sync keeps
+	// running guests on time).
 	// clock push both guests (best-effort, §11 step 6) — only needed after a
-	// cold start (Hyper-V time-sync keeps running guests on time; two SSH
-	// dials ≈ 2s on every warm run bought nothing)
+	// cold start (two SSH dials ≈ 2s on every warm run bought nothing)
 	if !warm {
 		r.stepTimed("clock", "Syncing guest clocks")
 		r.pushClock(ctx, st)
-	} else {
-		Logf("clock skipped (warm start; Hyper-V time-sync active)")
 	}
-	// disk grow (§15 resize contract, cold start only): `asb resize
-	// --disk/--workspace-disk` must run STOPPED and only re-maxes the VHDX
-	// host-side — the guest partition+filesystems grow on the NEXT START by
-	// re-running the idempotent prepare-disks.sh pass (same one as create:
-	// growpart+resize2fs are no-ops when already full-size). §15 says "the
-	// guest filesystem expands on next start" — nothing actually did this
-	// before (prep was create-pipeline-only), so a resized disk stayed
-	// guest-small until the sandbox was recreated. Best-effort + warning on
-	// failure: a grow miss degrades to the pre-resize size, it must not fail
-	// the start; the next start retries.
-	if !warm {
-		r.stepTimed("disk-grow", "Growing guest disks (root + workspace)")
-		if err := r.growDisks(ctx, st); err != nil {
-			r.cons().warn("guest disk grow failed (continuing; retries next start): %v", err)
-		}
-	}
+
 	r.endStep()
 	r.endStep()
 	// drift advisories (never fatal, §11 step 7)
@@ -201,16 +186,6 @@ func (r *RunFlow) startVM(ctx context.Context, name string) error {
 	return r.Hyperv.StartVM(ctx, name)
 }
 
-func (r *RunFlow) gatewayWarnings(ctx context.Context, st *state.State) {
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
-	if err := ga.ReadinessProbe(ctx); err != nil {
-		r.cons().warn("gateway '%s' is not serving: %v. Egress will fail until it recovers — run 'asb status %s'", st.ID, err, st.ID)
-	}
-	if ok, warn := ga.DiskHealth(ctx); !ok {
-		r.cons().warn("%s", warn)
-	}
-}
-
 func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 	epoch := time.Now().Unix()
 	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
@@ -221,18 +196,6 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 			r.cons().warn("clock push to %s failed (continuing): %v", ref.Name, err)
 		}
 	}
-}
-
-// growDisks re-runs the idempotent prepare-disks.sh pass on the sandbox after
-// a cold start (§15: `asb resize` grows the VHDX host-side; the guest
-// partition+filesystems grow here). growpart/resize2fs are no-ops when
-// already full-size, so this is safe on every cold start; the 300 s
-// push-script window bounds it. The gateway is skipped: its clone is created
-// at exactly its template's max size (cloud-init already grew sda1 at
-// template build), so its root fs is never smaller than its VHDX.
-func (r *RunFlow) growDisks(ctx context.Context, st *state.State) error {
-	sb := &SandboxAdapter{Guest: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}}
-	return sb.PrepDisks(ctx)
 }
 
 func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
@@ -397,9 +360,13 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		st.Security.SecretsHash = hash
 		refreshed = true
 	}
-	// allowlist: re-rendered + pushed on EVERY run (no gate, §11) — the
-	// push is cheap (SFTP include swap, ~1s) and per-run convergence means
-	// a profile edit always lands on the NEXT run without state stamps.
+	// allowlist gate (§11): re-rendered every run, but PUSHED only when the
+	// rendered body changed (hash of BOTH rendered includes — they derive
+	// from the same entry set, so one hash gates the lockstep pair). The
+	// old every-run push cost ~2s (two staged swaps + HUPs) for work a
+	// healthy gateway doesn't need; a profile edit or a changed host-services
+	// hostname still lands on the NEXT run via the hash miss. Empty stamped
+	// hash (sandboxes created before this gate) = push once, then converge.
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
@@ -408,25 +375,26 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	if err := ga.PushAllowlistInclude(ctx, body); err != nil {
-		Logf("allowlist push FAILED: %v", err)
-		return fmt.Errorf("allowlist push: %w", err)
+	dnsBody, err2 := gateway.RenderDNSAllowlist(entries)
+	if err2 != nil {
+		return fmt.Errorf("dns allowlist render: %w", err2)
 	}
-	refreshed = true
-	Logf("allowlist pushed (%d entries)", len(entries))
-	// DNS gate include (§gateway 2026-10-07): re-rendered + pushed on EVERY
-	// run alongside the HTTP allowlist — lockstep is the invariant (a policy
-	// edit must never leave HTTP and DNS disagreeing), and the push is cheap
-	// (staged swap + dnsmasq HUP, ~1s).
-	dnsBody, err := gateway.RenderDNSAllowlist(entries)
-	if err != nil {
-		return fmt.Errorf("dns allowlist render: %w", err)
+	allowHash := state.AllowlistHash(body, dnsBody)
+	if st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash {
+		Logf("gate=allowlist changed stamped=%s now=%s (%d entries)",
+			state.Fingerprint8(st.Refresh.AllowlistHash), state.Fingerprint8(allowHash), len(entries))
+		if err := ga.PushAllowlistInclude(ctx, body); err != nil {
+			Logf("allowlist push FAILED: %v", err)
+			return fmt.Errorf("allowlist push: %w", err)
+		}
+		if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
+			Logf("dns allowlist push FAILED: %v", err)
+			return fmt.Errorf("dns allowlist push: %w", err)
+		}
+		st.Refresh.AllowlistHash = allowHash
+		refreshed = true
+		Logf("allowlist pushed (%d entries)", len(entries))
 	}
-	if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
-		Logf("dns allowlist push FAILED: %v", err)
-		return fmt.Errorf("dns allowlist push: %w", err)
-	}
-	Logf("dns allowlist pushed (%d entries)", len(entries))
 	// agent config re-push (per-workspace gate; §11): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's

@@ -19,6 +19,7 @@ func NewPipeline() *Pipeline {
 		StepClone:          stepClone,
 		StepGatewayNetwork: stepGatewayNetwork,
 		StepGatewayProxy:   stepGatewayProxy,
+		StepGatewayHealth:  stepGatewayHealth,
 		StepSandboxConfig:  stepSandboxConfig,
 		StepBootstrap:      stepBootstrap,
 		StepFirewall:       stepFirewall,
@@ -305,6 +306,9 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 	if err := c.Gateway.PushDNSAllowlist(ctx, dnsBody); err != nil {
 		return fmt.Errorf("dns allowlist push: %w", err)
 	}
+	// the §11 warm-refresh allowlist gate is stamped by the CLI wiring (which
+	// owns the state assembly): the create push IS the first push, so the
+	// first `asb run` must not re-push identical bodies.
 	// merged secret include (single-pass) + stamp secretsHash
 	secretBody, warnings, err := c.Gateway.RenderSecretInclude(c.secretSources, c.SandboxIP)
 	if err != nil {
@@ -323,6 +327,32 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 		return fmt.Errorf("gateway readiness: %w", err)
 	}
 	return nil
+}
+
+// stepGatewayHealth (§10): gateway disk-health advisory (warn-only; moved
+// off the vm-run path 2026-10-09 — a gateway whose rootfs is filling is a
+// create/refresh-time concern, not a per-run hot-path check). Squid's spool
+// is the only unbounded consumer and §gateway's sizing contract caps it, so
+// a warning here means the operator must look (e.g. journal spam), not that
+// create failed.
+func stepGatewayHealth(ctx context.Context, c *Context) error {
+	ga := gatewayHealthProbe{deps: c.Gateway}
+	if ok, warn := ga.DiskHealth(ctx); !ok && c.Console != nil {
+		c.Console.Warn("%s", warn)
+	}
+	return nil
+}
+
+// gatewayHealthProbe adapts create.GatewayDeps to the disk-health probe (the
+// adapter lives app-side; here we only need a call-through).
+type gatewayHealthProbe struct{ deps GatewayDeps }
+
+func (g gatewayHealthProbe) DiskHealth(ctx context.Context) (bool, string) {
+	type diskHealther interface{ DiskHealth(ctx context.Context) (bool, string) }
+	if dh, ok := g.deps.(diskHealther); ok {
+		return dh.DiskHealth(ctx)
+	}
+	return true, ""
 }
 
 // stepSandboxConfig (§10): privnet netplan (static, route+DNS via gateway;

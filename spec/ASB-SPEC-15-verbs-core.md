@@ -46,8 +46,12 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
 VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
 refused on shrink with both values); apply via Hyper-V (§vm-factory); persist new values into
 `state.config.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
-disk; the guest filesystem expands on next start (grow-only `resize2fs` at workspace-disk
-prep, idempotent). No flags → print current sizing (VM disk + workspace disk). At least one
+disk; the guest filesystem expands via the resize verb ITSELF (2026-10-09, moved off the
+run cold-start path): start both VMs → run the idempotent prepare-disks pass in-guest
+(growpart + resize2fs are no-ops when already full-size; covers the root disk after `--disk`
+AND the data disk after `--workspace-disk`) → stop again, so the stopped-only contract holds
+after the verb returns. A guest grow failure warns (the host-side VHDX is already applied;
+the next grow converges). No flags → print current sizing (VM disk + workspace disk). At least one
 flag required (exit 2).
 
 ## `vm delete [<id>] [--force] [--delete-disk]` (elevated)

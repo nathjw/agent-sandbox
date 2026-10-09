@@ -160,6 +160,17 @@ func (g *createGatewayDeps) warn() func(string, ...any) {
 	return g.o.Console.Warn
 }
 
+// DiskHealth reports gateway rootfs health for the create pipeline (§10
+// gateway step; moved off the vm-run path 2026-10-09).
+func (g *createGatewayDeps) DiskHealth(ctx context.Context) (bool, string) {
+	gw, ok := g.o.guestDepsVal.(*multiGuest)
+	if !ok {
+		return true, ""
+	}
+	ga := &GatewayAdapter{Guest: gw.gw, GatewayIP: ""}
+	return ga.DiskHealth(ctx)
+}
+
 func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
 	return gateway.RenderAllowlist(entries)
 }
