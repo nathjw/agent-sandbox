@@ -29,10 +29,11 @@ const (
 )
 
 var (
-	modmpr                 = windows.NewLazySystemDLL("mpr.dll")
-	procWNetUseConnectionW = modmpr.NewProc("WNetUseConnectionW")
-	procWNetCancelConn2W   = modmpr.NewProc("WNetCancelConnection2W")
-	procWNetGetLastErrorW  = modmpr.NewProc("WNetGetLastErrorW")
+	modmpr                       = windows.NewLazySystemDLL("mpr.dll")
+	procWNetUseConnectionW       = modmpr.NewProc("WNetUseConnectionW")
+	procWNetAddConnection2W      = modmpr.NewProc("WNetAddConnection2W")
+	procWNetCancelConn2W         = modmpr.NewProc("WNetCancelConnection2W")
+	procWNetGetLastErrorW        = modmpr.NewProc("WNetGetLastErrorW")
 )
 
 // Map connects \\host\share → drive letter with user + password.
@@ -64,19 +65,35 @@ func Map(unc, drive, user, password string) (string, error) {
 	buf := make([]uint16, bufSize)
 	var outFlags uint32
 
-	// WNetUseConnectionW(hwndOwner, lpResource, lpUserID, lpPassword, dwFlags,
+	// WNetUseConnectionW(hwndOwner, lpResource, lpPassword, lpUserID, dwFlags,
 	//                   lpAccessName, lpBufferSize, lpResult)
 	ret, _, _ := procWNetUseConnectionW.Call(
 		0,
 		uintptr(unsafe.Pointer(&nr)),
-		uintptr(unsafe.Pointer(userPtr)),
 		uintptr(unsafe.Pointer(pwPtr)),
+		uintptr(unsafe.Pointer(userPtr)),
 		uintptr(connectInteractive),
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&bufSize)),
 		uintptr(unsafe.Pointer(&outFlags)),
 	)
 	if ret != 0 {
+		// WNetUseConnectionW can mis-handle explicit credentials on some
+		// Windows builds (observed: 1326/86 with valid credentials that
+		// `net use` and WNetAddConnection2W accept). Fall back to
+		// WNetAddConnection2W before reporting failure (§16 host side).
+		if ret == errLogonFailure || ret == errInvalidPass {
+			ret2, _, _ := procWNetAddConnection2W.Call(
+				uintptr(unsafe.Pointer(&nr)),
+				uintptr(unsafe.Pointer(pwPtr)),
+				uintptr(unsafe.Pointer(userPtr)),
+				uintptr(connectInteractive),
+			)
+			if ret2 == 0 {
+				return windows.UTF16ToString(buf[:bufSize]), nil
+			}
+			ret = ret2
+		}
 		return "", mprError(int(ret), unc)
 	}
 	return windows.UTF16ToString(buf[:bufSize]), nil
@@ -104,14 +121,18 @@ const (
 	errBadNetName    = 2250 // ERROR_NO_NET_OR_BAD_PATH
 	errCredConflict  = 1219 // ERROR_SESSION_CREDENTIAL_CONFLICT
 	errAlreadyMapped = 1219 // same code surface for a conflicting drive
+	errLogonFailure  = 1326 // ERROR_LOGON_FAILURE (bad user/password)
+	errInvalidPass   = 86   // ERROR_INVALID_PASSWORD (LANMAN range)
 )
 
 func mprError(code int, target string) error {
 	switch code {
 	case errCredConflict:
-		return fmt.Errorf("credentials conflict for %s — disconnect with 'net use \\\\%s /delete' and retry", target, hostOf(uncOf(target)))
+		return fmt.Errorf("credentials conflict for %s - disconnect with 'net use \\\\%s /delete' and retry", target, hostOf(uncOf(target)))
 	case errBadNetName:
 		return fmt.Errorf("network path not found: %s (is the sandbox running with smbd enabled?)", target)
+	case errLogonFailure, errInvalidPass:
+		return fmt.Errorf("SMB authentication rejected for %s (MPR error %d) - mount re-applies the guest smbpasswd; delete stale credentials with 'net use \\\\%s /delete' and retry", target, code, hostOf(uncOf(target)))
 	default:
 		return fmt.Errorf("SMB connect failed (MPR error %d)", code)
 	}
