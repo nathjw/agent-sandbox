@@ -46,10 +46,11 @@ func verbRun(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	// interactive launch rides ssh.exe; the flow prepared everything
+	// interactive launch rides ssh.exe; the flow prepared everything — the
+	// launch dial target rides the flow's snapshot (no separate IP spawn)
 	ws := st.WorkspaceByName(wsName)
 	c.WriteLine("\nlaunching %s in workspace '%s' …\n", ws.Agent, wsName)
-	return app.LaunchAgentTTY(env, st, ws, fwd)
+	return app.LaunchAgentTTY(env, st, ws, fwd, flow.Snap)
 }
 
 // runInteractiveTask wraps RunInteractive in the cli task TUI.
@@ -81,7 +82,13 @@ func verbSync(cmd *cobra.Command, direction string, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if err := app.SyncRun(ctxOf(), env, id, wsName, direction, force, full, c); err != nil {
+	// the task TUI (§23, same UX as `asb new`): spinner + live phase lines;
+	// --debug / non-TTY degrade to plain lines (Task's own fallback), so the
+	// [sync.*] timing lines stay visible under --debug.
+	err = c.Task(fmt.Sprintf("Syncing sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		return app.SyncRun(ctxOf(), env, id, wsName, direction, force, full, app.TaskConsole(t))
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}

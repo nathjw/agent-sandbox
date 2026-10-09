@@ -149,6 +149,16 @@ func snapshotFor(ctx context.Context, env *Env, st *state.State) *VMSnapshot {
 	return NewVMSnapshot(ctx, env.NewHyperVService(), st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
 }
 
+// ensureSnapshot returns snap, or a one-VM snapshot for the sandbox when nil
+// (callers outside the run flow — e.g. the launch verb — pay one spawn, not
+// the legacy per-call Get-VMNetworkAdapter query).
+func ensureSnapshot(env *Env, st *state.State, snap *VMSnapshot) *VMSnapshot {
+	if snap != nil {
+		return snap
+	}
+	return NewVMSnapshot(context.Background(), env.NewHyperVService(), st.VMS.Sandbox.Name)
+}
+
 func errNoMgmtIP(vm string, cause error) error {
 	return &mgmtIPError{vm: vm, cause: cause}
 }

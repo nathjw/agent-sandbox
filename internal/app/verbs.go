@@ -424,8 +424,10 @@ func collectConfigFiles(root, prefix string, files map[string][]byte) error {
 // ---- interactive launch via ssh.exe (§11 Claude launch) ----
 
 // LaunchAgentTTY launches the workspace's recorded agent through ssh.exe
-// (login shell env is deliberate; exit code propagated).
-func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string) int {
+// (login shell env is deliberate; exit code propagated). snap (nullable)
+// routes the dial-target IP through the invocation snapshot — a nil snap
+// builds a one-VM snapshot (one spawn) instead of the legacy per-call query.
+func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string, snap *VMSnapshot) int {
 	manifest, _, err := agents.Load(env.StateRoot, ws.Agent)
 	if err != nil {
 		return 1
@@ -442,7 +444,7 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	// seedless clones keep the template hostname — the .mshome.net DNS name
 	// is unreliable for the transport (§04); dial the KVP-reported IP.
-	target, err := vmSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
 	if err != nil {
 		return 1
 	}

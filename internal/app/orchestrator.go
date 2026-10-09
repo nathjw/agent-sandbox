@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"asb/internal/cli"
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/guest"
@@ -60,6 +61,26 @@ type ConsoleI interface {
 	Info(format string, args ...any)
 	Warn(format string, args ...any)
 	Success(format string, args ...any)
+}
+
+// TaskConsole adapts a cli task handle into a ConsoleI: phase lines ride the
+// spinner TUI (`asb new`'s UX) instead of bare prints; --debug and non-TTY
+// callers fall back to plain lines automatically (Task's own modes).
+func TaskConsole(t *cli.TaskHandle) ConsoleI {
+	return taskConsole{t: t}
+}
+
+type taskConsole struct{ t *cli.TaskHandle }
+
+func (c taskConsole) Step(id, desc string) { c.t.Line("[%s] %s", id, desc) }
+func (c taskConsole) Info(format string, args ...any) {
+	c.t.Line(format, args...)
+}
+func (c taskConsole) Warn(format string, args ...any) {
+	c.t.Line("warning: "+format, args...)
+}
+func (c taskConsole) Success(format string, args ...any) {
+	c.t.Line(format, args...)
 }
 
 // multiGuest routes create.GuestDeps calls to the right VM adapter.

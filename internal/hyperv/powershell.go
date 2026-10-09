@@ -105,7 +105,7 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 		argv = append(argv, Escape(a))
 	}
 	if r.DebugLog != nil {
-		r.DebugLog(fmt.Sprintf("powershell script=%q args=%d timeout=%s", firstLine(scriptBody), len(args), defaultRunTimeout))
+		r.DebugLog(fmt.Sprintf("powershell script=%q args=%d timeout=%s", scriptBody, len(args), defaultRunTimeout))
 	}
 	start := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
@@ -117,7 +117,11 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 	err := cmd.Run()
 	took := time.Since(start).Round(time.Millisecond)
 	if r.DebugLog != nil {
-		r.DebugLog(fmt.Sprintf("powershell took=%s script=%q args=%d", took, firstLine(scriptBody), len(args)))
+		// FULL script body, multiline included (%q escapes newlines as \n so
+		// the line stays one file-log record; the truncated firstLine form hid
+		// exactly which query ran — e.g. the SnapshotVMs loop showed only its
+		// first line).
+		r.DebugLog(fmt.Sprintf("powershell took=%s script=%q args=%d", took, scriptBody, len(args)))
 	}
 	if err != nil {
 		return stdout.String(), fmt.Errorf("powershell script %q failed: %w: %s",

@@ -176,12 +176,13 @@ Sandbox '<id>' is ready.
 ## Debug surface
 
 - `--debug` flag on the root command: file-log level → debug; PowerShell invocations logged
-  (script name + positional count — argument VALUES are never logged; the redaction invariant
-  holds by construction). SSH argv logging is covered by the same no-values rule; the per-
+  with the FULL script body (%q-escaped — multiline bodies appear as \n escapes in one
+  record; values never logged, the redaction invariant holds by construction; the earlier
+  firstLine-truncated form hid exactly which query ran — e.g. the VM-snapshot loop showed
+  only its first line). SSH argv logging is covered by the same no-values rule; the per-
   invocation log carries verb/exit/duration.
 - **Console timing mirror (2026-10-09)**: under `--debug` the console shows WHERE the time
-  goes, beyond the per-step `[step-id] done in <d>` lines:
-  - `[<step>.<sub>] <what> — done in <d>` — every expensive sub-step (RunFlow.SubStep):
+  goes, beyond the per-step `[step-id] done in <d>` lines:  - `[<step>.<sub>] <what> — done in <d>` — every expensive sub-step (RunFlow.SubStep):
     vm-query / start-gateway / start-sandbox / clock / drift under `start`; hostservices;
     per-gate sub-steps under `refresh` (ca / git-identity / secrets / allowlist /
     agent-config — a gate SKIP only logs `gate=<x> unchanged` to the file log);
@@ -198,7 +199,10 @@ Sandbox '<id>' is ready.
   and, under `--debug`, prints `[sync.<phase>] done in <d>`. Phases: reach / inspect /
   divergence / stash / transfer (push: with inline leg progress — host export, SFTP push
   size, guest install; pull: export / transfer) + a completion line with branch + 12-hex
-  head. File log: `timing sync=<phase> took=…` + `timing sync-leg=<leg> took=…`.
+  head. File log: `timing sync=<phase> took=…` + `timing sync-leg=<leg> took=…`. The verb
+  rides the task TUI (`app.TaskConsole` → spinner + live phase lines, same UX as
+  `asb new`); `--debug` and non-TTY degrade to plain lines so the `[sync.*]` timings stay
+  visible.
 - **Hyper-V spawn budget (2026-10-09)**: hot paths (run/shell/exec/sync/logs/diag/stop)
   resolve VM state + mgmt IP through an INVOCATION-SCOPED snapshot (`internal/app/
   vmsnapshot.go`): `hyperv.Service.SnapshotVMs` returns state + IP for N VMs in ONE pwsh
@@ -209,7 +213,9 @@ Sandbox '<id>' is ready.
   the run flow now takes one snapshot at entry and `resolveVMIP` is cache-backed. Create is
   EXEMPT (its VMs do not exist until mid-pipeline; it keeps the live resolver). CIM
   (root\virtualization\v2) remains a future variant if the cmdlet path ever needs replacing
-  — the snapshot shape does not change.
+  — the snapshot shape does not change. The agent TTY launch rides the flow's snapshot
+  (`LaunchAgentTTY(…, snap)`) — the last separate Get-VMNetworkAdapter spawn on the run
+  path (the launch dial target) is gone; standalone callers get a one-VM snapshot.
 - Env: `ASB_DEBUG=1` (equivalent of `--debug`), `ASB_STATE_ROOT=<dir>` (overrides `~/.asb/` for
   tests/e2e), `NO_COLOR` honored (disables ANSI color in console + gateway-log colouring).
 

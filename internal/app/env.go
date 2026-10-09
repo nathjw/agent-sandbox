@@ -130,6 +130,8 @@ func NewService(e *Env) *hyperv.Service {
 		r.DebugLog = func(line string) {
 			invLogLine(e, line)
 			if e.Console != nil && strings.HasPrefix(line, "powershell took=") {
+				// full script on the console line too (%q-escaped: multiline
+				// bodies show as \n so one line carries the whole query)
 				e.Console.Info("[pwsh] %s", strings.TrimPrefix(line, "powershell took="))
 			}
 		}
