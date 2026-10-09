@@ -44,6 +44,30 @@ agent_owner="$5"
 # CLI side does not also carry a copy that could drift. See the `nofail`/`0 2` rationale above.
 fstab_line="LABEL=$disk_label $mount_point ext4 defaults,nofail 0 2"
 
+# 0. Grow the ROOT partition + filesystem into the clone VHDX (grow-only, idempotent). The
+#    template is built at the 15 GiB baseline and cloud-init grows sda1 to fill it AT TEMPLATE
+#    BUILD only. Clones are SEEDLESS (finalize-template removed cloud-init state, so no
+#    cloud-init module ever replays), while create-vm.ps1 re-maxes the differencing VHDX to the
+#    sandbox size (default 50 GiB) — without this pass the root filesystem stays at the
+#    template's ~14G on every fresh clone and fills (ENOSPC) as soon as provisioning writes
+#    land (repo install, agent-home, tool caches; every shell tool also tmpdirs on /).
+#    Derivation mirrors step 1's root-disk detection: resolve the SOURCE of /, its backing
+#    disk via PKNAME, and the partition number from sysfs — no hardcoded device names, no new
+#    CLI constants. sda1 is the LAST partition in table order (sda14/15/16 are the BIOS-boot /
+#    EFI / kernel partitions sitting before it), so growpart can always extend it in place.
+#    growpart is a NOCHANGE NO-OP when the partition already ends at the disk end —
+#    template-sized clones and `vm resize` re-preps re-run this safely; resize2fs likewise
+#    grows an online ext4 (mounted /) and is a no-op when already full-size. growpart exit
+#    codes: 0 = grown, 1 = NOCHANGE (expected on re-runs — tolerated), 2+ = real failure.
+#    Only a genuine failure aborts the prep (§22 fail-fast): a failed root grow on a fresh
+#    50G clone is a provisioning defect that starves every later step. The device must be
+#    passed as /dev/<name> — growpart rejects the bare sysfs name ("sda: does not exist").
+    rootsrc="$(findmnt -no SOURCE /)"
+    rootdisk="$(lsblk -no PKNAME "$rootsrc")"
+    partnum="$(cat "/sys/class/block/$(basename "$rootsrc")/partition")"
+    growpart "/dev/$rootdisk" "$partnum" || [ "$?" -eq 1 ]
+    resize2fs "$rootsrc"
+
 # 1-2 guarded inline; the data disk is ALWAYS present (Hyper-V attaches the dedicated VHDX)
     # 1. First-time format: only when the labelled filesystem does not already exist. On the reuse
     #    path blkid resolves and we skip mkfs entirely (no data loss). The candidate disk is the

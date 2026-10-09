@@ -85,6 +85,19 @@ via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env fo
 Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 `<disk_label=asb-data> <mount=/data> <fstab=/etc/fstab> <workspace_dir=/data/workspace>
 <owner=agent:agent>` (5 args):
+
+0. Grow the ROOT partition + filesystem into the clone VHDX (grow-only, idempotent). The
+   template is built at the 15 GiB baseline and cloud-init's `cc_growpart` grows `sda1` to
+   fill it at TEMPLATE BUILD only — clones are seedless (finalization removed cloud-init
+   state) and `create-vm.ps1` re-maxes their differencing VHDX to the sandbox size, so
+   without this pass the root fs stays at the template's ~14G on every fresh clone and
+   fills (ENOSPC) under provisioning writes. Derivation: `findmnt -no SOURCE /` → `lsblk
+   -no PKNAME` → the partition number from sysfs; sda1 is the last partition in table
+   order (the 14/15/16 BIOS-boot/EFI/kernel partitions sit before it), so it grows in
+   place. `growpart` exit 1 (NOCHANGE — already full-size) is tolerated; 2+ fails the prep
+   (a failed root grow starves every later step). `resize2fs` on the mounted / is online
+   and a no-op when already full-size. Template-sized clones and `vm resize` re-preps
+   re-run this as a no-op.
 1. First-time format: `lsblk` TYPE=disk + empty FSTYPE + not the root disk (skips the sr0
    cidata CD-ROM); `mkfs.ext4 -q -L asb-data` (skipped when `blkid -L` already resolves).
 2. fstab append `LABEL=asb-data /data ext4 defaults,nofail 0 2` (idempotent grep) + `mount -a`.
