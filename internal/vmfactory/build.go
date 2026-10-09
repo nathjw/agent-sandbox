@@ -52,21 +52,22 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if len(keys) == 0 {
 		keys = []string{state.ImageKeySandbox, state.ImageKeyGateway}
 	}
+	bi, err := LoadBuildInfo(b.StateRoot)
+	if err != nil {
+		return nil, err
+	}
 	// recovery sweep FIRST (§vm-factory): a previous build killed mid-flight
 	// (CLI killed, power loss) left a half-built VM + VHDX + seed ISO that no
 	// pointer references — the fresh-suffix naming means this build would
 	// never look at it again. One sweep before building removes those; it is
 	// fail-safe (skips everything when the clone-parent scan cannot run) and
 	// free when there is nothing to remove. Sandbox-referenced parents are
-	// never touched, so running sandboxes are unaffected.
-	if err := b.SweepTemplates(ctx); err != nil {
+	// never touched, so running sandboxes are unaffected. The on-disk
+	// build-info IS the correct view here (no in-flight mutations yet).
+	if err := b.SweepTemplates(ctx, bi); err != nil {
 		// never block a build on cleanup (best-effort); the post-build sweep
 		// below retries with the fresh build-info in place.
 		_ = err
-	}
-	bi, err := LoadBuildInfo(b.StateRoot)
-	if err != nil {
-		return nil, err
 	}
 	hashes := map[string]string{}
 	for _, key := range keys {
@@ -79,7 +80,11 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 			return nil, err
 		}
 		hashes[key] = hash
-		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force {
+		// up to date = hash matches AND the pointed-at VHDX actually exists
+		// (self-heal: a build-info entry referencing a deleted file — sweep
+		// bug, manual cleanup, interrupted save — must REBUILD, not skip;
+		// otherwise every clone fails on Get-VHD of a missing parent).
+		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force && b.templateVhdxExists(existing.TemplateVmName) {
 			continue // up to date
 		}
 		if err := b.buildOne(ctx, key, rendered, hash, bi); err != nil {
@@ -89,7 +94,27 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
 		return nil, err
 	}
+	// ONE post-build sweep, run AFTER Save: the sweep's "current" set must be
+	// the FINAL build-info. Sweeping per buildOne (the previous design)
+	// consulted the STALE on-disk build-info — Save happens once, here — so
+	// the just-built templates were not "current" in that view and the sweep
+	// deleted them as orphans (2026-10-09 field failure: `asb build --force`
+	// produced build-info pointing at template names whose VM+VHDX the
+	// mid-build sweep had already removed; the next `asb new` then failed at
+	// clone with Get-VHD "not an existing virtual hard disk file").
+	_ = b.SweepTemplates(ctx, bi)
 	return hashes, nil
+}
+
+// templateVhdxExists reports whether the template VHDX a build-info entry
+// points at is actually on disk (§vm-factory self-heal: a pointer to a
+// missing file must trigger a rebuild, never a skip).
+func (b *Builder) templateVhdxExists(liveName string) bool {
+	if liveName == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(TemplateDir(b.StateRoot), liveName+".vhdx"))
+	return err == nil
 }
 
 // buildOne builds ONE template (§vm-factory 3 render→…→stop + build-info).
@@ -146,26 +171,17 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	if err := b.Hyperv.StopVM(ctx, liveName); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("stop: %w", err))
 	}
-	// build-info: fresh suffixed name; the PREVIOUS template is NOT deleted
-	// here by pointer any more — SweepTemplates (below) is the single cleanup
-	// authority. Pointer-only delete was a single point of failure (build-info
-	// loss orphaned the old VM+VHDX forever) and broke existing sandboxes: a
-	// stopped clone whose parent VHDX got deleted could never start again.
-	// The sweep keeps every template referenced by any sandbox's clone parent
-	// (lineage preserved — existing VMs keep working) and removes only
-	// unreferenced pairs. The post-build sweep runs AFTER bi.Set persists the
-	// new pointer, so the fresh templates are "current" and the superseded
-	// pair (when nothing references it) goes in the same pass.
-	if prev := bi.Get(key); prev != nil && prev.TemplateVmName != "" {
-		_ = prev // superseded pointer replaced below; sweep owns the delete
-	}
+	// build-info: fresh suffixed name. The PREVIOUS template is NOT deleted
+	// here — SweepTemplates is the single cleanup authority and Build runs it
+	// ONCE after Save (see Build: a mid-build sweep consults stale on-disk
+	// build-info and deletes the just-built templates). bi.Set only mutates
+	// the caller's in-memory record; the pointer reaches disk with Save.
 	bi.Set(key, &state.TemplateBuildInfo{
 		TemplateVmName: liveName,
 		ContentHash:    hash,
 		BuiltAt:        time.Now().UTC(),
 		AsbVersion:     b.Version,
 	})
-	_ = b.SweepTemplates(ctx)
 	return nil
 }
 

@@ -76,15 +76,21 @@ Per template spec (sandbox, gateway):
       VM/VHDX pair is what must survive).
 4. Persist build-info: fresh suffixed live name, hash, timestamp, version. The PREVIOUS
    template VM + VHDX is NOT deleted by pointer here any more — `SweepTemplates`
-   (`internal/vmfactory/cleanup.go`) is the single cleanup authority for template artefacts,
-   called from three sites: (a) top of `Build` (recovery — a previous build killed mid-flight
-   left a fresh-suffix VM+VHDX+ISO no pointer references), (b) after build-info persists the
-   new pointer (replaces the old pointer-only `deleteTemplateVM`), (c) after every `vm delete`
-   clone removal (`SweepAfterDelete`). Rule: KEEP every template VM + VHDX that is either the
-   CURRENT build-info template or the Hyper-V `Get-VHD` clone parent of any recorded sandbox
-   (`sandboxes/*/sandbox.vhdx` + `gateway.vhdx`); REMOVE everything else under `.templates/`
-   (stale VMs by Stop/Remove, stale VHDXs, stale seed ISOs — superseded-but-referenced ISOs
-   go too, no runtime role). This fixes three failure modes of the pointer-only delete:
+   (`internal/vmfactory/cleanup.go`) is the single cleanup authority, run by `Build` from
+   TWO sites only: (a) top of `Build` (recovery — a previous build killed mid-flight left a
+   fresh-suffix VM+VHDX+ISO no pointer references), (b) ONCE after build-info SAVES the
+   final pointers. NEVER mid-`buildOne`: the sweep must see the caller's IN-MEMORY
+   build-info — `Build` saves once at the end, so a sweep that re-loads from disk mid-build
+   sees the STALE names as "current" and deletes the just-built templates as orphans (the
+   2026-10-09 field failure: `asb build --force` left build-info pointing at a fresh pair
+   the mid-build sweep had already removed; the next `asb new` failed at clone with
+   `Get-VHD: … is not an existing virtual hard disk file`). `SweepTemplates(ctx, bi)` takes
+   the caller's view (nil = load from disk; `SweepAfterDelete` passes nil). Rule: KEEP every
+   template VM + VHDX that is either the CURRENT build-info template or the Hyper-V
+   `Get-VHD` clone parent of any recorded sandbox (`sandboxes/*/sandbox.vhdx` +
+   `gateway.vhdx`); REMOVE everything else under `.templates/` (stale VMs by Stop/Remove,
+   stale VHDXs, stale seed ISOs — superseded-but-referenced ISOs go too, no runtime role).
+   This fixes three failure modes of the pointer-only delete:
    (1) build-info loss orphaned the old pair forever, (2) a stopped clone whose parent VHDX
    was deleted could never start again (silently bricked by the automatic `templates` step of
    `vm new`), (3) seed ISOs accumulated without bound. Fail-safe: when the clone-parent scan
@@ -93,7 +99,10 @@ Per template spec (sandbox, gateway):
    the delete (best-effort, retried by the next build/delete). Template lineage invariant:
    an existing sandbox's clones keep working across template rebuilds — the superseded
    template pair stays on disk until the LAST referencing sandbox is deleted, then the next
-   sweep removes it.
+   sweep removes it. Self-heal (§vm-factory): the build's up-to-date check ALSO requires the
+   pointed-at VHDX file to exist — a build-info entry referencing a deleted file (sweep bug,
+   manual cleanup, interrupted save) REBUILDS instead of skipping, so a poisoned build-info
+   recovers on the next `vm build`/`vm new` instead of failing every clone.
 5. **`vm build` requires elevation** (it drives Hyper-V: `New-VM`/`Start-VM` etc.). All
    Hyper-V-touching verbs require elevation except read-only VM queries that work unelevated;
    keep the §cli elevation matrix.

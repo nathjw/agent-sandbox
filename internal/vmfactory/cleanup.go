@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"asb/internal/state"
 )
 
 // referencedTemplateVhdxs returns the template VHDX paths every recorded
@@ -90,6 +92,14 @@ func parseParents(out string, known map[string]bool) map[string]bool {
 //	everything else under .templates/ (stale VMs, stale VHDXs, stale seed
 //	ISOs).
 //
+// bi is the CALLER's build-info view — the authority for "current". This
+// matters mid-build: Build mutates its in-memory bi per template but only
+// SAVES at the end, so a sweep that re-loads from disk mid-build sees the
+// STALE names and deletes the just-built templates as "orphans" (the
+// 2026-10-09 field failure: `asb build --force` left build-info pointing at
+// a fresh pair the mid-build sweep had already removed). Build passes its
+// in-memory bi; callers without one pass nil → load from disk.
+//
 // This replaces the build-time pointer-only delete (a single point of
 // failure: build-info loss orphaned the old pair forever) and leaves existing
 // sandboxes intact — a superseded template whose clones still exist is kept
@@ -98,10 +108,13 @@ func parseParents(out string, known map[string]bool) map[string]bool {
 // Fail-safe direction: if the clone-parent scan cannot run (Hyper-V down,
 // pwsh spawn failed), the sweep aborts WITHOUT deleting anything rather than
 // risk removing a parent in use (§22 fail-safe over fail-fast for cleanup).
-func (b *Builder) SweepTemplates(ctx context.Context) error {
-	bi, err := LoadBuildInfo(b.StateRoot)
-	if err != nil {
-		return err
+func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error {
+	if bi == nil {
+		var err error
+		bi, err = LoadBuildInfo(b.StateRoot)
+		if err != nil {
+			return err
+		}
 	}
 	// current: liveNames protected by build-info (the FRESH templates must
 	// survive even with zero sandboxes referencing them).
@@ -200,5 +213,5 @@ func (b *Builder) SweepTemplates(ctx context.Context) error {
 // the stale pair is now removable. Best-effort by design: a cleanup failure
 // must never fail the delete (the next build/start sweep re-attempts).
 func SweepAfterDelete(ctx context.Context, b *Builder) {
-	_ = b.SweepTemplates(ctx)
+	_ = b.SweepTemplates(ctx, nil)
 }

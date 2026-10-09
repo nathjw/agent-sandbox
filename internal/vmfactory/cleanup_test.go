@@ -88,8 +88,17 @@ func newSweepFixture(t *testing.T, ids ...string) *sweepFixture {
 	return f
 }
 
-func (f *sweepFixture) writeTemplate(liveName string) {
-	f.t.Helper()
+// sweep runs the sweep with the DISK build-info loaded (the post-save view
+// callers without an in-flight build have).
+func (f *sweepFixture) sweep() error {
+	bi, err := LoadBuildInfo(f.root)
+	if err != nil {
+		return err
+	}
+	return f.builder.SweepTemplates(context.Background(), bi)
+}
+
+func (f *sweepFixture) writeTemplate(liveName string) {	f.t.Helper()
 	for _, suffix := range []string{".vhdx", "-seed.iso"} {
 		if err := os.WriteFile(filepath.Join(f.tplDir, liveName+suffix), []byte("x"), 0o644); err != nil {
 			f.t.Fatal(err)
@@ -150,7 +159,7 @@ func TestSweepRemovesSupersededUnreferencedTemplate(t *testing.T) {
 	f.writeTemplate("asb-sbx-template-new")
 	f.setBuildInfo(map[string]string{"sandbox": "asb-sbx-template-new"})
 	f.setVMs("asb-sbx-template-old", "asb-sbx-template-new")
-	if err := f.builder.SweepTemplates(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if f.exists("sandboxes/.templates/asb-sbx-template-old.vhdx") {
@@ -178,7 +187,7 @@ func TestSweepKeepsTemplateReferencedBySandboxClone(t *testing.T) {
 	f.setBuildInfo(map[string]string{"sandbox": "asb-sbx-template-new"})
 	f.setVMs("asb-sbx-template-old", "asb-sbx-template-new")
 	f.addClone("default", "sandbox.vhdx", filepath.Join(f.tplDir, "asb-sbx-template-old.vhdx"))
-	if err := f.builder.SweepTemplates(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if !f.exists("sandboxes/.templates/asb-sbx-template-old.vhdx") {
@@ -203,7 +212,7 @@ func TestSweepRunsAfterLastReferencingSandboxIsDeleted(t *testing.T) {
 	f.writeTemplate("asb-sbx-template-new")
 	f.setBuildInfo(map[string]string{"sandbox": "asb-sbx-template-new"})
 	f.setVMs("asb-sbx-template-old")
-	if err := f.builder.SweepTemplates(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if f.exists("sandboxes/.templates/asb-sbx-template-old.vhdx") {
@@ -222,7 +231,7 @@ func TestSweepRemovesOrphanedMidBuildAttempt(t *testing.T) {
 	f.writeTemplate("asb-sbx-template-current")
 	f.setBuildInfo(map[string]string{"sandbox": "asb-sbx-template-current"})
 	f.setVMs("asb-sbx-template-abc123")
-	if err := f.builder.SweepTemplates(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if f.exists("sandboxes/.templates/asb-sbx-template-abc123.vhdx") ||
@@ -242,7 +251,7 @@ func TestSweepIgnoresNonTemplateArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.builder.SweepTemplates(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"notes.txt", "asb-sbx-template.vhdx.bak"} {
@@ -257,6 +266,51 @@ func TestSweepAfterDeleteNeverFailsTheDelete(t *testing.T) {
 	f.writeTemplate("asb-sbx-template-old")
 	f.setBuildInfo(map[string]string{})
 	SweepAfterDelete(context.Background(), f.builder) // best-effort wrapper: must not panic/propagate
+}
+
+func TestSweepWithStaleBuildInfoKeepsFreshTemplates(t *testing.T) {
+	// REGRESSION (2026-10-09 field failure): the sweep used to re-load
+	// build-info FROM DISK mid-build — but Build saves build-info only at
+	// the END, so a mid-build sweep saw the OLD names as "current" and
+	// deleted the JUST-BUILT pair as orphans. The caller's in-memory bi
+	// (passed here as the post-build view) must be the authority: the fresh
+	// pair survives; the superseded pair goes only when no clone references it.
+	f := newSweepFixture(t) // no sandboxes: nothing holds the old pair
+	f.writeTemplate("asb-sbx-template-old")
+	f.writeTemplate("asb-sbx-template-fresh")
+	f.setBuildInfo(map[string]string{"sandbox": "asb-sbx-template-old"}) // disk = pre-save
+	f.setVMs("asb-sbx-template-old", "asb-sbx-template-fresh")
+	// in-memory view AFTER bi.Set (what Build passes post-Save)
+	freshBI := &state.BuildInfo{Images: map[string]*state.TemplateBuildInfo{
+		"sandbox": {TemplateVmName: "asb-sbx-template-fresh"},
+	}}
+	if err := f.builder.SweepTemplates(context.Background(), freshBI); err != nil {
+		t.Fatal(err)
+	}
+	if !f.exists("sandboxes/.templates/asb-sbx-template-fresh.vhdx") ||
+		!f.exists("sandboxes/.templates/asb-sbx-template-fresh-seed.iso") {
+		t.Fatal("freshly built template must survive a sweep passed the in-memory (fresh) build-info")
+	}
+	if f.vmRemoved("asb-sbx-template-fresh") {
+		t.Error("freshly built template VM must NOT be removed by the post-build sweep")
+	}
+	if f.exists("sandboxes/.templates/asb-sbx-template-old.vhdx") {
+		t.Error("superseded unreferenced template must still be removed (sweep did its job)")
+	}
+}
+
+func TestTemplateVhdxExistsSelfHeal(t *testing.T) {
+	f := newSweepFixture(t)
+	if f.builder.templateVhdxExists("") {
+		t.Error("empty name must report missing")
+	}
+	if f.builder.templateVhdxExists("asb-sbx-template-ghost") {
+		t.Error("missing file must report missing")
+	}
+	f.writeTemplate("asb-sbx-template-real")
+	if !f.builder.templateVhdxExists("asb-sbx-template-real") {
+		t.Error("existing file must report present")
+	}
 }
 
 func TestParseParents(t *testing.T) {
