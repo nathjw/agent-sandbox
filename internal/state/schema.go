@@ -88,6 +88,15 @@ type Workspace struct {
 	// canonical hash of the host-side agents/<agent>/config/* at push time —
 	// a changed host config re-pushes on the next vm run (edit-and-run).
 	AgentConfigHash string `json:"agentConfigHash,omitempty"`
+	// AgentInstalledVM stamps the last successful agent install+health
+	// (§11 step 6): the sandbox VM NAME at that moment. The warm-run agent
+	// gate SKIPS install+health while this matches the live VM name (the
+	// 5s SSH round-trip + 3s KVP IP probe per run bought nothing on a
+	// healthy sandbox; a broken install surfaces at launch as
+	// command-not-found, and `asb run --force-agent-install` re-verifies on
+	// demand). Recreate invalidates it naturally: state survives delete→new
+	// but the fresh clone gets a NEW VM suffix, so the stamp never matches.
+	AgentInstalledVM string `json:"agentInstalledVM,omitempty"`
 }
 
 // Desktop parks the deferred §desktop fields.

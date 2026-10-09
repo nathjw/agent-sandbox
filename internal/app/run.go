@@ -23,6 +23,10 @@ type RunFlow struct {
 	Hyperv  *hyperv.Service
 	Console ConsoleI
 
+	// ForceAgentInstall (--force-agent-install): re-run agent install+health
+	// even when the workspace's stamp matches the live sandbox VM (§11 step 6).
+	ForceAgentInstall bool
+
 	// step timing (§23 --debug): each completed step logs "timing step=<id>
 	// took=<d>" to the file log ALWAYS, and prints "[<id>] done in <d>" to the
 	// console when --debug is on.
@@ -36,6 +40,9 @@ type RunOptions struct {
 	Workspace string // -w; default "default"
 	AgentArgs []string
 	Launch    bool // launch the agent (vs refresh-only internal use)
+	// ForceAgentInstall re-runs install+health even when the workspace's
+	// agent stamp matches the live sandbox VM (§11 step 6; --force-agent-install).
+	ForceAgentInstall bool
 }
 
 // RefreshHashes is the hash-gate delta returned by WarmRefresh.
@@ -561,10 +568,27 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 
 // launchAgent runs install (idempotent, proxy-aware) → health → interactive
 // launch via ssh.exe (§11 step 6; §13).
+//
+// Stamp gate (§11, 2026-10-09): install+health is a 5s+ SSH round-trip with a
+// 3s KVP IP probe in front — on a warm run of a healthy sandbox it re-proves
+// what the last run already proved. The workspace stamps AgentInstalledVM =
+// sandbox VM NAME after a successful pass; while it matches the live VM the
+// whole step is SKIPPED (one Logf line, no SSH dial). Invalidation is
+// natural: delete→new recreate keeps the state record but mints a NEW VM
+// suffix → stamp mismatch → the fresh clone gets its install; `asb run
+// --force-agent-install` forces the pass regardless (suspected-broken
+// install); a failed pass never stamps (next run retries).
 func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Workspace, args []string) error {
 	manifest, agentDir, err := agents.Load(r.Env.StateRoot, ws.Agent)
 	if err != nil {
 		return err
+	}
+	if !r.ForceAgentInstall && ws.AgentInstalledVM == st.VMS.Sandbox.Name {
+		Logf("agent=%s install+health SKIPPED (stamped vm=%s matches; --force-agent-install re-verifies)", ws.Agent, ws.AgentInstalledVM)
+		return nil
+	}
+	if r.ForceAgentInstall {
+		Logf("agent=%s install+health FORCED (--force-agent-install)", ws.Agent)
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	// install + health in ONE exec (warm-run performance: one SSH round-trip;
@@ -586,6 +610,9 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
 			ws.Agent, hErrOut)
 	}
+	// stamp ONLY after a successful pass (a failed health check must not
+	// silence the next run's re-verification)
+	ws.AgentInstalledVM = st.VMS.Sandbox.Name
 	// interactive launch rides ssh.exe; the CLI verb layer re-renders the
 	// same shape (LaunchAgentTTY) — nothing to surface here (F-29: the old
 	// comment claimed a discarded render was surfaced)

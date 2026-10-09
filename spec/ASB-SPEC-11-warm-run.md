@@ -60,6 +60,15 @@ shared host egress stack (vNIC IP, NAT, prefix).
    `install` (idempotent, proxy-aware, on-demand for non-baked agents) → `health` check →
    interactive launch via the agent's `run` shape (`{agentHome}`, `{workspace}`, `{args}`).
    `--agent` is NOT allowed on run.
+   **Stamp gate (2026-10-09)**: a successful install+health pass stamps
+   `workspaces[].agentInstalledVM = <sandbox VM name>` (persisted right after the step, by
+   the run flow). While the stamp matches the LIVE sandbox VM name the whole install+health
+   exec is SKIPPED (it was a 5 s SSH round-trip behind a 3 s KVP IP probe per run,
+   re-proving what the last run proved). Invalidation is natural — delete→new recreate
+   keeps the state record but mints a NEW VM suffix → mismatch → the fresh clone installs;
+   `vm workspace new` records start unstamped; a FAILED pass never stamps (next run
+   retries). `--force-agent-install` forces the pass regardless (suspected-broken install,
+   new agent manifest version).
 
 (The gateway-readiness probe moved to create (§10 gateway-proxy): a gateway that cannot
 serve fails create loudly; per-run, the warm refresh's pushes would fail anyway and surface

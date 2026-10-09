@@ -79,6 +79,13 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 			r.endStep()
 			return nil, err
 		}
+		// persist the agent stamp (set inside launchAgent AFTER WarmRefresh's
+		// save; a skipped pass leaves the workspace untouched — the save is
+		// cheap and idempotent, and a failed launch must not lose the stamp)
+		if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
+			r.endStep()
+			return nil, err
+		}
 	}
 	r.endStep()
 	// step 6 (launch) is the verb's TTY hand-off

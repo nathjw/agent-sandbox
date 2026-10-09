@@ -30,6 +30,9 @@ func verbRun(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
+	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
+		flow.ForceAgentInstall = true
+	}
 	// §11 step 2.5 pinned order: hostServices pre-check BEFORE any VM start.
 	// The flow's RunInteractive implements the full sequence with that
 	// ordering; a tty gets the task TUI (spinner + live [step-id] lines),

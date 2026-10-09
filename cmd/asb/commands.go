@@ -146,6 +146,7 @@ Everything after -- is forwarded verbatim to the agent, e.g.:
 		Args: cobra.ArbitraryArgs,
 	}
 	c.Flags().StringP("workspace", "w", "", "workspace to launch (default: default)")
+	c.Flags().Bool("force-agent-install", false, "re-run agent install + health even if already verified (stamped) on this VM")
 	c.RunE = runVerb(verbRun)
 	return c
 }
