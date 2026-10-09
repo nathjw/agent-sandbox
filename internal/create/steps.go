@@ -376,8 +376,8 @@ func stepFirewall(ctx context.Context, c *Context) error {
 // default workspace → repo install → agent config seed (install+health
 // DEFERRED to first vm run).
 func stepWorkspace(ctx context.Context, c *Context) error {
-	if err := c.Sandbox.PrepWorkspaceDisk(ctx); err != nil {
-		return fmt.Errorf("workspace disk prep: %w", err)
+	if err := c.Sandbox.PrepDisks(ctx); err != nil {
+		return fmt.Errorf("disk prep: %w", err)
 	}
 	if err := c.Guest.InstallAuthorizedKeys(ctx, c.VMNames.SandboxVM); err != nil {
 		return fmt.Errorf("authorized_keys: %w", err)

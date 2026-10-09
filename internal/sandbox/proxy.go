@@ -127,16 +127,16 @@ func (c *Configurator) ApplyCATrust(ctx context.Context, certPEM string) error {
 	return err
 }
 
-// PrepWorkspaceDisk runs prepare-workspace-disk.sh as root with the 5
-// positional args (§08: label/mount/fstab/workspace_dir/owner).
-func (c *Configurator) PrepWorkspaceDisk(ctx context.Context) error {
-	exit, _, stderr, err := c.Guest.PushScript(ctx, "scripts/guest/prepare-workspace-disk.sh",
+// PrepDisks runs prepare-disks.sh as root with the 5 positional args
+// (§08: root-grow + label/mount/fstab/workspace_dir/owner).
+func (c *Configurator) PrepDisks(ctx context.Context) error {
+	exit, _, stderr, err := c.Guest.PushScript(ctx, "scripts/guest/prepare-disks.sh",
 		"asb-data", "/data", "/etc/fstab", "/data/workspace", "agent:agent")
 	if err != nil {
 		return err
 	}
 	if exit != 0 {
-		return fmt.Errorf("prepare-workspace-disk exit %d: %s", exit, stderr)
+		return fmt.Errorf("prepare-disks exit %d: %s", exit, stderr)
 	}
 	return nil
 }

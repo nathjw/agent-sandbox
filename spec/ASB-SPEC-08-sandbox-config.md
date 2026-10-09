@@ -80,7 +80,7 @@ via `NODE_EXTRA_CA_CERTS` + system trust (`update-ca-certificates`) + pam_env fo
   resolves + random name NXDOMAIN + direct `@8.8.8.8` dropped; HTTP 403 (non-allowlisted) /
   200 (allowlisted). Probe domains pinned to the §13 seed (github.com, mcr.microsoft.com).
 
-## Workspace disk (guest prep — `artifacts/scripts/guest/prepare-workspace-disk.sh`)
+## Workspace disk (guest prep — `artifacts/scripts/guest/prepare-disks.sh`)
 
 Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 `<disk_label=asb-data> <mount=/data> <fstab=/etc/fstab> <workspace_dir=/data/workspace>

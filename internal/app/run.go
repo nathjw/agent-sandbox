@@ -163,6 +163,22 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	} else {
 		Logf("clock skipped (warm start; Hyper-V time-sync active)")
 	}
+	// disk grow (§15 resize contract, cold start only): `asb resize
+	// --disk/--workspace-disk` must run STOPPED and only re-maxes the VHDX
+	// host-side — the guest partition+filesystems grow on the NEXT START by
+	// re-running the idempotent prepare-disks.sh pass (same one as create:
+	// growpart+resize2fs are no-ops when already full-size). §15 says "the
+	// guest filesystem expands on next start" — nothing actually did this
+	// before (prep was create-pipeline-only), so a resized disk stayed
+	// guest-small until the sandbox was recreated. Best-effort + warning on
+	// failure: a grow miss degrades to the pre-resize size, it must not fail
+	// the start; the next start retries.
+	if !warm {
+		r.stepTimed("disk-grow", "Growing guest disks (root + workspace)")
+		if err := r.growDisks(ctx, st); err != nil {
+			r.cons().warn("guest disk grow failed (continuing; retries next start): %v", err)
+		}
+	}
 	r.endStep()
 	r.endStep()
 	// drift advisories (never fatal, §11 step 7)
@@ -205,6 +221,18 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 			r.cons().warn("clock push to %s failed (continuing): %v", ref.Name, err)
 		}
 	}
+}
+
+// growDisks re-runs the idempotent prepare-disks.sh pass on the sandbox after
+// a cold start (§15: `asb resize` grows the VHDX host-side; the guest
+// partition+filesystems grow here). growpart/resize2fs are no-ops when
+// already full-size, so this is safe on every cold start; the 300 s
+// push-script window bounds it. The gateway is skipped: its clone is created
+// at exactly its template's max size (cloud-init already grew sda1 at
+// template build), so its root fs is never smaller than its VHDX.
+func (r *RunFlow) growDisks(ctx context.Context, st *state.State) error {
+	sb := &SandboxAdapter{Guest: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}}
+	return sb.PrepDisks(ctx)
 }
 
 func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {

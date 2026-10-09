@@ -914,3 +914,21 @@ will go green when the hop works.
   416 with offset ≠ size ⇒ stale part, removed once, restart (recursion bounded at depth 1).
 - Unit-pinned: TestDownloadCompletePartPromoted (416 + HEAD size match → promote, part gone),
   TestDownloadPartialPartResumes (short part → 206 splice → complete dst).
+
+## 2026-10-09 — `libatomic1` added to the sandbox packages (pinned-pnpm handoff)
+
+`asb` sandbox clones failed every pinned-pnpm task with exit 127 before any script ran.
+Root cause: pnpm 12 manages its own version — a repo `"packageManager": "pnpm@11.27.0+sha512…"`
+pin makes pnpm download `@pnpm/exe@11.27.0` into
+`~/.local/share/pnpm/package-manager-store` and exec it INSTEAD of itself. That package is a
+standalone native ELF (not JS run by Node) dynamically linked against `libatomic.so.1`, which
+the noble base cloud image does not ship (`ldconfig` found nothing). CI/dev machines have
+libatomic1; only the sandbox image lacked it — a sandbox-only defect, not a repo one.
+Fix: `libatomic1` added to the `packages:` list in `sandbox-template.user-data.yaml.template`
+(the runcmd/`npm install -g pnpm` line is untouched). Live-verified in a running sandbox:
+after `apt-get install -y libatomic1`, the pinned `@pnpm/exe` binary runs (`--version`
+→ 11.27.0; `ldd` resolves; `pnpm exec` rc=0 in a dir pinning 11.27.0 — 12.10.1 outside it).
+The `npm_config_manage_package_manager_versions=false` workaround was REJECTED: it forces
+pnpm 12 over the pin, and pnpm 12 already warns it ignores v11 `pnpm-workspace.yaml`
+settings (e.g. `confirmModulesPurge`) — a CI-parity mismatch. Requires a template rebuild
+(`vm build`) to reach fresh clones.

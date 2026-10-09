@@ -151,10 +151,10 @@ func TestApplyCATrust(t *testing.T) {
 func TestPrepWorkspaceDiskArgs(t *testing.T) {
 	f := &fakePusher{}
 	c := &Configurator{GatewayIP: "10.42.5.2", Guest: f}
-	if err := c.PrepWorkspaceDisk(context.Background()); err != nil {
+	if err := c.PrepDisks(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if f.scripts[0] != "scripts/guest/prepare-workspace-disk.sh|asb-data|/data|/etc/fstab|/data/workspace|agent:agent" {
+	if f.scripts[0] != "scripts/guest/prepare-disks.sh|asb-data|/data|/etc/fstab|/data/workspace|agent:agent" {
 		t.Errorf("prep args: %s", f.scripts[0])
 	}
 }

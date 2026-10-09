@@ -46,7 +46,7 @@
 
 | Shape | Form | Use when |
 |---|---|---|
-| 1. Root argv exec | SSH session with command argv `[sudo, bash, -c, <body>, <name>, <args>…]` (exec directly, no shell join) | multi-statement root scripts with positional args: prepare-workspace-disk.sh, apply-egress-masquerade.sh. `$0`=`<name>` labels errors. No base64 needed (argv passes intact). |
+| 1. Root argv exec | SSH session with command argv `[sudo, bash, -c, <body>, <name>, <args>…]` (exec directly, no shell join) | multi-statement root scripts with positional args: prepare-disks.sh, apply-egress-masquerade.sh. `$0`=`<name>` labels errors. No base64 needed (argv passes intact). |
 | 2. Agent argv exec | argv `[sudo, -iu, agent, bash, -lc, <innerScript>]` | agent commands needing login env ($HOME/PATH from profile); innerScript may itself be a base64 wrapper (shape 3) |
 | 3. Base64-shielded login-shell string | `echo "<base64(body)>" \| base64 -d \| bash -s -- 'a1' 'a2'…` as the final argv element of shape 2 | REQUIRED when a multi-statement body rides `bash -lc`: the outer login shell space-joins argv WITHOUT quoting and would expand `$var` at empty scope. Base64 token (`A-Za-z0-9+/=`) survives untouched. Args POSIX-quoted. |
 | 4. Python stdin | `echo "<base64>" \| base64 -d \| python3 - 'a1'…` | available for future python helpers (no current user) |

@@ -119,7 +119,7 @@ type fakeSandbox struct{ f *fakeDeps }
 
 func (s *fakeSandbox) PushProxyEnvFiles(ctx context.Context) error { s.f.log("proxy-env"); return nil }
 func (s *fakeSandbox) PushCAAndTrust(ctx context.Context) error    { s.f.log("ca-trust"); return nil }
-func (s *fakeSandbox) PrepWorkspaceDisk(ctx context.Context) error { s.f.log("disk-prep"); return nil }
+func (s *fakeSandbox) PrepDisks(ctx context.Context) error { s.f.log("disk-prep"); return nil }
 func (s *fakeSandbox) ApplyGitIdentity(ctx context.Context, n, e string) error {
 	s.f.log("git-identity")
 	return nil

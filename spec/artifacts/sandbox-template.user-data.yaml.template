@@ -27,6 +27,18 @@ packages:
   # every login (allowlisted name resolves, random name NXDOMAINs, direct
   # upstream is dropped) — dig is the probe (§gateway DNS gate hardening).
   - dnsutils
+  # libatomic1: the pinned-packageManager handoff needs it. pnpm 12 manages its own
+  # version: when a repo pins "packageManager": "pnpm@<ver>+sha512...", pnpm downloads
+  # @pnpm/exe@<ver> (a STANDALONE native ELF, not JS run by Node) into
+  # ~/.local/share/pnpm/package-manager-store and execs it. That binary is dynamically
+  # linked against libatomic.so.1, which the base cloud image does not ship — without it
+  # every pinned-version run dies with exit 127 before running any script (verified
+  # live: ldconfig found nothing; with the package present the pinned binary runs).
+  # CI/dev machines have libatomic1; only the sandbox image lacked it. Baking it keeps
+  # CI parity: the pinned version runs as intended, rather than forcing pnpm 12 via the
+  # npm_config_manage_package_manager_versions=false workaround (which also mismatches
+  # CI: pnpm 12 ignores pnpm-workspace.yaml settings added in v11).
+  - libatomic1
   # Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image ships
   # the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter IPAddresses
   # stays empty and the CLI cannot discover guest IPs host-side. The daemon comes from

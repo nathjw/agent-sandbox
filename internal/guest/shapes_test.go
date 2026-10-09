@@ -11,8 +11,8 @@ import (
 // §22 tier 1: all four shapes as pure builders; POSIX SingleQuote table.
 func TestInvocationShapes(t *testing.T) {
 	// Shape 1: root argv exec
-	argv := RootBashScriptInvocation("prepare-workspace-disk.sh", "echo hi", "asb-data", "/data")
-	want := []string{"sudo", "bash", "-c", "echo hi", "prepare-workspace-disk.sh", "asb-data", "/data"}
+	argv := RootBashScriptInvocation("prepare-disks.sh", "echo hi", "asb-data", "/data")
+	want := []string{"sudo", "bash", "-c", "echo hi", "prepare-disks.sh", "asb-data", "/data"}
 	if !equal(argv, want) {
 		t.Errorf("shape1 = %v, want %v", argv, want)
 	}

@@ -201,7 +201,7 @@ type SecretBindingSource struct {
 type SandboxDeps interface {
 	PushProxyEnvFiles(ctx context.Context) error
 	PushCAAndTrust(ctx context.Context) error
-	PrepWorkspaceDisk(ctx context.Context) error
+	PrepDisks(ctx context.Context) error
 	ApplyGitIdentity(ctx context.Context, name, email string) error
 }
 

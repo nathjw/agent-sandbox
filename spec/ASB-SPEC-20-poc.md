@@ -10,7 +10,7 @@ P10 needs only Hyper-V + PowerShell + ssh).
 **Materials to pick up:**
 - A Windows 11 host with Hyper-V enabled, running ELEVATED PowerShell.
 - `artifacts/scripts/hyperv/*.ps1` (copy the folder anywhere; the PoC drives the REAL scripts).
-- `artifacts/scripts/guest/{finalize-template,prepare-workspace-disk,apply-egress-masquerade}.sh`,
+- `artifacts/scripts/guest/{finalize-template,prepare-disks,apply-egress-masquerade}.sh`,
   both `artifacts/*.user-data.yaml.template` files, and `artifacts/shared/*`
   (P2/P5/P7/P10 drive their real logic).
 - `go build ./cmd/mkisotool` for the real cidata writer under test (`internal/iso9660`).
@@ -87,7 +87,7 @@ from §cli (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { �
 ## P5 — Workspace VHDX + guest disk detect + resize2fs
 
 1. Create a dynamic VHDX (50G) + `ensure-workspace-disk.ps1` attach to a stopped clone; boot.
-2. Run `prepare-workspace-disk.sh asb-data /data /etc/fstab /data/workspace agent:agent` as
+2. Run `prepare-disks.sh asb-data /data /etc/fstab /data/workspace agent:agent` as
    root (sudo bash -c pattern, §guest-channel shape 1).
 3. **PASS** = `lsblk` shows an unformatted disk that is NOT the root disk and NOT sr0; mkfs +
    LABEL mount + fstab entry work; `df /data` shows the new fs.

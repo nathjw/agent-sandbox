@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
-# prepare-workspace-disk.sh — one idempotent in-guest root pass that detects the attached data
-# disk, formats it on first use, and mounts it via a LABEL= fstab entry. Per-workspace agent
-# homes (/data/workspace/<name>/agent-home/) are created at workspace-provision time, NOT here.
+# prepare-disks.sh — one idempotent in-guest root pass that grows the root disk to fill the
+# clone VHDX, detects the attached data disk, formats it on first use, and mounts it via a
+# LABEL= fstab entry. Per-workspace agent homes (/data/workspace/<name>/agent-home/) are
+# created at workspace-provision time, NOT here.
 #
 # Every environment-specific value (the disk label, the mount point, the workspace dir, the
 # agent owner, even the fstab path) arrives as a POSITIONAL argument so the script body carries
 # NO hardcoded paths and the CLI constants (ASB-SPEC §constants) stay the single source of
 # truth. The CLI owns those constants and hands them to
-# `sudo bash -c <this body> prepare-workspace-disk <args>`; this file owns only the mechanics.
+# `sudo bash -c <this body> prepare-disks <args>`; this file owns only the mechanics.
 # Parameterising fstab_path also lets the integration tests point the fstab append at a temp
 # file instead of the real /etc/fstab.
 #
@@ -84,7 +85,7 @@ fstab_line="LABEL=$disk_label $mount_point ext4 defaults,nofail 0 2"
             fi
         done < <(lsblk -drno NAME,TYPE,FSTYPE)
         if [ -z "$datadisk" ]; then
-            echo "workspace-disk-prep: no unformatted data disk found (root disk: $rootdisk)" >&2
+            echo "prepare-disks: no unformatted data disk found (root disk: $rootdisk)" >&2
             exit 1
         fi
         mkfs.ext4 -q -L "$disk_label" "/dev/$datadisk"

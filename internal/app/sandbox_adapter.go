@@ -64,7 +64,7 @@ func (s *SandboxAdapter) ApplyGitIdentity(ctx context.Context, name, email strin
 	return nil
 }
 
-// PrepWorkspaceDisk (§08).
-func (s *SandboxAdapter) PrepWorkspaceDisk(ctx context.Context) error {
-	return s.Configurator().PrepWorkspaceDisk(ctx)
+// PrepDisks (§08).
+func (s *SandboxAdapter) PrepDisks(ctx context.Context) error {
+	return s.Configurator().PrepDisks(ctx)
 }

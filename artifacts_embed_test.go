@@ -18,7 +18,7 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"scripts/guest/finalize-template.sh",
 		"scripts/guest/inspect-repo.sh",
 		"scripts/guest/install-repo-bundle.sh",
-		"scripts/guest/prepare-workspace-disk.sh",
+		"scripts/guest/prepare-disks.sh",
 		"scripts/hyperv/apply-firewall.ps1",
 		"scripts/hyperv/build-template.ps1",
 		"scripts/hyperv/connect-nic-to-switch.ps1",
