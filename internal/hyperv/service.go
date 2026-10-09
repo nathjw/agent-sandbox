@@ -102,6 +102,14 @@ type VMInfo struct {
 // "name|state|ip" (ip may be empty; a VM that does not exist reports
 // NotFound and Found=false). Hyper-V module cmdlets on purpose — the same
 // IP source the per-dial resolver used (KVP-reported adapter addresses).
+//
+// The IP is taken ONLY from the adapter on the Default Switch (2026-10-09
+// stop/start incident, §04): the mgmt NIC is the only host-reachable path;
+// the privnet NIC reports 10.42.N.x which the host cannot route. Adapter
+// enumeration order is not stable across a stop/start cycle and a dead guest
+// KVP daemon empties the mgmt adapter first — an unfiltered first-IPv4 grab
+// then silently yields the UNREACHABLE privnet IP (the run-11 e2e lesson:
+// internal/e2e SandboxMgmtIP filters the same way).
 func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]VMInfo, error) {
 	quoted := make([]string, 0, len(names))
 	for _, n := range names {
@@ -110,7 +118,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]V
 	script := fmt.Sprintf(`foreach ($n in @(%s)) {
   $vm = Get-VM -Name $n -ErrorAction SilentlyContinue
   $state = if ($vm) { $vm.State } else { 'NotFound' }
-  $ip = (Get-VMNetworkAdapter -VMName $n -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\d+\.\d+\.\d+\.\d+' } | Select-Object -First 1)
+  $ip = (Get-VMNetworkAdapter -VMName $n -ErrorAction SilentlyContinue | Where-Object SwitchName -eq 'Default Switch' | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\d+\.\d+\.\d+\.\d+' } | Select-Object -First 1)
   "{0}|{1}|{2}" -f $n, $state, $ip
 }`, strings.Join(quoted, ","))
 	out, err := s.runner.Run(ctx, script)
@@ -171,9 +179,13 @@ func psSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// GetVMIP returns the first IPv4 from Get-VMNetworkAdapter.IPAddresses (KVP).
+// GetVMIP returns the first IPv4 from the Default-Switch adapter's
+// IPAddresses (KVP). SwitchName filter per SnapshotVMs (2026-10-09 incident):
+// the privnet adapter's 10.42.N.x IP is host-UNREACHABLE — the sandbox has
+// two NICs and enumeration order is not stable, so an unfiltered first IPv4
+// can silently yield the privnet address (run-11 e2e lesson).
 func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
-	script := fmt.Sprintf("$ip = (Get-VMNetworkAdapter -VMName %s | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\\d+\\.\\d+\\.\\d+\\.\\d+' } | Select-Object -First 1); if ($ip) { $ip } else { '' }", psSingleQuote(name))
+	script := fmt.Sprintf("$ip = (Get-VMNetworkAdapter -VMName %s | Where-Object SwitchName -eq 'Default Switch' | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\\d+\\.\\d+\\.\\d+\\.\\d+' } | Select-Object -First 1); if ($ip) { $ip } else { '' }", psSingleQuote(name))
 	out, err := s.runner.Run(ctx, script)
 	if err != nil {
 		return "", err

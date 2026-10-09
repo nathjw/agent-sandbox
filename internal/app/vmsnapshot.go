@@ -128,16 +128,19 @@ func (s *VMSnapshot) ResolveIP() func(string) (string, error) {
 }
 
 // VMSSHTargetWith resolves the SSH dial target through the snapshot (cache
-// hit = zero spawns) with the state-recorded IP fallback (§15 shell/exec).
+// hit = zero spawns). NO fallback to the state IP when the snapshot/live KVP
+// query fails: the state-recorded IP is the PRIVNET address (10.42.N.10,
+// host-unroutable) — falling back dial-by-timeout hides a dead guest KVP
+// daemon behind a ~75 s silent hang (2026-10-09 stop/start incident). The
+// stateIP parameter is retained for call-shape compatibility and deliberately
+// unused.
 func VMSSHTargetWith(snap *VMSnapshot, env *Env, vmName, stateIP string) (string, error) {
+	_ = stateIP // privnet fallback REMOVED — see the doc comment
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ip, err := snap.IP(ctx, vmName)
 	if err == nil && ip != "" {
 		return ip, nil
-	}
-	if stateIP != "" {
-		return stateIP, nil
 	}
 	return "", errNoMgmtIP(vmName, err)
 }
@@ -170,7 +173,7 @@ type mgmtIPError struct {
 
 func (e *mgmtIPError) Error() string {
 	if e.cause != nil {
-		return "no mgmt IP for " + e.vm + " (KVP query failed: " + e.cause.Error() + ")"
+		return "no mgmt IP for " + e.vm + " (KVP query failed: " + e.cause.Error() + "). The guest KVP daemon (hv-kvp-daemon) is the IP source for Get-VMNetworkAdapter — 'Key-Value Pair Exchange: No Contact' in `hv vm show` means it is dead; a stop/start does NOT revive it (the unit has no Restart=). Boot the VM cold (state Off → start) or repair the daemon in-guest."
 	}
 	return "no mgmt IP for " + e.vm
 }

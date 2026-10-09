@@ -53,6 +53,25 @@ Byte-exact YAML shapes (interface name, then `match: macaddress: <colon-lowercas
 MAC normalisation: Hyper-V reports 12 unseparated hex chars (`00155D012345`); normalise to
 colon-lowercase (`00:15:5d:01:23:45`) for netplan match and guest scripts.
 
+## Management-IP resolution (host → guest dial contract, 2026-10-09 incident)
+
+The host-reachable mgmt IPv4 comes from `Get-VMNetworkAdapter.IPAddresses` — populated by the
+GUEST's `hv-kvp-daemon` over the vmbus KVP channel (both templates bake the daemon + a
+restart-policy drop-in, §21 2026-10-09). Resolution rules (normative):
+
+- **Default Switch ONLY**: every resolver (`hyperv.SnapshotVMs`, `hyperv.GetVMIP`) filters
+  `SwitchName -eq 'Default Switch'`. Adapter enumeration order is NOT stable across a
+  stop/start cycle; an unfiltered first-IPv4 can return the privnet `10.42.N.x`, which the
+  host cannot route (run-11 e2e lesson; `internal/e2e.SandboxMgmtIP` filters the same way).
+- **NO privnet dial fallback**: the state-recorded `VMRef.IP` is the privnet address (the
+  squid/secret-include ACL target) — NEVER a dial target. A KVP miss (dead daemon, IP not
+  yet reported) ERRORS with the remediation instead of falling back: a fallback turns a
+  resolution failure into a silent ~75 s connect timeout (2026-10-09: `ssh: connect to host
+  10.42.3.10 port 22: Connection timed out`).
+- **Dead-daemon signature**: `hv vm show` shows Key-Value Pair Exchange "No Contact" + empty
+  `Ips` on BOTH adapters. A stop/start does NOT revive it (the unit's failure races repeat on
+  the fresh boot); recovery = fix the daemon in-guest or delete→new recreate.
+
 ## Guest routing after boot (apply-egress-masquerade.sh — gateway, root, positional arg
 `<egressMAC>`)
 

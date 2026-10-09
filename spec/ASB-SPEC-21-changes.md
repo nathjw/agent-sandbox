@@ -932,3 +932,47 @@ The `npm_config_manage_package_manager_versions=false` workaround was REJECTED: 
 pnpm 12 over the pin, and pnpm 12 already warns it ignores v11 `pnpm-workspace.yaml`
 settings (e.g. `confirmModulesPurge`) — a CI-parity mismatch. Requires a template rebuild
 (`vm build`) to reach fresh clones.
+
+## 2026-10-09 (fix) — sandbox lost its mgmt IP after stop/start: dead guest KVP daemon + privnet dial fallback
+
+After `asb stop` → `asb run`, the sandbox VM was Running but unreachable: every dial went to
+`10.42.3.10` (the PRIVNET address) and timed out; the gateway was fine. Three stacked defects:
+
+1. **Dead guest KVP daemon (root cause, guest side)**: `hv vm show` on the broken sandbox
+   showed BOTH adapters with an empty `Ips` column and **Key-Value Pair Exchange: No
+   Contact**, while the gateway showed all three IPs + KVP OK. `Get-VMNetworkAdapter
+   .IPAddresses` is populated by the guest's `hv-kvp-daemon` over the vmbus KVP channel;
+   with it dead the host sees NO guest IPs. The stock `hv-kvp-daemon.service` has **no
+   `Restart=`**: the daemon `open("/dev/vmbus/hv_kvp")`es and registers at startup, and a
+   device-shows-late race right after VM start leaves the unit failed for the whole boot.
+   Stop/start re-hit the same race (fresh boot, same wedge) — only delete→new recovered.
+   Fixes in BOTH cloud-init templates: (a) a systemd drop-in
+   `/etc/systemd/system/hv-kvp-daemon.service.d/restart.conf`
+   (`Restart=on-failure`, `RestartSec=5`, `StartLimitIntervalSec=0` — burst limiter off so
+   early-boot retries are not latched; NO WatchdogSec — the daemon is not sd_notify-aware)
+   loaded with a `daemon-reload` in runcmd; (b) helper-script symlinks
+   `/usr/libexec/hypervkvpd/{hv_get_dns_info,hv_get_dhcp_info,hv_set_ifconfig}` →
+   `/usr/sbin/*` — the daemon shells helpers under the baked `KVP_SCRIPTS_PATH`
+   (`/usr/libexec/hypervkvpd/`) but Ubuntu ships them ONLY under `/usr/sbin`, so every host
+   KVP poll logged "sh: 1: /usr/libexec/hypervkvpd/hv_get_dns_info: not found"
+   (Debian #919350; live-verified in the running sandbox's journal). Requires a template
+   rebuild (`vm build`) for fresh clones.
+2. **Unfiltered first-IPv4 IP resolution (host side)**: `SnapshotVMs` (the new hot-path
+   resolver, 3e53892) and `GetVMIP` grabbed the first IPv4 across ALL adapters. Adapter
+   enumeration order is not stable across a stop/start cycle (run-11 e2e lesson —
+   `internal/e2e.SandboxMgmtIP` already filters `SwitchName -eq 'Default Switch'`), so the
+   resolver can silently return the privnet `10.42.N.x` — which the HOST CANNOT ROUTE (§04:
+   the Default-Switch mgmt NIC is the only host↔guest path). Both scripts now filter to the
+   Default Switch adapter.
+3. **Privnet dial fallback (host side)**: `vmSSHTarget`/`VMSSHTargetWith` fell back to the
+   state-recorded `VMRef.IP` on a KVP miss — but that IP IS the privnet address
+   (`network.SandboxIP(octet)`, correct for the squid ACL + secret-include, never
+   host-dialable). The fallback turned a resolution failure into a silent ~75 s connect
+   timeout (`ssh: connect to host 10.42.3.10 port 22: Connection timed out`) instead of an
+   actionable error. Fallback REMOVED: a KVP miss now errors loudly with the remediation
+   ("Key-Value Pair Exchange: No Contact in hv vm show → the guest KVP daemon is dead;
+   a stop/start does not revive it"). The `stateIP` parameter is retained for call-shape
+   compatibility and deliberately unused.
+
+Specs amended: §04 (IP resolution contract: Default-Switch-only, no privnet dial), §11 step 0
+(snapshot miss errors instead of falling back), §15 (shell/exec dial contract).

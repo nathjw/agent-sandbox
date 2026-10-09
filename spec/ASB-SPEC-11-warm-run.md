@@ -9,6 +9,8 @@
    its IP through the cache (hit = zero spawns); a stopped VM reports no adapter IP, so the
    first post-start lookup takes one live query and caches it; not-found is negatively
    cached. Standalone `vm start` (no snapshot wired) keeps the per-call resolver.
+   The IP rides the Default-Switch adapter ONLY and a resolution miss ERRORS — no
+   state-IP fallback (the recorded IP is the host-unroutable privnet address; §04).
 1. Load state (none → "No state for sandbox '<id>'", exit 1).
 2. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
    The VM state query rides the snapshot when wired (`Running()` per VM, cache-backed);

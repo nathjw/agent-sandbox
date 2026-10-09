@@ -29,6 +29,12 @@ Ensure ssh block → launch `code --remote ssh-remote+<alias> /data/workspace/<w
 Interactive: `ssh -t <alias>` (direct login shell as agent; same env as Claude). Require-exists
 workspace. (No fallback transport — the in-box ssh.exe is the transport.)
 
+Dial-target contract (2026-10-09 incident): the dial IP is the KVP-reported mgmt IPv4 from the
+Default-Switch adapter ONLY; a resolution miss (dead guest KVP daemon) ERRORS with the
+remediation instead of falling back to the state-recorded IP — that record is the privnet
+address (10.42.N.10), which the host cannot route, so a fallback dial hangs ~75 s and times
+out (§04).
+
 Task TUI (§23 feedback parity, 2026-10-09): the dial-target resolution (KVP IP probe) rides
 a `Connecting to sandbox '<id>'` task (spinner on a tty; plain line otherwise) — a VM that
 is booting used to leave the verb silent for seconds. `vm exec` runs its captured exec

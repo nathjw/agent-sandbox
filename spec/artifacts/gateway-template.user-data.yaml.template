@@ -321,6 +321,21 @@ write_files:
       # file touched, no race with ExecStart.
       ExecStartPre=+/usr/sbin/squid --foreground -N -z
       ExecStartPre=+/bin/chown -R proxy:proxy /var/spool/squid
+  # KVP daemon restart policy (same 2026-10-09 stop/start incident as the
+  # sandbox template): the stock hv-kvp-daemon unit has NO Restart= — a
+  # registration race with the host kernel driver left it running-but-dead
+  # ("Key-Value Pair Exchange: No Contact") across stop/start cycles. Drop-in:
+  # restart on failure with backoff; StartLimitIntervalSec=0 keeps the burst
+  # limiter from latching the unit dead during early-boot device races.
+  - path: /etc/systemd/system/hv-kvp-daemon.service.d/restart.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      StartLimitIntervalSec=0
+      [Service]
+      Restart=on-failure
+      RestartSec=5
 runcmd:
   # --- sudo DNS-death fix (measured: sudo -n true = 10 s) ------------------
   # sudo resolves the LOCAL HOSTNAME on every invocation; the stock /etc/hosts
@@ -338,6 +353,9 @@ runcmd:
   # Hyper-V KVP daemon matched to the RUNNING kernel. The generic image has the kernel
   # driver but no userspace daemon, so Hyper-V cannot report guest IPs until this is active.
   # Reload/trigger udev because the misc device predates the rules installed this boot.
+  # Helper-script symlinks (hv_get_dns_info et al) same as the sandbox template — the
+  # daemon looks under /usr/libexec/hypervkvpd/ (Debian #919350) and Ubuntu ships the
+  # helpers only under /usr/sbin.
   - |
     set -eu
     export DEBIAN_FRONTEND=noninteractive
@@ -347,6 +365,13 @@ runcmd:
     udevadm settle
     systemctl enable --now hv-kvp-daemon.service
     systemctl is-active --quiet hv-kvp-daemon.service
+    # load the restart-policy drop-in (baked by write_files above) into the
+    # running unit definition
+    systemctl daemon-reload
+    mkdir -p /usr/libexec/hypervkvpd
+    for h in hv_get_dns_info hv_get_dhcp_info hv_set_ifconfig; do
+      ln -sf "/usr/sbin/$h" "/usr/libexec/hypervkvpd/$h"
+    done
   # Create the per-sandbox CA directory (root:proxy, 0750 so squid's `proxy`
   # user can read asb-ca.pem). The CA itself is pushed post-clone by
   # the CLI's CA-install push (ASB-SPEC §gateway); this just creates the parent directory the cloud-init writer
