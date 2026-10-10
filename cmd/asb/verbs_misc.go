@@ -131,7 +131,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		var stdout, stderr string
 		err := c.Task(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
 			g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
-			inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), strings.Join(fwd, " "))
+			inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), renderExecCommand(fwd))
 			var err error
 			exit, stdout, stderr, err = g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
 			return err
@@ -645,4 +645,17 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	return cli.ExitOK
+}
+
+// renderExecCommand composes the forwarded `asb exec -- <command…>` argv into
+// the single bash -lc command line the shape-2 guest contract requires. Each
+// element is POSIX-single-quoted so the user's argv boundaries survive the
+// join (F-36-adjacent: a bare space-join collapsed `sh -c 'a; b'` payloads
+// into bare words - pipes, quoting and `\n` never reached the guest).
+func renderExecCommand(fwd []string) string {
+	quoted := make([]string, len(fwd))
+	for i, a := range fwd {
+		quoted[i] = guest.POSIXSingleQuote(a)
+	}
+	return strings.Join(quoted, " ")
 }
