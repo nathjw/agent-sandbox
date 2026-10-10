@@ -31,8 +31,24 @@
   `net use` subprocess. Non-persistent; Explorer picks it up via the MPR registration.
 - Disconnect: `WNetCancelConnection2W(<drive>, 0, fForce: true)`.
 - `ERROR_SESSION_CREDENTIAL_CONFLICT` (1219) → operator message:
-  "credentials conflict — disconnect with 'net use \\\\<host> /delete' and retry".
-- Go: declare `WNetUseConnectionW` / `WNetCancelConnection2W` from `mpr.dll` via
+  "credentials conflict - disconnect with 'net use \\\\<host> /delete' and retry".
+- Mapping resilience (2026-10-10): `WNetUseConnectionW` can reject VALID
+  credentials with 1326/86 on some Windows builds (observed live; `net use`
+  and `WNetAddConnection2W` accept the same credentials) → fall back to
+  `WNetAddConnection2W` before reporting auth failure. Transient netpath/
+  name-resolution failures (53/67/121/1231/2250) retry once per candidate
+  UNC, then fall back name-UNC → IP-UNC (the KVP mgmt IP). A stale mapping
+  on the target letter (ERROR_ALREADY_ASSIGNED, 85) is disconnected and the
+  mount retried once (self-healing; no manual `net use X: /delete` needed).
+  The final line reports which UNC form won (`via name` / `via ip`).
+- UX (2026-10-10): mount/unmount run under the Console task spinner with
+  per-sub-step status lines (credentials → smbd → SMB connect); ONE
+  invocation-scoped `VMSnapshot` serves the mgmt-IP resolution AND both
+  guest SSH dials (the old flow spawned 3 Get-VMNetworkAdapter queries);
+  unmount prints an explicit no-mapping line when there was nothing to
+  disconnect (idempotent no-op is visible, not silent).
+- Go: declare `WNetUseConnectionW` / `WNetAddConnection2W` /
+  `WNetCancelConnection2W` from `mpr.dll` via
   `golang.org/x/sys/windows` NewLazySystemDLL + syscall.NETRESOURCE struct.
 - Heavy IO guidance printed: builds/npm installs are faster in-VM (`vm code`/`vm shell`);
   `vm mount` is for host-editor/browse.

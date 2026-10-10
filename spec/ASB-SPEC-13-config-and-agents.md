@@ -23,15 +23,19 @@ the workspace's agent home on provision):
   template bakes Claude Code, so the seeded `claude` agent's install is a no-op; other agents
   (e.g. codex) install on first use.
 - **run** — launch command with replacement tokens: `{agentHome}` (the workspace's
-  `/data/workspace/<name>/agent-home/`), `{workspace}` (launch cwd), `{args}` (POSIX-quoted
+  `/data/.config/workspace/<name>/agent-home/`), `{workspace}` (launch cwd), `{args}` (POSIX-quoted
   forwarded args; omitted when none).
 - **health** — cheap probe (exit 0); run after install and before launch; failure = typed error.
 - First install seeds `agents/{claude,codex,opencode}/` (claude: empty config/, install via claude.ai; codex+opencode: empty config/, npm --prefix ~/.local) and
   `profiles/default/`; never touched afterwards (exact seeded content: §first-run-and-outputs).
   Users create further agents/profiles by hand.
-- Per-workspace: each workspace's agent home lives at `<inVmPath>/agent-home/` on the
-  workspace disk (survives the delete→new recreate path). There is NO sandbox-wide agent
-  config. The workspace record carries `"agent": "<name>"` — set at workspace creation,
+- Per-workspace: each workspace's agent home lives at `/data/.config/workspace/<name>/agent-home/` on the
+  workspace disk (survives the delete→new recreate path) but OUTSIDE the synced repo tree — the
+  original `<inVmPath>/agent-home` location sat inside the checkout (protected only by
+  `.git/info/exclude`, which a stray host-side `agent-home/` would defeat during the §12 `cp -a`
+  merge) and was relocated 2026-10-10; legacy sandboxes migrate on the next warm run (§11). There
+  is NO sandbox-wide agent
+  config. The workspace record carries `"agent": "<name>"` - set at workspace creation,
   immutable afterwards (different agent = new workspace).
 - `vm new --agent <name>` configures the (always-created) default workspace; `-w` is not
   allowed on new. `vm run` launches the workspace's recorded agent; `--agent` not allowed.

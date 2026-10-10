@@ -84,10 +84,10 @@ the invocation file log (`timing sync=<phase> took=…`, `timing sync-leg=<leg> 
   NEW workspace (`vm workspace new <id> -w <new-name> --agent <agent>` run from that dir).
   Workspaces are ephemeral: recreate the sandbox (or delete the workspace) to start over.
 - `vm workspace new <id> -w <name> --agent <name>` provision procedure (same for create's
-  default workspace, §create-pipeline step `workspace`): fail when the name exists; mkdir `<inVmPath>`
-  + `agent-home/`; repo source IMPLICIT (the invocation cwd if a git repo → bundle-push its
+  default workspace, create-pipeline step `workspace`): fail when the name exists; mkdir `<inVmPath>`
+  + the agent home at `/data/.config/workspace/<name>/agent-home/` (OUTSIDE the repo tree; §01); repo source IMPLICIT (the invocation cwd if a git repo → bundle-push its
   state into `<inVmPath>`, else empty dir); seed the agent's `config/` files into
-  `agent-home/`; agent `install` + `health` are NOT run here (deferred to the next `vm run`,
+  the agent home; agent `install` + `health` are NOT run here (deferred to the next `vm run`,
   matching create's `workspace` step); record
   `{name, inVmPath, hostPath, agent, createdAt}` in state (hostPath = the invocation cwd, or
   null when there is none). (Create's `workspace` step also provisions the default workspace the same way — plus the
@@ -97,8 +97,8 @@ the invocation file log (`timing sync=<phase> took=…`, `timing sync-leg=<leg> 
   workspaces only: missing → clear error ("workspace '<name>' does not exist; run
   'asb workspace new <id> -w <name> --agent <agent>' first").
 - `vm workspace delete <id> -w <name>`: refuse `default` (the sandbox's anchor; `vm delete`
-  removes everything). Confirm + `--force`; removes `<inVmPath>` incl. agent-home and the
-  state record.
+  removes everything). Confirm + `--force`; removes `<inVmPath>` AND the agent home
+  (`/data/.config/workspace/<name>/agent-home/` - no longer inside the repo tree, so the plain rm of `<inVmPath>` no longer covers it) and the
 - `vm workspace list <id>` (and `vm list`) shows workspaces with hostPath (or `-`) + agent.
 - `vm sync push|pull -w <name>` mirrors between that workspace's `hostPath` and its `inVmPath`.
   NO `--path` flag: the binding is whatever the workspace record says (fixed at creation; see

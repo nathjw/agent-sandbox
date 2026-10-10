@@ -108,10 +108,10 @@ drift advisories (template stale, CA expired/expiring). Exit 1 when state missin
   again is an error; it always exists); `--agent` REQUIRED (must exist in
   `~/.asb/agents/`); name rules per §repo-sync. Provisions per §repo-sync (mkdir +
   agent-home + implicit repo source + agent config seed; agent `install` + `health` deferred
-  to the first `vm run`) and records it.
+  `/data/.config/workspace/<name>/agent-home/` (the agent home, outside the repo tree) + implicit repo source + agent config seed; agent `install` + `health` deferred
 - `delete`: refuse `default` (sandbox anchor); confirm (or `--force`); removes `<inVmPath>`
   (incl. agent-home) + the state record. Workspace disk (the VHDX) is untouched.
-- `list`: workspaces with name, inVmPath, hostPath (or `-`), agent.
+  (incl. the agent home at `/data/.config/workspace/<name>/agent-home/`) + the state record. Workspace disk (the VHDX) is untouched.
 
 ## `vm secret …` — §secrets. `vm sync …` — §repo-sync. `vm mount/unmount` — §verbs-mount.
 

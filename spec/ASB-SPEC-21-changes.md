@@ -976,3 +976,36 @@ After `asb stop` → `asb run`, the sandbox VM was Running but unreachable: ever
 
 Specs amended: §04 (IP resolution contract: Default-Switch-only, no privnet dial), §11 step 0
 (snapshot miss errors instead of falling back), §15 (shell/exec dial contract).
+
+## 2026-10-10 - agent-home relocation + mount/exec/UX hardening
+
+- agent-home relocated OUT of the synced repo tree: `/data/workspace/<name>/agent-home` →
+  `/data/.config/workspace/<name>/agent-home` (§01). The old location sat inside the checkout,
+  protected only by `.git/info/exclude` - a stray host-side `agent-home/` would clobber it during
+  the §12 `cp -a` merge. Legacy sandboxes migrate on the next warm run (§11): wholesale move when
+  the new tree is empty, selective merge when recreate re-seeded it (state dirs move, fresh seeds
+  stay). `workspace delete` now removes BOTH paths; the `.git/info/exclude` line is gone.
+- `asb exec` argv contract fixed: the bare space-join destroyed quoting (`sh -c 'a; b'` collapsed
+  to bare words; pipes/`\n` never reached the guest). One forwarded element = whole command line
+  (legacy contract, guest shell parses it); multiple elements = argv words re-quoted with
+  POSIXSingleQuote. Regression tests + live-verified both styles.
+- Log redaction: `/root/.asb-smbpasswd` (SMB password) and `/root/.asb-chpasswd` (console
+  passwords) were logged verbatim by pushed-content; restricted predicate now covers both +
+  CA pem/key + git bundles (metadata only).
+- mount/unmount: spinner UX with per-sub-step status lines; ONE VMSnapshot for the IP resolution
+  + both SSH dials (was 3 Get-VMNetworkAdapter spawns); transient SMB failures (53/67/121/1231)
+  retry once per candidate UNC then fall back name→IP (fixes the intermittent "MPR error 67");
+  `WNetUseConnectionW` falls back to `WNetAddConnection2W` when it rejects valid credentials
+  (1326/86; observed live); stale letter mappings (85) self-heal; typed MPRError; unmount prints
+  an explicit no-mapping line; the final line reports `via name`/`via ip`.
+- status: one batched snapshot (2 state probes + eager IP snapshot → 1 spawn) + the COMBINED
+  readiness script in ONE dial (was 7 separate dials); per-check failure detail in the row;
+  ~25s on a stopped gateway → ~3s (negative IP cache: stopped-VM IP misses no longer re-spawn
+  per connect retry; Running-VM misses stay live-query-able for the start-then-dial flow).
+- list: ONE batched SnapshotVMs for all sandboxes (was 2N GetVMState spawns).
+- run: silent-failure returns now print the error (agent manifest load / dial-target resolution).
+- secret list: explicit "no secrets in scope" line instead of silence.
+- resize: in-guest grow failure surfaces as a console warning (was Logf-only).
+- internal/app snapshot tests: the sh stub was not a Win32 executable and cmd batch cannot carry
+  the multi-line -Command argv - the stub is now a Go binary built once per test run (also fixes
+  the 2 pre-existing failures on this box).

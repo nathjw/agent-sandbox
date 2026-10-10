@@ -105,7 +105,7 @@ Run as root (RootBashScriptInvocation, §guest-channel) with positional args
 4. chown agent on all paths.
 5. grow-only `resize2fs` on the mount point (idempotent; expands the fs after
    `vm resize --workspace-disk`).
-Agent state lives per-workspace at `/data/workspace/<name>/agent-home/` (§config-and-agents).
+Agent state lives per-workspace at `/data/.config/workspace/<name>/agent-home/` (§config-and-agents; OUTSIDE the synced repo tree - relocated 2026-10-10, legacy dirs migrate on the next warm run).
 The grow-only
 `resize2fs` step (§vm-factory --workspace-disk resize) runs here, idempotent.
 

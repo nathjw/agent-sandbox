@@ -91,8 +91,8 @@ the same fault.)
 ```
 ssh -t -i <key> -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@<vm>.mshome.net
   "bash -lc '<quoted inner>'"
-inner = cd '{workspace}' && <agent run shape with {agentHome}={ws}/agent-home and {args}>
-(e.g. claude: `cd /data/workspace/default && claude --settings /data/workspace/default/agent-home/settings.json …`)
+inner = cd '{workspace}' && <agent run shape with {agentHome}=/data/.config/workspace/<name>/agent-home and {args}>
+(e.g. claude: `cd /data/workspace/default && claude --settings /data/.config/workspace/default/agent-home/settings.json …`)
 ```
 Login shell (env from /etc/profile.d: proxy, placeholders, COLORTERM) is deliberate. Exit code
 propagated. Forwarded args = everything after a literal `--`.
