@@ -321,24 +321,34 @@ func logStream(s string) string {
 	return strings.ReplaceAll(s, "\n", "\n      ")
 }
 
+// restrictedPushPath reports whether a push target carries secret bytes
+// (credential-staging files + the secrets-store include tree). ONE predicate
+// drives both the 0600 host-staging PushOpt and the log redaction (F: the
+// redaction used to key off a bare "secret" filename grep, so
+// /root/.asb-smbpasswd logged the SMB password verbatim).
+func restrictedPushPath(finalPath string) bool {
+	return strings.Contains(finalPath, "secret") ||
+		strings.HasPrefix(finalPath, "/root/.asb-smbpasswd") ||
+		strings.HasPrefix(finalPath, "/root/.asb-chpasswd")
+}
+
 // pushText stages a file onto this VM (§09 staged-finalize).
 func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, mode, owner string) error {
 	start := time.Now()
+	restricted := restrictedPushPath(finalPath)
 	c, err := g.connect(ctx)
 	if err != nil {
 		Logf("guest=%s push connect-failed path=%s err=%v", g.VMName, finalPath, err)
 		return err
 	}
 	defer c.Close()
-	err = c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: strings.Contains(finalPath, "secret")})
+	err = c.PushText(ctx, content, finalPath, guest.PushOpt{Mode: mode, Owner: owner, RestrictedHostTmp: restricted})
 	Logf("guest=%s push path=%s bytes=%d err=%v took=%s", g.VMName, finalPath, len(content), err, time.Since(start).Round(time.Millisecond))
-	if err == nil {
-		// pushed content head for diagnostics (2KB tail-safe cap; secret
-		// paths are restricted by the PushOpt flag above and their callers
-		// log only fingerprints — the §host-layout redaction contract).
-		if !strings.Contains(finalPath, "secret") {
-			Logf("guest=%s pushed-content path=%s %s", g.VMName, finalPath, logStream(string(content)))
-		}
+	if err == nil && !restricted {
+		// pushed content head for diagnostics (2KB tail-safe cap); restricted
+		// (secret-carrying) paths log metadata only - the §host-layout
+		// redaction contract.
+		Logf("guest=%s pushed-content path=%s %s", g.VMName, finalPath, logStream(string(content)))
 	}
 	return err
 }
