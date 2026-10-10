@@ -108,7 +108,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
 		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
 		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",
-			guest.POSIXSingleQuote(ws.InVmPath+"/agent-home"), guest.POSIXSingleQuote(ws.InVmPath))
+			guest.POSIXSingleQuote(ws.AgentHomePath()), guest.POSIXSingleQuote(ws.InVmPath))
 		var target string
 		err := c.Task(fmt.Sprintf("Connecting to sandbox '%s'", id), func(t *cli.TaskHandle) error {
 			var err error

@@ -509,6 +509,10 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 // refreshAgentConfigs re-pushes the agent config seed into every workspace's
 // agent-home when the host-side seed hash differs from the stamped one
 // (edit ~/.asb/agents/<agent>/config → next vm run converges; §11 step 3).
+// Each workspace first gets a one-shot legacy-location migration: sandboxes
+// provisioned before the §01 relocation hold agent state at
+// <inVmPath>/agent-home (inside the synced repo tree) - move it to
+// /data/.config/workspace/<name>/agent-home on the first post-upgrade run.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	byAgent := map[string]map[string][]byte{}
@@ -516,6 +520,9 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 	saved := false
 	for i := range st.Workspaces {
 		ws := &st.Workspaces[i]
+		if err := migrateAgentHome(ctx, sb, ws); err != nil {
+			return fmt.Errorf("agent-home migration (workspace '%s'): %w", ws.Name, err)
+		}
 		files, ok := byAgent[ws.Agent]
 		if !ok {
 			var err error
@@ -537,7 +544,7 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 		wsName := ws.Name
 		agent := ws.Agent
 		if err := r.SubStep("refresh", "agent-config", "agent config re-push (workspace '"+wsName+"')", func() error {
-			return appSeedAgentConfig(r.Env, agent, ws.InVmPath+"/agent-home", sb)
+			return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(), sb)
 		}); err != nil {
 			return fmt.Errorf("agent config re-push (workspace '%s'): %w", ws.Name, err)
 		}
@@ -545,6 +552,40 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 		saved = true
 	}
 	_ = saved // the caller saves st after WarmRefresh completes
+	return nil
+}
+
+// agentHomeMigrationScript builds the guest script that relocates a legacy
+// agent home (§01 relocation of 2026-10-10). Pure function for testability.
+func agentHomeMigrationScript(oldHome, newHome string) string {
+	q := guest.POSIXSingleQuote
+	return fmt.Sprintf(
+		"if [ -d %s ] && [ ! -L %s ]; then if [ -z \"$(ls -A %s 2>/dev/null)\" ]; then mkdir -p $(dirname %s) && mv %s %s && chown -R agent:agent $(dirname %s); else mv %s %s/rootfs-backup-$(date +%%s)-agent-home; fi; fi",
+		q(oldHome), q(oldHome),
+		q(newHome),
+		q(newHome), q(oldHome), q(newHome),
+		q(newHome),
+		q(oldHome), q(newHome))
+}
+
+// migrateAgentHome moves a pre-relocation agent home into the new location
+// (§01 change of 2026-10-10). Same discipline as the opencode run-shape
+// oclink: move only when the old dir exists and is NOT the new path; when
+// the new location already has content, back the old one aside instead of
+// merging (a fresh VM rootfs must never clobber persisted state). Idempotent:
+// a sandbox provisioned after the relocation has no old dir and pays one
+// cheap `test -e`.
+func migrateAgentHome(ctx context.Context, sb *GuestAdapter, ws *state.Workspace) error {
+	oldHome := ws.InVmPath + "/agent-home"
+	newHome := ws.AgentHomePath()
+	if oldHome == newHome {
+		return nil
+	}
+	script := agentHomeMigrationScript(oldHome, newHome)
+	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("agent-home-migrate", script), 120*time.Second)
+	if err != nil || exit != 0 {
+		return fmt.Errorf("exit %d: %s (%v)", exit, stderr, err)
+	}
 	return nil
 }
 

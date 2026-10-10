@@ -281,11 +281,13 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	}
 	inVmPath := "/data/workspace/" + name
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// mkdir + agent-home
+	// mkdir workspace + agent-home (agent-home lives OUTSIDE the repo tree
+	// now: /data/.config/workspace/<name>/agent-home, §01/§13)
+	agentHome := state.AgentHomeForWorkspacePath(inVmPath)
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-mkdir",
-		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s",
-			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(inVmPath+"/agent-home"),
-			guest.POSIXSingleQuote(inVmPath))), 120*time.Second); err != nil {
+		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s %s",
+			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(agentHome),
+			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(agentHome))), 120*time.Second); err != nil {
 		return fmt.Errorf("workspace mkdir: %w", err)
 	}
 	// implicit repo source: cwd git repo → bundle-push into inVmPath (§12)
@@ -295,7 +297,7 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 		}
 	}
 	// agent config seed into agent-home/
-	if err := appSeedAgentConfig(env, agent, inVmPath+"/agent-home", sb); err != nil {
+	if err := appSeedAgentConfig(env, agent, agentHome, sb); err != nil {
 		return err
 	}
 	// stamp the seed hash (warm-run re-push gate, §11)
@@ -328,8 +330,13 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
+	// agent-home lives OUTSIDE the repo tree (§01): remove BOTH the repo
+	// dir and the agent-home config dir (a plain rm of InVmPath no longer
+	// covers the config side).
+	agentHome := ws.AgentHomePath()
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-rm",
-		fmt.Sprintf("sudo rm -rf %s", guest.POSIXSingleQuote(ws.InVmPath))), 60*time.Second); err != nil {
+		fmt.Sprintf("sudo rm -rf %s %s",
+			guest.POSIXSingleQuote(ws.InVmPath), guest.POSIXSingleQuote(agentHome))), 60*time.Second); err != nil {
 		return fmt.Errorf("workspace removal: %w", err)
 	}
 	// drop the record
@@ -432,7 +439,7 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	if err != nil {
 		return 1
 	}
-	agentHome := ws.InVmPath + "/agent-home"
+	agentHome := ws.AgentHomePath()
 	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
 	// CLAUDE_USER_DIR points the agent's own env-reference convention
 	// (${CLAUDE_USER_DIR:-$HOME/.claude}) at the agent-home so config

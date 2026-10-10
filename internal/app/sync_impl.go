@@ -104,11 +104,11 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 		prog.Leg("installing in-guest (staged clone + move into workspace)")
 	}
 	// install via the guest script (root argv; §12 install contract)
-	// The workspace dir already holds agent-home/ (§12 provision order), so
-	// `git clone <bundle> <inVmPath>` cannot run in place — clone into a
-	// staging dir, then move the repo tree into the workspace (agent-home
-	// preserved). install-repo-bundle.sh takes <workspaceRoot>/<clonePath>
-	// so root=/tmp and clonePath=asb-clone-<hex> gives a clean staging dir.
+	// `git clone <bundle> <inVmPath>` cannot run in place (the workspace dir
+	// already exists with .git/info/exclude etc.), so clone into a staging
+	// dir and move the repo tree into the workspace. install-repo-bundle.sh
+	// takes <workspaceRoot>/<clonePath> so root=/tmp and
+	// clonePath=asb-clone-<hex> gives a clean staging dir.
 	stage := "asb-clone-" + randHex6()
 	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
 		meta["origin"], meta["branch"], meta["head"], meta["snapshot"]}
@@ -120,22 +120,15 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	if exit != 0 {
 		return fmt.Errorf("install-repo-bundle exit %d: %s%s", exit, stdout, stderr)
 	}
-	// move the staged repo into the workspace (agent-home preserved; the
-	// workspace dir becomes the repo root)
+	// move the staged repo into the workspace (the workspace dir becomes the
+	// repo root; agent-home now lives OUTSIDE it at
+	// /data/.config/workspace/<name>/agent-home, §01 - the cp -a merge can
+	// no longer collide with agent state)
 	move := fmt.Sprintf(
 		"sudo sh -c 'cp -a /tmp/%s/. %s/ && rm -rf /tmp/%s' && sudo chown -R agent:agent %s",
 		stage, guest.POSIXSingleQuote(inVmPath), stage, guest.POSIXSingleQuote(inVmPath))
 	if exit2, _, moveErr, err2 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-repo-move", move), 120*time.Second); err2 != nil || exit2 != 0 {
 		return fmt.Errorf("workspace repo move: exit %d: %s (%v)", exit2, moveErr, err2)
-	}
-	// agent-home/ is an asb-provisioned artifact INSIDE the repo dir — exclude
-	// it workspace-locally (.git/info/exclude, never committed) so the §12
-	// sync gates see a clean tree and the in-sync no-op can fire.
-	exclude := fmt.Sprintf(
-		"grep -qxF 'agent-home/' %s/.git/info/exclude 2>/dev/null || echo 'agent-home/' >> %s/.git/info/exclude",
-		guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(inVmPath))
-	if exit3, _, exErr, err3 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-agent-exclude", exclude), 60*time.Second); err3 != nil || exit3 != 0 {
-		return fmt.Errorf("agent-home exclude: exit %d: %s (%v)", exit3, exErr, err3)
 	}
 	// staged bundle removed by a SEPARATE rm (never chained, §12)
 	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",

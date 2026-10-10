@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"asb/internal/network"
+	"asb/internal/state"
 )
 
 // NewPipeline wires the 12 steps (§10 table) onto the interfaces.
@@ -423,7 +424,7 @@ func stepWorkspace(ctx context.Context, c *Context) error {
 	if err := c.Sync.ProvisionWorkspaceRepo(ctx, inVmPath, hostPath); err != nil {
 		return fmt.Errorf("repo install: %w", err)
 	}
-	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, inVmPath+"/agent-home"); err != nil {
+	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath)); err != nil {
 		return fmt.Errorf("agent config seed: %w", err)
 	}
 	return nil

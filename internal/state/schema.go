@@ -3,7 +3,10 @@
 // workspaceDisk/security (survive it). Null→empty guards on slices.
 package state
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Status values (persisted as names, §host-layout).
 const (
@@ -85,7 +88,7 @@ type Workspace struct {
 	Agent     string    `json:"agent"`
 	CreatedAt time.Time `json:"createdAt"`
 	// AgentConfigHash gates the warm-run agent-config re-push (§11): the
-	// canonical hash of the host-side agents/<agent>/config/* at push time —
+	// canonical hash of the host-side agents/<agent>/config/* at push time -
 	// a changed host config re-pushes on the next vm run (edit-and-run).
 	AgentConfigHash string `json:"agentConfigHash,omitempty"`
 	// AgentInstalledVM stamps the last successful agent install+health
@@ -97,6 +100,34 @@ type Workspace struct {
 	// demand). Recreate invalidates it naturally: state survives delete→new
 	// but the fresh clone gets a NEW VM suffix, so the stamp never matches.
 	AgentInstalledVM string `json:"agentInstalledVM,omitempty"`
+}
+
+// AgentHomePath is the per-workspace agent home INSIDE the guest
+// (§01 constants): /data/.config/workspace/<name>/agent-home/. It lives on
+// the workspace disk (survives the delete→new recreate) but OUTSIDE the
+// synced repo tree - agent state must never sit inside the checkout the
+// §12 sync merges over (the old <inVmPath>/agent-home location was only
+// protected by a .git/info/exclude line; a stray agent-home/ in a host
+// repo would clobber it during the cp -a merge).
+func (w Workspace) AgentHomePath() string {
+	return "/data/.config/workspace/" + w.Name + "/agent-home"
+}
+
+// AgentHomeForWorkspacePath derives the agent home for a workspace path
+// whose name is not at hand yet (provision-time flows build the record
+// after the seed) - the workspace NAME is the path basename by §12.
+func AgentHomeForWorkspacePath(inVmPath string) string {
+	return "/data/.config/workspace/" + PathBasename(inVmPath) + "/agent-home"
+}
+
+// PathBasename is the last path segment of a POSIX path ("": when the path
+// ends in a slash it is trimmed first).
+func PathBasename(p string) string {
+	p = strings.TrimRight(p, "/")
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:]
+	}
+	return p
 }
 
 // Desktop parks the deferred §desktop fields.

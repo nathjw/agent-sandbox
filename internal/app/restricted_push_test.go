@@ -13,8 +13,8 @@ func TestRestrictedPushPath(t *testing.T) {
 		{"/root/.asb-smbpasswd", true},
 		{"/root/.asb-chpasswd", true},
 		{"/root/.asb/secret-include/x", true},
-		{"/data/workspace/default/agent-home/opencode.json", false},
-		{"/data/workspace/default/agent-home/settings.json", false},
+		{"/data/.config/workspace/default/agent-home/opencode.json", false},
+		{"/data/.config/workspace/default/agent-home/settings.json", false},
 		{"/etc/squid/allowlist.candidate", false},
 		{"/usr/local/share/ca-certificates/asb-ca.crt", false},
 	}
