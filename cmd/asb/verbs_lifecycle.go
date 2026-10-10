@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"asb/internal/app"
 	"asb/internal/cli"
@@ -100,9 +101,32 @@ func verbList(cmd *cobra.Command, args []string) int {
 	}
 	entries := make([]listEntry, 0, len(ids))
 	svc := env.NewHyperVService()
+	// ONE batched snapshot covers every VM of every sandbox (audit fix: the
+	// old loop spawned one GetVMState per VM per sandbox - 2N spawns ≈ 6s/N;
+	// SnapshotVMs takes N names in one pwsh spawn).
+	var allVMs []string
+	perSandbox := map[string]map[string]string{}
+	loaded := map[string]*state.State{}
 	for _, id := range ids {
 		st, err := state.NewStore(env.SandboxDir(id)).Load()
 		if err != nil {
+			continue
+		}
+		loaded[id] = st
+		if st.VMS != nil {
+			perSandbox[id] = map[string]string{"sandbox": st.VMS.Sandbox.Name, "gateway": st.VMS.Gateway.Name}
+			allVMs = append(allVMs, st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
+		}
+	}
+	snap := app.NewVMSnapshot(ctxOf(), svc, allVMs...)
+	states := map[string]hyperv.VMState{}
+	for _, name := range allVMs {
+		s, _ := snap.State(ctxOf(), name)
+		states[name] = s
+	}
+	for _, id := range ids {
+		st := loaded[id]
+		if st == nil {
 			continue
 		}
 		e := listEntry{
@@ -110,11 +134,11 @@ func verbList(cmd *cobra.Command, args []string) int {
 			VMs: map[string]string{"sandbox": "Unknown", "gateway": "Unknown"},
 			IPs: map[string]string{},
 		}
-		if st.VMS != nil {
+		if names, ok := perSandbox[id]; ok {
 			e.IPs["sandbox"] = st.VMS.Sandbox.IP
 			e.IPs["gateway"] = st.VMS.Gateway.IP
-			for label, name := range map[string]string{"sandbox": st.VMS.Sandbox.Name, "gateway": st.VMS.Gateway.Name} {
-				if s, err := svc.GetVMState(ctxOf(), name); err == nil {
+			for label, name := range names {
+				if s := states[name]; s != "" {
 					e.VMs[label] = string(s)
 				}
 			}
@@ -142,7 +166,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
 		rows = append(rows, []string{
-			e.ID, e.Status, e.VMs["sandbox"]+"/"+e.VMs["gateway"], e.IPs["sandbox"], e.Profile,
+			e.ID, e.Status, e.VMs["sandbox"] + "/" + e.VMs["gateway"], e.IPs["sandbox"], e.Profile,
 		})
 	}
 	fmt.Fprint(c.Out, cli.RenderTable(headers, rows, widths, plain))
@@ -348,25 +372,41 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 	}
 	svc := env.NewHyperVService()
 	if st.VMS != nil {
-		for label, name := range map[string]string{"sandbox": st.VMS.Sandbox.Name, "gateway": st.VMS.Gateway.Name} {
-			s, err := svc.GetVMState(ctxOf(), name)
-			c.WriteLine("%-8s %s %s", label, name, stateOrUnknown(s, err))
+		// ONE snapshot spawn covers both VM states AND both IPs (audit fix:
+		// the old loop did 2 separate GetVMState probes + an eager one-VM
+		// IP snapshot - 3 spawns for facts one SnapshotVMs call carries).
+		snap := app.NewVMSnapshot(ctxOf(), svc, st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
+		for _, ref := range []struct{ label, name string }{
+			{"sandbox", st.VMS.Sandbox.Name}, {"gateway", st.VMS.Gateway.Name},
+		} {
+			s, err := snap.State(ctxOf(), ref.name)
+			c.WriteLine("%-8s %s %s", ref.label, ref.name, stateOrUnknown(s, err))
 		}
-		// four gateway readiness checks WITHOUT short-circuit (§15)
+		// four gateway readiness checks WITHOUT short-circuit (§15) - via the
+		// COMBINED readiness script (audit fix: 7 separate 15 s dials → 1
+		// dial; per-check verdicts parse back out, detail on failure).
 		ga := &app.GatewayAdapter{
-			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)},
+			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: snap.ResolveIP()},
 			GatewayIP: st.VMS.Gateway.IP,
 		}
 		c.WriteLine("gateway readiness:")
-		for _, check := range gateway.ReadinessChecklist(st.VMS.Gateway.IP) {
-			exit, stdout, _, err := ga.RunCheck(ctxOf(), check)
-			pass := err == nil && check.Pass(exit, stdout)
+		exit, stdout, _, err := ga.RunReadinessScript(ctxOf(), st.VMS.Gateway.IP)
+		verdicts := parseReadinessLines(stdout, gateway.ReadinessChecklist(st.VMS.Gateway.IP))
+		for _, v := range verdicts {
 			mark := "FAIL"
-			if pass {
+			if v.Pass {
 				mark = "ok"
 			}
-			c.WriteLine("  %s %s", statusMark(mark), check.Name)
+			line := fmt.Sprintf("  %s %s", statusMark(mark), v.Name)
+			if !v.Pass && v.Detail != "" {
+				line += " (" + v.Detail + ")"
+			}
+			c.WriteLine("%s", line)
 		}
+		if err != nil || exit != 0 {
+			c.WriteWarning("readiness probe failed: exit %d err=%v (results above may be incomplete)", exit, err)
+		}
+		// disk health rides the SAME gateway dial family (§15)
 		if ok, warn := ga.DiskHealth(ctxOf()); !ok {
 			c.WriteWarning("%s", warn)
 		}
@@ -387,6 +427,41 @@ func stateOrUnknown(s hyperv.VMState, err error) string {
 
 // statusMark renders the "[ok]"/"[FAIL]" readiness mark (text preserved for
 // pipes/e2e); green/red on a color tty.
+// parseReadinessLines maps combined-script CHECK lines onto the checklist
+// order (status verb display): per-check pass/fail + the failure detail tail.
+func parseReadinessLines(out string, checks []gateway.ReadinessCheck) []readinessVerdictView {
+	detail := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) >= 4 && f[0] == "CHECK" && f[2] != "pass" {
+			detail[f[1]] = strings.Join(f[3:], " ")
+		}
+	}
+	views := make([]readinessVerdictView, 0, len(checks))
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) >= 3 && f[0] == "CHECK" && !seen[f[1]] {
+			seen[f[1]] = true
+			views = append(views, readinessVerdictView{Name: f[1], Pass: f[2] == "pass", Detail: detail[f[1]]})
+		}
+	}
+	// a check that never reported (exec died mid-script) shows as FAIL
+	for _, ch := range checks {
+		if !seen[ch.Name] {
+			views = append(views, readinessVerdictView{Name: ch.Name, Pass: false, Detail: "no verdict (probe failed)"})
+		}
+	}
+	return views
+}
+
+// readinessVerdictView is one status-verb readiness row.
+type readinessVerdictView struct {
+	Name   string
+	Pass   bool
+	Detail string
+}
+
 func statusMark(mark string) string {
 	s := "[" + mark + "]"
 	if env.Console.NoColor || !cli.IsTTY(env.Console.Out) {

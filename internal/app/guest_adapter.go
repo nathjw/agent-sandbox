@@ -322,14 +322,22 @@ func logStream(s string) string {
 }
 
 // restrictedPushPath reports whether a push target carries secret bytes
-// (credential-staging files + the secrets-store include tree). ONE predicate
-// drives both the 0600 host-staging PushOpt and the log redaction (F: the
-// redaction used to key off a bare "secret" filename grep, so
-// /root/.asb-smbpasswd logged the SMB password verbatim).
+// (credential-staging files, CA private keys, secret-store includes, and
+// git-bundle transfer blobs). ONE predicate drives both the 0600
+// host-staging PushOpt and the log redaction (F: the redaction used to key
+// off a bare "secret" filename grep, so /root/.asb-smbpasswd logged the SMB
+// password verbatim).
 func restrictedPushPath(finalPath string) bool {
-	return strings.Contains(finalPath, "secret") ||
+	if strings.Contains(finalPath, "secret") ||
 		strings.HasPrefix(finalPath, "/root/.asb-smbpasswd") ||
-		strings.HasPrefix(finalPath, "/root/.asb-chpasswd")
+		strings.HasPrefix(finalPath, "/root/.asb-chpasswd") {
+		return true
+	}
+	// private-key material by extension (.pem/.key under squid paths), and
+	// transfer blobs (binary git bundles are log noise, not content)
+	ext := strings.ToLower(finalPath)
+	return strings.Contains(ext, "/ssl_cert/") && (strings.HasSuffix(ext, ".pem") || strings.HasSuffix(ext, ".key")) ||
+		strings.HasSuffix(ext, ".bundle")
 }
 
 // pushText stages a file onto this VM (§09 staged-finalize).

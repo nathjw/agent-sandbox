@@ -546,6 +546,10 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 	for _, b := range bindings {
 		byLogical[b.LogicalName] = append(byLogical[b.LogicalName], b)
 	}
+	if len(byLogical) == 0 {
+		c.WriteLine("no secrets in scope '%s' (add with 'asb secret add <scope> <name> ...')", scopeToken(scope))
+		return cli.ExitOK
+	}
 	for name, bs := range byLogical {
 		c.WriteLine("%s (%d bindings)", name, len(bs))
 		for _, b := range bs {

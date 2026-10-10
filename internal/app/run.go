@@ -199,7 +199,11 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if !gwRunning {
 		Logf("start gateway=%s (cold)", st.VMS.Gateway.Name)
 		if err := r.SubStep("start", "start-gateway", "cold start (Start-VM + Running wait)", func() error {
-			return r.Hyperv.StartVM(ctx, st.VMS.Gateway.Name)
+			err := r.Hyperv.StartVM(ctx, st.VMS.Gateway.Name)
+			if err == nil && r.Snap != nil {
+				r.Snap.Invalidate(st.VMS.Gateway.Name) // cached no-IP verdict is stale post-start
+			}
+			return err
 		}); err != nil {
 			r.endStep()
 			return st, err
@@ -208,7 +212,11 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if !sbRunning {
 		Logf("start sandbox=%s (cold)", st.VMS.Sandbox.Name)
 		if err := r.SubStep("start", "start-sandbox", "cold start (Start-VM + Running wait)", func() error {
-			return r.Hyperv.StartVM(ctx, st.VMS.Sandbox.Name)
+			err := r.Hyperv.StartVM(ctx, st.VMS.Sandbox.Name)
+			if err == nil && r.Snap != nil {
+				r.Snap.Invalidate(st.VMS.Sandbox.Name) // cached no-IP verdict is stale post-start
+			}
+			return err
 		}); err != nil {
 			r.endStep()
 			return st, err

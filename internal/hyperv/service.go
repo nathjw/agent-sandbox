@@ -93,6 +93,9 @@ type VMInfo struct {
 	Found bool
 	State VMState
 	IP    string
+	// IPChecked marks "the IP was queried and the adapter reported none"
+	// (negative-cache flag; a stopped VM will not grow an IP mid-verb).
+	IPChecked bool
 }
 
 // SnapshotVMs returns state + mgmt IPv4 for the named VMs in ONE pwsh spawn

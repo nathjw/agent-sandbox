@@ -37,6 +37,17 @@ type VMSnapshot struct {
 func NewVMSnapshot(ctx context.Context, svc *hyperv.Service, names ...string) *VMSnapshot {
 	s := &VMSnapshot{svc: svc, byName: map[string]hyperv.VMInfo{}}
 	if info, err := svc.SnapshotVMs(ctx, names); err == nil {
+		// Negative-cache empty IPs ONLY for non-Running VMs (audit fix): a
+		// stopped/off VM will not grow an adapter IP mid-verb, so re-querying
+		// it is pure spawn waste (the status-on-stopped-gateway pathology).
+		// A RUNNING VM with an empty IP is booting/KVP-lagging - the next
+		// lookup must stay live-query-able (the start-then-dial contract).
+		for name, inf := range info {
+			if inf.IP == "" && inf.State != hyperv.VMRunning {
+				inf.IPChecked = true
+			}
+			info[name] = inf
+		}
 		s.byName = info
 	} else {
 		Logf("vm-snapshot failed (falling back to per-call resolution): %v", err)
@@ -74,23 +85,44 @@ func (s *VMSnapshot) State(ctx context.Context, name string) (hyperv.VMState, er
 
 // IP returns the VM's mgmt IPv4 (cache hit = no spawn; miss = live query,
 // which also refreshes the cache so a post-start dial sequence pays once).
+// A MISSED ip (query succeeded but the adapter reports none - e.g. a stopped
+// VM, or a dead guest KVP daemon) is negative-cached for the invocation too:
+// a stopped/offline VM will not start reporting mid-verb, and without this
+// every GuestAdapter.connect retry re-spawns the query (status on a stopped
+// gateway used to burn ~21 pwsh spawns before rendering; audit fix).
 func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 	s.mu.RLock()
 	info, ok := s.byName[name]
 	s.mu.RUnlock()
-	if ok && info.IP != "" {
-		return info.IP, nil
+	if ok {
+		if info.IP != "" {
+			return info.IP, nil
+		}
+		if info.IPChecked {
+			return "", errNoCachedIP(name)
+		}
 	}
 	ip, err := s.svc.GetVMIP(ctx, name)
-	if err == nil && ip != "" {
-		s.mu.Lock()
-		entry := s.byName[name]
-		entry.IP = ip
-		entry.Found = true
-		s.byName[name] = entry
-		s.mu.Unlock()
+	if err != nil {
+		// query-level failure (runner/pwsh): NOT negative-cached - a
+		// transient runner failure should retry on the next lookup
+		return "", err
 	}
-	return ip, err
+	// empty IP on a live query: negative-cache only when the VM is confirmed
+	// non-Running (same rule as the batch snapshot above)
+	s.mu.Lock()
+	entry := s.byName[name]
+	entry.Found = true
+	entry.IP = ip
+	if ip == "" && entry.State != hyperv.VMRunning {
+		entry.IPChecked = true
+	}
+	s.byName[name] = entry
+	s.mu.Unlock()
+	if ip == "" {
+		return "", errNoCachedIP(name)
+	}
+	return ip, nil
 }
 
 // Exists reports VM presence (cache hit; miss = live probe).
@@ -164,6 +196,12 @@ func ensureSnapshot(env *Env, st *state.State, snap *VMSnapshot) *VMSnapshot {
 
 func errNoMgmtIP(vm string, cause error) error {
 	return &mgmtIPError{vm: vm, cause: cause}
+}
+
+// errNoCachedIP is the negative-cache verdict (query already ran this
+// invocation; the adapter reported no IP).
+func errNoCachedIP(vm string) error {
+	return &mgmtIPError{vm: vm}
 }
 
 type mgmtIPError struct {

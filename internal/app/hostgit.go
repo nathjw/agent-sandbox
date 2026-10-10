@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/hyperv"
 	"asb/internal/state"
@@ -349,6 +350,12 @@ func (g *GuestAdapter) Stream(ctx context.Context, command string, onLine func(s
 }
 
 // RunCheck exposes one readiness check execution to the status verb.
+// RunReadinessScript executes the COMBINED readiness script (status verb:
+// one dial instead of seven per-check dials; verdicts parse from CHECK
+// lines, gateway.ReadinessVerdictFromScript).
+func (g *GatewayAdapter) RunReadinessScript(ctx context.Context, gatewayIP string) (int, string, string, error) {
+	return g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("readiness", gateway.ReadinessScript(gatewayIP)), 60*time.Second)
+}
 func (g *GatewayAdapter) RunCheck(ctx context.Context, check readinessCheckAlias) (int, string, string, error) {
 	return g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("readiness", check.Cmd), 15*time.Second)
 }

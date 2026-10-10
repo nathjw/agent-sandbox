@@ -3,7 +3,11 @@
 package app
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
 	"testing"
 
 	"asb/internal/hyperv"
@@ -13,25 +17,88 @@ import (
 // serves state+IP for both VMs, later lookups hit the cache, and a miss
 // (stopped VM → no adapter IP yet) takes exactly one live query and caches
 // it. Tests run against the stub-pwsh seam (hyperv.SetRunnerBinaryForTests).
-const snapshotStub = `#!/bin/sh
-body="$*"
-case "$body" in
-  *SnapshotVMs*|*"foreach ($n in"*)
-    [ -f "$ASB_TEST_SNAP" ] && cat "$ASB_TEST_SNAP"
-    ;;
-  *Get-VMNetworkAdapter*)
-    [ -f "$ASB_TEST_IP" ] && cat "$ASB_TEST_IP"
-    ;;
-esac
-exit 0
+const snapshotStubGo = `package main
+
+import (
+	"os"
+	"strings"
+)
+
+func main() {
+	body := strings.Join(os.Args[1:], " ")
+	if p := os.Getenv("ASB_STUB_TRACE"); p != "" {
+		os.WriteFile(p, []byte(body+"\\n"), 0o644)
+	}
+	// The SNAPSHOT script also mentions Get-VMNetworkAdapter (it queries
+	// IPs inside the loop) - match the snapshot loop signature FIRST.
+	if strings.Contains(body, "foreach ($n in") {
+		if p, ok := os.LookupEnv("ASB_TEST_SNAP"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+		return
+	}
+	if strings.Contains(body, "Get-VMNetworkAdapter") {
+		if p, ok := os.LookupEnv("ASB_TEST_IP"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+		return
+	}
+	if strings.Contains(body, "Get-VM -Name") {
+		// state-only query (GetVMState): served from ASB_TEST_STATE
+		if p, ok := os.LookupEnv("ASB_TEST_STATE"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	}
+}
 `
+
+// stubOnce builds the Go stub binary once per test-binary run (cmd.exe batch
+// cannot carry the multi-line -Command argv; the sh stub is not a Win32
+// executable - the Go stub runs everywhere Go runs).
+var stubOnce struct {
+	sync.Once
+	path string
+	err  error
+}
+
+func stubBinary(t *testing.T) string {
+	t.Helper()
+	stubOnce.Do(func() {
+		// NOT t.TempDir(): the first test's cleanup would delete the binary
+		// while later tests in the same run still need it (shared once).
+		dir, err := os.MkdirTemp("", "asb-stub")
+		if err != nil {
+			stubOnce.err = err
+			return
+		}
+		src := filepath.Join(dir, "stub_main.go")
+		if err := os.WriteFile(src, []byte(snapshotStubGo), 0o644); err != nil {
+			stubOnce.err = err
+			return
+		}
+		out := filepath.Join(dir, "stub.exe")
+		cmd := exec.Command("go", "build", "-o", out, src)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			stubOnce.err = fmt.Errorf("go build stub: %w: %s", err, b)
+			return
+		}
+		stubOnce.path = out
+	})
+	if stubOnce.err != nil {
+		t.Fatalf("stub build: %v", stubOnce.err)
+	}
+	return stubOnce.path
+}
 
 func newSnapshotFixture(t *testing.T, snapOut, ipOut string) (*VMSnapshot, *Env) {
 	t.Helper()
-	stub := t.TempDir() + "/stub.sh"
-	if err := writeFile664(stub, []byte(snapshotStub)); err != nil {
-		t.Fatal(err)
-	}
+	stub := stubBinary(t)
 	reset := hyperv.SetRunnerBinaryForTests(stub)
 	t.Cleanup(reset)
 	snapFile := t.TempDir() + "/snap"
@@ -96,6 +163,11 @@ func TestSnapshotMissFallsBackLiveAndCaches(t *testing.T) {
 func TestSnapshotNegativeCachingForMissingVM(t *testing.T) {
 	snap, _ := newSnapshotFixture(t,
 		"asb-gw-x-aaa|NotFound|\n", "")
+	stateFile := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(stateFile, []byte("NotFound"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASB_TEST_STATE", stateFile) // live GetVMState query also reports missing
 	_, err := snap.State(t.Context(), "asb-gw-x-aaa")
 	if err == nil {
 		t.Fatal("not-found must error")

@@ -213,7 +213,10 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		return nil
 	}
 	if err := growGuestDisks(ctx, env, st); err != nil {
-		Logf("warn guest disk grow failed (host VHDX resized; converges on the next successful resize/grow): %v", err)
+		// host VHDX already applied - the guest ext4 grow failed; surface it
+		// (audit fix: this used to be Logf-only, the user never warned that
+		// /data did not grow until the next successful grow)
+		env.Console.WriteWarning("host VHDX resized but the in-guest filesystem grow failed (converges on the next successful resize/grow): %v", err)
 	}
 	return nil
 }
@@ -437,6 +440,9 @@ func collectConfigFiles(root, prefix string, files map[string][]byte) error {
 func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string, snap *VMSnapshot) int {
 	manifest, _, err := agents.Load(env.StateRoot, ws.Agent)
 	if err != nil {
+		// F(audit): a silent return 1 left `asb run` failing with zero output;
+		// the error is the diagnosis (unknown agent / bad manifest) - print it.
+		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", ws.Agent, err)
 		return 1
 	}
 	agentHome := ws.AgentHomePath()
@@ -449,10 +455,11 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(ws.InVmPath), runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
-	// seedless clones keep the template hostname — the .mshome.net DNS name
+	// seedless clones keep the template hostname - the .mshome.net DNS name
 	// is unreliable for the transport (§04); dial the KVP-reported IP.
 	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
 	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(SSHInteractiveOpts(), "agent@"+target,
