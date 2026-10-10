@@ -577,34 +577,55 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
 	}
 	// The UNC must target the MGMT NIC (the host-facing path); the privnet
-	// IP in state is guest-side only (§04). Resolve via KVP; fall back to the
-	// .mshome.net name.
-	mgmtIP, _ := env.ResolveVMIP()(st.VMS.Sandbox.Name)
+	// IP in state is guest-side only (§04). ONE snapshot serves the IP
+	// resolution AND every SSH dial in this invocation (F: the flow used to
+	// spawn 3 Get-VMNetworkAdapter queries - one at the flow entry + one per
+	// GuestAdapter dial retry).
+	snap := ensureSnapshot(env, st, nil)
+	mgmtIP, ipErr := snap.IP(ctx, st.VMS.Sandbox.Name)
+	if ipErr != nil {
+		// degraded: the name-based UNC still works when DNS resolves; keep
+		// going but record why the IP fallback is unavailable (§debug)
+		Logf("mount mgmt-ip unavailable for %s (no IP fallback): %v", st.VMS.Sandbox.Name, ipErr)
+	}
+	resolver := snap.ResolveIP()
 	flow := &smbmount.MountFlow{
-		Guest:       &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}},
+		Guest:       &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: resolver}},
 		VMName:      st.VMS.Sandbox.Name,
 		SandboxIP:   mgmtIP,
 		Store:       &smbStore{env: env, scope: st.ID},
 		DriveLetter: drive,
+		Status:      env.ConsoleStatus(),
 	}
-	used, err := flow.Mount(ctx)
+	used, kind, err := flow.Mount(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "mapped %s → %s (share: \\\\%s.mshome.net\\data, user: agent)\n", st.VMS.Sandbox.Name, used, st.VMS.Sandbox.Name)
+	env.Console.Info("mapped %s → %s (share: %s via %s, user: agent)", st.VMS.Sandbox.Name, used, st.VMS.Sandbox.Name+".mshome.net/data", kind)
 	return nil
 }
 
-// unmountSandbox stops smbd + disconnects the drive (§16).
+// unmountSandbox stops smbd + disconnects the drive (§16). The letter
+// resolution rides the invocation snapshot (one spawn, shared with the
+// smbd-stop dial).
 func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
 	if st.VMS == nil {
 		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
 	}
 	flow := &smbmount.MountFlow{
-		Guest:  &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}},
+		Guest:  &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}},
 		VMName: st.VMS.Sandbox.Name,
+		Status: env.ConsoleStatus(),
 	}
-	return flow.Unmount(ctx, drive)
+	if err := flow.Unmount(ctx, drive); err != nil {
+		return err
+	}
+	if drive == "" {
+		env.Console.Info("smbd stopped (no mapped drive was given; nothing to disconnect)")
+	} else {
+		env.Console.Info("unmapped %s (smbd stopped)", drive)
+	}
+	return nil
 }
 
 // mountGuest adapts GuestAdapter to smbmount.GuestExec.

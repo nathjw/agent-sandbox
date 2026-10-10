@@ -260,3 +260,47 @@ namespace ACL — no elevation needed (§cli already accepts it; user nathanw is
 - PowerShell escaper: bareword charset tightened to `[A-Za-z0-9._\-\\/:]` (superset-safe vs §17 trigger list — `#`,`|`,parens now quote too); verified against real pwsh re-lex
 - Windows PowerShell 5.1 quirk retained in scripts: integration service by name `Time Synchronization`
 - PoC artifacts live in ~/.asb/poc; PoC VMs (poc-*) still on the host, untouched by asb
+
+## 2026-10-10 - agent-home relocation + mount/exec/UX fixes (in progress)
+
+- [ ] **T1. Relocate agent-home out of the repo tree** `/data/workspace/<name>/agent-home` →
+      `/data/.config/workspace/<name>/agent-home` (state must not live inside the synced git tree;
+      `.git/info/exclude` + staging-merge rationale disappear). Single helper for the path derivation
+      (currently 6+ inline string concats). Sites: create/steps.go:426; app/verbs.go:287,298,435
+      (incl. CLAUDE_USER_DIR), 331-334 (WorkspaceDelete must now rm BOTH paths); app/run.go:540;
+      cmd/asb/verbs_misc.go:111 (shell). WorkspaceNew mkdir: create `/data/.config/workspace` parent +
+      chown. Remove the `.git/info/exclude` agent-home line in sync_impl.go:131-139; fix stale comments
+      (sync_impl.go:107-111,123-124,162). Existing sandboxes: migrate dir on next run (move if old
+      exists + new empty, back-aside otherwise) — same oclink discipline as the opencode run shape.
+- [ ] **T2. Fix `asb exec` argv space-join mangling** (cmd/asb/verbs_misc.go:134):
+      `strings.Join(fwd, " ")` destroys quoting — `sh -c 'x'`, pipes, `\n` all break. Re-quote each
+      forwarded element with POSIXSingleQuote so argv boundaries survive (still one bash -lc line).
+      Regression test: multi-word + quoted + piped forwarded command renders intact.
+- [ ] **T3. Secret leak in push logs** (app/guest_adapter.go:339-341): pushed-content echoes file
+      content for any path without "secret" in it — `/root/.asb-smbpasswd` (the SMB password) is
+      logged verbatim. Redact: never log content for restricted paths (smbpasswd + anything flagged
+      RestrictedHostTmp); key the redaction off the same predicate as PushOpt, not a filename grep.
+- [ ] **T4. mount/unmount UX + single IP resolution + intermittent-67 fix**:
+      - Wrap mount/unmount in Console.Task spinner ("Mounting '<id>'" / "Unmounting '<id>'") with
+        status lines per sub-step (password → smbd → SMB connect); success line stays; timing printed.
+      - ONE IP resolution per invocation: mountSandbox resolves mgmtIP 3x today (mount.go has none —
+        the GuestAdapter's ResolveIP dials spawn Get-VMNetworkAdapter per SSH dial: 3 dials = 3 spawns).
+        Build a VMSnapshot (ensureSnapshot) and thread its ResolveIP into the GuestAdapter; reuse the
+        same IP for the SMB fallback UNC.
+      - Intermittent "MPR error 67" on the name-UNC (DNS flaky on Default Switch): the IP fallback only
+        fires when the FIRST Map fails AND SandboxIP != "" — but a transient name-resolution blip
+        should also retry; better: probe name resolvability once (cheap) and pick name-else-IP order
+        explicitly, plus one retry on 67 (53/67 are transient DNS/netpath, not auth). Surface which
+        UNC form succeeded (name vs IP) in the final line.
+      - unmount: resolve mapped letter via snapshot, not a fresh pwsh spawn; idempotent no-op prints
+        a clear "nothing mapped" line instead of silence.
+      - `mgmtIP, _ :=` swallowed error (app/verbs.go:582): log under --debug, don't silently skip
+        the IP fallback.
+- [ ] **T5. Verb-by-verb UX/logging/efficiency audit follow-ups** (audit report in-flight; fold
+      findings here: missing spinners, swallowed errors, redundant pwsh/SSH spawns across status/
+      stop/start/exec/shell/code/sync/secret/config/workspace verbs; complex paths new/build/gateway/
+      resize are OUT OF SCOPE for logic changes — feedback/logging only).
+- [ ] **T6. Specs + TASKS.md + e2e**: §01 constants table (agent-home path), §08:108, §10:63, §11:94-95,
+      §12:87-100 (provision order + delete two-path), §13:25-32, §15:110-113, §16 (mount UX + retry
+      contract), §21 changelog entries; prepare-disks.sh comments. e2e: assert agent-home at the new
+      location; mount suite updated for the retry contract.

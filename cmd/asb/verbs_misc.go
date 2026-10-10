@@ -633,17 +633,35 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 		if drive == "" {
 			drive = smbmount.HighestFreeDrive(driveTaken)
 		}
-		if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
+		var mounted bool
+		err := c.Task(fmt.Sprintf("Mounting sandbox '%s'", id), func(t *cli.TaskHandle) error {
+			if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
+				return err
+			}
+			mounted = true
+			return nil
+		})
+		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
+		_ = mounted
 		c.WriteLine("heavy IO guidance: builds/npm installs are faster in-VM ('asb code' / 'asb shell'); 'asb mount' is for host-editor/browse.")
 		return cli.ExitOK
 	}
-	if err := app.UnmountSandbox(ctxOf(), env, st, drive); err != nil {
+	var unmapped bool
+	err = c.Task(fmt.Sprintf("Unmounting sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		if err := app.UnmountSandbox(ctxOf(), env, st, drive); err != nil {
+			return err
+		}
+		unmapped = true
+		return nil
+	})
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
+	_ = unmapped
 	return cli.ExitOK
 }
 

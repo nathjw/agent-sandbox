@@ -177,6 +177,15 @@ func (e *Env) ResolveVMIPSnapshot(vmName string) func(string) (string, error) {
 	return snap.ResolveIP()
 }
 
+// ConsoleStatus returns a safe status-line callback for sub-step progress
+// (nil when no console is wired - flows stay test-friendly).
+func (e *Env) ConsoleStatus() func(format string, args ...any) {
+	if e.Console == nil {
+		return nil
+	}
+	return e.Console.Info
+}
+
 // globalEnvStateRoot is set by ResolveEnv (agent-seed helper reads it; the
 // CLI is single-invocation so a package-level is safe).
 var globalEnvStateRoot string

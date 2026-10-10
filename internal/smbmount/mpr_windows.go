@@ -118,7 +118,6 @@ func Map(unc, drive, user, password string) (string, error) {
 	}
 	return windows.UTF16ToString(buf[:bufSize]), nil
 }
-
 // Unmap disconnects a drive letter (fForce=true, §16).
 func Unmap(drive string) error {
 	name, err := windows.UTF16PtrFromString(drive)
@@ -147,17 +146,30 @@ const (
 )
 
 func mprError(code int, target string) error {
+	var msg string
 	switch code {
 	case errCredConflict:
-		return fmt.Errorf("credentials conflict for %s - disconnect with 'net use \\\\%s /delete' and retry", target, hostOf(uncOf(target)))
-	case errBadNetName:
-		return fmt.Errorf("network path not found: %s (is the sandbox running with smbd enabled?)", target)
+		msg = fmt.Sprintf("credentials conflict for %s - disconnect with 'net use \\\\%s /delete' and retry", target, hostOf(uncOf(target)))
+	case errBadNetName, 53, 67, 121, 1231:
+		// netpath/name-resolution family - transient candidates (§16 retry)
+		msg = fmt.Sprintf("network path not found: %s (MPR error %d; is the sandbox running with smbd enabled?)", target, code)
 	case errLogonFailure, errInvalidPass:
-		return fmt.Errorf("SMB authentication rejected for %s (MPR error %d) - mount re-applies the guest smbpasswd; delete stale credentials with 'net use \\\\%s /delete' and retry", target, code, hostOf(uncOf(target)))
+		msg = fmt.Sprintf("SMB authentication rejected for %s (MPR error %d) - mount re-applies the guest smbpasswd; delete stale credentials with 'net use \\\\%s /delete' and retry", target, code, hostOf(uncOf(target)))
 	default:
-		return fmt.Errorf("SMB connect failed (MPR error %d)", code)
+		msg = fmt.Sprintf("SMB connect failed (MPR error %d)", code)
 	}
+	return &MPRError{Code: code, Target: target, Message: msg}
 }
+
+// MPRError carries the raw MPR/Win32 code so callers can classify failures
+// (transient netpath blips vs definitive auth) without parsing strings.
+type MPRError struct {
+	Code    int
+	Target  string
+	Message string
+}
+
+func (e *MPRError) Error() string { return e.Message }
 
 func hostOf(unc string) string {
 	for i := 0; i < len(unc); i++ {
