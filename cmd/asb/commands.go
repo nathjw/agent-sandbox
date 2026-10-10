@@ -81,7 +81,7 @@ func newBuildCmd() *cobra.Command {
 func newListCmd() *cobra.Command {
 	c := gateFree(&cobra.Command{
 		Use:   "list",
-		Short: "list sandboxes (works without Hyper-V)",
+		Short: "list sandboxes",
 		Args:  cobra.NoArgs,
 	})
 	c.Flags().Bool("json", false, "machine-readable output")
@@ -159,7 +159,7 @@ func newWorkspaceCmd() *cobra.Command {
 	}
 	list := gateFree(&cobra.Command{
 		Use:   "list [<id>]",
-		Short: "list a sandbox's workspaces (works without Hyper-V)",
+		Short: "list a sandbox's workspaces",
 		Args:  cobra.MaximumNArgs(1),
 	})
 	list.RunE = runVerb(verbWorkspaceList)
@@ -419,7 +419,7 @@ func newSyncCmd() *cobra.Command {
 func newSecretCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "secret",
-		Short: "credential store + gateway injection bindings (works without Hyper-V)",
+		Short: "credential store + gateway injection bindings",
 		RunE:  parentRun,
 	}
 	add := &cobra.Command{

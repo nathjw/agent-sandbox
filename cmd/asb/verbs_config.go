@@ -15,7 +15,7 @@ import (
 func newConfigCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "centralize your profiles/agents in a git repo (works without Hyper-V)",
+		Short: "centralize your profiles/agents in a git repo",
 		Long: `Centralize your asb configuration in a git repo.
 
 The repo must have agents/ and profiles/ folders at its root (on main).
