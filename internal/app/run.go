@@ -557,24 +557,32 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 
 // agentHomeMigrationScript builds the guest script that relocates a legacy
 // agent home (§01 relocation of 2026-10-10). Pure function for testability.
+//
+// Three cases:
+//   - old absent (post-relocation sandbox): no-op, one cheap test.
+//   - new empty: move old→new wholesale (the common first-migration path).
+//   - new non-empty (recreate re-seeded it before this ran): MERGE - move
+//     each old top-level entry that does not exist in new (state dirs like
+//     opencode-state/ arrive intact; seed files the fresh push already
+//     replaced stay), then remove the old dir. Backing the whole old dir
+//     aside here would orphan persisted agent state behind a backup dir.
 func agentHomeMigrationScript(oldHome, newHome string) string {
 	q := guest.POSIXSingleQuote
 	return fmt.Sprintf(
-		"if [ -d %s ] && [ ! -L %s ]; then if [ -z \"$(ls -A %s 2>/dev/null)\" ]; then mkdir -p $(dirname %s) && mv %s %s && chown -R agent:agent $(dirname %s); else mv %s %s/rootfs-backup-$(date +%%s)-agent-home; fi; fi",
+		"if [ -d %s ] && [ ! -L %s ]; then if [ -z \"$(ls -A %s 2>/dev/null)\" ]; then mkdir -p $(dirname %s) && mv %s %s && chown -R agent:agent $(dirname %s); else for e in %s/* %s/.[!.]*; do [ -e \"$e\" ] || continue; b=$(basename \"$e\"); if [ ! -e %s/$b ]; then mv \"$e\" %s/$b; fi; done; rm -rf %s; fi; fi",
 		q(oldHome), q(oldHome),
 		q(newHome),
 		q(newHome), q(oldHome), q(newHome),
 		q(newHome),
-		q(oldHome), q(newHome))
+		q(oldHome), q(oldHome),
+		q(newHome), q(newHome),
+		q(oldHome))
 }
 
 // migrateAgentHome moves a pre-relocation agent home into the new location
-// (§01 change of 2026-10-10). Same discipline as the opencode run-shape
-// oclink: move only when the old dir exists and is NOT the new path; when
-// the new location already has content, back the old one aside instead of
-// merging (a fresh VM rootfs must never clobber persisted state). Idempotent:
-// a sandbox provisioned after the relocation has no old dir and pays one
-// cheap `test -e`.
+// (§01 change of 2026-10-10). Same three-case contract as the script builder
+// above (no-op / wholesale move / selective merge); idempotent: a sandbox
+// provisioned after the relocation has no old dir and pays one cheap `test`.
 func migrateAgentHome(ctx context.Context, sb *GuestAdapter, ws *state.Workspace) error {
 	oldHome := ws.InVmPath + "/agent-home"
 	newHome := ws.AgentHomePath()
