@@ -675,6 +675,14 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 // join (F-36-adjacent: a bare space-join collapsed `sh -c 'a; b'` payloads
 // into bare words - pipes, quoting and `\n` never reached the guest).
 func renderExecCommand(fwd []string) string {
+	// One forwarded element = a whole command LINE (legacy contract: the
+	// guest shell parses it - `asb exec -- sh -c '...'`, pipes, ;, \n all
+	// work). Multiple elements = argv words (F: the bare space-join destroyed
+	// argv boundaries) - POSIX-quote each so the user's shell-provided
+	// boundaries survive the shape-2 join.
+	if len(fwd) == 1 {
+		return fwd[0]
+	}
 	quoted := make([]string, len(fwd))
 	for i, a := range fwd {
 		quoted[i] = guest.POSIXSingleQuote(a)

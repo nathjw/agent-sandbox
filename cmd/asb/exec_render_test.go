@@ -51,13 +51,16 @@ func TestRenderExecCommandQuotesEachElement(t *testing.T) {
 			}
 		})
 	}
-	// invariant: every element stays individually quoted - a re-split on the
-	// joined line must reproduce the original argv (POSIX single-quote is
-	// round-trip safe by construction).
+	// invariant: the joined line starts with the first element quoted
 	fwd := []string{"sh", "-c", "echo hi; printf '%s\\n' x"}
 	line := renderExecCommand(fwd)
 	if !strings.HasPrefix(line, "'sh'") {
 		t.Errorf("first element not quoted: %s", line)
+	}
+	// single-element contract: rides raw (a whole command line the guest
+	// shell parses - `asb exec -- sh -c '...'` style)
+	if got := renderExecCommand([]string{"sh -c 'echo hi; ls'"}); got != "sh -c 'echo hi; ls'" {
+		t.Errorf("single element must ride raw, got %q", got)
 	}
 	_ = guest.POSIXSingleQuote // keep the import pinned (the contract it implements)
 }
