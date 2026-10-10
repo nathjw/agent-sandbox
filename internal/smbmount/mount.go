@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -50,6 +51,29 @@ func (f *MountFlow) statusf(format string, args ...any) {
 // WNetUseConnectionW. Returns the mapped drive letter + which UNC form
 // won (name vs IP - surfaced to the user, §16 mount UX).
 func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
+	// Idempotency gate FIRST (§16): an alive mapping short-circuits BEFORE
+	// any guest work (no SSH dials, no smbpasswd round-trip). Stale mappings
+	// get reconnected in place below.
+	nameUNC0 := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
+	ipUNC0 := ""
+	if f.SandboxIP != "" {
+		ipUNC0 = fmt.Sprintf(`\\%s\data`, f.SandboxIP)
+	}
+	for _, gate := range []struct {
+		unc, kind string
+	}{{nameUNC0, "name"}, {ipUNC0, "ip"}} {
+		if gate.unc == "" {
+			continue
+		}
+		if existing := ResolveDriveByRemote(gate.unc); existing != "" {
+			if MappedOK(existing) {
+				f.statusf("already mounted on %s (nothing to do)", existing)
+				return existing, gate.kind, nil
+			}
+			f.statusf("reconnecting stale mapping on %s", existing)
+			_ = UnmapFor(gate.unc, existing)
+		}
+	}
 	f.statusf("preparing guest credentials (smbpasswd)")
 	// per-sandbox password: 24 chars from the §16 charset, crypto-random;
 	// regenerate when the store lacks one (smbpasswd -a updates the entry)
@@ -79,15 +103,19 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	if exit != 0 {
 		return "", "", fmt.Errorf("smbd enable exit %d: %s", exit, stderr)
 	}
-	// host side (§16 mount UX): try the user-facing .mshome.net name first;
-	// a transient name-resolution/netpath failure (53/67 - the Default
-	// Switch DNS is flaky at cold-VPN moments) retries once, then falls
-	// back to the KVP IP before giving up.
+	// host side (§16 mount UX): idempotency gate FIRST - already mapped and
+	// alive → report the existing letter, zero guest/host work. Then try the
+	// user-facing .mshome.net name; a transient name-resolution/netpath
+	// failure (53/67 - the Default Switch DNS is flaky at cold-VPN moments)
+	// retries with escalating backoff, then falls back to the KVP IP. A name
+	// that cannot resolve at all (e.g. NRPT rule absent on this host) is
+	// SKIPPED after the first verdict rather than burned twice.
 	nameUNC := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
 	ipUNC := ""
 	if f.SandboxIP != "" {
 		ipUNC = fmt.Sprintf(`\\%s\data`, f.SandboxIP)
 	}
+
 	// candidate list: name first (the user-facing path), IP as fallback
 	candidates := []struct {
 		unc  string
@@ -99,29 +127,46 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 			kind string
 		}{ipUNC, "ip"})
 	}
+	// escalating retry budget: transient SMB blips (SMB client reconnect,
+	// Default-Switch DNS settling) resolve within seconds; 4 attempts per
+	// candidate × ~2s/4s/6s waits ≈ up to ~24s before the IP fallback.
+	waits := []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second}
 	var lastErr error
 	for _, cand := range candidates {
-		// one transient-failure retry per candidate (67/53 blips resolve
-		// within a second; the user should not have to re-run)
-		for attempt := 0; attempt < 2; attempt++ {
+		for attempt := 0; attempt <= len(waits); attempt++ {
+			// resolvability gate: a name-UNC whose host does not resolve
+			// fails 67/53 instantly and deterministically - probing it twice
+			// is pure waste (audit: 2 name attempts + sleeps burned on a
+			// host with no mshome.net DNS). One gate probe, skip on verdict.
+			if cand.kind == "name" && !nameResolvable(f.VMName+".mshome.net") {
+				f.statusf("skipping %s (host name does not resolve on this machine)", displayUNC(cand.unc))
+				break
+			}
 			f.statusf("connecting %s (SMB)", displayUNC(cand.unc))
 			used, err := Map(cand.unc, f.DriveLetter, "agent", pw)
 			if err == nil {
 				return used, cand.kind, nil
 			}
 			lastErr = err
-			if !isTransientSMBError(err) || attempt == 1 {
+			if !isTransientSMBError(err) || attempt == len(waits) {
 				break
 			}
 			f.statusf("retrying %s (transient SMB failure)", displayUNC(cand.unc))
 			select {
 			case <-ctx.Done():
 				return "", "", ctx.Err()
-			case <-time.After(time.Second):
+			case <-time.After(waits[attempt]):
 			}
 		}
 	}
 	return "", "", lastErr
+}
+
+// nameResolvable probes whether the host name resolves (DNS/NRPT gate for
+// the name-based UNC). Cheap single lookup; false on any resolution error.
+func nameResolvable(host string) bool {
+	addrs, err := net.LookupHost(host)
+	return err == nil && len(addrs) > 0
 }
 
 // displayUNC masks the UNC for status lines (keep it short: host+share).
@@ -139,19 +184,79 @@ func isTransientSMBError(err error) bool {
 	return false
 }
 
-// Unmount stops smbd (leave disabled; state remains, §16) and disconnects
-// the drive when one is given.
+// Unmount stops smbd (leave disabled; state remains, §16), then disconnects
+// every mapping this sandbox owns. drive (nullable) is an explicit letter;
+// when empty, BOTH UNC forms (name + IP) are enumerated via MPR - the last
+// mount may have connected through either (audit/UX: the Get-SmbMapping
+// name-keyed lookup missed IP-formed mappings entirely, and forced cancels
+// are verified per §16 so no ghosted Explorer entries survive).
 func (f *MountFlow) Unmount(ctx context.Context, drive string) error {
 	f.statusf("stopping smbd in the sandbox")
 	body := "sudo systemctl stop smbd"
 	if _, _, _, err := f.Guest.ExecRoot(ctx, body, 30*time.Second); err != nil {
 		return err
 	}
-	if drive != "" {
-		f.statusf("disconnecting %s", drive)
-		return Unmap(drive)
+	nameUNC := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
+	ipUNC := ""
+	if f.SandboxIP != "" {
+		ipUNC = fmt.Sprintf(`\\%s\data`, f.SandboxIP)
 	}
-	return nil
+	var lastErr error
+	disconnect := func(drive, remote string) {
+		if drive == "" && remote == "" {
+			return
+		}
+		f.statusf("disconnecting %s", driveLabel(drive, remote))
+		if err := UnmapFor(remote, drive); err != nil {
+			lastErr = err
+		}
+	}
+	if drive != "" {
+		// explicit letter: cancel it plus its remote (whichever form it is)
+		remote := nameUNC
+		if r, err := driveRemote(drive); err == nil && r != "" {
+			remote = r
+		}
+		disconnect(drive, remote)
+		return lastErr
+	}
+	// no explicit letter: sweep both UNC forms' letters + the deviceless
+	// connection records themselves. The cancel of one record can briefly
+	// wedge the enumeration of another (observed live: a Disconnected letter
+	// survives the first pass and clears on the second), so re-sweep until
+	// both forms are gone (bounded).
+	for round := 0; round < 3; round++ {
+		remaining := false
+		for _, remote := range []string{nameUNC, ipUNC} {
+			if remote == "" {
+				continue
+			}
+			if d := ResolveDriveByRemote(remote); d != "" {
+				remaining = true
+				disconnect(d, remote)
+			} else {
+				// deviceless connection record (mapped without a letter)
+				disconnect("", remote)
+			}
+		}
+		if !remaining {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return lastErr
+}
+
+// driveLabel renders a status label for a disconnect step.
+func driveLabel(drive, remote string) string {
+	if drive != "" {
+		return drive
+	}
+	return displayUNC(remote)
 }
 
 // smbPasswordCharset is the §16 alphabet.

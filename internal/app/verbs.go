@@ -621,21 +621,24 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 
 // unmountSandbox stops smbd + disconnects the drive (§16). The letter
 // resolution rides the invocation snapshot (one spawn, shared with the
-// smbd-stop dial).
+// smbd-stop dial); the mapped-letter discovery is MPR-side (no spawn).
 func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
 	if st.VMS == nil {
 		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
 	}
+	snap := ensureSnapshot(env, st, nil)
+	mgmtIP, _ := snap.IP(ctx, st.VMS.Sandbox.Name)
 	flow := &smbmount.MountFlow{
-		Guest:  &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}},
-		VMName: st.VMS.Sandbox.Name,
-		Status: env.ConsoleStatus(),
+		Guest:     &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: snap.ResolveIP()}},
+		VMName:    st.VMS.Sandbox.Name,
+		SandboxIP: mgmtIP,
+		Status:    env.ConsoleStatus(),
 	}
 	if err := flow.Unmount(ctx, drive); err != nil {
 		return err
 	}
 	if drive == "" {
-		env.Console.Info("smbd stopped (no mapped drive was given; nothing to disconnect)")
+		env.Console.Info("unmounted '%s' (smbd stopped; every mapping for this sandbox disconnected)", st.ID)
 	} else {
 		env.Console.Info("unmapped %s (smbd stopped)", drive)
 	}
@@ -697,19 +700,4 @@ func teardownOrphanVMs(ctx context.Context, svc *hyperv.Service, id string) erro
 // string (' doubled).
 func psSingleQuoteArg(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
-}
-
-// ResolveMappedDrive looks up the drive letter currently mapped to the UNC
-// (§16 `vm unmount` lookup, Get-SmbMapping via the embedded
-// resolve-local-path.ps1). No mapping → "" (the unmount stays idempotent).
-func ResolveMappedDrive(unc string) string {
-	raw, err := hyperv.LoadScript("scripts/windows/resolve-local-path.ps1")
-	if err != nil {
-		return ""
-	}
-	out, err := hyperv.NewRunner().Run(context.Background(), raw, unc)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
 }

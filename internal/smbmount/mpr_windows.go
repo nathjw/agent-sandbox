@@ -6,6 +6,8 @@ package smbmount
 
 import (
 	"fmt"
+	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -29,11 +31,12 @@ const (
 )
 
 var (
-	modmpr                       = windows.NewLazySystemDLL("mpr.dll")
-	procWNetUseConnectionW       = modmpr.NewProc("WNetUseConnectionW")
-	procWNetAddConnection2W      = modmpr.NewProc("WNetAddConnection2W")
-	procWNetCancelConn2W         = modmpr.NewProc("WNetCancelConnection2W")
-	procWNetGetLastErrorW        = modmpr.NewProc("WNetGetLastErrorW")
+	modmpr                  = windows.NewLazySystemDLL("mpr.dll")
+	procWNetUseConnectionW  = modmpr.NewProc("WNetUseConnectionW")
+	procWNetAddConnection2W = modmpr.NewProc("WNetAddConnection2W")
+	procWNetCancelConn2W    = modmpr.NewProc("WNetCancelConnection2W")
+	procWNetGetConnectionW  = modmpr.NewProc("WNetGetConnectionW")
+	procWNetGetLastErrorW   = modmpr.NewProc("WNetGetLastErrorW")
 )
 
 // Map connects \\host\share → drive letter with user + password.
@@ -118,19 +121,109 @@ func Map(unc, drive, user, password string) (string, error) {
 	}
 	return windows.UTF16ToString(buf[:bufSize]), nil
 }
-// Unmap disconnects a drive letter (fForce=true, §16).
-func Unmap(drive string) error {
+// ResolveDriveByRemote returns the local drive letter currently mapped to
+// the given remote UNC (idempotency gate for mount: WNetGetConnectionW on a
+// deviceless remote name is unreliable, so enumerate candidate letters and
+// ask each what it points at). Empty = not mapped.
+func ResolveDriveByRemote(unc string) string {
+	for c := byte('Z'); c >= 'D'; c-- {
+		drive := string(rune(c)) + ":"
+		name, err := driveRemote(drive)
+		if err == nil && strings.EqualFold(name, unc) {
+			return drive
+		}
+	}
+	return ""
+}
+
+// driveRemote asks MPR what a mapped letter points at.
+func driveRemote(drive string) (string, error) {
 	name, err := windows.UTF16PtrFromString(drive)
 	if err != nil {
-		return err
+		return "", err
 	}
-	ret, _, _ := procWNetCancelConn2W.Call(
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	ret, _, _ := procWNetGetConnectionW.Call(
 		uintptr(unsafe.Pointer(name)),
-		0, // dwFlags
-		1, // fForce: true
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&n)),
 	)
 	if ret != 0 {
-		return mprError(int(ret), drive)
+		return "", fmt.Errorf("WNetGetConnectionW %s: %d", drive, ret)
+	}
+	return windows.UTF16ToString(buf[:n]), nil
+}
+
+// MappedOK probes whether an existing mapping is alive (a disconnected
+// mapping still lists but fails to serve files). Cheap: open the share
+// root directory.
+func MappedOK(drive string) bool {
+	if drive == "" {
+		return false
+	}
+	root := `\\?\` + drive + `\`
+	h, err := windows.CreateFile(
+		windows.StringToUTF16Ptr(root),
+		windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS, // open a directory
+		0,
+	)
+	if err != nil {
+		return false
+	}
+	_ = windows.CloseHandle(h)
+	return true
+}
+
+// Unmap disconnects a drive letter (fForce=true, §16).
+//
+// Windows MPR caveat (observed live): when the underlying transport is dead
+// (smbd stopped, VM off), WNetCancelConnection2W on the letter can return
+// success while the letter stays allocated and Explorer keeps showing the
+// ghosted mapping. So: cancel by letter AND by the remote name (deviceless
+// connection record), then VERIFY the letter is really gone; retry the
+// forced cancel before reporting failure.
+func Unmap(drive string) error {
+	return UnmapFor("", drive)
+}
+
+// UnmapFor disconnects a drive plus (optionally) the deviceless connection
+// to remote, verifying the letter is gone. remote may be empty.
+func UnmapFor(remote, drive string) error {
+	cancel := func(local *uint16, remoteName *uint16) {
+		_, _, _ = procWNetCancelConn2W.Call(
+			uintptr(unsafe.Pointer(local)),
+			uintptr(unsafe.Pointer(remoteName)),
+			1, // fForce: true
+		)
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var localPtr, remotePtr *uint16
+		if drive != "" {
+			localPtr, _ = windows.UTF16PtrFromString(drive)
+		}
+		if remote != "" {
+			remotePtr, _ = windows.UTF16PtrFromString(remote)
+		}
+		// WNetCancelConnection2W(lpName, dwFlags, fForce): lpName is EITHER a
+		// local device OR a remote name - two calls cover both records.
+		cancel(localPtr, nil)
+		cancel(nil, remotePtr)
+		// verify: the letter must no longer resolve to a remote
+		if drive == "" {
+			return nil
+		}
+		if r, err := driveRemote(drive); err != nil || r == "" {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if r, err := driveRemote(drive); err == nil && r != "" {
+		return mprError(2250, drive) // still mapped after forced cancels
 	}
 	return nil
 }

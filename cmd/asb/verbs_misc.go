@@ -626,13 +626,11 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	drive := smbmount.NormalizeDrive(flagString(cmd, "drive"))
-	if verb == "unmount" && drive == "" {
-		// §16: unmount without --drive resolves the currently-mapped letter
-		// from the UNC via Get-SmbMapping (embedded resolve-local-path.ps1);
-		// nothing mapped → idempotent no-op (still stops smbd guest-side).
-		unc := fmt.Sprintf("\\\\%s.mshome.net\\data", st.VMS.Sandbox.Name)
-		drive = app.ResolveMappedDrive(unc)
-	}
+	// §16 (2026-10-10): unmount without --drive needs NO letter resolution
+	// here - the flow sweeps BOTH UNC forms (name + IP) via MPR enumeration
+	// and disconnects every mapping it finds (the old Get-SmbMapping name-
+	// keyed lookup missed IP-formed mappings entirely, leaving ghosted
+	// Explorer entries behind).
 	if verb == "mount" {
 		if drive == "" {
 			drive = smbmount.HighestFreeDrive(driveTaken)
