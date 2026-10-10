@@ -2,9 +2,12 @@ package vmfactory
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"asb/internal/hyperv"
@@ -17,22 +20,79 @@ import (
 // canned output (hyperv.SetRunnerBinaryForTests seam), so the full sweep —
 // protection logic included — runs on any OS.
 
-const stubPwsh = `#!/bin/sh
-body="$*"
-case "$body" in
-  *"Get-VHD"*)
-    # print each recorded "clone|parent" pair (one per line)
-    [ -f "$ASB_TEST_PARENTS" ] && cat "$ASB_TEST_PARENTS"
-    ;;
-  *"Get-VM |"*)
-    [ -f "$ASB_TEST_VMS" ] && cat "$ASB_TEST_VMS"
-    ;;
-  *Remove-VM*)
-    echo "$body" >> "$ASB_TEST_VMREMOVALS"
-    ;;
-esac
-exit 0
+const stubPwshGo = `package main
+
+import (
+	"os"
+	"strings"
+)
+
+func main() {
+	body := strings.Join(os.Args[1:], " ")
+	switch {
+	case strings.Contains(body, "Get-VHD"):
+		if p, ok := os.LookupEnv("ASB_TEST_PARENTS"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	case strings.Contains(body, "Get-VM |"):
+		if p, ok := os.LookupEnv("ASB_TEST_VMS"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	}
+	if strings.Contains(body, "Remove-VM") {
+		if p, ok := os.LookupEnv("ASB_TEST_VMREMOVALS"); ok {
+			f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err == nil {
+				f.WriteString(body + "\n")
+				f.Close()
+			}
+		}
+	}
+}
 `
+
+// stubBinary builds the Go stub ONCE per test-binary run (shared across
+// sweep tests). The sh stub was not executable as a Win32 application and
+// cmd batch cannot carry the multi-line -Command argv; a Go stub runs
+// everywhere Go runs.
+var stubOnce struct {
+	sync.Once
+	path string
+	err  error
+}
+
+func stubBinary(t *testing.T) string {
+	t.Helper()
+	stubOnce.Do(func() {
+		// NOT t.TempDir(): the first test's cleanup would delete the binary
+		// while later tests in the same run still need it.
+		dir, err := os.MkdirTemp("", "asb-sweep-stub")
+		if err != nil {
+			stubOnce.err = err
+			return
+		}
+		src := filepath.Join(dir, "stub_main.go")
+		if err := os.WriteFile(src, []byte(stubPwshGo), 0o644); err != nil {
+			stubOnce.err = err
+			return
+		}
+		out := filepath.Join(dir, "stub.exe")
+		cmd := exec.Command("go", "build", "-o", out, src)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			stubOnce.err = fmt.Errorf("go build stub: %w: %s", err, b)
+			return
+		}
+		stubOnce.path = out
+	})
+	if stubOnce.err != nil {
+		t.Fatalf("stub build: %v", stubOnce.err)
+	}
+	return stubOnce.path
+}
 
 type sweepFixture struct {
 	t       *testing.T
@@ -51,10 +111,7 @@ func newSweepFixture(t *testing.T, ids ...string) *sweepFixture {
 	if err := os.MkdirAll(tplDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stub := filepath.Join(t.TempDir(), "asb-test-pwsh-stub.sh")
-	if err := os.WriteFile(stub, []byte(stubPwsh), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	stub := stubBinary(t)
 	reset := hyperv.SetRunnerBinaryForTests(stub)
 	t.Cleanup(reset)
 	f := &sweepFixture{
@@ -98,7 +155,8 @@ func (f *sweepFixture) sweep() error {
 	return f.builder.SweepTemplates(context.Background(), bi)
 }
 
-func (f *sweepFixture) writeTemplate(liveName string) {	f.t.Helper()
+func (f *sweepFixture) writeTemplate(liveName string) {
+	f.t.Helper()
 	for _, suffix := range []string{".vhdx", "-seed.iso"} {
 		if err := os.WriteFile(filepath.Join(f.tplDir, liveName+suffix), []byte("x"), 0o644); err != nil {
 			f.t.Fatal(err)
