@@ -42,11 +42,24 @@
   mount retried once (self-healing; no manual `net use X: /delete` needed).
   The final line reports which UNC form won (`via name` / `via ip`).
 - UX (2026-10-10): mount/unmount run under the Console task spinner with
-  per-sub-step status lines (credentials → smbd → SMB connect); ONE
+  per-sub-step status lines (credentials -> smbd -> SMB connect); ONE
   invocation-scoped `VMSnapshot` serves the mgmt-IP resolution AND both
-  guest SSH dials (the old flow spawned 3 Get-VMNetworkAdapter queries);
-  unmount prints an explicit no-mapping line when there was nothing to
-  disconnect (idempotent no-op is visible, not silent).
+  guest SSH dials (the old flow spawned 3 Get-VMNetworkAdapter queries).
+- Idempotency (2026-10-10): `mount` checks MPR for an existing mapping of
+  EITHER UNC form BEFORE any guest work; an ALIVE mapping short-circuits
+  ("already mounted on X:", zero SSH dials) and a STALE one (transport dead)
+  is disconnected in place and remounted. `unmount` sweeps BOTH UNC forms
+  (name + IP) via MPR enumeration - the old Get-SmbMapping name-keyed lookup
+  missed IP-formed mappings, which is what left ghosted Explorer entries.
+  Disconnect = forced `WNetCancelConnection2W` on the letter AND the remote
+  name (both connection records), VERIFIED gone (bounded re-sweep; the cancel
+  of one record can briefly wedge the enumeration of another - observed live).
+  Unmount of a not-mapped sandbox is a visible no-op.
+- Retry budget (2026-10-10): transient failures get an escalating schedule
+  (2s/4s/6s, 4 attempts per candidate) instead of a single retry; a name host
+  that does not resolve at all is skipped after one DNS probe (the
+  `.mshome.net` name is NRPT-dependent and absent on some hosts - burning
+  retries on it was pure waste).
 - Go: declare `WNetUseConnectionW` / `WNetAddConnection2W` /
   `WNetCancelConnection2W` from `mpr.dll` via
   `golang.org/x/sys/windows` NewLazySystemDLL + syscall.NETRESOURCE struct.
