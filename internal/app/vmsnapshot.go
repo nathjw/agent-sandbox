@@ -108,21 +108,50 @@ func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 		// transient runner failure should retry on the next lookup
 		return "", err
 	}
-	// empty IP on a live query: negative-cache only when the VM is confirmed
-	// non-Running (same rule as the batch snapshot above)
+	// Empty IP on a live query: negative-cache only when the LIVE-QUERIED
+	// state is confirmed non-Running (same rule as the batch snapshot above).
+	// The verdict is taken BEFORE the entry is written — see
+	// noteEmptyIPVerdict (audit fix 2026-10-10).
+	if ip == "" {
+		s.noteEmptyIPVerdict(ctx, name)
+		return "", errNoCachedIP(name)
+	}
 	s.mu.Lock()
 	entry := s.byName[name]
 	entry.Found = true
 	entry.IP = ip
-	if ip == "" && entry.State != hyperv.VMRunning {
-		entry.IPChecked = true
-	}
 	s.byName[name] = entry
 	s.mu.Unlock()
-	if ip == "" {
-		return "", errNoCachedIP(name)
-	}
 	return ip, nil
+}
+
+// noteEmptyIPVerdict records the negative-cache verdict for a live-queried
+// EMPTY IP (query succeeded, adapter reported none): IPChecked is set ONLY
+// when the fresh state (State() live-queries and caches) is confirmed
+// non-Running. A Running VM with no IP yet is booting/KVP-lagging and must
+// stay re-queryable (the start-then-dial contract, §04); a FAILED state
+// query also stays re-queryable (transient runner failure — same policy as
+// the IP query itself). The verdict runs BEFORE the entry is written:
+// State() returns the cached state whenever Found is set, so writing
+// Found:true (zero State on the miss path) first would make the verdict's
+// own state query cache-hit "" and negative-cache a booting VM — the exact
+// bug this path exists to prevent.
+func (s *VMSnapshot) noteEmptyIPVerdict(ctx context.Context, name string) {
+	cacheable := s.emptyIPNegativeCacheable(ctx, name) // live-queries + caches state
+	s.mu.Lock()
+	entry := s.byName[name]
+	entry.Found = true
+	entry.IP = ""
+	entry.IPChecked = cacheable
+	s.byName[name] = entry
+	s.mu.Unlock()
+}
+
+// emptyIPNegativeCacheable live-queries the VM state and reports whether an
+// empty-IP result may be negative-cached: only a confirmed non-Running VM.
+func (s *VMSnapshot) emptyIPNegativeCacheable(ctx context.Context, name string) bool {
+	st, err := s.State(ctx, name)
+	return err == nil && st != hyperv.VMRunning
 }
 
 // Exists reports VM presence (cache hit; miss = live probe).

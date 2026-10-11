@@ -202,3 +202,16 @@ func TestParseAllowEntryValid(t *testing.T) {
 		}
 	}
 }
+
+func TestValidHostname(t *testing.T) {
+	for _, ok := range []string{"x.com", "host.agent-sbx.internal", "a", "a-b.c.d"} {
+		if !ValidHostname(ok) {
+			t.Errorf("ValidHostname(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{"", "x y", "x\ny", `x"y`, "*.x.com", "x:8080", "x_y"} {
+		if ValidHostname(bad) {
+			t.Errorf("ValidHostname(%q) = true, want false", bad)
+		}
+	}
+}

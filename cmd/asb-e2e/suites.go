@@ -189,8 +189,12 @@ func runCore(h *e2e.Harness) {
 		h.Failf("vm run -w missing: exit %d (want non-zero + 'does not exist')", er2.Exit)
 	}
 
-	// --- warm run gates: 2nd run re-pushes nothing ---
-	// fingerprint the secret include mtime + allowlist mtime on the gateway
+	// --- warm run gates: unchanged policy re-pushes nothing ---
+	// fingerprint the secret include mtime + allowlist mtime on the gateway.
+	// §11: BOTH includes are hash-gated (secret = canonical secret hash,
+	// allowlist = sha256(httpBody + NUL + dnsBody)) — pushed only when the
+	// rendered body changed. Re-push-on-change is covered by the network
+	// suite's allowlist edit cycle (profile edit → run → 200/403).
 	gwIP := gatewayMgmtIP(h)
 	gw := func(body string) (int, string) {
 		res := sshGuest(h, gwIP, body)
@@ -209,8 +213,8 @@ func runCore(h *e2e.Harness) {
 	if secretM1 != secretM2 && secretM2 != secretM3 {
 		h.Failf("secret.conf mtime changed on every run (%s→%s→%s) — hash gates should skip", secretM1, secretM2, secretM3)
 	}
-	if allowM1 == allowM2 || allowM2 == allowM3 {
-		h.Failf("allowlist.conf mtime NOT refreshed per run (%s,%s,%s) — re-pushed every run", allowM1, allowM2, allowM3)
+	if allowM1 != allowM2 || allowM2 != allowM3 {
+		h.Failf("allowlist.conf mtime changed across unchanged warm runs (%s,%s,%s) — the §11 allowlist hash gate should skip", allowM1, allowM2, allowM3)
 	}
 
 	// --- vm ssh: block print + --write idempotent ---

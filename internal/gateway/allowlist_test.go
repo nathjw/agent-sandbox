@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,76 @@ func TestRenderAllowlistSquidShape(t *testing.T) {
 	}
 	if !strings.Contains(out, ".host.com") {
 		t.Errorf("wildcard → .host rewrite missing:\n%s", out)
+	}
+}
+
+// Cross-group wildcard/exact overlap: Squid's dstdomain tree is GLOBAL —
+// a wildcard in one port group + a covered exact in another renders BOTH
+// forms and squid -k parse FATALs ("'X' is a subdomain of 'Y'"), which
+// validate-before-swap turns into a permanent VALIDATE_FAILED. Render must
+// fail loudly, naming both entries (never silently pick a form — either
+// resolution would widen or narrow policy).
+func TestRenderAllowlistCrossGroupOverlapErrors(t *testing.T) {
+	cases := []struct {
+		name        string
+		entries     []string
+		wantCovered string
+		wantCoverer string
+	}{
+		{"apex exact in another group", []string{"*.example.com", "example.com:8080"}, "example.com:8080", "*.example.com"},
+		{"subdomain exact in another group", []string{"*.example.com", "x.example.com:8080"}, "x.example.com:8080", "*.example.com"},
+		{"wildcard dominated across groups", []string{"*.a.b.com:443", "*.b.com:8080"}, "*.a.b.com:443", "*.b.com:8080"},
+		{"reverse order", []string{"example.com:8080", "*.example.com"}, "example.com:8080", "*.example.com"},
+	}
+	for _, tc := range cases {
+		_, err := RenderAllowlist(tc.entries)
+		if err == nil {
+			t.Errorf("%s: must error", tc.name)
+			continue
+		}
+		var oe *DomainOverlapError
+		if !errors.As(err, &oe) {
+			t.Errorf("%s: err %T not a *DomainOverlapError: %v", tc.name, err, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.wantCovered) || !strings.Contains(err.Error(), tc.wantCoverer) {
+			t.Errorf("%s: error must name both entries: %v", tc.name, err)
+		}
+		if !strings.Contains(err.Error(), "Align the entries") {
+			t.Errorf("%s: error must be actionable: %v", tc.name, err)
+		}
+	}
+}
+
+// Non-conflicting cross-group sets still render: exact-exact (the same host
+// on two port groups is fine — no subdomain relation), and a wildcard whose
+// tree does not cover the other group's exact.
+func TestRenderAllowlistNonConflictingCrossGroup(t *testing.T) {
+	out, err := RenderAllowlist([]string{"example.com", "example.com:8080"})
+	if err != nil {
+		t.Fatalf("same host two groups: %v", err)
+	}
+	if !strings.Contains(out, "example.com") {
+		t.Errorf("both groups lost:\n%s", out)
+	}
+	out, err = RenderAllowlist([]string{"*.wild.com", "other.com:8080"})
+	if err != nil {
+		t.Fatalf("unrelated cross-group: %v", err)
+	}
+	if !strings.Contains(out, ".wild.com") || !strings.Contains(out, "other.com") {
+		t.Errorf("cross-group render lost entries:\n%s", out)
+	}
+	// determinism preserved for a cross-group set (the warm-run hash input)
+	in := []string{"*.wild.com", "a.example.com:8443", "z.example.com", "*.b.com:8080"}
+	o1, err := RenderAllowlist(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2, err := RenderAllowlist([]string{"*.b.com:8080", "z.example.com", "a.example.com:8443", "*.wild.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o1 != o2 {
+		t.Error("cross-group set must render byte-identical regardless of input order")
 	}
 }

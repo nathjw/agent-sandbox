@@ -6,9 +6,9 @@ for elevation/exit codes and §warm-run for start/stop/run.
 
 ## `vm list [--json]`
 
-Scan `~/.asb/sandboxes/*/state.json` (+ Get-VM live state per VM name). Table:
-ID, Status, VMs state, IPs, Profile, Workspaces (each with hostPath or `-` + agent),
-hostServices note.
+Scan `~/.asb/sandboxes/*/state.json` (+ Get-VM live state per VM name). Plain table:
+ID, STATUS, VMS, IPS, PROFILE (workspaces and the hostServices note appear only under
+`--json`).
 `--json` machine-readable. Orphan clones (suffixed names without state) are NOT listed here
 (they're handled by `vm delete --force`).
 
@@ -62,8 +62,10 @@ non-success `NONE_NONE` → red + BLOCKED tag; other non-2xx/3xx → red. Header
 
 ## `vm resize [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]`
 
-VM must be Stopped (else "VM must be stopped" exit 1); both disks grow-only (`Resize-VHD`
-refused on shrink with both values); apply via Hyper-V (§vm-factory); persist new values into
+VM must be Stopped (else "VM must be stopped" exit 1); the two DISKS are grow-only
+(`Resize-VHD` refused on shrink with both values); cpus and memory resize FREELY in either
+direction (2026-10-10 contract change — the old blanket grow-only rule is gone); apply via
+Hyper-V (§vm-factory); persist new values into
 `state.config.sizing` (diskBytes / workspaceDiskBytes). `--workspace-disk` grows the persistent data
 disk; the guest filesystem expands via the resize verb ITSELF (2026-10-09, moved off the
 run cold-start path): start both VMs → run the idempotent prepare-disks pass in-guest
@@ -75,8 +77,11 @@ flag required (exit 2).
 
 ## `vm delete [<id>] [--force] [--delete-disk]` (elevated)
 
-Teardown steps (best-effort per step; `--force` skips confirm + continues through failures +
-cleans orphan clones by suffix-scan when state is missing):
+Teardown steps (best-effort per step; NO interactive confirmation — `--force` continues
+through failures + cleans orphan clones by suffix-scan when state is missing; an id that
+fails id VALIDATION (`..`, reserved names, …) hard-fails even under `--force` — only the
+valid-id-but-no-state case is tolerated, otherwise a mistyped id in a script would
+wildcard/whole-tree-delete host state):
 1. `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` — both VMs (graceful→
    force) + the private vSwitch in one invocation; the CLI then deletes the clone VHDXs
    (template-parent-guarded).
@@ -97,9 +102,9 @@ entries; prints per-image up-to-date/rebuilt + hash.
 
 ## `vm status [<id>]`
 
-Health report (never fixes anything; read-only): both VMs' live states; the four gateway
+Health report (never fixes anything; read-only): both VMs' live states; the seven gateway
 readiness checks WITHOUT short-circuit (one row per check, §gateway); gateway disk health
-(rootfs % full vs the sizing contract); sandbox disk rows (`df -BM /` and `/data`); per-sandbox
+(rootfs % full vs the sizing contract); per-sandbox
 drift advisories (template stale, CA expired/expiring). Exit 1 when state missing.
 
 ## `vm workspace new <id> -w <name> --agent <name>` / `delete <id> -w <name> [--force]` / `list [<id>]`
@@ -108,10 +113,11 @@ drift advisories (template stale, CA expired/expiring). Exit 1 when state missin
   again is an error; it always exists); `--agent` REQUIRED (must exist in
   `~/.asb/agents/`); name rules per §repo-sync. Provisions per §repo-sync (mkdir +
   agent-home + implicit repo source + agent config seed; agent `install` + `health` deferred
-  `/data/.config/workspace/<name>/agent-home/` (the agent home, outside the repo tree) + implicit repo source + agent config seed; agent `install` + `health` deferred
-- `delete`: refuse `default` (sandbox anchor); confirm (or `--force`); removes `<inVmPath>`
-  (incl. agent-home) + the state record. Workspace disk (the VHDX) is untouched.
-  (incl. the agent home at `/data/.config/workspace/<name>/agent-home/`) + the state record. Workspace disk (the VHDX) is untouched.
+  to run (the agent home lives at `/data/.config/workspace/<name>/agent-home/`, outside the
+  repo tree).
+- `delete`: refuse `default` (sandbox anchor); `--force` (no interactive confirmation);
+  removes `<inVmPath>` (incl. the agent home) + the state record. Workspace disk (the VHDX)
+  is untouched.
 
 ## `vm secret …` — §secrets. `vm sync …` — §repo-sync. `vm mount/unmount` — §verbs-mount.
 

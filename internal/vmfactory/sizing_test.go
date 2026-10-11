@@ -17,6 +17,8 @@ func TestParseSize(t *testing.T) {
 		{"512M", 512 << 20, true},
 		{"2K", 1 << 10 * 2, true},
 		{"1T", 1 << 40, true},
+		{"8T", 8 << 40, true},
+		{"9223372036854775807", 1<<63 - 1, true},
 		{"1073741824", 1 << 30, true},
 		{"0", 0, false},
 		{"-5G", 0, false},
@@ -24,6 +26,13 @@ func TestParseSize(t *testing.T) {
 		{"1.5G", 0, false}, // non-integer invalid (§constants)
 		{"", 0, false},
 		{"G", 0, false},
+		// overflow must be rejected in BOTH wrap directions: the digit parse
+		// can wrap back POSITIVE ("20246833620000000000"), and so can the
+		// *mult step ("9999999999999999T").
+		{"9999999999999999T", 0, false},
+		{"9223372036854776K", 0, false},
+		{"99999999999999999999999", 0, false},
+		{"20246833620000000000", 0, false},
 	}
 	for _, c := range cases {
 		got, err := ParseSize(c.in)

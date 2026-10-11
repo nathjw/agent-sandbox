@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // Exit codes (§constants).
@@ -29,6 +30,28 @@ var SandboxIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // ReservedID is rejected as a sandbox id (secrets scope clash, §host-layout).
 const ReservedID = "_global"
+
+// windowsReservedDeviceNames are the DOS device names Windows cannot host as
+// a path segment (§host-layout: SandboxDir("nul") misbehaves on the host).
+// Case-insensitive, and reserved with ANY extension (nul.txt) — the stem is
+// checked.
+var windowsReservedDeviceNames = map[string]bool{
+	"con": true, "prn": true, "aux": true, "nul": true,
+	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true,
+	"com6": true, "com7": true, "com8": true, "com9": true,
+	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true,
+	"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
+// isReservedWindowsDeviceName reports whether id is (or stems to, before any
+// "." extension) a DOS device name.
+func isReservedWindowsDeviceName(id string) bool {
+	stem := strings.ToLower(id)
+	if i := strings.IndexByte(stem, '.'); i >= 0 {
+		stem = stem[:i]
+	}
+	return windowsReservedDeviceNames[stem]
+}
 
 // ResolveID resolves the <id> positional (§cli id resolution): explicit
 // positional wins; default = cwd basename; cannot-infer → error naming cwd;
@@ -58,7 +81,29 @@ func ResolveID(explicit string) (string, error) {
 	if id == "." || id == ".." {
 		return "", fmt.Errorf("invalid sandbox id %q: must match [A-Za-z0-9._-]+", id)
 	}
+	// Windows DOS device names: the sandbox dir <stateRoot>/sandboxes/<id>
+	// (§host-layout) would be unusable on the host filesystem.
+	if isReservedWindowsDeviceName(id) {
+		return "", fmt.Errorf("invalid sandbox id %q: reserved Windows device name", id)
+	}
 	return id, nil
+}
+
+// ValidateConfigName validates a profile/agent definition name used as a
+// single path segment under <stateRoot>/profiles|agents/ (§13, §26): the
+// SandboxIDRE charset, no "."/".." (path traversal out of the state root),
+// and no Windows reserved device names (§host-layout dir rules).
+func ValidateConfigName(kind, name string) error {
+	if name == "" {
+		return fmt.Errorf("%s name is required", kind)
+	}
+	if !SandboxIDRE.MatchString(name) || name == "." || name == ".." {
+		return fmt.Errorf("invalid %s name %q: must match [A-Za-z0-9._-]+", kind, name)
+	}
+	if isReservedWindowsDeviceName(name) {
+		return fmt.Errorf("invalid %s name %q: reserved Windows device name", kind, name)
+	}
+	return nil
 }
 
 // ValidateWorkspaceName: [A-Za-z0-9._-]+, single segment, no ".." (§repo-sync).

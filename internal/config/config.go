@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"asb/internal/cli"
 )
 
 // Profile is one user-owned profile (ports.json + profile.json), used as-is.
@@ -29,6 +31,9 @@ type HostService struct {
 // Load reads a single profile from <stateRoot>/profiles/<name>/ (no merge,
 // no defaults layer). Missing → error listing available profiles (§23).
 func Load(stateRoot, name string) (*Profile, error) {
+	if err := cli.ValidateConfigName("profile", name); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(stateRoot, "profiles", name)
 	portsRaw, err := os.ReadFile(filepath.Join(dir, "ports.json"))
 	if err != nil {

@@ -113,9 +113,18 @@ func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) erro
 	script := fmt.Sprintf(
 		// backup → swap-in → validate the FULL live set → rollback on failure.
 		// --test exits nonzero on a config error and prints the offending line.
-		"sudo cp -a %s /tmp/asb-dns-live-backup 2>/dev/null; "+
+		// The backup is conditional: on the FIRST push there is no live file
+		// yet, and `cp -a live backup 2>/dev/null` would silently produce NO
+		// backup — the failure path's `mv backup → live` would then no-op and
+		// leave the UNVALIDATED candidate as the on-disk live file (the
+		// running daemon is untouched, but the next unit restart loads it).
+		// Fail-safe: no backup → REMOVE the candidate file instead, so the
+		// on-disk state never holds an unvalidated config.
+		"if sudo test -f %s; then sudo cp -a %s /tmp/asb-dns-live-backup; else sudo rm -f /tmp/asb-dns-live-backup; fi; "+
 			"sudo mv /etc/dnsmasq.d/asb-allowlist.conf.candidate %s; "+
-			"if ! sudo dnsmasq --test >/tmp/dns-test.out 2>&1; then sudo tail -n 5 /tmp/dns-test.out; sudo mv /tmp/asb-dns-live-backup %s 2>/dev/null; sudo rm -f /tmp/dns-test.out; echo VALIDATE_FAILED; exit 3; fi; "+
+			"if ! sudo dnsmasq --test >/tmp/dns-test.out 2>&1; then sudo tail -n 5 /tmp/dns-test.out; "+
+			"if sudo test -f /tmp/asb-dns-live-backup; then sudo mv /tmp/asb-dns-live-backup %s; else sudo rm -f %s; fi; "+
+			"sudo rm -f /tmp/dns-test.out; echo VALIDATE_FAILED; exit 3; fi; "+
 			"sudo rm -f /tmp/dns-test.out /tmp/asb-dns-live-backup; "+
 			// RESTART (not HUP): the PoC found SIGHUP re-reads hosts/resolv but
 			// does NOT reliably re-scan the conf-dir FILE SET — the very first
@@ -124,7 +133,8 @@ func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) erro
 			// NXDOMAIN'd github.com until a restart). dnsmasq is a stateless
 			// resolver; a restart is ~100ms and the swap is already validated.
 			"sudo systemctl restart dnsmasq; sleep 1; systemctl is-active --quiet dnsmasq",
-		shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist))
+		shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist),
+		shellPath(dnsmasqDNSAllowlist), shellPath(dnsmasqDNSAllowlist))
 	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("dns-swap", script), 120*time.Second)
 	if err != nil {
 		Logf("dns-swap exec error: %v", err)

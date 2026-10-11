@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -292,16 +293,38 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 	return cli.ExitOK
 }
 
+// Sentinel error kinds for resolveExistingID (§15 delete --force gate, F-23
+// regression guard): an INVALID id (traversal/reserved/charset — cli.ResolveID
+// rejected it) is NEVER tolerable, because the id does not name a sandbox and
+// every path derived from it ("" or outside the state root) would target the
+// whole sandboxes/ca/secrets trees; a VALID id with NO state is the §15
+// orphan-cleanup case --force exists for.
+var (
+	errInvalidSandboxID = errors.New("sandbox id rejected")
+	errNoSandboxState   = errors.New("no state for sandbox")
+)
+
 // resolveExistingID resolves the <id> (cwd default) and checks state exists.
+// The returned error always wraps one of the sentinels above, so verbDelete
+// can distinguish "refuse even with --force" from "orphan cleanup allowed".
 func resolveExistingID(env *app.Env, explicit string) (string, error) {
 	id, err := cli.ResolveID(explicit)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errInvalidSandboxID, err)
 	}
 	if !state.NewStore(env.SandboxDir(id)).Exists() {
-		return id, fmt.Errorf("no state for sandbox '%s'", id)
+		return id, fmt.Errorf("%w '%s'", errNoSandboxState, id)
 	}
 	return id, nil
+}
+
+// deleteBlocked reports whether a resolveExistingID error must fail the
+// delete (§15): --force tolerates ONLY the valid-id-but-no-state case
+// (orphan cleanup for a real id); an invalid id hard-fails even with
+// --force — app.DeleteSandbox path-math from an unvalidated id would wipe
+// the shared state root.
+func deleteBlocked(err error, force bool) bool {
+	return err != nil && !(force && errors.Is(err, errNoSandboxState))
 }
 
 // idOf extracts the optional <id> positional ("" → cwd basename default).
@@ -329,7 +352,12 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 	forget, _ := f.GetBool("forget")
 	deleteDisk, _ := f.GetBool("delete-disk")
 	id, err := resolveExistingID(env, idOf(args))
-	if err != nil && !force {
+	// §15: --force tolerates ONLY the valid-id-no-state case (orphan
+	// cleanup); an INVALID id (traversal, reserved, charset) hard-fails even
+	// with --force — proceeding would hand DeleteSandbox an id that resolves
+	// to the state root itself (F-23: `delete .. --force --forget` wiped
+	// every sandbox's state + VHDXs, all CAs, every DPAPI secret).
+	if deleteBlocked(err, force) {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -382,7 +410,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			s, err := snap.State(ctxOf(), ref.name)
 			c.WriteLine("%-8s %s %s", ref.label, ref.name, stateOrUnknown(s, err))
 		}
-		// four gateway readiness checks WITHOUT short-circuit (§15) - via the
+		// the SEVEN gateway readiness checks WITHOUT short-circuit (§15) - via the
 		// COMBINED readiness script (audit fix: 7 separate 15 s dials → 1
 		// dial; per-check verdicts parse back out, detail on failure).
 		ga := &app.GatewayAdapter{
@@ -411,7 +439,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			c.WriteWarning("%s", warn)
 		}
 	}
-	// sandbox disk rows + drift advisories (read-only, never fatal)
+	// drift advisories (read-only, never fatal)
 	for _, w := range app.DriftAdvisories(ctxOf(), env, st) {
 		c.WriteWarning("%s", w)
 	}

@@ -4,6 +4,7 @@ package vmfactory
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -59,19 +60,28 @@ func ParseSize(s string) (int64, error) {
 		if c < '0' || c > '9' {
 			return 0, fmt.Errorf("size %q is not a valid byte count", s)
 		}
-		n = n*10 + int64(c-'0')
-		if n < 0 {
+		// digit-parse overflow: n*10+d must stay in range — a wrap can land
+		// back POSITIVE (the n<0 check below would miss it).
+		const maxQ = math.MaxInt64 / 10
+		if n > maxQ || n == maxQ && int64(c-'0') > math.MaxInt64%10 {
 			return 0, fmt.Errorf("size %q overflows", s)
 		}
+		n = n*10 + int64(c-'0')
 	}
 	if neg {
 		n = -n
 	}
-	n *= mult
-	if n <= 0 {
+	p := n * mult
+	// the *mult step can also wrap back POSITIVE (e.g. 9999999999999999T) —
+	// the ≤0 gate alone only catches negative wrap. Divide-back detects any
+	// wrap direction (exact for non-overflowing products).
+	if p/mult != n {
+		return 0, fmt.Errorf("size %q overflows", s)
+	}
+	if p <= 0 {
 		return 0, fmt.Errorf("size %q must be > 0", s)
 	}
-	return n, nil
+	return p, nil
 }
 
 // ResolveSizing resolves the create sizing from flags + persisted state

@@ -76,25 +76,33 @@ func Remove(stateRoot string) error {
 	return err
 }
 
-// jsonString extracts one top-level string field (the file is two fields —
-// a full JSON dependency is not warranted).
-func jsonString(raw, key string) string {
-	needle := "\"" + key + "\":"
-	idx := strings.Index(raw, needle)
-	if idx < 0 {
-		return ""
+// netSlowArgs bounds the offline cost of network-touching git invocations
+// (§26 auto-check): an unreachable repo host fails after ~15 s of <1 KB/s
+// stall instead of a full TCP timeout on EVERY command. The warn-and-
+// continue failure model is unchanged (Sync still wraps ErrUnreachable).
+var netSlowArgs = []string{"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15"}
+
+// gitOut runs git in dir ("" = cwd) and returns trimmed stdout.
+func gitOut(dir string, args ...string) (string, error) {
+	argv := append([]string{"-c", "core.quotepath=false"}, args...)
+	if dir != "" {
+		argv = append([]string{"-C", dir}, argv...)
 	}
-	rest := raw[idx+len(needle):]
-	start := strings.Index(rest, "\"")
-	if start < 0 {
-		return ""
+	out, err := exec.Command("git", argv...).Output()
+	if err != nil {
+		msg := ""
+		if ee, ok := err.(*exec.ExitError); ok {
+			msg = strings.TrimSpace(string(ee.Stderr))
+		}
+		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 	}
-	rest = rest[start+1:]
-	end := strings.Index(rest, "\"")
-	if end < 0 {
-		return ""
-	}
-	return rest[:end]
+	return strings.TrimSpace(string(out)), nil
+}
+
+// gitOutNet is gitOut with the low-speed bounds (ls-remote/fetch/clone —
+// the calls that can block on an unreachable host).
+func gitOutNet(dir string, args ...string) (string, error) {
+	return gitOut(dir, append(append([]string{}, netSlowArgs...), args...)...)
 }
 
 // ExpandURL turns the GitHub owner/repo shorthand into an https URL; full
@@ -116,28 +124,11 @@ func ExpandURL(u string) string {
 // scpLikeRe matches git@host:path (ssh remote syntax) — never shorthand.
 var scpLikeRe = regexp.MustCompile(`^[^/]+@[^/]+:`)
 
-// gitOut runs git in dir ("" = cwd) and returns trimmed stdout.
-func gitOut(dir string, args ...string) (string, error) {
-	argv := append([]string{"-c", "core.quotepath=false"}, args...)
-	if dir != "" {
-		argv = append([]string{"-C", dir}, argv...)
-	}
-	out, err := exec.Command("git", argv...).Output()
-	if err != nil {
-		msg := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg = strings.TrimSpace(string(ee.Stderr))
-		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
 // HeadSHA resolves the current commit of <url>'s main branch via ls-remote
 // (the cheap change check — no clone/fetch). Errors when main is missing or
 // the repo is unreachable.
 func HeadSHA(url string) (string, error) {
-	out, err := gitOut("", "ls-remote", url, "main")
+	out, err := gitOutNet("", "ls-remote", url, "main")
 	if err != nil {
 		return "", err
 	}
@@ -214,7 +205,7 @@ func fetchReset(cache, url string) error {
 	if _, err := gitOut(cache, "remote", "set-url", "origin", url); err != nil {
 		return err
 	}
-	if _, err := gitOut(cache, "fetch", "--depth", "1", "origin", "main"); err != nil {
+	if _, err := gitOutNet(cache, "fetch", "--depth", "1", "origin", "main"); err != nil {
 		return err
 	}
 	if _, err := gitOut(cache, "reset", "--hard", "FETCH_HEAD"); err != nil {
@@ -228,7 +219,7 @@ func clone(cache, url string) error {
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		return err
 	}
-	_, err := gitOut("", "clone", "--depth", "1", "--branch", "main", url, cache)
+	_, err := gitOutNet("", "clone", "--depth", "1", "--branch", "main", url, cache)
 	return err
 }
 

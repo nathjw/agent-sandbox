@@ -76,10 +76,18 @@ func (s *Store) metaPath(scope, logical string) string {
 }
 
 // Set writes the DPAPI-encrypted value + binding metadata sidecar
-// (§secrets: `secret remove` deletes BOTH files).
+// (§secrets: `secret remove` deletes BOTH files). Scope + logical name are
+// validated FIRST — they become directory/file names under the store, and a
+// hostile one is a filesystem-write primitive (path traversal, the reserved
+// _global dir, Windows device names). The value is rejected when it carries
+// control characters (§14 ingest: a newline in the rendered include is a
+// config-injection vector that passes `squid -k parse`).
 func (s *Store) Set(scope, logical string, value *Secret, bindings []state.BindingRecord) error {
-	if logical == "" {
-		return fmt.Errorf("logical name required")
+	if err := ValidateScope(scope); err != nil {
+		return err
+	}
+	if err := ValidateLogicalName(logical); err != nil {
+		return err
 	}
 	if scope != GlobalScope && scope != "" {
 		// sandbox ids validated at the CLI layer; _global is the reserved dir
@@ -87,11 +95,15 @@ func (s *Store) Set(scope, logical string, value *Secret, bindings []state.Bindi
 			return fmt.Errorf("logical name %q is reserved", GlobalScope)
 		}
 	}
+	plain := value.Reveal()
+	if err := ValidateSecretValue(plain); err != nil {
+		return err
+	}
 	dir := scopeDir(s.root, scope)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	enc, err := protect([]byte(value.Reveal()))
+	enc, err := protect([]byte(plain))
 	if err != nil {
 		return fmt.Errorf("dpapi protect: %w", err)
 	}
@@ -105,8 +117,15 @@ func (s *Store) Set(scope, logical string, value *Secret, bindings []state.Bindi
 	return os.WriteFile(s.metaPath(scope, logical), meta, 0o600)
 }
 
-// Get loads + decrypts the value.
+// Get loads + decrypts the value. Scope + logical validated (the path is a
+// READ primitive — fail closed, §secrets).
 func (s *Store) Get(scope, logical string) (*Secret, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
+	if err := ValidateLogicalName(logical); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(s.valuePath(scope, logical))
 	if os.IsNotExist(err) {
 		return nil, nil // missing = absent (renderers skip, §gateway)
@@ -122,8 +141,12 @@ func (s *Store) Get(scope, logical string) (*Secret, error) {
 }
 
 // List returns the logical names + binding metadata in a scope (NEVER values,
-// §secrets UX).
+// §secrets UX). The scope is validated — it names the directory ReadDir
+// walks.
 func (s *Store) List(scope string) ([]state.BindingRecord, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
 	dir := scopeDir(s.root, scope)
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -152,8 +175,15 @@ func (s *Store) List(scope string) ([]state.BindingRecord, error) {
 	return out, nil
 }
 
-// Remove deletes the value file + sidecar (both, §secrets).
+// Remove deletes the value file + sidecar (both, §secrets). Scope + logical
+// validated — os.Remove on an unvalidated name is a delete primitive.
 func (s *Store) Remove(scope, logical string) error {
+	if err := ValidateScope(scope); err != nil {
+		return err
+	}
+	if err := ValidateLogicalName(logical); err != nil {
+		return err
+	}
 	for _, p := range []string{s.valuePath(scope, logical), s.metaPath(scope, logical)} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err

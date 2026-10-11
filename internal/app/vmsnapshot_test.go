@@ -178,3 +178,43 @@ func TestSnapshotNegativeCachingForMissingVM(t *testing.T) {
 		t.Fatalf("exists=%v err=%v, want false/nil", ok, err)
 	}
 }
+
+// Audit fix 2026-10-10: the empty-IP negative cache must consult the LIVE
+// state, not the (possibly zero/stale) cached entry state. A booting VM
+// (state Running, adapter IP not yet grown) stays re-queryable — otherwise
+// every later dial short-circuits errNoCachedIP for the whole invocation.
+// The empty-verdict path is driven through noteEmptyIPVerdict (the IP()
+// miss-path call); the stub-pwsh is the fake state source.
+func TestSnapshotBootingVMEmptyIPNotNegativeCached(t *testing.T) {
+	// the batch snapshot does NOT carry the VM (the IP() miss path)
+	snap, _ := newSnapshotFixture(t, "asb-other|Off|\n", "")
+	stateFile := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(stateFile, []byte("Running"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASB_TEST_STATE", stateFile)
+	snap.noteEmptyIPVerdict(t.Context(), "asb-sbx-x-aaa")
+	snap.mu.RLock()
+	_, found := snap.byName["asb-sbx-x-aaa"]
+	checked := found && snap.byName["asb-sbx-x-aaa"].IPChecked
+	snap.mu.RUnlock()
+	if checked {
+		t.Fatal("booting VM negative-cached: later dials would short-circuit errNoCachedIP")
+	}
+}
+
+func TestSnapshotStoppedVMEmptyIPCached(t *testing.T) {
+	snap, _ := newSnapshotFixture(t, "asb-other|Off|\n", "")
+	stateFile := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(stateFile, []byte("Off"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASB_TEST_STATE", stateFile)
+	snap.noteEmptyIPVerdict(t.Context(), "asb-sbx-x-aaa")
+	snap.mu.RLock()
+	info, found := snap.byName["asb-sbx-x-aaa"]
+	snap.mu.RUnlock()
+	if !found || !info.IPChecked || !info.Found {
+		t.Fatalf("stopped VM empty-IP verdict not cached: found=%v info=%+v", found, info)
+	}
+}

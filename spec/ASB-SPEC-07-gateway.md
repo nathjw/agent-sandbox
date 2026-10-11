@@ -48,6 +48,12 @@ Per port group (default group always rendered first, then explicit ports ascendi
   port groups `allowlist_p<port>` etc.
 - **dstdomain args are UNQUOTED** (quoted tokens match literally incl. quote chars — silently
   deny everything). Hardware-validated.
+- **Cross-group wildcard/exact conflict (2026-10-10):** Squid's dstdomain tree is global
+  across ACLs — listing both `.example.com` and `example.com` ANYWHERE in the config is a
+  FATAL. The per-group dedup above cannot see across port groups, so the renderer FIRST
+  checks the whole merged set: a domain present in both wildcard and exact form across
+  different groups → typed error naming both entries ("align the entries"); no silent
+  widen/narrow. Same-group behavior is unchanged.
 
 ## Secret include render
 
@@ -61,6 +67,12 @@ request_header_add <Header> "<rendered>" inject_…[_port] asb_src   # value QUO
 ```
 - `<rendered>`: raw → value; bearer → `Bearer <v>`; token → `token <v>`; basic →
   `Basic base64(<user>:<v>)` (default user `x-access-token`).
+- **Value escaping (2026-10-10):** `<rendered>` is escaped for the quoted token AFTER the
+  scheme prefix — `\` → `\\`, `"` → `\"` (Squid backslash-escapes inside quoted tokens);
+  control characters (C0/DEL) in a value → render error naming the binding. `HeaderName`
+  must be an RFC 7230 token (validated at ingest AND render — a hostile name could inject
+  arbitrary config lines). Validation also happens at `secret add` (§secrets), so a bad
+  value never reaches a push.
 - ACL name: `[A-Za-z0-9_]` only (others → `_`), prefix `inject_`, `_<seq>` suffix for
   uniqueness; deterministic order.
 - Missing credential → warn + skip binding (fingerprint log only: `len=<n> sha256_8=<8hex>`).
@@ -129,12 +141,12 @@ arbitrary attacker-chosen names (DNS-tunnel exfil, base32 labels). Now:
   UDP/53 to the gateway, so sandbox TCP-DNS is dropped upstream of dnsmasq (truncated
   responses needing TCP fail — accepted; allowlisted A/AAAA fit UDP).
 - Readiness + status assert the gate: `dns-gate-refuses` (random name → NXDOMAIN/REFUSED)
-  and `dns-gate-forwards` (github.com resolves) joined the 6-check list.
+  and `dns-gate-forwards` (github.com resolves) joined the 7-check list.
 - Sandbox-side assertion: `/etc/profile.d/asb-guard.sh` (best-effort, marker file
   `/var/log/asb/egress-guard.log`) validates DNS (resolve/NXDOMAIN/direct-drop), HTTP
   (403/200), and IPv6-off on every login.
 
-## Gateway readiness probe (poll 1 s, deadline 30 s, first-failure short-circuit, ordered)
+## Gateway readiness probe (poll 1 s, deadline 60 s, first-failure short-circuit, ordered)
 
 Run on the gateway VM via SSH (user `agent`):
 1. `sudo systemctl is-active squid` → stdout == `active`

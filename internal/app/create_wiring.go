@@ -246,7 +246,14 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 		if !missing {
 			v = sec.Reveal()
 		}
-		values[b.LogicalName] = orMissing(v)
+		// omit the key for a MISSING value (M8): SecretCanonicalHash renders
+		// the "<missing>" marker for absent keys, and the warm path
+		// (RunFlow.mergedSecrets) uses this same omit convention — the two
+		// hash forms must be byte-identical, or every fresh create pays one
+		// spurious secret re-push on its first warm run.
+		if v != "" {
+			values[b.LogicalName] = v
+		}
 		src = append(src, create.SecretBindingSource{
 			LogicalName: b.LogicalName, HeaderName: b.HeaderName,
 			TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort,
@@ -256,13 +263,6 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 	}
 	hash := state.SecretCanonicalHash(filtered, values)
 	return src, hash, nil
-}
-
-func orMissing(v string) string {
-	if v == "" {
-		return "<missing>"
-	}
-	return v
 }
 
 // consolePassword reuses the persisted one on adopt (§10 post-pipeline).

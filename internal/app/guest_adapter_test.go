@@ -8,6 +8,44 @@ import (
 	"asb/internal/guest"
 )
 
+// Fix (audit 2026-10-10): the dial target must be the RESOLVED host — the
+// resolver hit → the KVP mgmt IP (§04: seedless clones never register
+// .mshome.net, and the template clone shares the baked host key, so dialing
+// the DNS name there handshakes the WRONG VM); resolver nil/miss/error → the
+// .mshome.net DNS name (template builds, where the hostname IS the VM name).
+func TestDialTarget(t *testing.T) {
+	// resolver nil → DNS name
+	g := &GuestAdapter{VMName: "asb-sbx-x"}
+	host, addr := g.dialTarget("asb-sbx-x")
+	if host != "asb-sbx-x.mshome.net" || addr != "asb-sbx-x.mshome.net:22" {
+		t.Errorf("resolver nil: host=%q addr=%q", host, addr)
+	}
+	// resolver hit → the IP
+	gr := &GuestAdapter{ResolveIP: func(string) (string, error) { return "10.42.3.7", nil }}
+	host, addr = gr.dialTarget("asb-sbx-x")
+	if host != "10.42.3.7" || addr != "10.42.3.7:22" {
+		t.Errorf("resolver hit: host=%q addr=%q, want the IP", host, addr)
+	}
+	// resolver miss (empty IP) → DNS name
+	ge := &GuestAdapter{ResolveIP: func(string) (string, error) { return "", nil }}
+	host, _ = ge.dialTarget("asb-sbx-x")
+	if host != "asb-sbx-x.mshome.net" {
+		t.Errorf("resolver empty: host=%q, want the DNS name", host)
+	}
+	// resolver error → DNS name
+	gerr := &GuestAdapter{ResolveIP: func(string) (string, error) { return "", errDialTargetFake }}
+	host, _ = gerr.dialTarget("asb-sbx-x")
+	if host != "asb-sbx-x.mshome.net" {
+		t.Errorf("resolver error: host=%q, want the DNS name", host)
+	}
+}
+
+var errDialTargetFake = errFake{}
+
+type errFake struct{}
+
+func (errFake) Error() string { return "no ip yet" }
+
 // F-34: pushScript body args must ride POSIX single quotes — double quotes
 // let $(…)/backticks expand INSIDE the outer `bash -c` parse (root-scope
 // injection from operator-controlled origin URLs / git refnames). Assert the

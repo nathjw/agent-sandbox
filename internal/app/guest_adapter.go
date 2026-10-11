@@ -26,6 +26,22 @@ type GuestAdapter struct {
 	ResolveIP func(vm string) (string, error)
 }
 
+// dialTarget resolves the SSH dial target for vmName (§04): the KVP-reported
+// mgmt IP when a resolver is wired, else the .mshome.net DNS name (template
+// builds, where the hostname IS the VM name). Seedless clones never register
+// .mshome.net — dialing the DNS name on a clone spins to timeout or (worse)
+// handshakes the WRONG VM (a clone shares the template's baked host key, so
+// auth succeeds against it). Returns (host, host:port).
+func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
+	host := vmName + ".mshome.net"
+	if g.ResolveIP != nil {
+		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
+			host = ip
+		}
+	}
+	return host, net.JoinHostPort(host, "22")
+}
+
 // Connect dials the VM's management address (§09 user agent + §04 KVP
 // re-resolution): the KVP-reported IPv4 when a resolver is wired, else the
 // .mshome.net DNS name (template builds, where the hostname IS the VM name).
@@ -34,12 +50,7 @@ func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	// change — retry the resolve+dial a few times before giving up.
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		host := g.VMName + ".mshome.net"
-		if g.ResolveIP != nil {
-			if ip, err := g.ResolveIP(g.VMName); err == nil && ip != "" {
-				host = ip
-			}
-		}
+		host, _ := g.dialTarget(g.VMName)
 		c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
 		if err == nil {
 			return c, nil
@@ -54,23 +65,22 @@ func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	return nil, lastErr
 }
 
-// WaitSSH polls until SSH answers (§09; template build + reconnects).
+// WaitSSH polls until SSH answers (§09; template build + reconnects). The
+// TCP probe AND the SSH handshake dial the SAME target — the resolved host
+// (§04: the mgmt address is re-resolved before every attempt; the handshake
+// used to dial the DNS name unconditionally, which on seedless clones spins
+// to full timeout or handshakes the wrong VM — the template has the same
+// baked key, so auth succeeds against it).
 func (g *GuestAdapter) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	host := vmName + ".mshome.net"
-	if g.ResolveIP != nil {
-		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
-			host = ip
-		}
-	}
-	addr := net.JoinHostPort(host, "22")
 	var lastErr error
 	for time.Now().Before(deadline) {
+		host, addr := g.dialTarget(vmName)
 		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 		if err == nil {
 			_ = conn.Close()
 			// TCP up: try a real SSH handshake with the CLI key
-			c, err := guest.Dial(ctx, vmName+".mshome.net", 22, "agent", g.Key)
+			c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
 			if err == nil {
 				_ = c.Close()
 				return nil

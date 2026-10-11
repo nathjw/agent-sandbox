@@ -4,7 +4,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"asb/internal/cli"
 	"asb/internal/configrepo"
@@ -167,5 +166,5 @@ func short(sha string) string {
 	if len(sha) > 12 {
 		return sha[:12]
 	}
-	return strings.TrimSuffix(sha, "")
+	return sha
 }

@@ -107,7 +107,28 @@ func migrateToOpenSSHFormat(privPath string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(privPath, pemEncode(block), 0o600)
+	// atomic rewrite (§host-layout): the host private key is the ONLY copy —
+	// a truncate-then-write crash mid-write would destroy it and make every
+	// existing VM pair unreachable. tmp (0600) + rename instead.
+	return writeFileAtomic(privPath, pemEncode(block), 0o600)
+}
+
+// writeFileAtomic rewrites path crash-safely: write to path+".asb-tmp" then
+// os.Rename over the target, so a mid-write failure never truncates the
+// original. Existing permissions are preserved; perm applies to new files.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if fi, err := os.Stat(path); err == nil {
+		perm = fi.Mode().Perm()
+	}
+	tmp := path + ".asb-tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // isOpenSSHPEM reports whether the PEM payload declares the OpenSSH

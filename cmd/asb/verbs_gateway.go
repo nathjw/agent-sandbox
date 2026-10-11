@@ -80,6 +80,12 @@ func verbGatewaySSH(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
+// gatewayDiagTimeoutSecs bounds the gateway diag bundle exec (§15 diag).
+// GuestAdapter.ExecCaptured takes SECONDS (it multiplies by time.Second
+// internally, §guest-channel); the old literal 120_000_000_000 read as
+// int64-ns and produced a ~380-year timeout — an effectively unbounded hang.
+const gatewayDiagTimeoutSecs = 120
+
 // verbGatewayDiag runs the readiness diagnostic bundle on the gateway and
 // prints the full output (same script the readiness failure path logs).
 func verbGatewayDiag(cmd *cobra.Command, args []string) int {
@@ -99,7 +105,7 @@ func verbGatewayDiag(cmd *cobra.Command, args []string) int {
 	var exit int
 	err = c.Task(fmt.Sprintf("Running gateway diagnostics '%s'", id), func(t *cli.TaskHandle) error {
 		var err error
-		exit, out, errOut, err = g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), 120_000_000_000) // 120s (int64-ns timeout alias, §guest-channel)
+		exit, out, errOut, err = g.ExecCaptured(ctxOf(), guest.RootBashScriptInvocation("readiness-diag", gateway.ReadinessDiagScript()), gatewayDiagTimeoutSecs) // seconds (ExecCaptured multiplies by time.Second)
 		return err
 	})
 	fmt.Fprint(c.Out, out)

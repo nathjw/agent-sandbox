@@ -139,7 +139,7 @@ func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
 // Start implements §11 vm start (unelevated): gateway first, clock push,
 // warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
-	// preflight already opened by the caller (RunInteractive/vmrun) when it
+	// preflight already opened by the caller (RunInteractive) when it
 	// loaded state; Start only re-opens when invoked standalone (vm start).
 	if r.lastStepID != "preflight" {
 		r.stepTimed("preflight", "Loading sandbox state")
@@ -157,21 +157,42 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// need. Create + vm start still reconcile (the §10 network step runs it
 	// at create; a cold start after host churn is repaired by the explicit
 	// verb). §15 documents `asb host natfix`.)
+	// Each start step measures its OWN span (§23 fix): the old back-to-back
+	// stepTimed("gateway")/stepTimed("sandbox") closed the gateway window
+	// instantly (~0 ms) and attributed the whole start sequence to
+	// "sandbox" — and the trailing double endStep was a no-op.
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
-	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
 	var states map[string]bool
 	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
 		if r.Snap != nil {
 			// snapshot-backed: the invocation already holds both VMs' facts
-			// (zero spawns). Not-found semantics preserved: a VM absent from
-			// the snapshot AND not resolvable live is omitted from the map
-			// (the caller treats absence as not-found, §11).
+			// (zero spawns). Not-found semantics preserved: a VM the snapshot
+			// definitively reports absent is omitted from the map (the caller
+			// treats absence as not-found, §11).
+			//
+			// not-found vs query-failure (2026-10-10): Running() errors on a
+			// DEFINITIVE Get-VM NotFound and on a transient pwsh/transport
+			// failure alike; treating both as not-found told the operator to
+			// recreate a healthy sandbox. Exists() CAN distinguish — a
+			// definitive absence is (false, nil) (the batch snapshot entry or
+			// VMExists' explicit 'no'), a query failure is (false, err) — and
+			// it is consulted FIRST, so a transient failure is not
+			// negative-cached as absence. (A typed not-found in
+			// internal/hyperv would be cleaner; kept run.go-local per the
+			// audit scope.)
 			states = map[string]bool{}
 			for _, name := range []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name} {
+				found, ferr := r.Snap.Exists(ctx, name)
+				if ferr != nil {
+					return fmt.Errorf("VM '%s' state query failed: %w", name, ferr)
+				}
+				if !found {
+					Logf("vm-query %s: not found (definitive)", name)
+					continue
+				}
 				running, err := r.Snap.Running(ctx, name)
 				if err != nil {
-					Logf("vm-query %s: %v (treated as not found)", name, err)
-					continue
+					return fmt.Errorf("VM '%s' state query failed: %w", name, err)
 				}
 				states[name] = running
 			}
@@ -209,6 +230,8 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			return st, err
 		}
 	}
+	r.endStep() // the gateway window closes after ITS span
+	r.stepTimed("sandbox", "Starting sandbox VM ("+st.VMS.Sandbox.Name+")")
 	if !sbRunning {
 		Logf("start sandbox=%s (cold)", st.VMS.Sandbox.Name)
 		if err := r.SubStep("start", "start-sandbox", "cold start (Start-VM + Running wait)", func() error {
@@ -222,6 +245,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			return st, err
 		}
 	}
+	r.endStep() // the sandbox window closes after ITS span
 	// gateway warnings + readiness + disk grow are NOT vm-run steps any more
 	// (2026-10-09, §11 hot-path trim): gateway readiness + disk health belong
 	// to the create pipeline (gateway-proxy probes readiness blocking; disk
@@ -240,29 +264,13 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 		})
 	}
 
-	r.endStep()
-	r.endStep()
+	r.endStep() // closes the clock window on a cold start; no-op when warm
 	// drift advisories (never fatal, §11 step 7)
 	_ = r.SubStep("start", "drift", "drift advisories (template hash + CA expiry)", func() error {
 		r.driftAdvisories(ctx, st)
 		return nil
 	})
 	return st, nil
-}
-
-func (r *RunFlow) startVM(ctx context.Context, name string) error {
-	ok, err := r.Hyperv.VMExists(ctx, name)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("VM '%s' not found — recreate the sandbox with 'asb new'", name)
-	}
-	state, err := r.Hyperv.GetVMState(ctx, name)
-	if err == nil && state == hyperv.VMRunning {
-		return nil
-	}
-	return r.Hyperv.StartVM(ctx, name)
 }
 
 func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
@@ -301,57 +309,6 @@ func (r *RunFlow) loadState(id string) (*state.State, error) {
 }
 
 func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
-
-// vmrun implements §11 vm run steps 2.5 + 3-6.
-func (r *RunFlow) vmrun(ctx context.Context, opts RunOptions) (*state.State, error) {
-	st, err := r.Start(ctx, opts.ID)
-	if err != nil {
-		return nil, err
-	}
-	profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
-	if err != nil {
-		return nil, err
-	}
-	// step 2.5: hostServices pre-check BEFORE any VM start would be ideal;
-	// §21 C7 pins it BEFORE start. Reorder: the pre-check must run before
-	// Start — see RunVerb for the pinned order.
-	if err := r.hostServicesPreCheck(ctx, st, profile); err != nil {
-		return st, err
-	}
-	// step 3: warm refresh (hash-gated)
-	r.stepTimed("refresh", "Refreshing gateway policy (CA, secrets, allowlist, agent config)")
-	if err := r.WarmRefresh(ctx, st, profile); err != nil {
-		r.endStep()
-		return st, err
-	}
-	// step 4: gateway-readiness probe (blocking)
-	r.stepTimed("readiness", "Probing gateway readiness")
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
-	if err := ga.ReadinessProbe(ctx); err != nil {
-		Logf("readiness FAILED: %v", err)
-		r.endStep()
-		return st, fmt.Errorf("gateway readiness: %w", err)
-	}
-	Logf("readiness passed")
-	// step 5: active workspace resolution (existing only)
-	ws := st.WorkspaceByName(opts.Workspace)
-	if ws == nil {
-		r.endStep()
-		return st, fmt.Errorf("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first",
-			opts.Workspace, st.ID, opts.Workspace)
-	}
-	// step 6: launch the workspace's recorded agent
-	if opts.Launch {
-		r.stepTimed("agent", "Verifying agent install ("+ws.Agent+")")
-		Logf("launch agent=%s workspace=%s args=%d", ws.Agent, ws.Name, len(opts.AgentArgs))
-		if err := r.launchAgent(ctx, st, ws, opts.AgentArgs); err != nil {
-			r.endStep()
-			return st, err
-		}
-	}
-	r.endStep()
-	return st, nil
-}
 
 // hostServicesPreCheck (§11 step 2.5): resolved set ≠ persisted → unelevated
 // hard-stop (exit 5 at CLI) / elevated apply + continue.

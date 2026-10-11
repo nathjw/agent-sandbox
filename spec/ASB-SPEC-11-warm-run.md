@@ -89,8 +89,11 @@ the same fault.)
 ## Claude launch (interactive TTY via ssh.exe)
 
 ```
-ssh -t -i <key> -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@<vm>.mshome.net
+ssh -t -i <key> -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL agent@<mgmt-ip>
   "bash -lc '<quoted inner>'"
+(DIAL TARGET: the KVP-resolved mgmt IP, NOT `<vm>.mshome.net` — seedless clones keep the
+template hostname so the per-VM `.mshome.net` A-record never registers, §04/§15. Resolve via
+the VM's KVP snapshot; the name is a template-build-only fallback.)
 inner = cd '{workspace}' && <agent run shape with {agentHome}=/data/.config/workspace/<name>/agent-home and {args}>
 (e.g. claude: `cd /data/workspace/default && claude --settings /data/.config/workspace/default/agent-home/settings.json …`)
 ```

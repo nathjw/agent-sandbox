@@ -146,7 +146,6 @@ func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(l
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		buf := make([]byte, 0, 4096)
 		var pending []byte
 		tmp := make([]byte, 4096)
 		for {
@@ -163,9 +162,6 @@ func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(l
 					if onLine != nil {
 						onLine(line)
 					}
-				}
-				if cap(buf) > 1<<20 {
-					buf = buf[:0]
 				}
 			}
 			if err != nil {
@@ -219,9 +215,19 @@ func (c *Client) PushText(ctx context.Context, content []byte, finalPath string,
 	return c.PushFile(ctx, content, finalPath, opt)
 }
 
-// PushFile is the same staged contract (content or hostPath bytes).
+// PushFile is the same staged contract (content or hostPath bytes). The
+// staging file /tmp/asb-push-<hex> may hold SECRET bytes (restricted pushes)
+// — every failure path best-effort `rm -f`s it, so it is never left behind in
+// the guest (§09 staged-finalize + §host-layout redaction).
 func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string, opt PushOpt) error {
 	staging := "/tmp/asb-push-" + randHex(8)
+	// best-effort cleanup on a FRESH context: the failure may be the caller's
+	// deadline/cancel, which would otherwise cancel the rm too.
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelCleanup()
+	cleanup := func() {
+		_, _ = c.RunCaptured(cleanupCtx, DirectAgentArgs("rm -f "+shellQuote(staging)), 15*time.Second)
+	}
 	sftpC, err := sftp.NewClient(c.conn)
 	if err != nil {
 		return fmt.Errorf("sftp on %s: %w", c.addr, err)
@@ -233,26 +239,31 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 	// the fresh handle; umask cannot shrink it, only widen.
 	remote, err := sftpC.Create(staging)
 	if err != nil {
+		// Create may have left a fresh (empty) file behind — still remove it
+		cleanup()
 		return fmt.Errorf("create staging %s on %s: %w", staging, c.addr, err)
 	}
 	if opt.RestrictedHostTmp {
 		if err := remote.Chmod(0o600); err != nil {
 			_ = remote.Close()
+			cleanup()
 			return fmt.Errorf("chmod staging %s on %s: %w", staging, c.addr, err)
 		}
 	}
 	if _, err := remote.Write(content); err != nil {
 		_ = remote.Close()
+		cleanup() // partial SECRET bytes — never left in /tmp
 		return fmt.Errorf("write staging: %w", err)
 	}
 	if err := remote.Close(); err != nil {
+		cleanup()
 		return err
 	}
 	// finalize: mkdir parent → mv → chmod → chown (single root shell; staging
 	// makes it atomic). The parent mkdir is required for nested seeds (e.g.
 	// agent-home/plugins/x.tsx) — flat agent-home files already had their dir.
 	finalize := fmt.Sprintf("sudo mkdir -p %s && sudo mv %s %s",
-		shellQuote(guestDirOf(finalPath)), staging, shellQuote(finalPath))
+		shellQuote(guestDirOf(finalPath)), shellQuote(staging), shellQuote(finalPath))
 	if opt.Mode != "" {
 		finalize += fmt.Sprintf(" && sudo chmod %s %s", opt.Mode, shellQuote(finalPath))
 	}
@@ -261,9 +272,11 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 	}
 	res, err := c.RunCaptured(ctx, DirectAgentArgs(finalize), 60*time.Second)
 	if err != nil {
+		cleanup() // mv never ran — the staging file is still in /tmp
 		return err
 	}
 	if res.ExitCode != 0 {
+		cleanup() // mv failed — the staging file is still in /tmp
 		return fmt.Errorf("finalize push to %s: exit %d: %s", finalPath, res.ExitCode, res.Stderr)
 	}
 	return nil

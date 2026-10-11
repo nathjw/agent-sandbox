@@ -11,6 +11,18 @@
   names + binding metadata only).
 - Reserved: `_global` rejected as a sandbox id; `__smb` (mount) and `__desktop` (§desktop) are
   reserved logical names.
+- Input validation (2026-10-10 hardening; enforced in the store before ANY filesystem
+  effect): the scope is `global` or a valid sandbox id (SandboxIDRE charset, no `.`/`..`,
+  no path separators, no Windows reserved device names) — never accepted verbatim as a path
+  segment; the logical name is a single segment of `[A-Za-z0-9._-]` (leading `.`, `_`, `-`
+  allowed — the reserved `__smb`/`__desktop` need them — with exact `.`/`..` and Windows
+  reserved device names rejected). The VALUE must be control-character-free (a `\n`/`\r`/C0/
+  DEL byte would break or inject into the rendered Squid include) and the header name must
+  be an RFC 7230 token — both rejected at `secret add` with an actionable error and
+  re-checked at render time (defense in depth). The binding TARGET is validated through the
+  allowlist entry parser (`--host x.com:443` splits into the bare host + TargetPort;
+  wildcards are NOT supported — the render emits a bare-host dstdomain) and re-checked at
+  render; a hostile stored target is skipped loudly, naming the binding.
 
 ## Binding record & store layout
 

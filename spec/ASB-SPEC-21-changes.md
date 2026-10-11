@@ -1009,3 +1009,84 @@ Specs amended: §04 (IP resolution contract: Default-Switch-only, no privnet dia
 - internal/app snapshot tests: the sh stub was not a Win32 executable and cmd batch cannot carry
   the multi-line -Command argv - the stub is now a Go binary built once per test run (also fixes
   the 2 pre-existing failures on this box).
+
+## 2026-10-10 - security hardening + flow-layer bug fixes (external review round)
+
+Review-driven fixes (two independent reviews, cross-verified); specs amended: 01 (gateway
+sizing, resize contract), 02 (atomic write + lock retention), 07 (readiness count/deadline,
+cross-group conflict, secret escaping), 11 (dial target), 14 (input validation), 15
+(list/resize/delete/status/workspace-delete accuracy), 17 (pwsh pinned).
+
+- delete --force with an UNRESOLVABLE id no longer proceeds: it used to run DeleteSandbox
+  with id="" and RemoveAll the WHOLE ~/.asb/sandboxes, ca/ and secrets/ trees (one mistyped
+  id in a script = full installation wipe). resolveExistingID now distinguishes invalid-id
+  (hard fail even under --force) from valid-id-no-state (orphan cleanup, allowed);
+  DeleteSandbox itself rejects an empty id defensively.
+- WaitSSH (guest_adapter) now SSH-handshakes the SAME host the TCP probe succeeded on
+  (KVP-resolved IP); it used to dial <vm>.mshome.net for the handshake - on seedless clones
+  that spins to timeout or (worse) handshakes the wrong VM, which shares the baked key.
+- gateway diag timeout fixed: 120_000_000_000 was passed where ExecCaptured expects SECONDS
+  (~380 years). Now gatewayDiagTimeoutSecs = 120.
+- resize contract CHANGED: disks (root + workspace) stay grow-only; cpus and memory resize
+  freely in both directions. The old check also rejected memory shrink and allowed CPU
+  shrink silently.
+- secret include render hardened: header values are backslash-escaped inside the quoted
+  token (after the scheme prefix) and control-char values are rejected; HeaderName must be
+  an RFC 7230 token; secret add rejects control-char values and invalid header names early
+  (a newline-bearing value could previously inject http_access allow all into a config that
+  still passed squid -k parse).
+- secret scope/logical validated in the store before any filesystem effect (traversal via
+  ..\.., reserved _global scope, Windows device names); profile/agent definition names get
+  the same validation on Load.
+- allowlist render: wildcard/exact dstdomain conflicts across DIFFERENT port groups now
+  return a typed error naming both entries (Squid FATALs on them globally; the old per-group
+  dedup rendered a fatal config and every later push refused with an opaque VALIDATE_FAILED).
+- VMSnapshot.IP no longer negative-caches a booting VM's first empty IP (the verdict now
+  consults the live state); warm-run no longer reports a transient VM query failure as
+  "VM not found - recreate".
+- create vs warm secret canonical hash unified (create used sha256("<missing>") for missing
+  values, warm omits the key) - one spurious secret re-push per fresh create gone.
+- installHostBundle validates guest-reported meta (head/snapshot hex, branch ref-name)
+  before feeding it to host git argv.
+- host private key + ~/.ssh/config writes are atomic (tmp+rename) - a crash mid-migrate no
+  longer destroys the only host key.
+- Low batch: PushFile best-effort removes the guest staging file on failure paths; sync
+  bundle path is per-invocation unique (/tmp/asb-sync-<8hex>.bundle) with guaranteed
+  cleanup; reshape staging dirs cleaned outside the fragile sh -c quoting; hashFileSHA256
+  streams (was os.ReadFile on the ~600MB image); ParseSize rejects positive overflow;
+  ResolveID rejects Windows reserved device names; config-repo git ops carry
+  http.lowSpeed* budgets; ParseCA propagates the key-parse error; dead code removed
+  (shellSQ, RunFlow.vmrun, agents.CopyConfigDir, configrepo.jsonString, runSSHInteractive);
+  `asb code` uses exec.LookPath for both the presence check and the launch; `host diag` is
+  gate-free; modulo bias + wrong entropy comment fixed in console-password generation;
+  netplan step guards the optional Console and no longer prints rc=0 on exec error; step
+  timing windows measure their own span.
+- Flow-layer tests added where the unit suite had none: delete matrix (incl. the
+  empty-id guard), resize grow-only matrix, dial-target selection, snapshot
+  negative-cache verdict, secret value/header/scope validation tables, cross-group
+  allowlist conflict, guest-meta validation, atomic writes, create-vs-warm hash agreement.
+
+## 2026-10-10 (round 2) - blind-review residuals
+
+The two-agent verification pass found 12/13 fixes clean + no regressions; these residuals
+are now closed:
+
+- `asb code`: the presence check now uses exec.LookPath (the hardcoded
+  %ProgramFiles% os.Stat rejected per-user VS Code installs while the launch
+  half resolved from PATH - the two halves disagreed). The §21 claim from round 1
+  is now actually true.
+- `runSSHInteractive` (dead, appended .mshome.net) removed; also removed the
+  now-uncalled RunFlow.startVM and the cliResolveID re-export.
+- `--host` (TargetHostPattern) validated at ingest through config.ParseAllowEntry
+  (hostname charset kills the same newline/quote injection class the header name
+  and value got; host:port splits into the bare host + TargetPort; wildcards
+  rejected - bindings are exact-host) AND at render (config.ValidHostname guard,
+  hostile stored target skipped loudly naming the binding). §14 documents both.
+- VMSnapshot.IP: the empty-IP verdict now runs BEFORE the entry write
+  (noteEmptyIPVerdict) - the old order wrote Found:true (zero State) first, so
+  the verdict's own State() query would cache-hit "" and negative-cache a
+  booting VM if GetVMIP's contract ever becomes ("", nil). Same behavior, no
+  latent trap; the tests drive the real decision path.
+- Stale comments corrected (verbs_lifecycle: "four readiness checks" → seven,
+  "sandbox disk rows" removed); §14's logical-name rule now matches the code
+  (single [A-Za-z0-9._-] segment; exact ./.. and device names rejected).

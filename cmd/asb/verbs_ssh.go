@@ -86,7 +86,11 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		if _, err := os.Stat(codePath()); err != nil {
+		// Presence + launch BOTH resolve from PATH (exec.LookPath): a
+		// per-user VS Code install lives outside Program Files and was
+		// previously rejected by a hardcoded os.Stat that the launch then
+		// contradicted.
+		if _, err := exec.LookPath("code"); err != nil {
 			c.WriteError("the VS Code CLI ('code') was not found on PATH")
 			return cli.ExitFailure
 		}
@@ -142,18 +146,6 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 func sshConfigPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".ssh", "config")
-}
-
-func codePath() string {
-	return filepath.Join("C:", "Program Files", "Microsoft VS Code", "bin", "code.cmd")
-}
-
-// runSSHInteractive launches ssh.exe with a forced PTY (§09: ssh.exe
-// subprocess for interactive TTY only; exit code propagated). The dial target
-// rides verbatim (the caller resolves the mgmt IP; the .mshome.net DNS name
-// does not register for seedless clones — §04).
-func runSSHInteractive(keyPath, vmName, inner string) int {
-	return runSSHInteractiveTarget(keyPath, vmName+".mshome.net", inner)
 }
 
 // sshInteractiveOpts is the ssh.exe option set for TTY hand-offs (run/shell/

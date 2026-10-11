@@ -127,6 +127,41 @@ func TestInstallHostBundleReplayUnstaged(t *testing.T) {
 	}
 }
 
+// §12 pull path: the export metadata is parsed from GUEST stdout and lands
+// in HOST git argv (checkout -B, restore --source) — implausible values are
+// rejected before any exec.
+func TestValidateGuestMeta(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	cases := []struct {
+		name string
+		meta map[string]string
+		ok   bool
+	}{
+		{"empty meta", map[string]string{}, true},
+		{"realistic", map[string]string{"branch": "main", "head": sha, "snapshot": sha, "origin": "https://x/y.git"}, true},
+		{"detached HEAD", map[string]string{"branch": "HEAD", "head": sha}, true},
+		{"empty values ride (gated at use)", map[string]string{"head": "", "snapshot": ""}, true},
+		{"feature slash branch", map[string]string{"branch": "feature/x-1.2"}, true},
+		{"head not hex", map[string]string{"head": "$(rm -rf /)"}, false},
+		{"head too short", map[string]string{"head": "abc"}, false},
+		{"head uppercase", map[string]string{"head": "ABCDEF12"}, false},
+		{"snapshot not hex", map[string]string{"snapshot": "main --upload-pack=evil"}, false},
+		{"branch leading dash (option injection)", map[string]string{"branch": "-oProxyCommand=evil"}, false},
+		{"branch dot-dot", map[string]string{"branch": "main/../refs/heads/x"}, false},
+		{"branch space", map[string]string{"branch": "main evil"}, false},
+		{"branch dot-lead", map[string]string{"branch": ".hidden"}, false},
+	}
+	for _, tc := range cases {
+		err := validateGuestMeta(tc.meta)
+		if tc.ok && err != nil {
+			t.Errorf("%s: validateGuestMeta(%v) = %v, want nil", tc.name, tc.meta, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("%s: validateGuestMeta(%v) = nil, want error", tc.name, tc.meta)
+		}
+	}
+}
+
 func gitBin(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {

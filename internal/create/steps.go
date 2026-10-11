@@ -226,8 +226,13 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 		run = c.Guest.SandboxExec
 	}
 	res, err := run(ctx, []string{"bash", "-lc", cmd}, 60*time.Second)
-	c.Console.Info("[debug] netplan apply rc=%d out=%q err=%q cmderr=%v",
-		res.ExitCode, res.Stdout, res.Stderr, err)
+	// the zero-value ExecResult would print rc=0 through a real failure —
+	// report only a completed exec (Console is optional: nil-guarded like
+	// the rest of the pipeline)
+	if err == nil && c.Console != nil {
+		c.Console.Info("[debug] netplan apply rc=%d out=%q err=%q",
+			res.ExitCode, res.Stdout, res.Stderr)
+	}
 	if err != nil {
 		return fmt.Errorf("detached netplan apply: %w", err)
 	}
@@ -244,7 +249,9 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	for {
 		r, perr := run(ctx, []string{"bash", "-lc", probe}, 15*time.Second)
 		if perr == nil && r.ExitCode == 0 {
-			c.Console.Info("[debug] settle poll passed: %v", wants)
+			if c.Console != nil {
+				c.Console.Info("[debug] settle poll passed: %v", wants)
+			}
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -339,7 +346,9 @@ func stepGatewayHealth(ctx context.Context, c *Context) error {
 type gatewayHealthProbe struct{ deps GatewayDeps }
 
 func (g gatewayHealthProbe) DiskHealth(ctx context.Context) (bool, string) {
-	type diskHealther interface{ DiskHealth(ctx context.Context) (bool, string) }
+	type diskHealther interface {
+		DiskHealth(ctx context.Context) (bool, string)
+	}
 	if dh, ok := g.deps.(diskHealther); ok {
 		return dh.DiskHealth(ctx)
 	}
@@ -428,17 +437,21 @@ func stepReady(ctx context.Context, c *Context) error {
 
 // NewConsolePassword generates a 12-char crypto-random console password
 // (§10 post-pipeline) from an easy-to-type alphabet: no ambiguous glyphs
-// (0/O, 1/l/I) and no shifted/symbol characters — 62 bits, adequate for a
-// console gated behind the host's Hyper-V boundary.
+// (0/O, 1/l/I) and no shifted/symbol characters — 54 glyphs, so 12 picks
+// carry ~69 bits of entropy (12 × log₂54), drawn UNBIASED via rejection
+// sampling (256 % 54 ≠ 0: a raw byte mod 54 over-weights the low indices).
 func NewConsolePassword() (string, error) {
 	const cs = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	b := make([]byte, 12)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	out := make([]byte, 12)
-	for i, v := range b {
-		out[i] = cs[int(v)%len(cs)]
+	const limit = 256 - 256%len(cs) // highest unbiased byte ceiling (216)
+	var b [1]byte
+	out := make([]byte, 0, 12)
+	for len(out) < 12 {
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", err
+		}
+		if int(b[0]) < limit {
+			out = append(out, cs[int(b[0])%len(cs)])
+		}
 	}
 	return string(out), nil
 }

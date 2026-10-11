@@ -73,7 +73,10 @@ func UpsertSSHBlock(configPath, block string) error {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(configPath, []byte(updated), 0o600)
+	// atomic rewrite (§09): ~/.ssh/config is the user's live ssh config — a
+	// truncate-then-write crash mid-write would destroy it (existing perms
+	// preserved).
+	return writeFileAtomic(configPath, []byte(updated), 0o600)
 }
 
 // PruneSSHBlock removes the marker block containing the given alias and
@@ -87,7 +90,7 @@ func PruneSSHBlock(configPath, alias string) error {
 		return err
 	}
 	updated := replaceBlockForAlias(string(raw), alias, "")
-	return os.WriteFile(configPath, []byte(updated), 0o600)
+	return writeFileAtomic(configPath, []byte(updated), 0o600)
 }
 
 // replaceBlockForAlias swaps any asb marker block (or legacy same-alias

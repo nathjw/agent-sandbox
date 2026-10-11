@@ -5,6 +5,7 @@ package gateway
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"asb/internal/config"
@@ -50,6 +51,13 @@ func RenderAllowlist(entries []string) (string, error) {
 		}
 		parsed = append(parsed, a)
 	}
+	// Cross-group wildcard/exact resolution BEFORE the port split (§gateway:
+	// Squid's dstdomain tree is global — a `.d.com` wildcard in one port
+	// group and a covered apex/subdomain exact in another is a parse FATAL,
+	// which validate-before-swap turns into a permanent VALIDATE_FAILED).
+	if err := checkCrossGroupOverlap(parsed); err != nil {
+		return "", err
+	}
 
 	// port-group: 0 = default group (bare entries); others explicit
 	groups := map[int][]config.AllowEntry{}
@@ -90,6 +98,105 @@ func squidDomain(host string, wild bool) string {
 		return "." + host
 	}
 	return host
+}
+
+// DomainOverlapError: a dstdomain overlap spanning port groups (§gateway).
+// Squid's dstdomain tree is GLOBAL across the config — rendering a wildcard
+// and a covered exact/subdomain in DIFFERENT port groups is a `squid -k
+// parse` FATAL ("'X' is a subdomain of 'Y'"), which validate-before-swap
+// turns into a permanent VALIDATE_FAILED. The per-group dedup cannot see it,
+// and resolving it silently would WIDEN or NARROW policy (the two forms
+// cover different ports), so render fails loudly instead.
+type DomainOverlapError struct {
+	Covered     string // raw covered entry, e.g. "example.com:8080"
+	CoveredPort int    // its port group (0 = default 80+443)
+	Coverer     string // raw covering wildcard entry, e.g. "*.example.com"
+	CovererPort int    // its port group (0 = default 80+443)
+}
+
+func (e *DomainOverlapError) Error() string {
+	return fmt.Sprintf(
+		"allowlist conflict: %q (port %s) is covered by wildcard %q (port %s) — "+
+			"Squid's dstdomain tree is global across the config and the overlap is a parse FATAL. "+
+			"Align the entries: give both the same form in the same port group "+
+			"(list %q explicitly on the wildcard's ports, or drop the covered entry).",
+		e.Covered, portGroupLabel(e.CoveredPort), e.Coverer, portGroupLabel(e.CovererPort), e.Covered)
+}
+
+// portGroupLabel renders a port group for error text (0 = the default
+// 80+443 group).
+func portGroupLabel(port int) string {
+	if port == 0 {
+		return "80+443"
+	}
+	return strconv.Itoa(port)
+}
+
+// allowEntryLabel reconstructs the raw entry text from a parsed entry (for
+// error messages naming the conflicting entries).
+func allowEntryLabel(a config.AllowEntry) string {
+	h := a.Host
+	if a.Wild {
+		h = "*." + h
+	}
+	if a.Port != 0 {
+		h += ":" + strconv.Itoa(a.Port)
+	}
+	return h
+}
+
+// checkCrossGroupOverlap resolves the wildcard/exact relation over the WHOLE
+// entry set BEFORE the port split (§gateway): an overlap ACROSS port groups
+// is a Squid-FATAL include, and the per-group dedup below cannot see it.
+// Same-group overlaps are left to renderGroup's dedup — policy-preserving
+// because the port scope is identical.
+func checkCrossGroupOverlap(parsed []config.AllowEntry) error {
+	type domRef struct {
+		sq    string // squid shape, lowercase: ".h.com" / "h.com"
+		entry config.AllowEntry
+	}
+	wilds := make([]domRef, 0, len(parsed))
+	for _, a := range parsed {
+		if a.Wild {
+			wilds = append(wilds, domRef{strings.ToLower(squidDomain(a.Host, true)), a})
+		}
+	}
+	// exact covered by a wildcard in a DIFFERENT group (apex or subdomain —
+	// both are the "'X' is a subdomain of 'Y'" FATAL class)
+	for _, a := range parsed {
+		if a.Wild {
+			continue
+		}
+		esq := strings.ToLower(squidDomain(a.Host, false))
+		for _, w := range wilds {
+			if w.entry.Port == a.Port || !strings.HasSuffix("."+esq, w.sq) {
+				continue
+			}
+			return &DomainOverlapError{
+				Covered: allowEntryLabel(a), CoveredPort: a.Port,
+				Coverer: allowEntryLabel(w.entry), CovererPort: w.entry.Port,
+			}
+		}
+	}
+	// wildcard dominated by another wildcard in a DIFFERENT group — same
+	// FATAL class (".a.b.com" is a subdomain of ".b.com" in the one tree).
+	// Equal forms coexist (the same host on two port groups is fine).
+	for _, a := range parsed {
+		if !a.Wild {
+			continue
+		}
+		asq := strings.ToLower(squidDomain(a.Host, true))
+		for _, w := range wilds {
+			if w.sq == asq || w.entry.Port == a.Port || !strings.HasSuffix(asq, w.sq) {
+				continue
+			}
+			return &DomainOverlapError{
+				Covered: allowEntryLabel(a), CoveredPort: a.Port,
+				Coverer: allowEntryLabel(w.entry), CovererPort: w.entry.Port,
+			}
+		}
+	}
+	return nil
 }
 
 func renderGroup(name, portsName, wildExclName string, entries []config.AllowEntry, port int) string {

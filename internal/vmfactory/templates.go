@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -141,14 +142,20 @@ func LoadBuildInfo(stateRoot string) (*state.BuildInfo, error) {
 	return bs.Load()
 }
 
-// hashFileSHA256 is a helper for base image verification.
+// hashFileSHA256 is a helper for base image verification. Streams (O(1)
+// memory) — the cloud image is ~600 MB and os.ReadFile ballooned the host
+// RSS for an identical digest.
 func hashFileSHA256(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // fileExists is a small stat helper.

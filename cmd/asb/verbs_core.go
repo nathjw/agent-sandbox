@@ -280,7 +280,10 @@ func ctxOf() context.Context {
 var signalCtx = context.Background()
 
 // armSignals wires SIGINT/SIGTERM into signalCtx (called once from
-// PersistentPreRunE; the caller defers the returned stop).
+// PersistentPreRunE). The returned stop is INTENTIONALLY not deferred (root
+// PersistentPreRunE leaks it): the ctx must live for the whole verb, past
+// PersistentPreRunE's return — deferring there would cancel the context at
+// pre-run end and kill every in-flight pwsh/guest exec.
 func armSignals() context.CancelFunc {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	signalCtx = ctx

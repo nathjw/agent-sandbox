@@ -33,6 +33,15 @@ type DeleteOptions struct {
 // PRESERVE state.json/CA/secrets/workspace VHDX by default; --forget deletes
 // state.json + CA + sandbox secrets; prune the ssh config block.
 func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions) error {
+	// Defensive last-line guard (§15, F-23): an empty id makes EVERY path
+	// below resolve to the state root itself — SandboxDir/CADir/secrets/<id>
+	// collapse to the shared sandboxes/, ca/ and secrets/ trees, and the
+	// --forget RemoveAlls would wipe every sandbox's state + VHDXs, all CAs
+	// and every DPAPI secret. The verb layer gates invalid ids via
+	// deleteBlocked; this guard holds even if a future caller forgets.
+	if id == "" {
+		return fmt.Errorf("delete: empty sandbox id (refusing to touch the state root)")
+	}
 	store := state.NewStore(env.SandboxDir(id))
 	var st *state.State
 	if store.Exists() {
@@ -119,10 +128,33 @@ func SSHConfigPath() string {
 	return filepath.Join(home, ".ssh", "config")
 }
 
-// ---- resize (§15/§03: Stopped-only; grow-only; persist) ----
+// ---- resize (§15/§03: Stopped-only; disks grow-only, cpus/memory free; persist) ----
+
+// resizeGrowOnly is the §15 resize contract decision, extracted as a pure
+// function (matrix-testable without a live Hyper-V): DISKS — the root disk
+// and the workspace disk — are grow-only (Resize-VHD cannot shrink), while
+// cpus and memory may move up OR DOWN (2026-10-10 contract change from the
+// product owner; the old memory-shrink hard-stop was the bug, and cpus were
+// never gated here). ResolveSizing separately floors --disk at the 15G
+// template baseline, so a disk shrink is refused there before this check.
+// Takes plain byte counts (state.Sizing and vmfactory.Sizing do not alias).
+func resizeGrowOnly(curDisk, newDisk, curWsDisk, newWsDisk int64) error {
+	if newDisk < curDisk {
+		return fmt.Errorf("disk resize is grow-only (current=%d, requested=%d) — disks cannot shrink; recreate the sandbox with a smaller baseline instead",
+			curDisk, newDisk)
+	}
+	if newWsDisk < curWsDisk {
+		return fmt.Errorf("workspace disk resize is grow-only (current=%d, requested=%d)",
+			curWsDisk, newWsDisk)
+	}
+	return nil
+}
 
 // ResizeSandbox applies cpu/memory/disk/workspace-disk changes. The id is
 // resolved by the verb (cobra positional + cwd default) before this call.
+// Contract (§15/§03, 2026-10-10): disks are grow-only (root via
+// resizeGrowOnly, workspace via the same rule); cpus and memory may move up
+// or down; the VM must be Stopped.
 func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, disk, wsd string) error {
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
@@ -143,7 +175,8 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 			return fmt.Errorf("VM must be stopped to resize ('asb stop %s' first)", id)
 		}
 	}
-	// resolve new sizing (grow-only vs persisted, §03)
+	// resolve new sizing (§03: absent flags → persisted values; explicit
+	// flags override; ResolveSizing keeps the 15G template disk floor)
 	newSizing, err := vmfactory.ResolveSizing(cpus, mem, disk, &vmfactory.Sizing{
 		CPUs:               st.Config.Sizing.CPUs,
 		MemoryBytes:        st.Config.Sizing.MemoryBytes,
@@ -153,25 +186,27 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	if err != nil {
 		return err
 	}
-	if newSizing.MemoryBytes < st.Config.Sizing.MemoryBytes || newSizing.DiskBytes < st.Config.Sizing.DiskBytes {
-		return fmt.Errorf("resize is grow-only (current memory=%d disk=%d; requested memory=%d disk=%d)",
-			st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, newSizing.MemoryBytes, newSizing.DiskBytes)
+	// §15/§03 contract (2026-10-10): disks grow-only; cpus/memory free —
+	// memory/cpus shrink is now ADMISSIBLE (Set-VMMemory/Set-VMProcessor
+	// accept lower values), only the disks are gated.
+	if err := resizeGrowOnly(st.Config.Sizing.DiskBytes, newSizing.DiskBytes,
+		st.Config.Sizing.WorkspaceDiskBytes, newSizing.WorkspaceDiskBytes); err != nil {
+		return err
 	}
 	// --workspace-disk is independent of the VM sizing grammar (§15): parse
-	// it separately and enforce grow-only against the persisted value.
+	// it separately and enforce the same grow-only rule against the
+	// persisted value (also covers the flag-less defensive case: a resolved
+	// sizing must never shrink the workspace disk behind the caller's back).
 	if wsd != "" {
 		wsNew, perr := vmfactory.ParseSize(wsd)
 		if perr != nil {
 			return fmt.Errorf("--workspace-disk: %w", perr)
 		}
-		if wsNew < st.Config.Sizing.WorkspaceDiskBytes {
-			return fmt.Errorf("workspace disk resize is grow-only (current=%d, requested=%d)",
-				st.Config.Sizing.WorkspaceDiskBytes, wsNew)
+		if err := resizeGrowOnly(st.Config.Sizing.DiskBytes, newSizing.DiskBytes,
+			st.Config.Sizing.WorkspaceDiskBytes, wsNew); err != nil {
+			return fmt.Errorf("--workspace-disk: %w", err)
 		}
 		newSizing.WorkspaceDiskBytes = wsNew
-	}
-	if newSizing.WorkspaceDiskBytes < st.Config.Sizing.WorkspaceDiskBytes {
-		return fmt.Errorf("workspace disk resize is grow-only (current=%d)", st.Config.Sizing.WorkspaceDiskBytes)
 	}
 	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing)
 	sbxVhdx := filepath.Join(env.SandboxDir(id), "sandbox.vhdx")

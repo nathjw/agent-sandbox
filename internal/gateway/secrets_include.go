@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"asb/internal/config"
 	"asb/internal/state"
 )
 
@@ -19,6 +21,55 @@ const (
 	SchemeToken  = "token"
 	SchemeBasic  = "basic"
 )
+
+// headerTokenRE is the RFC 7230 token charset. The header name is
+// interpolated UNQUOTED into request_header_access/add — a name outside this
+// charset (embedded space, quote, newline) is a config-injection vector.
+var headerTokenRE = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$`)
+
+// ValidHeaderToken reports whether name is a valid HTTP header field name
+// (RFC 7230 token). Enforced at ingest AND render (§14 + §gateway: the name
+// rides unquoted into the Squid include).
+func ValidHeaderToken(name string) bool { return headerTokenRE.MatchString(name) }
+
+// escapeQuoted escapes s for a double-quoted Squid token (Squid honors
+// backslash escapes inside quoted tokens): \ → \\ and " → \".
+func escapeQuoted(s string) string {
+	if !strings.ContainsAny(s, `\"`) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' || s[i] == '"' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// hasControlChars reports any C0 control (U+0000–U+001F) or DEL — ASCII-byte
+// scan is unicode-safe (UTF-8 continuation bytes are ≥ 0x80).
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+// firstControlChar returns the first C0/DEL byte of s as its rune (callers
+// have checked hasControlChars first).
+func firstControlChar(s string) rune {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7F {
+			return rune(s[i])
+		}
+	}
+	return 0
+}
 
 // SecretSource is one binding + its revealed value for rendering.
 type SecretSource struct {
@@ -63,6 +114,15 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 				b.Binding.LogicalName, Fingerprint8(b.Binding.LogicalName)))
 			continue
 		}
+		// The header name rides UNQUOTED into request_header_access/add —
+		// reject anything outside the RFC 7230 token charset before any line
+		// is emitted for this binding (§gateway).
+		if !ValidHeaderToken(b.Binding.HeaderName) {
+			warnings = append(warnings, fmt.Sprintf(
+				"secret %q: header name %q is not a valid HTTP token (RFC 7230) — binding skipped",
+				b.Binding.LogicalName, b.Binding.HeaderName))
+			continue
+		}
 		target := b.Binding.TargetHostPattern
 		port := b.Binding.TargetPort
 		// defense-in-depth: a stored pattern carrying `host:port` (records
@@ -80,6 +140,15 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		// ACL name: [A-Za-z0-9_] only (others → _), prefix inject_; the loop
 		// index disambiguates same-name ACLs (F-14: the seenName bookkeeping
 		// was dead — the suffix is always the index)
+		// Defense-in-depth: the target rides UNQUOTED into dstdomain — a
+		// stored pattern outside the hostname charset is skipped loudly
+		// rather than emitted (same policy as the header name above).
+		if !config.ValidHostname(target) {
+			warnings = append(warnings, fmt.Sprintf(
+				"secret %q: target host %q is not a valid hostname — binding skipped",
+				b.Binding.LogicalName, target))
+			continue
+		}
 		base := sanitize(b.Binding.TargetHostPattern) + "_" + sanitize(b.Binding.HeaderName)
 		name := fmt.Sprintf("inject_%s_%d", base, i)
 		portACL := ""
@@ -98,7 +167,9 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		}
 		rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, b.Value)
 		if err != nil {
-			warnings = append(warnings, err.Error())
+			// the error names the BINDING (the value never prints — §host-layout)
+			warnings = append(warnings, fmt.Sprintf(
+				"secret %q: %v — binding skipped", b.Binding.LogicalName, err))
 			// remove the ACL lines just added for this skipped binding
 			if port != 0 {
 				lines = lines[:len(lines)-2]
@@ -125,19 +196,31 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 // RenderHeaderValue maps scheme → header value (§gateway): raw → value;
 // bearer → "Bearer <v>"; token → "token <v>"; basic →
 // "Basic base64(<user>:<v>)" (default user x-access-token).
+//
+// The result rides INSIDE a double-quoted Squid token: the scheme prefix is
+// applied first, then the value is backslash/quote escaped (never the
+// prefix); values carrying control characters are REJECTED — an embedded
+// newline would start a NEW config line (an injection that still PASSES
+// `squid -k parse`, so validate-before-swap cannot catch it).
 func RenderHeaderValue(scheme, basicUsername, value string) (string, error) {
+	if hasControlChars(value) {
+		return "", fmt.Errorf(
+			"value contains a control character (U+%04X): reject at ingest ('asb secret add'); newlines in the rendered include are a config-injection vector",
+			firstControlChar(value))
+	}
 	switch scheme {
 	case SchemeRaw:
-		return value, nil
+		return escapeQuoted(value), nil
 	case SchemeBearer:
-		return "Bearer " + value, nil
+		return "Bearer " + escapeQuoted(value), nil
 	case SchemeToken:
-		return "token " + value, nil
+		return "token " + escapeQuoted(value), nil
 	case SchemeBasic:
 		user := basicUsername
 		if user == "" {
 			user = "x-access-token"
 		}
+		// base64 output is escape-free by construction
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+value)), nil
 	default:
 		return "", fmt.Errorf("unknown secret scheme %q", scheme)

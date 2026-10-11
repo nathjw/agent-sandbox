@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"asb/internal/cli"
@@ -54,6 +53,17 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	// generic form
 	scope := args[0]
 	logical := args[1]
+	// Fail early with a good CLI error (the store would reject these too —
+	// the scope becomes <stateRoot>/secrets/<scope> and the name the blob
+	// filename; a hostile one is a filesystem-write primitive, §14).
+	if err := secrets.ValidateScope(scope); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	if err := secrets.ValidateLogicalName(logical); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
 	host, _ := f.GetString("host")
 	svcName, _ := f.GetString("service")
 	if host == "" && svcName == "" {
@@ -92,21 +102,39 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("--host is required (or use the claude/gh presets)")
 		return cli.ExitUsage
 	}
-	// host:port in --host splits into pattern+port (§14: `--host <h>` where h
-	// may carry the port). Without the split the pattern rides verbatim into
-	// the Squid dstdomain — which matches HOSTNAMES only — and the binding
-	// silently never fires (e2e-verified 2026-10-07).
-	if port == 0 {
-		if i := strings.LastIndexByte(host, ':'); i >= 0 {
-			if p, err := strconv.Atoi(host[i+1:]); err == nil && p >= 1 && p <= 65535 {
-				port = p
-				host = host[:i]
-			}
-		}
+	// The target rides UNQUOTED into `acl … dstdomain <target>` (§gateway) —
+	// the same injection vector as the header name, so validate through the
+	// allowlist entry parser (hostname charset; no spaces/quotes/newlines
+	// can reach the config). A `host:port` pattern splits into the bare host
+	// + TargetPort (a port in dstdomain never matches — e2e-verified
+	// 2026-10-07). Wildcards are NOT supported for bindings: the render
+	// emits a bare-host dstdomain.
+	entry, perr := config.ParseAllowEntry(host)
+	if perr != nil {
+		c.WriteError("invalid --host %q: %v", host, perr)
+		return cli.ExitUsage
 	}
+	if entry.Wild {
+		c.WriteError("invalid --host %q: secret bindings are exact-host only (wildcards are not supported)", host)
+		return cli.ExitUsage
+	}
+	if entry.Port != 0 {
+		if port != 0 && port != entry.Port {
+			c.WriteError("--port %d conflicts with the port carried in --host %q", port, host)
+			return cli.ExitUsage
+		}
+		port = entry.Port
+	}
+	host = entry.Host
 	header, _ := f.GetString("header")
 	if header == "" {
 		header = "Authorization"
+	}
+	// The header name rides UNQUOTED into the Squid include (§gateway) —
+	// reject anything outside the RFC 7230 token charset at ingest.
+	if !gateway.ValidHeaderToken(header) {
+		c.WriteError("invalid --header %q: must be an HTTP header name (RFC 7230 token: letters, digits, -._!#$%%&'*+^`|~)", header)
+		return cli.ExitUsage
 	}
 	scheme, _ := f.GetString("scheme")
 	if scheme == "" {
@@ -201,6 +229,15 @@ func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
 	scope, name := args[0], args[1]
+	// same guards as add (§14): a hostile scope/name is a delete primitive
+	if err := secrets.ValidateScope(scopeToken(scope)); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	if err := secrets.ValidateLogicalName(name); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
 	if err := store.Remove(scopeToken(scope), name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -225,8 +262,22 @@ func scopeToken(s string) string {
 	return s
 }
 
-// readSecretValue reads the value from stdin (never argv; §14 UX).
+// readSecretValue reads the value from stdin (never argv; §14 UX). The value
+// is rejected when it carries control characters — a piped value survives the
+// trailing-only trim, and an embedded newline would start a NEW config line
+// in the Squid include (an injection that PASSES `squid -k parse`, §14).
 func readSecretValue() (string, error) {
+	v, err := readSecretValueRaw()
+	if err != nil {
+		return "", err
+	}
+	if err := secrets.ValidateSecretValue(v); err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
+func readSecretValueRaw() (string, error) {
 	fi, err := os.Stdin.Stat()
 	if err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
 		// hidden prompt fallback via stdlib (term.ReadPassword without x/term)

@@ -97,8 +97,9 @@ func ParseCA(certPEM, keyPEM string) (*CA, error) {
 	if !cert.IsCA {
 		return nil, errors.New("CA cert is not a CA")
 	}
-	combined, _ := x509.ParsePKCS1PrivateKey(kBlock.Bytes) // key sanity
-	_ = combined
+	if _, err := x509.ParsePKCS1PrivateKey(kBlock.Bytes); err != nil {
+		return nil, fmt.Errorf("parse CA key: %w", err) // key sanity, propagated
+	}
 	return &CA{
 		CertDER: cBlock.Bytes,
 		KeyDER:  kBlock.Bytes,

@@ -189,8 +189,9 @@ func newWorkspaceCmd() *cobra.Command {
 func newResizeCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "resize [<id>]",
-		Short: "resize a stopped sandbox (grow-only)",
-		Long: `Resize a stopped sandbox's cpus/memory/disk/workspace disk (grow-only).
+		Short: "resize a stopped sandbox (disks grow-only; cpus/memory free)",
+		Long: `Resize a stopped sandbox: disk and workspace disk are GROW-ONLY
+(a VHDX cannot shrink); cpus and memory may move up or down.
 
 With no sizing flags, prints the current sizing.`,
 		Args: cobra.MaximumNArgs(1),
@@ -253,7 +254,8 @@ The command rides AFTER a literal --:
 	return c
 }
 
-func newGatewayCmd() *cobra.Command {	c := &cobra.Command{
+func newGatewayCmd() *cobra.Command {
+	c := &cobra.Command{
 		Use:   "gateway",
 		Short: "gateway VM operations",
 		RunE:  parentRun,
@@ -308,7 +310,10 @@ func newHostCmd() *cobra.Command {
 		Short: "host-side diagnostics and egress-stack repairs",
 		RunE:  parentRun,
 	}
-	diag := &cobra.Command{
+	// §17: host diag is GATE-FREE — a pure host-side read (vNIC/NAT/routes +
+	// one ICMP probe, no Hyper-V module; its own comment says it should work
+	// without the gate). natfix stays gated (it mutates the host stack).
+	diag := gateFree(&cobra.Command{
 		Use:   "diag",
 		Short: "dump the host egress stack state (vNIC, NAT, routes, adapters)",
 		Long: `Dumps everything that governs the gateway's internet path on the HOST:
@@ -318,7 +323,7 @@ hosts WinNAT follows the wrong interface), and an ICMP probe to an upstream.
 Read-only; safe to run anytime. Elevation is required for the full picture.`,
 		Args: cobra.NoArgs,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
-	}
+	})
 	c.AddCommand(diag)
 	natfix := &cobra.Command{
 		Use:   "natfix",

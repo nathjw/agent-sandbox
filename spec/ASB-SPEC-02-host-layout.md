@@ -113,13 +113,17 @@ compat). Enum values persisted as names.
 
 ## Atomic persistence contract
 
-- Write: serialize → `<path>.tmp` → replace. When a `.bak` is kept: on successful replace the
-  previous file becomes `<path>.bak` (Windows `MoveFileEx(REPLACE_EXISTING)` chain or
-  `File.Replace`-equivalent).
+- Write: serialize → `<path>.tmp` → `os.Rename` over the primary. When a `.bak` is kept: the
+  CURRENT file is copied to `<path>.bak` BEFORE the rename (copy-previous → `.bak`, then
+  tmp+rename — NOT a MoveFileEx chain: the chain's intermediate window left both names absent
+  after a crash, F-1).
 - Read: parse failure on the primary → try `<path>.bak` → else error.
 - Cross-process write lock: `<path>.lock` opened with exclusive share (Go: `CreateFile` with
-  `GENERIC_READ|WRITE` and no sharing), poll 100 ms, timeout 30 s → error. Lock file removed on
-  release. All state writes go through this; reads are lock-free (atomic replace makes them safe).
+  `GENERIC_READ|WRITE` and no sharing), poll 100 ms, timeout 30 s → error. The lock file is
+  deliberately NEVER deleted on release (F-1: a waiter opening the lock during the
+  delete-pending window gets ERROR_ACCESS_DENIED, which the poll loop treats as fatal); the
+  empty file stays and CreateFile opens it for the next waiter. All state writes go through
+  this; reads are lock-free (atomic replace makes them safe).
 - build-info.json: same atomic write; no lock contention expected (single writer verbs).
 
 ## Template build info (`.build-info.json`)

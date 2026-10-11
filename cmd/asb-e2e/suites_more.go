@@ -70,7 +70,7 @@ func runNetwork(h *e2e.Harness) {
 		"hostServices": []any{},
 		"networkAllow": map[string]any{"extra": []string{"example.com"}},
 	})
-	// warm run re-renders + pushes (allowlist has no hash gate)
+	// warm run re-renders + pushes (profile edit → allowlist hash miss)
 	h.ExpectExit(h.Run("network-allow-push", "", "run", h.FixtureID, "--", "--version"), 0, "run (push new allowlist)")
 	curl := h.ExecIn("curl -sS -o /dev/null -w %{http_code} --max-time 15 https://example.com/")
 	h.ExpectOut(curl, "200", "allowlisted example.com → 200")

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -147,32 +148,38 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 		"GIT_INDEX_FILE="+indexFile,
 		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email,
 		"GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
-	do := func(args ...string) string {
+	do := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", hostPath}, args...)...)
 		cmd.Env = env
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err != nil {
-			return ""
+			// do NOT swallow the failure into "" ("" is also a legitimate
+			// success output for plumbing like add — the §12 fallback needs
+			// the distinction)
+			return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 		}
-		return strings.TrimSpace(string(out))
+		return strings.TrimSpace(string(out)), nil
 	}
-	_ = do("read-tree", "HEAD")
+	_, _ = do("read-tree", "HEAD")
 	// add -A can fail on unreadable entries (Windows device-name files such
 	// as NUL, ACL walls); fall back to tracked-only so the WIP still carries
-	// modifications of known files.
-	if do("add", "-A") == "" {
-		do("add", "-u")
+	// modifications of known files. (The fallback used to fire on EVERY run:
+	// do returned "" on success too, so the == "" gate was always true.)
+	if _, err := do("add", "-A"); err != nil {
+		_, _ = do("add", "-u")
 	}
-	tree := do("write-tree")
-	if tree == "" {
+	tree, err := do("write-tree")
+	if err != nil || tree == "" {
 		return ""
 	}
-	commit := do("commit-tree", tree, "-p", "HEAD",
+	commit, err := do("commit-tree", tree, "-p", "HEAD",
 		"-m", "asb provisioning snapshot")
-	if commit == "" {
+	if err != nil || commit == "" {
 		return ""
 	}
-	_ = do("update-ref", "refs/asb/sync", commit)
+	_, _ = do("update-ref", "refs/asb/sync", commit)
 	return commit
 }
 
@@ -187,9 +194,42 @@ func hostGitIdentity(hostPath string) (string, string) {
 	return "asb sync", "sync@agent-sbx.local"
 }
 
+// ---- guest-reported metadata validation (§12 host pull path) ----
+
+// guestSHARe bounds guest-reported commit ids: 4-64 lowercase hex. The guest
+// controls export-bundle stdout and the values land in HOST git argv
+// (checkout -B, restore --source, …) — implausible values are rejected
+// before any exec. Empty is allowed (installHostBundle gates on it).
+var guestSHARe = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+
+// guestRefNameRe is a plausible git ref name: alphanumeric lead (no leading
+// "-" → no option injection), then a conservative word charset.
+var guestRefNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+// validateGuestMeta rejects guest-controlled metadata before it reaches host
+// git argv (§12: the export metadata is UNTRUSTED INPUT — parsed via
+// strings.Cut from guest stdout).
+func validateGuestMeta(meta map[string]string) error {
+	for _, k := range []string{"head", "snapshot"} {
+		if v := meta[k]; v != "" && !guestSHARe.MatchString(v) {
+			return fmt.Errorf("guest reported implausible %s %q", k, v)
+		}
+	}
+	if v := meta["branch"]; v != "" && v != "HEAD" {
+		if strings.Contains(v, "..") || !guestRefNameRe.MatchString(v) {
+			return fmt.Errorf("guest reported implausible branch %q", v)
+		}
+	}
+	return nil
+}
+
 // installHostBundle applies a pulled bundle into the host dir (§12 host pull
 // path: clone bundle → re-point origin → checkout -B → replay WIP → swap).
 func installHostBundle(bundlePath, hostPath string, meta map[string]string) error {
+	// the guest owns the metadata; validate BEFORE any argv use
+	if err := validateGuestMeta(meta); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(hostPath, 0o755); err != nil {
 		return err
 	}
@@ -314,27 +354,31 @@ func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncM
 // ExportBundle runs export-repo-bundle.sh in-guest (11-positional contract:
 // workspace_dir, bundle_path, temp_index, sync_ref, commit_message,
 // metadata_marker, author name/email, committer name/email, peer_head) and
-// returns the metadata.
-func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, peerHead string) (string, map[string]string, error) {
+// returns the metadata. guestBundlePath is caller-generated (unique per
+// invocation — the fixed /tmp/asb-sync.bundle collided across concurrent
+// syncs against one sandbox, §12); the temp index derives from it. The
+// bundle stays at guestBundlePath in the guest — the caller SFTPs it out
+// (Pull) and cleans it up.
+func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, guestBundlePath, peerHead string) (map[string]string, error) {
 	args := []string{
-		inVmPath,               // $1 workspace_dir
-		"/tmp/asb-sync.bundle", // $2 bundle_path
-		"/tmp/asb-sync-index",  // $3 temp_index_path
-		"refs/asb/sync",        // $4 sync_ref
-		"asb sync snapshot",    // $5 commit_message
-		"ASB_SYNC_METADATA",    // $6 metadata_marker
-		"asb sync",             // $7 author_name
-		"sync@agent-sbx.local", // $8 author_email
-		"asb sync",             // $9 committer_name
-		"sync@agent-sbx.local", // ${10} committer_email
-		peerHead,               // ${11} peer_head (empty = complete bundle; F-36)
+		inVmPath,                   // $1 workspace_dir
+		guestBundlePath,            // $2 bundle_path
+		guestBundlePath + "-index", // $3 temp_index_path
+		"refs/asb/sync",            // $4 sync_ref
+		"asb sync snapshot",        // $5 commit_message
+		"ASB_SYNC_METADATA",        // $6 metadata_marker
+		"asb sync",                 // $7 author_name
+		"sync@agent-sbx.local",     // $8 author_email
+		"asb sync",                 // $9 committer_name
+		"sync@agent-sbx.local",     // ${10} committer_email
+		peerHead,                   // ${11} peer_head (empty = complete bundle; F-36)
 	}
 	exit, stdout, stderr, err := g.pushScriptAs(ctx, false, "scripts/guest/export-repo-bundle.sh", args...)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if exit != 0 {
-		return "", nil, fmt.Errorf("export-repo-bundle exit %d: %s", exit, stderr)
+		return nil, fmt.Errorf("export-repo-bundle exit %d: %s", exit, stderr)
 	}
 	meta := map[string]string{}
 	for _, line := range strings.Split(stdout, "\n") {
@@ -342,7 +386,7 @@ func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, peerHead stri
 			meta[k] = v
 		}
 	}
-	return tempPath("asb-sync.bundle"), meta, nil
+	return meta, nil
 }
 
 // GuestStash stashes the guest destination (§12 step 5).

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"asb/internal/config"
@@ -290,11 +289,6 @@ func (o *CreateOrchestrator) warnf(format string, args ...any) {
 	if o.Console != nil {
 		o.Console.Warn(format, args...)
 	}
-}
-
-// shellSQ is a POSIX single-quote for guest-shell strings.
-func shellSQ(v string) string {
-	return "'" + strings.ReplaceAll(v, "'", `'''`) + "'"
 }
 
 // resolveVMIP resolves the management IPv4 via Hyper-V KVP (§04).

@@ -75,3 +75,21 @@ func ParseAllowEntry(entry string) (AllowEntry, error) {
 	}
 	return AllowEntry{Host: host, Wild: wild, Port: port}, nil
 }
+
+// ValidHostname reports whether host is a bare hostname — the charset the
+// allowlist parser enforces after the wildcard-prefix and port split. Used
+// as the render-time guard for secret binding target hosts (§gateway: they
+// ride UNQUOTED into dstdomain, so a hostile stored pattern must never be
+// emitted).
+func ValidHostname(host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, r := range host {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}

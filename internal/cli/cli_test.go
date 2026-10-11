@@ -46,6 +46,22 @@ func TestResolveIDRejections(t *testing.T) {
 			t.Errorf("traversal id %q: expected error", bad)
 		}
 	}
+	// Windows DOS device names (§host-layout: SandboxDir("nul") misbehaves
+	// on the host): case-insensitive, reserved with ANY extension.
+	for _, bad := range []string{
+		"nul", "NUL", "nul.txt", "con", "Con", "con.tar.gz",
+		"aux", "prn", "com1", "COM5", "com9", "lpt1", "LPT9",
+	} {
+		if _, err := ResolveID(bad); err == nil {
+			t.Errorf("reserved device name %q: expected error", bad)
+		}
+	}
+	// names CONTAINING the stems (and com10) stay legal
+	for _, ok := range []string{"nulx", "console", "companion", "com10", "lpt12"} {
+		if _, err := ResolveID(ok); err != nil {
+			t.Errorf("%q must stay legal: %v", ok, err)
+		}
+	}
 	// dot-bearing ids that are NOT traversal stay legal
 	if _, err := ResolveID("..."); err != nil {
 		t.Errorf("plain dot-id: %v", err)

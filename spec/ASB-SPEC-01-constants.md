@@ -93,7 +93,7 @@ hardcode these; everything is referenced from here.
   Item   Value  
  --- --- 
   Gateway disk   8G  
-  Gateway memory / cpus   2G / 2  
+  Gateway memory / cpus   4G / 4  
   Gateway-disk headroom   2500 MB reserved for OS+journal etc. (measured ≈2.3 GB base)  
   Squid cache_dir   `aufs /var/spool/squid 1500 16 256` (MB) — **1500 + 2500 ≤ 8 GiB contract**  
   cache_swap low/high   80 / 90 (% of cache_dir)  
@@ -105,10 +105,10 @@ hardcode these; everything is referenced from here.
 
   Item   Value  
  --- --- 
-  Sandbox cpus / memory / disk   8 / 16G / 50G (grow-only)  
+  Sandbox cpus / memory / disk   8 / 16G / 50G (disks grow-only; cpus/memory resize freely)  
   Workspace disk default   50G (`DefaultWorkspaceDiskSizeBytes = 50×2^30`)  
   Sandbox template sizing   2 cpu / 2G / 15G (clones resized up at create)  
-  Gateway template sizing   2 cpu / 2G / 8G (clones inherit; never resized)  
+  Gateway template sizing   4 cpu / 4G / 8G (clones inherit; never resized)  
 
 ## Timeouts (per-call)
 

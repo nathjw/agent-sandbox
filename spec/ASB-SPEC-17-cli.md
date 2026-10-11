@@ -66,7 +66,8 @@ new. Reserved id `_global` rejected. Sandbox id charset `[A-Za-z0-9._-]+`.
 ```
 argv = ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",
         "& { <scriptBody> }", "--", <escapedArg>…]
-binary = probe pwsh first ("$PSVersionTable.PSVersion" run), fallback powershell.exe; cache.
+binary = pwsh (pinned 2026-10-01 — supersedes the earlier probe-then-fallback wording;
+powershell.exe 5.1 mangles the argv contract).
 escaper(arg): ""→"''"; token without whitespace/$/'/"/`/,/; → verbatim;
               else "'" + arg.replace("'","''") + "'"   # $ MUST trigger quoting: pwsh expands $var/$(…) in barewords
 exit ≠ 0 → error naming script + stderr.

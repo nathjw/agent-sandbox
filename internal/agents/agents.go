@@ -5,11 +5,12 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"asb/internal/cli"
 )
 
 // Manifest is agent.json (§13): config seed + install + run + health.
@@ -30,6 +31,9 @@ var runTokens = []string{}
 // Load reads + validates an agent definition from
 // <stateRoot>/agents/<name>/ (agent.json + optional config/).
 func Load(stateRoot, name string) (*Manifest, string, error) {
+	if err := cli.ValidateConfigName("agent", name); err != nil {
+		return nil, "", err
+	}
 	dir := filepath.Join(stateRoot, "agents", name)
 	raw, err := os.ReadFile(filepath.Join(dir, "agent.json"))
 	if err != nil {
@@ -156,39 +160,4 @@ func SeedAgentNames() []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// CopyConfigDir copies the agent's config/ files into the workspace agent
-// home (§12 workspace-new provision; an empty config seeds nothing — the CLI
-// materializes the dir with an explicit mkdir).
-func CopyConfigDir(agentDir, target string, embedded fs.FS) error {
-	configFS, err := fs.Sub(embedded, "agents/"+agentNameOf(agentDir)+"/config")
-	if err != nil {
-		// no embedded config for this agent → materialize the empty dir
-		return os.MkdirAll(target, 0o755)
-	}
-	if err := os.MkdirAll(target, 0o755); err != nil {
-		return err
-	}
-	return fs.WalkDir(configFS, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		data, err := fs.ReadFile(configFS, path)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(target, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(dst, data, 0o644)
-	})
-}
-
-func agentNameOf(agentDir string) string {
-	return filepath.Base(agentDir)
 }

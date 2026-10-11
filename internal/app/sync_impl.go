@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"time"
 
-	"asb/internal/cli"
 	"asb/internal/create"
 	"asb/internal/guest"
 	"asb/internal/state"
@@ -71,12 +70,22 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	}
 	defer func() { _ = osRemove(bundle) }()
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// SFTP push the bundle to /tmp/asb-sync.bundle
+	// unique per-invocation guest staging path: the FIXED /tmp/asb-sync.bundle
+	// collided across concurrent syncs against one sandbox (F-25 covered the
+	// host side only; §12). Generated host-side ONCE and threaded through the
+	// SFTP push + every exec that names it; removed best-effort on
+	// completion AND failure.
+	guestBundle := guestSyncBundlePath()
+	defer func() {
+		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
+			"sudo rm -f "+guestBundle), 15*time.Second)
+	}()
+	// SFTP push the bundle to the staging path
 	if prog != nil {
 		prog.Leg(fmt.Sprintf("SFTP push bundle (%d KB)", mustReadFile(bundle)/1024))
 	}
 	done = logLeg("sftp-push")
-	err = sb.PushBundle(ctx, bundle, "/tmp/asb-sync.bundle")
+	err = sb.PushBundle(ctx, bundle, guestBundle)
 	done()
 	if err != nil {
 		return err
@@ -90,13 +99,11 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 			prog.Leg("installing in-guest (bundle fetch + reshape to host state)")
 		}
 		done = logLeg("install")
-		rerr := reshapeGuestRepo(ctx, sb, inVmPath, meta)
+		rerr := reshapeGuestRepo(ctx, sb, inVmPath, meta, guestBundle)
 		done()
 		if rerr != nil {
 			return rerr
 		}
-		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
-			"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
 		Logf("timing sync=push-transfer total took=%s", time.Since(start).Round(time.Millisecond))
 		return nil
 	}
@@ -110,7 +117,7 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	// takes <workspaceRoot>/<clonePath> so root=/tmp and
 	// clonePath=asb-clone-<hex> gives a clean staging dir.
 	stage := "asb-clone-" + randHex6()
-	args := []string{"/tmp/asb-sync.bundle", "/tmp", "/tmp/" + stage,
+	args := []string{guestBundle, "/tmp", "/tmp/" + stage,
 		meta["origin"], meta["branch"], meta["head"], meta["snapshot"]}
 	done = logLeg("install")
 	exit, stdout, stderr, err := sb.pushScriptAs(ctx, false, "scripts/guest/install-repo-bundle.sh", args...)
@@ -127,12 +134,16 @@ func PushHostRepo(ctx context.Context, env *Env, st *state.State, hostPath, inVm
 	move := fmt.Sprintf(
 		"sudo sh -c 'cp -a /tmp/%s/. %s/ && rm -rf /tmp/%s' && sudo chown -R agent:agent %s",
 		stage, guest.POSIXSingleQuote(inVmPath), stage, guest.POSIXSingleQuote(inVmPath))
-	if exit2, _, moveErr, err2 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-repo-move", move), 120*time.Second); err2 != nil || exit2 != 0 {
+	exit2, _, moveErr, err2 := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-repo-move", move), 120*time.Second)
+	// the `rm -rf` chained inside the sh -c is dead text (quote alignment
+	// swallows it into $0) — the staging dir survives every push. Remove it
+	// best-effort OUTSIDE that quoting, regardless of the move outcome (§12:
+	// cleanup is never chained).
+	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
+		"sudo rm -rf /tmp/"+stage), 15*time.Second)
+	if err2 != nil || exit2 != 0 {
 		return fmt.Errorf("workspace repo move: exit %d: %s (%v)", exit2, moveErr, err2)
 	}
-	// staged bundle removed by a SEPARATE rm (never chained, §12)
-	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
-		"sudo rm -f /tmp/asb-sync.bundle"), 15*time.Second)
 	Logf("timing sync=push-transfer total took=%s", time.Since(start).Round(time.Millisecond))
 	return nil
 }
@@ -151,14 +162,14 @@ func mustReadFile(p string) int {
 // bundle path — NO proxy egress), then checkout-host-state.sh moves the
 // workspace onto branch@head and replays the WIP (cherry-pick -n + reset —
 // deletions land unstaged, mirror semantics §12 step 8).
-func reshapeGuestRepo(ctx context.Context, sb *GuestAdapter, inVmPath string, meta map[string]string) error {
+func reshapeGuestRepo(ctx context.Context, sb *GuestAdapter, inVmPath string, meta map[string]string, guestBundle string) error {
 	// fetch (never a clone-in-place; agent-home/ must survive). Branches
 	// land under refs/asb-fx/* — fetching INTO refs/heads/* refuses for the
 	// currently-checked-out branch; the reshape checkout moves the head from
 	// the fetched SHAs directly (the objects are what the bundle carries).
 	fetch := fmt.Sprintf(
-		"cd %s && git fetch /tmp/asb-sync.bundle '+refs/heads/*:refs/asb-fx/*' '+refs/asb/sync:refs/asb/sync'",
-		guest.POSIXSingleQuote(inVmPath))
+		"cd %s && git fetch %s '+refs/heads/*:refs/asb-fx/*' '+refs/asb/sync:refs/asb/sync'",
+		guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(guestBundle))
 	// agent-user exec (§12: the workspace is agent-owned; F-32)
 	if exit, _, stderr, err := sb.execAgent(ctx, fetch, 120*time.Second); err != nil || exit != 0 {
 		return fmt.Errorf("bundle fetch in guest: exit %d: %s (%v)", exit, stderr, err)
@@ -386,19 +397,25 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	// Thin bundle when the destination HEAD is resolvable guest-side (§12:24):
 	// the export bounds the delta at the host's HEAD. An unresolvable HEAD →
 	// complete bundle (the export script's merge-base fallback).
-	var bundlePath string
 	var meta map[string]string
+	guestBundle := guestSyncBundlePath()
+	defer func() {
+		// best-effort guest staging cleanup on completion AND failure
+		// (§12; the export writes a unique per-invocation path)
+		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("cleanup",
+			"sudo rm -f "+guestBundle), 15*time.Second)
+	}()
 	if err := syncStep(debug, c, "export", "exporting guest bundle (WIP snapshot + refs; thin vs peer HEAD)", func() error {
 		var err error
-		bundlePath, meta, err = sb.ExportBundle(ctx, ws.InVmPath, hostMeta.Head())
+		meta, err = sb.ExportBundle(ctx, ws.InVmPath, guestBundle, hostMeta.Head())
 		return err
 	}); err != nil {
 		return err
 	}
-	defer func() { _ = osRemove(bundlePath) }()
 	local := bundleHostPath()
+	defer func() { _ = osRemove(local) }()
 	if err := syncStep(debug, c, "transfer", "SFTP pull bundle → install host-side (fetch + checkout + WIP replay unstaged)", func() error {
-		if err := sb.Pull(ctx, "/tmp/asb-sync.bundle", local); err != nil {
+		if err := sb.Pull(ctx, guestBundle, local); err != nil {
 			return err
 		}
 		return installHostBundle(local, hostPath, meta)
@@ -422,9 +439,6 @@ func bundleHostPath() string {
 	return uniqueTempPath("asb-sync.bundle")
 }
 
-// ResolveID re-export for app-level callers.
-func cliResolveID(explicit string) (string, error) { return cli.ResolveID(explicit) }
-
 // NewCreateSyncDeps builds the create.SyncDeps bound to a specific sandbox
 // (called from the orchestrator once the state record exists).
 func NewCreateSyncDeps(env *Env, st *state.State) create.SyncDeps {
@@ -438,4 +452,21 @@ func randHex6() string {
 		return "000000"
 	}
 	return hex.EncodeToString(b)
+}
+
+// randHex8 returns 8 hex chars (unique per-invocation guest staging paths).
+func randHex8() string {
+	b := make([]byte, 4)
+	if _, err := crand.Read(b); err != nil {
+		return "00000000"
+	}
+	return hex.EncodeToString(b)
+}
+
+// guestSyncBundlePath is a unique per-invocation guest staging bundle path
+// (§12): the FIXED /tmp/asb-sync.bundle collided across concurrent syncs
+// against one sandbox — F-25 covered the host side only. Hex-only charset
+// (safe unquoted in shell bodies).
+func guestSyncBundlePath() string {
+	return "/tmp/asb-sync-" + randHex8() + ".bundle"
 }
