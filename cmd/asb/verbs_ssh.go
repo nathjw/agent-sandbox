@@ -1,0 +1,230 @@
+// Verbs: ssh / code / shell / exec (§15 interactive hand-offs) + shared helpers (ssh.exe locator, drive pickers, flagString).
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"asb/internal/app"
+	"asb/internal/cli"
+	"asb/internal/guest"
+	"asb/internal/state"
+
+	"github.com/spf13/cobra"
+)
+
+// ---- asb ssh / code / shell / exec (§15) ----
+
+func verbSSH(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "ssh", args)
+}
+
+func verbCode(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "code", args)
+}
+
+func verbShell(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "shell", args)
+}
+
+func verbExec(cmd *cobra.Command, args []string) int {
+	return verbInteractive(cmd, "exec", args)
+}
+
+func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
+	c := env.Console
+	wsName, _ := cmd.Flags().GetString("workspace")
+	if wsName == "" {
+		wsName = "default"
+	}
+	// dash-aware id extraction: post-`--` args are forwarded command args
+	// (§15 exec), NEVER the sandbox id (F-21) — `asb exec -- ls` infers the
+	// id from the cwd basename.
+	idArg, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
+	id, err := resolveExistingID(env, idArg)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if st.VMS == nil {
+		c.WriteError("sandbox '%s' has no VM record — recreate with 'asb new'", id)
+		return cli.ExitFailure
+	}
+	ws := st.WorkspaceByName(wsName)
+	if ws == nil {
+		c.WriteError("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first", wsName, id, wsName)
+		return cli.ExitFailure
+	}
+	keyPath := keyPathOf(env)
+	alias := "asb-" + st.VMS.Sandbox.Name
+	switch verb {
+	case "ssh":
+		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)
+		if write, _ := cmd.Flags().GetBool("write"); write {
+			cfgPath := sshConfigPath()
+			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
+				c.WriteError("%v", err)
+				return cli.ExitFailure
+			}
+			c.Success("ssh config block written to %s", cfgPath)
+			return cli.ExitOK
+		}
+		fmt.Fprintln(c.Out, block)
+		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name))
+		return cli.ExitOK
+	case "code":
+		// ensure ssh block → launch code --remote ssh-remote+<alias> (§15)
+		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		if _, err := os.Stat(codePath()); err != nil {
+			c.WriteError("the VS Code CLI ('code') was not found on PATH")
+			return cli.ExitFailure
+		}
+		c.Success("opening VS Code → ssh-remote+%s (%s)", alias, ws.InVmPath)
+		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
+	case "shell":
+		// ssh -t <target> direct login shell as agent (§15; no fallback).
+		// Seedless clones keep the template hostname — the .mshome.net DNS
+		// name does not register (§04); dial the KVP-reported mgmt IP.
+		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
+		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
+		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",
+			guest.POSIXSingleQuote(ws.AgentHomePath()), guest.POSIXSingleQuote(ws.InVmPath))
+		var target string
+		err := c.Task(fmt.Sprintf("Connecting to sandbox '%s'", id), func(t *cli.TaskHandle) error {
+			var err error
+			target, err = app.VMSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+			return err
+		})
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		return runSSHInteractiveTarget(keyPath, target, inner)
+	case "exec":
+		// captured exec as agent (shape 2); the command rides AFTER a literal
+		// `--` — `asb exec <id>` alone is a usage error (§15: exit 2)
+		if len(fwd) == 0 {
+			c.WriteError("asb exec requires a command after '--'")
+			return cli.ExitUsage
+		}
+		var exit int
+		var stdout, stderr string
+		err := c.Task(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
+			g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
+			inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), renderExecCommand(fwd))
+			var err error
+			exit, stdout, stderr, err = g.ExecCaptured(ctxOf(), guest.DirectAgentArgs(inner), 0)
+			return err
+		})
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		fmt.Fprint(os.Stdout, stdout)
+		fmt.Fprint(os.Stderr, stderr)
+		return exit
+	}
+	c.WriteError("unreachable verb %q", verb)
+	return cli.ExitFailure
+}
+
+func sshConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".ssh", "config")
+}
+
+func codePath() string {
+	return filepath.Join("C:", "Program Files", "Microsoft VS Code", "bin", "code.cmd")
+}
+
+// runSSHInteractive launches ssh.exe with a forced PTY (§09: ssh.exe
+// subprocess for interactive TTY only; exit code propagated). The dial target
+// rides verbatim (the caller resolves the mgmt IP; the .mshome.net DNS name
+// does not register for seedless clones — §04).
+func runSSHInteractive(keyPath, vmName, inner string) int {
+	return runSSHInteractiveTarget(keyPath, vmName+".mshome.net", inner)
+}
+
+// sshInteractiveOpts is the ssh.exe option set for TTY hand-offs (run/shell/
+// gateway shell). Single source of truth so the spawn sites stay in
+// lockstep. LogLevel=ERROR suppresses ssh's WARNING-level chatter ("Warning:
+// Permanently added … to the list of known hosts") — that warning fires on
+// EVERY interactive verb because the CLI dials bare IPs with a CLI-managed
+// key and a NUL known-hosts file; real errors (connection refused, auth
+// failure) are ERROR level and still print.
+func sshInteractiveOpts() []string {
+	return []string{
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "LogLevel=ERROR",
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
+	}
+}
+
+func runSSHInteractiveTarget(keyPath, target, inner string) int {
+	ssh := findSSH()
+	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (§05
+	// IdleSessionTimeout 3600) so an idle shell/run session never freezes,
+	// and detects a dead VM within ~3 min.
+	args := append([]string{"-t", "-i", keyPath}, app.SSHInteractiveOpts()...)
+	cmd := execCmd(ssh, append(args, "agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(interface{ ExitCode() int }); ok {
+			return ee.ExitCode()
+		}
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// runTTY launches a host-side TTY program with stdio inherited.
+func runTTY(name string, args ...string) int {
+	cmd := execCmd(name, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(interface{ ExitCode() int }); ok {
+			return ee.ExitCode()
+		}
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// findSSH / execCmd / jsonOut helpers (ssh.exe locator per §09).
+func findSSH() string { return app.FindSSH() }
+
+func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
+
+func jsonOut(v any) string {
+	raw, _ := json.MarshalIndent(v, "", "  ")
+	return string(raw)
+}
+
+// driveTaken reports whether a drive letter is in use (WMI-free check via
+// GetDriveType on candidate letters).
+func driveTaken(letter string) bool {
+	// '\\?\X:' query via Windows; a simple heuristic: path exists check
+	_, err := os.Stat(letter + string(os.PathSeparator))
+	return err == nil
+}
+
+// flagString is a nil-tolerant flag read (some verbs share readers).
+func flagString(cmd *cobra.Command, name string) string {
+	v, _ := cmd.Flags().GetString(name)
+	return v
+}
