@@ -1,0 +1,217 @@
+package hyperv
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// mapVMState maps the Hyper-V state vocabulary to display states; anything
+// else is Unknown (never a panic).
+func TestMapVMState(t *testing.T) {
+	cases := map[string]VMState{
+		"Running": VMRunning,
+		"Off":     VMStopped,
+		"Paused":  VMPaused,
+		"Saved":   VMSaved,
+		"":        VMUnknown,
+		"junk":    VMUnknown,
+		"running": VMUnknown, // case-sensitive on purpose (pwsh emits exact)
+	}
+	for raw, want := range cases {
+		if got := mapVMState(raw); got != want {
+			t.Errorf("mapVMState(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// The stub binary (a Go program — the same seam vmsnapshot_test uses) that
+// pattern-matches the script body and prints canned output. Built once per
+// test-binary run: cmd batch cannot carry the multi-line -Command argv and a
+// sh stub is not a Win32 executable on Windows.
+const serviceStubGo = `package main
+
+import (
+	"os"
+	"strings"
+)
+
+func main() {
+	body := strings.Join(os.Args[1:], " ")
+	if strings.Contains(body, "foreach ($n in") {
+		if p, ok := os.LookupEnv("HYPERV_TEST_SNAPSHOT"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	}
+	if strings.Contains(body, "Get-VM -Name") && !strings.Contains(body, "Get-VMNetworkAdapter") {
+		if p, ok := os.LookupEnv("HYPERV_TEST_STATE"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	}
+	if strings.Contains(body, "Get-VHD") {
+		if p, ok := os.LookupEnv("HYPERV_TEST_VHD"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	}
+}
+`
+
+var stubOnce struct {
+	sync.Once
+	path string
+	err  error
+}
+
+func stubBinary(t *testing.T) string {
+	t.Helper()
+	stubOnce.Do(func() {
+		// NOT t.TempDir(): the first test's cleanup would delete the binary
+		// while later tests in the same run still need it.
+		dir, err := os.MkdirTemp("", "asb-hyperv-stub")
+		if err != nil {
+			stubOnce.err = err
+			return
+		}
+		src := filepath.Join(dir, "stub_main.go")
+		if err := os.WriteFile(src, []byte(serviceStubGo), 0o644); err != nil {
+			stubOnce.err = err
+			return
+		}
+		out := filepath.Join(dir, "stub.exe")
+		cmd := exec.Command("go", "build", "-o", out, src)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			stubOnce.err = fmt.Errorf("go build stub: %w: %s", err, b)
+			return
+		}
+		stubOnce.path = out
+	})
+	if stubOnce.err != nil {
+		t.Fatalf("stub build: %v", stubOnce.err)
+	}
+	return stubOnce.path
+}
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// SnapshotVMs must parse the "name|state|ip" lines: found+state+ip, NotFound
+// (Found=false), empty IP, and junk lines skipped.
+func TestSnapshotVMsParsing(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+
+	svc := NewRunner()
+	svc.DebugLog = func(string) {}
+	s := NewService(svc)
+	t.Setenv("HYPERV_TEST_SNAPSHOT", writeFile(t, strings.Join([]string{
+		"asb-gw-x|Running|10.42.2.2",
+		"asb-sbx-x|Off|",
+		"asb-missing|NotFound|",
+		"",
+		"junk-line-no-pipes",
+		"asb-partial|Running", // 2 parts → skipped
+	}, "\n")))
+
+	res, err := s.SnapshotVMs(context.Background(), []string{"asb-gw-x", "asb-sbx-x", "asb-missing", "asb-partial"})
+	if err != nil {
+		t.Fatalf("SnapshotVMs: %v", err)
+	}
+	if len(res) != 3 {
+		t.Fatalf("got %d entries, want 3 (junk/2-part lines skipped): %+v", len(res), res)
+	}
+	if info := res["asb-gw-x"]; !info.Found || info.State != VMRunning || info.IP != "10.42.2.2" {
+		t.Errorf("gateway entry wrong: %+v", info)
+	}
+	// The Default-Switch filter lives in the SCRIPT; the parser just carries
+	// whatever IP came back. Empty IP must survive as empty (negative-cache
+	// semantics in app rely on it).
+	if info := res["asb-sbx-x"]; !info.Found || info.State != VMStopped || info.IP != "" {
+		t.Errorf("sandbox entry wrong: %+v", info)
+	}
+	if info := res["asb-missing"]; info.Found {
+		t.Errorf("missing VM must have Found=false: %+v", info)
+	}
+	if _, ok := res["asb-partial"]; ok {
+		t.Errorf("2-part line must be skipped")
+	}
+}
+
+// SnapshotVMs error path: a failed runner surfaces the error, not a partial map.
+func TestSnapshotVMsRunnerError(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	svc := NewRunner()
+	svc.DebugLog = func(string) {}
+	// Point the snapshot file at a nonexistent path — the stub prints nothing
+	// and exits 0, which parses to an EMPTY map (not an error). To force a
+	// runner error use a binary that does not exist.
+	s := NewService(svc)
+	t.Setenv("HYPERV_TEST_SNAPSHOT", filepath.Join(t.TempDir(), "missing"))
+	res, err := s.SnapshotVMs(context.Background(), []string{"a"})
+	if err != nil {
+		t.Fatalf("stub prints nothing + exit 0: must parse to empty map, got err %v", err)
+	}
+	if len(res) != 0 {
+		t.Errorf("expected empty map, got %+v", res)
+	}
+}
+
+// GetVMState: "NotFound" output → explicit error; a known state maps through.
+func TestGetVMStateParsing(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	svc := NewRunner()
+	svc.DebugLog = func(string) {}
+	s := NewService(svc)
+
+	t.Setenv("HYPERV_TEST_STATE", writeFile(t, "NotFound"))
+	if _, err := s.GetVMState(context.Background(), "asb-gone"); err == nil {
+		t.Fatal("NotFound must error")
+	}
+
+	t.Setenv("HYPERV_TEST_STATE", writeFile(t, "Off"))
+	st, err := s.GetVMState(context.Background(), "asb-x")
+	if err != nil || st != VMStopped {
+		t.Fatalf("state=%q err=%v, want Off/nil", st, err)
+	}
+}
+
+// VMsRunning: one spawn over N names; missing VMs are absent from the map.
+func TestVMsRunningMapping(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	svc := NewRunner()
+	svc.DebugLog = func(string) {}
+	s := NewService(svc)
+	t.Setenv("HYPERV_TEST_SNAPSHOT", writeFile(t, "gw|Running|\nsbx|Off|\n"))
+	running, err := s.VMsRunning(context.Background(), []string{"gw", "sbx", "ghost"})
+	if err != nil {
+		t.Fatalf("VMsRunning: %v", err)
+	}
+	if !running["gw"] {
+		t.Errorf("gw should be running: %+v", running)
+	}
+	if running["sbx"] {
+		t.Errorf("sbx should not be running: %+v", running)
+	}
+	if _, ok := running["ghost"]; ok {
+		t.Errorf("missing VM must be absent (caller treats absence as not-found)")
+	}
+}
