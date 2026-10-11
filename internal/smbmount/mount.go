@@ -65,8 +65,8 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 		if gate.unc == "" {
 			continue
 		}
-		if existing := ResolveDriveByRemote(gate.unc); existing != "" {
-			if MappedOK(existing) {
+		if existing := ResolveDriveByRemoteFunc(gate.unc); existing != "" {
+			if MappedOKFunc(existing) {
 				f.statusf("already mounted on %s (nothing to do)", existing)
 				return existing, gate.kind, nil
 			}
@@ -130,7 +130,9 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	// escalating retry budget: transient SMB blips (SMB client reconnect,
 	// Default-Switch DNS settling) resolve within seconds; 4 attempts per
 	// candidate × ~2s/4s/6s waits ≈ up to ~24s before the IP fallback.
-	waits := []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second}
+	// escalating schedule; retryWaits is a var so tests can collapse the
+	// sleeps (§22: timing is production policy, tested for COUNT not duration).
+	waits := retryWaits
 	var lastErr error
 	for _, cand := range candidates {
 		for attempt := 0; attempt <= len(waits); attempt++ {
@@ -138,12 +140,12 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 			// fails 67/53 instantly and deterministically - probing it twice
 			// is pure waste (audit: 2 name attempts + sleeps burned on a
 			// host with no mshome.net DNS). One gate probe, skip on verdict.
-			if cand.kind == "name" && !nameResolvable(f.VMName+".mshome.net") {
+			if cand.kind == "name" && !nameResolvableFunc(f.VMName+".mshome.net") {
 				f.statusf("skipping %s (host name does not resolve on this machine)", displayUNC(cand.unc))
 				break
 			}
 			f.statusf("connecting %s (SMB)", displayUNC(cand.unc))
-			used, err := Map(cand.unc, f.DriveLetter, "agent", pw)
+			used, err := mapFunc(cand.unc, f.DriveLetter, "agent", pw)
 			if err == nil {
 				return used, cand.kind, nil
 			}
@@ -231,7 +233,7 @@ func (f *MountFlow) Unmount(ctx context.Context, drive string) error {
 			if remote == "" {
 				continue
 			}
-			if d := ResolveDriveByRemote(remote); d != "" {
+			if d := ResolveDriveByRemoteFunc(remote); d != "" {
 				remaining = true
 				disconnect(d, remote)
 			} else {
@@ -258,6 +260,20 @@ func driveLabel(drive, remote string) string {
 	}
 	return displayUNC(remote)
 }
+
+// retryWaits is the escalating transient-failure backoff (§16): production
+// value; tests replace it to collapse sleeps.
+var retryWaits = []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second}
+
+// Test seams (production values set in mpr_windows.go): the MPR calls and
+// the DNS probe are host-Win32-bound; package-level indirection lets tests
+// script their behavior without a live host SMB stack (§22 tier-2a).
+var (
+	mapFunc                  = Map
+	ResolveDriveByRemoteFunc = ResolveDriveByRemote
+	MappedOKFunc             = MappedOK
+	nameResolvableFunc       = nameResolvable
+)
 
 // smbPasswordCharset is the §16 alphabet.
 const smbPasswordCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+."
