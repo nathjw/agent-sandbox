@@ -141,6 +141,7 @@ Common flow:
 			if isMeta(cmd) {
 				return nil
 			}
+			defer armSignals()()
 			debug, _ := cmd.Flags().GetBool("debug")
 			env = app.ResolveEnv(debug)
 			c := env.Console

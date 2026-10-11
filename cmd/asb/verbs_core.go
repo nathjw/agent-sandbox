@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"asb/internal/agents"
 	"asb/internal/app"
@@ -264,5 +266,23 @@ func wsAgent(ws *state.Workspace, fallback string) string {
 	return fallback
 }
 
-// ctxOf returns a fresh context (verbs are one-shot).
-func ctxOf() context.Context { return context.Background() }
+// ctxOf returns the invocation context: Ctrl-C (SIGINT/SIGTERM) cancels it,
+// so in-flight pwsh spawns and guest execs unwind instead of running to
+// completion detached (audit fix: verbs used to ride context.Background(),
+// making an interrupted `asb new`/`sync` keep mutating the guest).
+// signalCtx is armed once by root PersistentPreRunE (armSignals); before
+// that (tests, meta commands) it stays a plain Background context.
+func ctxOf() context.Context {
+	return signalCtx
+}
+
+// signalCtx is the process-wide interrupt context, armed by root PersistentPreRunE.
+var signalCtx = context.Background()
+
+// armSignals wires SIGINT/SIGTERM into signalCtx (called once from
+// PersistentPreRunE; the caller defers the returned stop).
+func armSignals() context.CancelFunc {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signalCtx = ctx
+	return stop
+}
