@@ -89,10 +89,15 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		vmfactory.SweepAfterDelete(ctx, f)
 	}
 	if opts.Forget {
-		// delete state.json + CA + sandbox secrets (§15)
-		_ = os.RemoveAll(env.SandboxDir(id))
-		_ = os.RemoveAll(env.CADir(id))
-		_ = os.RemoveAll(filepath.Join(env.StateRoot, "secrets", id))
+		// delete state.json + CA + sandbox secrets (§15). RemoveAll failures
+		// must not be silent (audit fix: `asb delete --forget` could report
+		// success while files remained on disk).
+		for _, dir := range []string{env.SandboxDir(id), env.CADir(id), filepath.Join(env.StateRoot, "secrets", id)} {
+			if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
+				Logf("delete --forget: RemoveAll %s failed: %v", dir, err)
+				env.Console.WriteWarning("could not fully remove '%s': %v (files may remain)", dir, err)
+			}
+		}
 		return nil
 	}
 	// default: PRESERVE state (+ workspace VHDX unless --delete-disk)

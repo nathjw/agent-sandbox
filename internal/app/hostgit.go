@@ -204,26 +204,44 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 	if _, err := run("fetch", bundlePath, "+refs/asb/sync:refs/asb/sync", "+refs/heads/*:refs/heads/asb-pull-*"); err != nil {
 		return fmt.Errorf("bundle fetch: %w", err)
 	}
+	// The checkout/replay/reset/update-ref family is best-effort by §12 (the
+	// bundle content is already landed via fetch; a failed replay step must
+	// not roll the whole pull back) - but a silent failure means the host
+	// tree diverges from the snapshot without a word. Every failure now
+	// surfaces at --debug (audit fix: the entire family was `_, _ =`).
+	logGitFail := func(args []string, out string, err error) {
+		if err != nil {
+			Logf("hostgit replay failed (best-effort, host tree may lag the snapshot): git -C %s %s: %v %s",
+				hostPath, strings.Join(args, " "), err, out)
+		}
+	}
 	if meta["branch"] != "" && meta["branch"] != "HEAD" {
-		_, _ = run("checkout", "-B", meta["branch"], meta["head"])
+		out, err := run("checkout", "-B", meta["branch"], meta["head"])
+		logGitFail([]string{"checkout", "-B", meta["branch"], meta["head"]}, out, err)
 	} else if meta["head"] != "" {
-		_, _ = run("checkout", "--force", meta["head"])
+		out, err := run("checkout", "--force", meta["head"])
+		logGitFail([]string{"checkout", "--force", meta["head"]}, out, err)
 	}
 	// replay the WIP snapshot as uncommitted changes (checkout the snapshot
-	// tree over the worktree, then `reset -q` to UNSTAGE — the guest install
+	// tree over the worktree, then `reset -q` to UNSTAGE - the guest install
 	// path lands the replay unstaged (cherry-pick -n + reset); the reset here
 	// mirrors that exactly (F-27: the old comment promised a reset that did
 	// not exist, so deletions/mods landed STAGED instead of unstaged).
 	// Deletions DO apply under restore --worktree --staged (verified: a file
 	// deleted in the snapshot is removed from the destination worktree).
 	if snap := meta["snapshot"]; snap != "" {
-		_, _ = run("restore", "--source", snap, "--worktree", "--staged", "--", ".")
-		_, _ = run("reset", "-q")
+		out, err := run("restore", "--source", snap, "--worktree", "--staged", "--", ".")
+		logGitFail([]string{"restore", snap}, out, err)
+		out, err = run("reset", "-q")
+		logGitFail([]string{"reset", "-q"}, out, err)
 	}
-	_, _ = run("update-ref", "-d", "refs/asb/sync")
-	_, _ = run("branch", "-D", "asb-pull-main", "asb-pull-master")
+	out, err := run("update-ref", "-d", "refs/asb/sync")
+	logGitFail([]string{"update-ref", "-d", "refs/asb/sync"}, out, err)
+	out, err = run("branch", "-D", "asb-pull-main", "asb-pull-master")
+	logGitFail([]string{"branch", "-D"}, out, err)
 	// post-mirror best-effort fetch (non-throwing; offline-safe, §12 step 7)
-	_, _ = run("fetch", "origin")
+	out, err = run("fetch", "origin")
+	logGitFail([]string{"fetch", "origin"}, out, err)
 	return nil
 }
 

@@ -234,9 +234,13 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	pipeline := create.NewPipeline()
 	pipeline.Console = o.Console
 	if err := pipeline.Run(ctx, c); err != nil {
-		// catch-all → best-effort ProvisioningFailed write (swallow, §10)
+		// catch-all → best-effort ProvisioningFailed write (§10). The save
+		// failure surfaces at --debug (audit fix: a lost ProvisioningFailed
+		// stamp made a failed create look Ready in a later state read).
 		st.Status = state.StatusProvisioningFailed
-		_ = store.Save(st)
+		if err := store.Save(st); err != nil {
+			Logf("provisioning-failed state write failed (status may read stale): %v", err)
+		}
 		return nil, err
 	}
 	// Post-pipeline (§10): the console password is applied to BOTH VMs
