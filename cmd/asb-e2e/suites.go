@@ -228,8 +228,32 @@ func runCore(h *e2e.Harness) {
 		h.Failf("vm ssh --write not idempotent (blocks: %d → %d)", before, sshConfigCount())
 	}
 
-	// --- vm code (stub on PATH) ---
-	h.ExpectExit(h.Run("core-code-missing", "", "code", h.FixtureID), 1, "vm code without code CLI")
+	// --- vm code: host-independent presence gate (exec.LookPath) ---
+	// MISSING: PATH scrubbed of every code-bearing entry → exit 1 + the
+	// not-found message, regardless of the operator's own VS Code install
+	// (per-user installs live on PATH; the pre-audit os.Stat check only
+	// passed this test on hosts WITHOUT such an install). pwsh/ssh entries
+	// carry no code executable and survive the scrub, so the Hyper-V probe
+	// (which gates this verb) still succeeds.
+	noCode := pathWithoutCode()
+	mc := h.RunWithEnv("core-code-missing", "", []string{"PATH=" + noCode}, "code", h.FixtureID)
+	if mc.Exit != 1 || !strings.Contains(mc.Stderr, "not found on PATH") {
+		h.Failf("vm code without code CLI: exit %d (stderr: %s)", mc.Exit, oneLineOut(mc.Stderr))
+	}
+	// PRESENT: a stub code.cmd prepended to PATH is found + launched, and
+	// its exit code propagates (§09: exit code propagated).
+	stubDir, err := os.MkdirTemp("", "asb-e2e-code-stub-*")
+	if err != nil {
+		h.Failf("code stub dir: %v", err)
+	}
+	stub := "@rem asb e2e code stub\r\n@exit 0\r\n"
+	if err := os.WriteFile(filepath.Join(stubDir, "code.cmd"), []byte(stub), 0o644); err != nil {
+		h.Failf("code stub write: %v", err)
+	}
+	pc := h.RunWithEnv("core-code-stub", "", []string{"PATH=" + stubDir + ";" + os.Getenv("PATH")}, "code", h.FixtureID)
+	if pc.Exit != 0 {
+		h.Failf("vm code with stub CLI: exit %d (stderr: %s)", pc.Exit, oneLineOut(pc.Stderr))
+	}
 
 	// --- vm resize: running→refuse; stopped→apply ---
 	rrz := h.Run("core-resize-running", "", "resize", h.FixtureID, "--workspace-disk", "60G")
@@ -370,4 +394,28 @@ func sshGuestRetryRe(h *e2e.Harness, reIP func() string, body string) e2e.RunRes
 		}
 	}
 	return res
+}
+
+// pathWithoutCode returns PATH with every entry that carries a `code`
+// executable (code.com/cmd/exe/bat) removed — the `vm code` not-found branch
+// must not depend on the operator's own VS Code install (the verb checks via
+// exec.LookPath; per-user installs live on PATH).
+func pathWithoutCode() string {
+	var kept []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dirHasCodeExecutable(dir) {
+			continue
+		}
+		kept = append(kept, dir)
+	}
+	return strings.Join(kept, ";")
+}
+
+func dirHasCodeExecutable(dir string) bool {
+	for _, name := range []string{"code.com", "code.exe", "code.cmd", "code.bat"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }

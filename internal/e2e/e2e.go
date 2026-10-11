@@ -111,12 +111,28 @@ type RunResult struct {
 // Run executes the asb binary with args (cwd = workDir when given) and logs
 // argv+exit+duration to <root>/e2e-logs/<name>.log (§22 conventions).
 func (h *Harness) Run(name, workDir string, args ...string) RunResult {
+	return h.runEnv(name, workDir, nil, args...)
+}
+
+// RunWithEnv executes asb with EXTRA env merged over os.Environ() (later
+// entries win, so a PATH override here takes effect). Used for
+// host-independent assertions that must control process lookup (§22: the
+// `vm code` presence gate must not depend on the operator's own VS Code
+// install).
+func (h *Harness) RunWithEnv(name, workDir string, extraEnv []string, args ...string) RunResult {
+	return h.runEnv(name, workDir, extraEnv, args...)
+}
+
+func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string) RunResult {
 	start := time.Now()
 	cmd := exec.Command(h.Opts.Asb, args...)
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
 	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(cmd.Env, extraEnv...)
+	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
