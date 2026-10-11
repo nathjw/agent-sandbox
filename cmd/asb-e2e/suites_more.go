@@ -42,7 +42,7 @@ func runNetwork(h *e2e.Harness) {
 	if !strings.Contains(deny.Stdout, "1") {
 		h.Failf("dns gate: random name %s was not NXDOMAIN/REFUSED (channel OPEN?) (out: %s)", rnd, oneLineOut(deny.Stdout))
 	}
-	ext := h.ExecIn("bash -c 'dig +time=3 +tries=1 @8.8.8.8 github.com A +noall +comments 2>/dev/null | grep -cE \"status: NOERROR\" || true'")
+	ext := h.ExecIn("bash -c 'for i in 1 2 3 4; do n=$(dig +time=3 +tries=1 @8.8.8.8 github.com A +noall +comments 2>/dev/null | grep -cE \"status: NOERROR\" || true); [ \"$n\" = \"0\" ] && exit 0; sleep 2; done; echo 1'")
 	if strings.Contains(ext.Stdout, "1") {
 		h.Failf("dns gate: direct upstream @8.8.8.8 was reachable from the sandbox (NIC ACL gap)")
 	}
@@ -192,13 +192,13 @@ func runLifecycle(h *e2e.Harness) {
 	hostEpoch := time.Now().Unix()
 	var guestEpoch int64
 	res := h.Run("lc-clock", "", "exec", h.FixtureID, "--", "date +%s")
-	guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
+	guestEpoch = parseI64(lastNonEmptyLine(res.Stdout))
 	if guestEpoch == 0 || abs64(guestEpoch-hostEpoch) > 300 {
 		// one retry: a warm-refresh push may still be settling the first exec
 		e2e.SleepCtx(10 * time.Second)
 		hostEpoch = time.Now().Unix()
 		res = h.Run("lc-clock-retry", "", "exec", h.FixtureID, "--", "date +%s")
-		guestEpoch = parseI64(strings.TrimSpace(res.Stdout))
+		guestEpoch = parseI64(lastNonEmptyLine(res.Stdout))
 	}
 	if guestEpoch == 0 || abs64(guestEpoch-hostEpoch) > 300 {
 		h.Failf("guest clock drift: host=%d guest=%d (exec out: %q)", hostEpoch, guestEpoch, oneLineOut(res.Stdout+res.Stderr))

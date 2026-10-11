@@ -137,6 +137,19 @@ func writeJSON(path string, v any) {
 	}
 }
 
+// lastNonEmptyLine returns the final non-blank line of s — the payload of an
+// `asb exec` invocation (the console prepends the "Running on sandbox 'x'"
+// task line on non-TTY stdout, so the raw blob never parses as a number).
+func lastNonEmptyLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
 func parseI64(s string) int64 {
 	n := int64(0)
 	for _, c := range s {
