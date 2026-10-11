@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/guest"
 	"asb/internal/network"
 	"asb/internal/state"
 )
@@ -267,18 +268,7 @@ func quotedWords(ws []string) []string {
 }
 
 func quoteSingle(s string) string {
-	return "'" + replaceAll(s, "'", `'\''`) + "'"
-}
-
-func replaceAll(s, old, new string) string {
-	out := s
-	for {
-		i := indexOf(out, old)
-		if i < 0 {
-			return out
-		}
-		out = out[:i] + new + out[i+len(old):]
-	}
+	return guest.POSIXSingleQuote(s)
 }
 
 // stepGatewayProxy (§10): CA install → allowlist include push (validate-swap-

@@ -62,7 +62,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		// now. Best-effort: never fails the delete.
 		vmfactory.SweepAfterDelete(ctx, f)
 		// prune the ssh config block (§09)
-		_ = guest.PruneSSHBlock(sshConfigPath(), "asb-"+st.VMS.Sandbox.Name)
+		_ = guest.PruneSSHBlock(SSHConfigPath(), "asb-"+st.VMS.Sandbox.Name)
 	} else if opts.Force {
 		// §15 teardown step 1: --force cleans ORPHAN clones by suffix-scan
 		// when state is missing (F-23: the old path skipped teardown AND VHDX
@@ -117,7 +117,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 	return nil
 }
 
-func sshConfigPath() string {
+func SSHConfigPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".ssh", "config")
 }
