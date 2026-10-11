@@ -141,7 +141,7 @@ Common flow:
 			if isMeta(cmd) {
 				return nil
 			}
-			defer armSignals()()
+			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
 			debug, _ := cmd.Flags().GetBool("debug")
 			env = app.ResolveEnv(debug)
 			c := env.Console
