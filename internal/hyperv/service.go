@@ -46,6 +46,17 @@ const natNetworkName = "asb-egress-nat"
 // suffix (plan §P2/C7). Leading dot: callers compose name + suffix.
 func (s *Service) DNSDomain() string { return ".mshome.net" }
 
+// ID is the provider identifier (virt.Provider contract): the value
+// substituted for {{ASB_PROVIDER}} before template include expansion (P4)
+// and the §3.4 provider name. Static — no spawn.
+func (s *Service) ID() string { return "hyperv" }
+
+// GuestAgentPackage is the guest agent the finalize assertion requires
+// (virt.Provider contract): the Hyper-V KVP daemon — the generic noble image
+// ships the hv_kvp driver but no userspace daemon, so without it the CLI
+// cannot discover guest IPs host-side (§06).
+func (s *Service) GuestAgentPackage() string { return "hv-kvp-daemon" }
+
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
 func mapVMState(raw string) virt.VMState {
 	switch strings.TrimSpace(raw) {

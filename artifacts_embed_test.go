@@ -12,6 +12,20 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 	want := []string{
 		"sandbox-template.user-data.yaml.template",
 		"gateway-template.user-data.yaml.template",
+		// P4 per-provider cloud-init fragments (plan §3.5): one packages/
+		// write_files/runcmd slice per role × provider.
+		"cloud-init/packages.sandbox.hyperv.yaml",
+		"cloud-init/packages.sandbox.libvirt.yaml",
+		"cloud-init/packages.gateway.hyperv.yaml",
+		"cloud-init/packages.gateway.libvirt.yaml",
+		"cloud-init/write-files.sandbox.hyperv.yaml",
+		"cloud-init/write-files.sandbox.libvirt.yaml",
+		"cloud-init/write-files.gateway.hyperv.yaml",
+		"cloud-init/write-files.gateway.libvirt.yaml",
+		"cloud-init/runcmd.sandbox.hyperv.yaml",
+		"cloud-init/runcmd.sandbox.libvirt.yaml",
+		"cloud-init/runcmd.gateway.hyperv.yaml",
+		"cloud-init/runcmd.gateway.libvirt.yaml",
 		"scripts/guest/apply-egress-masquerade.sh",
 		"scripts/guest/checkout-host-state.sh",
 		"scripts/guest/export-repo-bundle.sh",
@@ -46,9 +60,11 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		}
 	}
 	// LF endings pinned by .gitattributes — a CRLF worktree would reintroduce
-	// the observed $'\r' bash failures (§21 PoC note)
+	// the observed $'\r' bash failures (§21 PoC note). The cloud-init
+	// fragments ride the PINNED template render (P4): CRLF there would drift
+	// the content hashes and spuriously trigger a rebuild.
 	for _, name := range want {
-		if strings.HasSuffix(name, ".sh") {
+		if strings.HasSuffix(name, ".sh") || strings.HasPrefix(name, "cloud-init/") {
 			b, _ := fs.ReadFile(root, name)
 			if strings.Contains(string(b), "\r\n") {
 				t.Errorf("%s contains CRLF", name)

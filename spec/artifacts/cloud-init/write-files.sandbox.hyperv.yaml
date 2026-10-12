@@ -1,0 +1,23 @@
+# KVP daemon restart policy (2026-10-09 stop/start incident): the stock
+# hv-kvp-daemon unit has NO Restart=. The daemon opens /dev/vmbus/hv_kvp and
+# registers with the host kernel driver at startup; when the device is not
+# ready yet (device-shows-late race right after VM start) the open FAILS and
+# the daemon exits — the unit stays failed for the rest of the boot, the
+# host reports "Key-Value Pair Exchange: No Contact",
+# Get-VMNetworkAdapter.IPAddresses stays empty, and the CLI cannot dial the
+# VM. The wedge persisted across stop/start (a fresh boot hit the same
+# race); only delete→new recovered. The drop-in restarts on failure with a
+# short backoff and disables the burst limiter, so a lost registration race
+# self-heals within seconds. (No WatchdogSec: hv_kvp_daemon is not
+# sd_notify-aware — a watchdog would kill a healthy daemon.)
+- path: /etc/systemd/system/hv-kvp-daemon.service.d/restart.conf
+  permissions: "0644"
+  owner: root:root
+  content: |
+    [Unit]
+    # A failed start (device not ready) must not latch the unit dead for the
+    # whole boot; the 5 s backoff below retries until the device appears.
+    StartLimitIntervalSec=0
+    [Service]
+    Restart=on-failure
+    RestartSec=5

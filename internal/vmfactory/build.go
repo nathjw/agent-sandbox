@@ -75,7 +75,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		if !ok {
 			return nil, fmt.Errorf("unknown image key %q (valid: sandbox, gateway)", key)
 		}
-		rendered, hash, err := ExpandTemplate(b.ArtifactsFS, key, tplFile, b.HostPubkey)
+		rendered, hash, err := ExpandTemplate(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID())
 		if err != nil {
 			return nil, err
 		}
@@ -161,8 +161,9 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	if err := b.waitVMIP(ctx, liveName, 60*time.Second); err != nil {
 		return b.failTemplate(key, liveName, err)
 	}
-	// finalize (§03 3g)
-	if err := b.SSHKey.FinalizeTemplate(ctx, liveName); err != nil {
+	// finalize (§03 3g): the guest-agent assertion is provider-specific —
+	// the builder owns the provider and passes its package ("" = skip, P4)
+	if err := b.SSHKey.FinalizeTemplate(ctx, liveName, b.GuestAgentPackage()); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("finalize: %w", err))
 	}
 	// stop (§03 3h: graceful; template VMs always left Stopped)
@@ -255,7 +256,7 @@ func (b *Builder) TemplateHashes() map[string]string {
 		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
 		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 	} {
-		if _, hash, err := ExpandTemplate(b.ArtifactsFS, key, file, b.HostPubkey); err == nil {
+		if _, hash, err := ExpandTemplate(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID()); err == nil {
 			out[key] = hash
 		}
 	}

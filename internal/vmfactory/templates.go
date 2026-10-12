@@ -46,6 +46,27 @@ type Builder struct {
 	Status func(string)
 }
 
+// ProviderID resolves the backend identifier for the P4 two-stage render
+// ({{ASB_PROVIDER}} → virt.Provider.ID()). "" when no provider is wired —
+// the token then survives and Render fails loudly (same discipline as an
+// empty pubkey), never silently rendering provider-neutral agent config.
+func (b *Builder) ProviderID() string {
+	if b.Hyperv == nil {
+		return ""
+	}
+	return b.Hyperv.ID()
+}
+
+// GuestAgentPackage resolves the finalize-assertion package
+// (virt.Provider.GuestAgentPackage()); "" = the provider needs no guest
+// agent, the assertion is skipped.
+func (b *Builder) GuestAgentPackage() string {
+	if b.Hyperv == nil {
+		return ""
+	}
+	return b.Hyperv.GuestAgentPackage()
+}
+
 // GuestDeps is the guest-channel surface the builder needs (interface to keep
 // internal/vmfactory decoupled from internal/guest's concrete client).
 type GuestDeps interface {
@@ -55,7 +76,10 @@ type GuestDeps interface {
 	// exit 2 = degraded-done → warn + continue; else failure with diagnostics.
 	WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (clean bool, degraded bool, diagnostics string, err error)
 	// FinalizeTemplate uploads+runs finalize-template.sh as root (§03 3g).
-	FinalizeTemplate(ctx context.Context, vmName string) error
+	// guestAgentPackage is the provider's virt.Provider.GuestAgentPackage()
+	// — passed as the script's argv[1]; "" skips the guest-agent assertion
+	// (P4: the assertion is provider-specific, the builder owns the provider).
+	FinalizeTemplate(ctx context.Context, vmName string, guestAgentPackage string) error
 }
 
 // suffixRandN is the 6-char [a-z0-9] suffix generator contract (§constants).
@@ -88,14 +112,17 @@ func TemplateDir(stateRoot string) string {
 	return filepath.Join(stateRoot, "sandboxes", ".templates")
 }
 
-// ExpandTemplate renders the template (§06 render sequence): load embedded →
-// expand includes → substitute pubkey → hash.
-func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey string) (rendered string, hash string, err error) {
+// ExpandTemplate renders the template (§06 render sequence + P4 two-stage):
+// load embedded → substitute {{ASB_PROVIDER}} (BEFORE expansion — the token
+// selects include paths; the provider id comes from virt.Provider.ID()) →
+// expand includes → substitute pubkey → hash. An empty providerID leaves the
+// token in place: the include then fails to resolve and Render fails loudly.
+func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string) (rendered string, hash string, err error) {
 	raw, err := fs.ReadFile(artifactsFS, templateFile)
 	if err != nil {
 		return "", "", fmt.Errorf("load template %s: %w", templateFile, err)
 	}
-	rendered, err = artifacts.Render(string(raw), hostPubkey, artifactsFS)
+	rendered, err = artifacts.Render(artifacts.SubstituteProvider(string(raw), providerID), hostPubkey, artifactsFS)
 	if err != nil {
 		return "", "", fmt.Errorf("render %s: %w", templateFile, err)
 	}

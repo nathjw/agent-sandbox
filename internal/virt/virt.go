@@ -144,6 +144,23 @@ type DiskInfo struct {
 type Provider interface {
 	// --- availability & inventory ---
 
+	// ID is the provider's stable identifier ("hyperv" today, "libvirt"
+	// next). It is the value the template render stage substitutes for
+	// {{ASB_PROVIDER}} (plan P4: provider-selected cloud-init fragments ride
+	// include PATHS, so the token must be replaced BEFORE include expansion)
+	// and the name persisted in .vmruntime.json (§3.4). Static per backend;
+	// no spawn. (A dedicated ID was chosen over reusing DNSDomain: the DNS
+	// suffix is a network property — a backend with IP-only resolution and
+	// DNSDomain "" must still have an identity for fragment selection.)
+	ID() string
+	// GuestAgentPackage is the guest-agent package the template-finalize
+	// assertion requires (Hyper-V: hv-kvp-daemon — the KVP daemon IS the
+	// Hyper-V guest agent, hosting the IP discovery the CLI dials through;
+	// libvirt: qemu-guest-agent). CONTRACT: "" = the backend needs no guest
+	// agent — the finalize assertion is SKIPPED, never run against a package
+	// the guest cannot have. Static per backend; no spawn.
+	GuestAgentPackage() string
+
 	// Probe reports whether the backend is usable on this host (§vm-factory:
 	// a failed probe → exit 4 at the CLI layer).
 	Probe(ctx context.Context) error

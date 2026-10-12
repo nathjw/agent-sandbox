@@ -1,0 +1,8 @@
+# Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image ships
+# the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter IPAddresses
+# stays empty and the CLI cannot discover guest IPs host-side. The daemon comes from
+# linux-cloud-tools-common; the versioned linux-cloud-tools-$(uname -r) is installed in
+# runcmd (the -virtual metapackage can select a NEWER kernel's tools than the RUNNING
+# kernel, which then fails to bind — PoC-verified). udev also needs a trigger after the
+# new rules land on first boot, and the unit must be enabled+started (runcmd).
+- linux-cloud-tools-common

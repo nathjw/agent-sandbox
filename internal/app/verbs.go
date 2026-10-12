@@ -316,9 +316,9 @@ func (t *TemplateGuestDeps) WaitCloudInit(ctx context.Context, vmName string, ti
 	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
 	return g.WaitCloudInit(ctx, vmName, timeout)
 }
-func (t *TemplateGuestDeps) FinalizeTemplate(ctx context.Context, vmName string) error {
+func (t *TemplateGuestDeps) FinalizeTemplate(ctx context.Context, vmName string, guestAgentPackage string) error {
 	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
-	return g.FinalizeTemplate(ctx, vmName)
+	return g.FinalizeTemplate(ctx, vmName, guestAgentPackage)
 }
 
 // ---- misc wiring helpers ----

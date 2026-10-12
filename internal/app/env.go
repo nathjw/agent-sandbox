@@ -212,6 +212,10 @@ func (f failingProvider) GetNicMAC(context.Context, string, string) (string, err
 	return "", f.err
 }
 func (f failingProvider) DNSDomain() string { return "" }
+// ID "" keeps the {{ASB_PROVIDER}} token unresolved → Render fails loudly if
+// a template render is ever attempted without a provider (P4 discipline).
+func (f failingProvider) ID() string                 { return "" }
+func (f failingProvider) GuestAgentPackage() string  { return "" }
 func (f failingProvider) PrepareBaseDisk(context.Context, string, string) error {
 	return f.err
 }

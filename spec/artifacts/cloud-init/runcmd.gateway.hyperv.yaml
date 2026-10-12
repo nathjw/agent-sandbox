@@ -1,0 +1,22 @@
+# Hyper-V KVP daemon matched to the RUNNING kernel. The generic image has the kernel
+# driver but no userspace daemon, so Hyper-V cannot report guest IPs until this is active.
+# Reload/trigger udev because the misc device predates the rules installed this boot.
+# Helper-script symlinks (hv_get_dns_info et al) same as the sandbox template — the
+# daemon looks under /usr/libexec/hypervkvpd/ (Debian #919350) and Ubuntu ships the
+# helpers only under /usr/sbin.
+- |
+  set -eu
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install --yes --no-install-recommends "linux-cloud-tools-$(uname -r)"
+  udevadm control --reload-rules
+  udevadm trigger --subsystem-match=misc --action=add
+  udevadm settle
+  systemctl enable --now hv-kvp-daemon.service
+  systemctl is-active --quiet hv-kvp-daemon.service
+  # load the restart-policy drop-in (baked by write_files above) into the
+  # running unit definition
+  systemctl daemon-reload
+  mkdir -p /usr/libexec/hypervkvpd
+  for h in hv_get_dns_info hv_get_dhcp_info hv_set_ifconfig; do
+    ln -sf "/usr/sbin/$h" "/usr/libexec/hypervkvpd/$h"
+  done

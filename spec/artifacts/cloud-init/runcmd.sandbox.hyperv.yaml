@@ -1,0 +1,28 @@
+# Hyper-V KVP daemon matched to the RUNNING kernel. The generic image has the kernel
+# driver but no userspace daemon, so Hyper-V cannot report guest IPs until this is active.
+# Reload/trigger udev because the misc device predates the rules installed this boot.
+# Restart policy: see the drop-in above (device-shows-late race ⇒ failed
+# open ⇒ unit dead for the whole boot ⇒ "Key-Value Pair Exchange: No
+# Contact"; restart.conf retries until the device appears).
+- |
+  set -eu
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install --yes --no-install-recommends "linux-cloud-tools-$(uname -r)"
+  udevadm control --reload-rules
+  udevadm trigger --subsystem-match=misc --action=add
+  udevadm settle
+  systemctl enable --now hv-kvp-daemon.service
+  systemctl is-active --quiet hv-kvp-daemon.service
+  # load the restart-policy drop-in (baked by write_files above) into the
+  # running unit definition — without the reload systemd only sees it on
+  # the next boot
+  systemctl daemon-reload
+  # KVP helper scripts: the daemon shells out to hv_get_dns_info/hv_get_dhcp_info
+  # under /usr/libexec/hypervkvpd/ (KVP_SCRIPTS_PATH baked at build time), but Ubuntu
+  # ships them ONLY under /usr/sbin — every host KVP poll logged
+  # "sh: 1: /usr/libexec/hypervkvpd/hv_get_dns_info: not found" (Debian #919350).
+  # Symlink the dir so the daemon's helper calls resolve; harmless duplication.
+  mkdir -p /usr/libexec/hypervkvpd
+  for h in hv_get_dns_info hv_get_dhcp_info hv_set_ifconfig; do
+    ln -sf "/usr/sbin/$h" "/usr/libexec/hypervkvpd/$h"
+  done

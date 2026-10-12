@@ -23,7 +23,21 @@ fi
 # Validate the next boot's configuration, but do not apply it now: netplan apply can replace
 # the management DHCP lease and tear down the SSH control channel mid-command.
 netplan generate
-systemctl is-active --quiet hv-kvp-daemon.service
+
+# Guest-agent assertion (P4 of the hypervisor-abstraction plan): the agent is
+# PROVIDER-SPECIFIC — the Hyper-V guest needs hv-kvp-daemon (its KVP channel is
+# how the CLI discovers guest IPs host-side), a libvirt guest needs
+# qemu-guest-agent. The builder passes the package as argv[1]
+# (virt.Provider.GuestAgentPackage()); an ABSENT arg keeps the historical
+# (Hyper-V) semantics for manual/legacy runs, and an EXPLICIT empty arg skips
+# the assertion entirely ("" = the provider needs no guest agent).
+AGENT_PACKAGE="hv-kvp-daemon"
+if [ $# -ge 1 ]; then
+  AGENT_PACKAGE="$1"
+fi
+if [ -n "$AGENT_PACKAGE" ]; then
+  systemctl is-active --quiet "$AGENT_PACKAGE.service"
+fi
 
 # Remove datasource/instance semaphores only after every provisioning command has finished.
 # A seedless clone then has no cloud-init modules to replay, while systemd assigns it a fresh

@@ -1,0 +1,3 @@
+# libvirt guest agent: enable the unit (the package postinst enables it too,
+# but the explicit enable keeps provider parity with the Hyper-V runcmd).
+- 'systemctl enable --now qemu-guest-agent.service'

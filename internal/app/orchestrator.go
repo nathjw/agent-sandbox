@@ -35,7 +35,9 @@ func NewCreateOrchestrator(
 		hyperv:        svc,
 		factory:       factory,
 		adoptingOctet: -1,
-		multi:         &multiGuest{sbx: sbx, gw: gw, pubkey: pubkey},
+		// agentPackage flows to the finalize assertion if the pipeline ever
+		// finalizes a template (P4: provider-specific package, "" = skip).
+		multi: &multiGuest{sbx: sbx, gw: gw, pubkey: pubkey, agentPackage: guestAgentPackage(svc)},
 	}
 	if console != nil {
 		o.Console = &consoleAdapter{c: console}
@@ -53,6 +55,16 @@ func NewCreateOrchestrator(
 		o.agentDepsVal = agentDeps
 	}
 	return o
+}
+
+// guestAgentPackage nil-safely resolves the provider's finalize-assertion
+// package (P4): "" when no provider is wired — the assertion is skipped,
+// never run against a package the guest cannot have.
+func guestAgentPackage(p virt.Provider) string {
+	if p == nil {
+		return ""
+	}
+	return p.GuestAgentPackage()
 }
 
 // ConsoleI is the console surface the orchestrator reports through.
@@ -88,6 +100,10 @@ type multiGuest struct {
 	sbx    *GuestAdapter
 	gw     *GuestAdapter
 	pubkey string
+	// agentPackage is the provider's guest-agent package (P4): forwarded to
+	// the finalizer's assertion. create.GuestDeps never finalizes today, but
+	// the delegation must stay truthful; "" = skip the assertion.
+	agentPackage string
 }
 
 // SetVMNames binds the adapters to their VM names (post-preflight).
@@ -130,7 +146,7 @@ func (m *multiGuest) WaitCloudInit(ctx context.Context, vmName string, t time.Du
 	return m.forVM(vmName).WaitCloudInit(ctx, vmName, t)
 }
 func (m *multiGuest) FinalizeTemplate(ctx context.Context, vmName string) error {
-	return m.forVM(vmName).FinalizeTemplate(ctx, vmName)
+	return m.forVM(vmName).FinalizeTemplate(ctx, vmName, m.agentPackage)
 }
 
 func (m *multiGuest) forVM(vm string) *GuestAdapter {

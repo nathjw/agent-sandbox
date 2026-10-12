@@ -25,9 +25,13 @@ func main() {
 		"sandbox-template.user-data.yaml.template",
 		"gateway-template.user-data.yaml.template",
 	} {
-		if err := check(name, root); err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
-			failed = true
+		// P4: each template renders for EVERY provider — each render must
+		// resolve its provider-selected fragments AND parse as YAML.
+		for _, provider := range []string{"hyperv", "libvirt"} {
+			if err := check(name, provider, root); err != nil {
+				fmt.Fprintf(os.Stderr, "%s[%s]: %v\n", name, provider, err)
+				failed = true
+			}
 		}
 	}
 	if failed {
@@ -35,25 +39,25 @@ func main() {
 	}
 }
 
-func check(name string, root fs.FS) error {
+func check(name, provider string, root fs.FS) error {
 	file, err := fs.ReadFile(root, name)
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
-	raw, err := artifacts.Render(string(file), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
+	rendered, err := artifacts.Render(artifacts.SubstituteProvider(string(file), provider), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}
 	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		fmt.Fprintf(os.Stderr, "---\n%s\n", snippet(raw))
+	if err := yaml.Unmarshal([]byte(rendered), &doc); err != nil {
+		fmt.Fprintf(os.Stderr, "---\n%s\n", snippet(rendered))
 		return fmt.Errorf("yaml parse: %w", err)
 	}
 	keys := make([]string, 0, len(doc))
 	for k := range doc {
 		keys = append(keys, k)
 	}
-	fmt.Printf("%s: renders + parses as YAML OK (%d bytes; keys: %v)\n", name, len(raw), keys)
+	fmt.Printf("%s[%s]: renders + parses as YAML OK (%d bytes; keys: %v)\n", name, provider, len(rendered), keys)
 	return nil
 }
 

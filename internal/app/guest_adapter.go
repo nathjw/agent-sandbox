@@ -218,8 +218,22 @@ func captureDiagnostics(c *guest.Client) string {
 	return b.String()
 }
 
+// finalizeInvocation builds the staged-script root exec body: heredoc the
+// script, then run it under sudo with agentPackage as argv[1] (P4: the
+// guest-agent assertion is provider-specific — "" forwards an explicit empty
+// arg, which the script treats as "skip the assertion").
+func finalizeInvocation(body, agentPackage string) string {
+	return "cat > /tmp/asb-finalize.sh <<'ASB_EOF'\n" + body + "\nASB_EOF\n" +
+		"sudo bash /tmp/asb-finalize.sh " + guest.POSIXSingleQuote(agentPackage) +
+		" && rm -f /tmp/asb-finalize.sh"
+}
+
 // FinalizeTemplate uploads+runs finalize-template.sh as root (§vm-factory 3g).
-func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName string) error {
+// agentPackage is the provider's guest-agent package (the builder passes
+// virt.Provider.GuestAgentPackage()): forwarded as the script's argv[1]; ""
+// forwards an explicit empty arg — the script then SKIPS the guest-agent
+// assertion (P4: the assertion is provider-specific).
+func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName, agentPackage string) error {
 	c, err := g.connect(ctx)
 	if err != nil {
 		return err
@@ -231,8 +245,7 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName string) erro
 	}
 	// root argv exec (shape 1): stage the script then run it under sudo
 	// (the client connects as agent; the finalizer asserts root, §03 3g)
-	argv := guest.RootBashScriptInvocation("finalize-template.sh",
-		"cat > /tmp/asb-finalize.sh <<'ASB_EOF'\n"+body+"\nASB_EOF\nsudo bash /tmp/asb-finalize.sh && rm -f /tmp/asb-finalize.sh")
+	argv := guest.RootBashScriptInvocation("finalize-template.sh", finalizeInvocation(body, agentPackage))
 	res, err := c.RunCaptured(ctx, argv, 120*time.Second)
 	if err != nil {
 		return err

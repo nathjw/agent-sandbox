@@ -1,0 +1,4 @@
+# libvirt guest agent: qemu-guest-agent reports guest facts to the host daemon
+# (the libvirt counterpart of the Hyper-V KVP daemon). No versioned
+# kernel-tools dance needed — the agent is kernel-independent.
+- qemu-guest-agent

@@ -1,2 +1,3 @@
 *.sh text eol=lf
 *.yaml.template text eol=lf
+spec/artifacts/cloud-init/*.yaml text eol=lf

@@ -17,6 +17,15 @@ var IncludeRE = regexp.MustCompile(`(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`)
 // public key (§cloud-init-templates); replaced BEFORE the content hash.
 const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 
+// ProviderToken is the provider-selection token (hypervisor-abstraction plan
+// P4): the Builder replaces it with the backend's virt.Provider.ID() BEFORE
+// Render — the token rides include PATHS
+// ({{include:cloud-init/packages.sandbox.{{ASB_PROVIDER}}.yaml}}), so the
+// two-stage render is load → substitute provider → expand → substitute
+// pubkey → hash. An UNRESOLVED token breaks its include path, which Expand
+// reports loudly (never silently empty).
+const ProviderToken = "{{ASB_PROVIDER}}"
+
 // Expand replaces every {{include:<path>}} directive with the file's content
 // re-indented by the directive's leading whitespace (§cloud-init-templates):
 // indent re-applied to every non-empty line; empty source lines stay truly
@@ -68,9 +77,23 @@ func SubstitutePubkey(rendered, pubkey string) string {
 	return strings.ReplaceAll(rendered, HostPubkeyToken, pubkey)
 }
 
+// SubstituteProvider replaces the provider token (P4 two-stage render:
+// MUST run before Expand — the token selects include paths). An EMPTY
+// provider id leaves the token in place (the include then fails to resolve
+// and Render fails loudly — the same discipline as an empty pubkey).
+func SubstituteProvider(rendered, providerID string) string {
+	if providerID == "" {
+		return rendered
+	}
+	return strings.ReplaceAll(rendered, ProviderToken, providerID)
+}
+
 // Render is the full render sequence (§06): expand includes → substitute the
-// pubkey token. Any unresolved {{include: or {{ASB_HOST_SSH_PUBKEY}} left in
-// the output is an error (never silently empty / never shipped unresolved).
+// pubkey token. Provider-parameterized templates (P4) are pre-processed by
+// the CALLER with SubstituteProvider BEFORE this runs (the token selects
+// include paths); any unresolved {{include:, {{ASB_HOST_SSH_PUBKEY}} or
+// {{ASB_PROVIDER}} left in the output is an error (never silently empty /
+// never shipped unresolved).
 func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	rendered, err := ExpandFromFS(template, root)
 	if err != nil {
@@ -82,6 +105,12 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	}
 	if strings.Contains(rendered, HostPubkeyToken) {
 		return "", fmt.Errorf("rendered template still contains %s", HostPubkeyToken)
+	}
+	// A surviving provider token (P4) means the Builder never substituted it
+	// — same loud-failure discipline as an unresolved pubkey: the template
+	// cannot ship with a provider-agnostic guest agent.
+	if strings.Contains(rendered, ProviderToken) {
+		return "", fmt.Errorf("rendered template still contains %s", ProviderToken)
 	}
 	return rendered, nil
 }

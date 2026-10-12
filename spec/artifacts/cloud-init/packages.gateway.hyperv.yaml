@@ -1,0 +1,4 @@
+# Hyper-V KVP daemon userspace (ASB PoC finding): without it Get-VMNetworkAdapter
+# IPAddresses stays empty and the CLI cannot discover guest IPs host-side. Versioned
+# tools installed in runcmd to match the RUNNING kernel.
+- linux-cloud-tools-common

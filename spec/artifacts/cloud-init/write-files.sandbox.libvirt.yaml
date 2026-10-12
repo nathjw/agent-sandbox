@@ -1,0 +1,2 @@
+# libvirt: no guest-agent write_files drop-in (qemu-guest-agent's packaged
+# unit needs no restart-policy override; the slot exists for providers that do).
