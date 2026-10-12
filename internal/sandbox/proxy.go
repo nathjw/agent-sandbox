@@ -141,6 +141,21 @@ func (c *Configurator) PrepDisks(ctx context.Context) error {
 	return nil
 }
 
+// EnsureWorkspaceDir mkdir -p's + chowns an empty workspace dir in-guest
+// (§10: the default workspace must be usable with NO host repo — the
+// repo-install path creates the dir via the bundle clone, but the
+// empty-workspace path has no other creator and exec/run cd into it).
+// Idempotent: an existing dir passes through (the repo path clones into the
+// empty dir git accepts). The path rides as the script's $1 (argv element —
+// exec'd directly, no shell join, no quoting hazards).
+func (c *Configurator) EnsureWorkspaceDir(ctx context.Context, inVmPath string) error {
+	argv := append(rootBash(`sudo mkdir -p "$1" && sudo chown agent:agent "$1"`), inVmPath)
+	if _, _, _, err := c.Guest.Exec(ctx, argv, 0); err != nil {
+		return fmt.Errorf("workspace mkdir %s: %w", inVmPath, err)
+	}
+	return nil
+}
+
 // rootBash builds the shape-1 root argv (sudo bash -c <body> <name>).
 func rootBash(body string) []string {
 	return []string{"sudo", "bash", "-c", body, "asb-sandbox-config"}

@@ -40,7 +40,7 @@ type Env struct {
 }
 
 // ResolveEnv applies the debug surface (§23): ASB_STATE_ROOT override,
-// ASB_DEBUG=1, --debug flag.
+// ASB_DISK_ROOT override, ASB_DEBUG=1, --debug flag.
 func ResolveEnv(debugFlag bool) *Env {
 	root := os.Getenv("ASB_STATE_ROOT")
 	if root == "" {
@@ -60,12 +60,27 @@ func ResolveEnv(debugFlag bool) *Env {
 	// the asb dir pool (AppArmor's virt-aa-helper denies home-dir disk paths,
 	// §9.2). Linux has exactly one backend (resolveProviderName), so the
 	// host OS alone decides this — a platform-axis branch like GuardPlatform,
-	// not a provider-name switch.
-	diskRoot := root
-	if runtime.GOOS == "linux" {
-		diskRoot = libvirt.PoolRoot
-	}
+	// not a provider-name switch. An explicit ASB_DISK_ROOT overrides the
+	// platform default on ANY host (e2e isolation: the tier-3 harness pins a
+	// per-run disk root; exotic layouts) — empty keeps the platform default.
+	diskRoot := ResolveDiskRootFor(runtime.GOOS, root, os.Getenv("ASB_DISK_ROOT"))
 	return &Env{StateRoot: root, DiskRoot: diskRoot, Debug: debug, Console: c}
+}
+
+// ResolveDiskRootFor is the pure disk-root resolution core (goos + state
+// root + the raw ASB_DISK_ROOT value → the disk root), build-tag-free so
+// the resolution matrix is testable for BOTH host OSes from any test host.
+// Explicit ASB_DISK_ROOT wins on every platform; empty (or blank) falls
+// through to the platform default (linux: the libvirt dir pool; windows/
+// other: the state root itself — the legacy ~/.asb layout, byte-identical).
+func ResolveDiskRootFor(goos, stateRoot, envDiskRoot string) string {
+	if v := strings.TrimSpace(envDiskRoot); v != "" {
+		return v
+	}
+	if goos == "linux" {
+		return libvirt.PoolRoot
+	}
+	return stateRoot
 }
 
 // GuardPlatform enforces the host-OS support matrix (§overview): Windows was

@@ -483,6 +483,14 @@ func (s *Service) waitVMRunning(ctx context.Context, name string, budget time.Du
 func (s *Service) StopVM(ctx context.Context, name string) error {
 	out, err := s.runner.Run(ctx, "domstate", name)
 	if err != nil {
+		if isNotFound(err) {
+			// vanished VM: silent no-op - the Hyper-V backend's shape
+			// (Get-VM -ErrorAction SilentlyContinue guards every leg), and
+			// the stop --all sweep relies on it (a state record may outlive
+			// its deleted VMs; the provider-neutral contract keeps the stop
+			// best-effort). Mirrors DestroyVM's vanished-is-no-op contract.
+			return nil
+		}
 		return err // missing VM errors (absent ≠ unknown, GetVMState contract)
 	}
 	if strings.TrimSpace(out) == stateShutOff {

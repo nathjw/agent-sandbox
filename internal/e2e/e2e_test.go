@@ -3,6 +3,8 @@ package e2e
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -214,5 +216,161 @@ func TestMgmtIPListFailureRecorded(t *testing.T) {
 	}
 	if len(h.Failures()) != 1 {
 		t.Errorf("list failure not recorded: %v", h.Failures())
+	}
+}
+
+// seedFakeCache writes a valid template cache (state side + optional disk
+// side) under dir. Returns the cache root.
+func seedFakeCache(t *testing.T, stateDir, diskDir string) string {
+	t.Helper()
+	for _, rel := range []string{
+		"ssh/id_ed25519", "ssh/id_ed25519.pub",
+		filepath.Join(".build-info.json"),
+		filepath.Join("base", "noble-server-cloudimg-amd64.vhdx"),
+		filepath.Join("sandboxes", ".templates", "asb-sbx-template.vhdx"),
+	} {
+		p := filepath.Join(stateDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("payload:"+rel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diskDir != "" {
+		for _, rel := range []string{
+			filepath.Join("base", "noble-server-cloudimg-amd64.vhdx"),
+			filepath.Join("sandboxes", ".templates", "asb-sbx-template.vhdx"),
+		} {
+			p := filepath.Join(diskDir, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("disk-payload:"+rel), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return stateDir
+}
+
+// TestWireTemplateCacheTwoRoots pins the T6b two-root split: state-ish
+// payloads (.build-info.json, ssh keys) land in the STATE root; disk-ish
+// payloads (base/, sandboxes/.templates/) land in the DISK root — sourced
+// from the cache's own two sides. Neither side leaks into the other root.
+func TestWireTemplateCacheTwoRoots(t *testing.T) {
+	cacheState := seedFakeCache(t, t.TempDir(), "")
+	cacheDisk := t.TempDir() // a SPLIT cache: disks live apart from state
+	seedFakeCache(t, cacheDisk, cacheDisk)
+	root := t.TempDir()
+	disk := t.TempDir()
+	h := &Harness{
+		Opts: Options{SetCacheRoot: cacheState, SetCacheDiskRoot: cacheDisk},
+		Root: root, DiskRoot: disk,
+	}
+	if err := h.wireTemplateCache(); err != nil {
+		t.Fatalf("wireTemplateCache: %v", err)
+	}
+	// state side in the state root
+	for _, p := range []string{".build-info.json", filepath.Join("ssh", "id_ed25519"), filepath.Join("ssh", "id_ed25519.pub")} {
+		if raw, err := os.ReadFile(filepath.Join(root, p)); err != nil || !strings.Contains(string(raw), "payload") {
+			t.Errorf("state payload %s missing from the state root (err %v)", p, err)
+		}
+	}
+	// disk side in the disk root
+	for _, p := range []string{filepath.Join("base", "noble-server-cloudimg-amd64.vhdx"), filepath.Join("sandboxes", ".templates", "asb-sbx-template.vhdx")} {
+		if raw, err := os.ReadFile(filepath.Join(disk, p)); err != nil || !strings.Contains(string(raw), "disk-payload") {
+			t.Errorf("disk payload %s missing from the disk root (err %v)", p, err)
+		}
+	}
+	// no cross-contamination
+	if _, err := os.Stat(filepath.Join(root, "base")); !os.IsNotExist(err) {
+		t.Errorf("base/ leaked into the state root")
+	}
+	if _, err := os.Stat(filepath.Join(disk, ".build-info.json")); !os.IsNotExist(err) {
+		t.Errorf(".build-info.json leaked into the disk root")
+	}
+	if _, err := os.Stat(filepath.Join(disk, "ssh")); !os.IsNotExist(err) {
+		t.Errorf("ssh/ leaked into the disk root")
+	}
+}
+
+// TestWireTemplateCacheSingleRootByteIdentical: when the cache root equals
+// the fixture root (runAll's chained pin, and any single-root run), NOTHING
+// is copied — the fixture root is the cache.
+func TestWireTemplateCacheSingleRootByteIdentical(t *testing.T) {
+	root := t.TempDir()
+	h := &Harness{
+		Opts: Options{SetCacheRoot: root, SetCacheDiskRoot: root},
+		Root: root, DiskRoot: root,
+	}
+	if err := h.wireTemplateCache(); err != nil {
+		t.Fatalf("wireTemplateCache: %v", err)
+	}
+	for _, p := range []string{"base", ".build-info.json", "ssh", filepath.Join("sandboxes", ".templates")} {
+		if _, err := os.Stat(filepath.Join(root, p)); !os.IsNotExist(err) {
+			t.Errorf("%s was copied although cache==root (the short-circuit must skip)", p)
+		}
+	}
+}
+
+// TestWireTemplateCacheSplitFixtureSingleCache: a two-root FIXTURE with a
+// single-root cache (the windows cache shape) — both sides are sourced from
+// the one cache root and land in their respective fixture roots. The disk
+// side rides DiskJoin-equivalent paths only when DiskRoot is split.
+func TestWireTemplateCacheSplitFixtureSingleCache(t *testing.T) {
+	cache := seedFakeCache(t, t.TempDir(), "")
+	root := t.TempDir()
+	disk := t.TempDir()
+	h := &Harness{
+		Opts: Options{SetCacheRoot: cache, SetCacheDiskRoot: cache},
+		Root: root, DiskRoot: disk,
+	}
+	if err := h.wireTemplateCache(); err != nil {
+		t.Fatalf("wireTemplateCache: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".build-info.json")); err != nil {
+		t.Errorf("build-info not shared into the state root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(disk, "base")); err != nil {
+		t.Errorf("base image not shared into the disk root: %v", err)
+	}
+}
+
+// TestNewResolvesTwoRootsFromEnv: New honors the SAME envs the asb binary
+// under test does — ASB_STATE_ROOT for the state side and ASB_DISK_ROOT for
+// the disk side — without explicit options (the documented live-run shape).
+func TestNewResolvesTwoRootsFromEnv(t *testing.T) {
+	cacheState := seedFakeCache(t, t.TempDir(), "")
+	cacheDisk := t.TempDir()
+	seedFakeCache(t, cacheDisk, cacheDisk)
+	envRoot := t.TempDir()
+	envDisk := t.TempDir()
+	t.Setenv("ASB_STATE_ROOT", envRoot)
+	t.Setenv("ASB_DISK_ROOT", envDisk)
+	h, err := New(Options{
+		Asb:              "fake-asb", // no build; the fake never spawns
+		Provider:         &fakeProvider{},
+		SetCacheRoot:     cacheState,
+		SetCacheDiskRoot: cacheDisk,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if h.Root != envRoot {
+		t.Errorf("Root = %q, want the ASB_STATE_ROOT env %q", h.Root, envRoot)
+	}
+	if h.DiskRoot != envDisk {
+		t.Errorf("DiskRoot = %q, want the ASB_DISK_ROOT env %q", h.DiskRoot, envDisk)
+	}
+	if !h.pinnedRoot {
+		t.Errorf("an env-pinned root must be marked pinned (never auto-removed)")
+	}
+	// the cache payloads were wired to the two env roots
+	if _, err := os.Stat(filepath.Join(envRoot, ".build-info.json")); err != nil {
+		t.Errorf("build-info not wired into the env state root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envDisk, "base")); err != nil {
+		t.Errorf("base not wired into the env disk root: %v", err)
 	}
 }

@@ -220,7 +220,10 @@ func runCore(h *e2e.Harness) {
 	// --- vm ssh: block print + --write idempotent ---
 	sr := h.Run("core-ssh-print", "", "ssh", h.FixtureID)
 	h.ExpectExit(sr, 0, "vm ssh print")
-	h.ExpectOut(sr, "mshome.net", "vm ssh one-liner")
+	// the one-liner dials the sandbox VM as agent (provider-neutral: the
+	// management DNS SUFFIX is provider-owned — .mshome.net on Hyper-V, ""
+	// on libvirt — so the VM-name prefix is the pinned part)
+	h.ExpectOut(sr, "agent@asb-sbx-", "vm ssh one-liner")
 	h.Run("core-ssh-write", "", "ssh", h.FixtureID, "--write")
 	before := sshConfigCount()
 	h.Run("core-ssh-write-2", "", "ssh", h.FixtureID, "--write")
@@ -307,7 +310,7 @@ func runCore(h *e2e.Harness) {
 	}
 	h.ExpectExit(h.Run("core-new-throwaway", "", "new", "--profile", "default", "--agent", "claude", "--name", tw, "--memory", "2G"), 0, "throwaway create")
 	h.ExpectExit(h.Run("core-delete-disk", "", "delete", tw, "--force", "--delete-disk"), 0, "delete --delete-disk")
-	if _, err := os.Stat(filepath.Join(h.Root, "workspaces", tw+".vhdx")); !os.IsNotExist(err) {
+	if _, err := os.Stat(h.DiskJoin("workspaces", tw+".vhdx")); !os.IsNotExist(err) {
 		h.Failf("--delete-disk must remove the workspace VHDX")
 	}
 }

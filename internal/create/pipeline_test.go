@@ -120,6 +120,10 @@ type fakeSandbox struct{ f *fakeDeps }
 func (s *fakeSandbox) PushProxyEnvFiles(ctx context.Context) error { s.f.log("proxy-env"); return nil }
 func (s *fakeSandbox) PushCAAndTrust(ctx context.Context) error    { s.f.log("ca-trust"); return nil }
 func (s *fakeSandbox) PrepDisks(ctx context.Context) error         { s.f.log("disk-prep"); return nil }
+func (s *fakeSandbox) EnsureWorkspaceDir(ctx context.Context, p string) error {
+	s.f.log("workspace-dir")
+	return nil
+}
 func (s *fakeSandbox) ApplyGitIdentity(ctx context.Context, n, e string) error {
 	s.f.log("git-identity")
 	return nil
@@ -203,7 +207,7 @@ func TestPipelineOrder(t *testing.T) {
 		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "sbx-exec", // apply + settle poll
 		"proxy-env", "ca-trust",
 		"git-identity", "firewall",
-		"disk-prep", "auth-keys", "ssh-config", "repo", "agent-seed",
+		"disk-prep", "auth-keys", "ssh-config", "workspace-dir", "repo", "agent-seed",
 	}
 	if len(f.calls) < len(want) {
 		t.Fatalf("calls too short: %v", f.calls)

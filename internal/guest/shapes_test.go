@@ -2,8 +2,10 @@ package guest
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -112,7 +114,7 @@ func TestSSHBlockLifecycle(t *testing.T) {
 	block := RenderSSHBlock("asb-my-vm", "my-vm", `C:\asb\ssh\id_ed25519`, ".mshome.net")
 	if !strings.Contains(block, "Host asb-my-vm") ||
 		!strings.Contains(block, "HostName my-vm.mshome.net") ||
-		!strings.Contains(block, "UserKnownHostsFile NUL") ||
+		!strings.Contains(block, "UserKnownHostsFile "+nullDeviceFor(runtime.GOOS)) ||
 		!strings.Contains(block, sshBlockStart) {
 		t.Fatalf("block render wrong:\n%s", block)
 	}
@@ -155,7 +157,7 @@ func TestSSHOneLiner(t *testing.T) {
 	// keepalives pinned (2026-10-07): ServerAlive 30s×6 refreshes the mgmt
 	// NIC stateful ACL entry (§05 IdleSessionTimeout 3600) so idle sessions
 	// don't freeze after 1h.
-	want := `ssh -i "C:\k" -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@vm1.mshome.net`
+	want := fmt.Sprintf(`ssh -i "C:\k" -o StrictHostKeyChecking=no -o UserKnownHostsFile=%s -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@vm1.mshome.net`, nullDeviceFor(runtime.GOOS))
 	if got != want {
 		t.Errorf("one-liner = %s", got)
 	}

@@ -688,6 +688,26 @@ func TestStopVM(t *testing.T) {
 	}
 }
 
+// StopVM on a VANISHED domain is a silent no-op (the provider-neutral
+// contract: a state record may outlive its deleted VMs, and the stop --all
+// sweep relies on the stop staying best-effort — the Hyper-V backend's
+// Get-VM -ErrorAction SilentlyContinue shape). Only the domstate probe runs;
+// no shutdown/destroy legs may follow.
+func TestStopVMVanishedNoOp(t *testing.T) {
+	s := stubService(t)
+	goneLog := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", goneLog)
+	t.Setenv("LIBVIRT_TEST_FAIL", "domstate")
+	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: failed to get domain 'asb-gone'")
+	if err := s.StopVM(context.Background(), "asb-gone"); err != nil {
+		t.Fatalf("StopVM(vanished) = %v, want nil", err)
+	}
+	lines := readLog(t, goneLog)
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " domstate asb-gone") {
+		t.Errorf("vanished stop must be a single domstate probe: %v", lines)
+	}
+}
+
 // DestroyVM: destroy + undefine --nvram (in that order); an already-
 // inactive or vanished VM is a benign no-op; a real failure surfaces and
 // stops the sequence.

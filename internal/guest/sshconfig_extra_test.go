@@ -1,6 +1,7 @@
 package guest
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestRenderSSHBlockSecurityPins(t *testing.T) {
 		"Host mysbx",
 		"asb-sbx-mysbx-abc123",
 		"StrictHostKeyChecking no",
-		"UserKnownHostsFile NUL",
+		"UserKnownHostsFile " + nullDeviceFor(runtime.GOOS),
 		"User agent",
 		"IdentityFile",
 	} {

@@ -414,6 +414,12 @@ func stepWorkspace(ctx context.Context, c *Context) error {
 		return fmt.Errorf("ssh config block: %w", err)
 	}
 	inVmPath := "/data/workspace/default"
+	// the dir MUST exist even with no host repo (the repo-install path
+	// creates it via the bundle clone; the empty path otherwise never
+	// materialises and exec/run cd into a missing dir)
+	if err := c.Sandbox.EnsureWorkspaceDir(ctx, inVmPath); err != nil {
+		return fmt.Errorf("workspace dir: %w", err)
+	}
 	var hostPath *string
 	if c.Input.HostPath != nil {
 		hostPath = c.Input.HostPath

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/app"
 	"asb/internal/virt"
 )
 
@@ -23,10 +24,21 @@ type Options struct {
 	VV    bool   // stream asb output to stderr
 	Asb   string // binary under test ("" = build a fresh one)
 	Root  string // per-fixture ASB_STATE_ROOT ("" = temp dir)
+	// DiskRoot is the per-fixture ASB_DISK_ROOT ("" = ride the state root —
+	// the single-root layout, byte-identical on windows today). Resolution:
+	// this field > the ASB_DISK_ROOT env (the same override the asb binary
+	// under test honors) > Root.
+	DiskRoot string
 	// SetCacheRoot pins the template-cache source (runAll pins it to the
 	// shared root after the first suite: re-copying the cache onto a running
 	// fixture's parent VHDXs corrupts the clones).
 	SetCacheRoot string
+	// SetCacheDiskRoot pins the template cache's DISK side (where base/ and
+	// sandboxes/.templates are copied FROM). "" = the E2E_TEMPLATE_DISK_CACHE
+	// env, else the platform default (the cache root resolved as an asb state
+	// root would be: the libvirt pool on linux, the cache root itself
+	// elsewhere). runAll pins it alongside SetCacheRoot after the first suite.
+	SetCacheDiskRoot string
 	// Provider is the VM runtime the harness's hypervisor-facing helpers
 	// route through (orphan sweep, mgmt-IP resolution; plan P5/C9 — the
 	// harness used to shell out to Hyper-V directly). Nil = the resolved
@@ -41,6 +53,16 @@ type Options struct {
 type Harness struct {
 	Opts Options
 	Root string // ASB_STATE_ROOT in effect
+	// DiskRoot is the ASB_DISK_ROOT in effect (the DISK side: base/,
+	// sandboxes/.templates/, sandboxes/<id> clone disks, workspaces/). Equals
+	// Root in the single-root layout (windows default) — every DiskJoin
+	// collapses to the historical path.
+	DiskRoot string
+	// pinnedRoot records that Root came from an explicit pin (-root flag or
+	// the ASB_STATE_ROOT env) rather than being harness-GENERATED — pinned
+	// roots are never auto-removed by Teardown (the operator chose them; a
+	// generated root is the harness's own scratch).
+	pinnedRoot bool
 	// Chained = one suite inside the -suite=all sweep: the fixture RIDES to
 	// later suites, so fixture-destroying tails must use a throwaway id.
 	Chained   bool
@@ -75,12 +97,30 @@ func New(opts Options) (*Harness, error) {
 	}
 	if opts.Root != "" {
 		h.Root = opts.Root
+		h.pinnedRoot = true
+	} else if env := strings.TrimSpace(os.Getenv("ASB_STATE_ROOT")); env != "" {
+		// the harness honors the SAME state-root override the asb binary
+		// under test does (symmetric two-root ergonomics: ASB_STATE_ROOT +
+		// ASB_DISK_ROOT describe one e2e run). Pinned → never auto-removed.
+		h.Root = env
+		h.pinnedRoot = true
 	} else {
 		root, err := DefaultRoot()
 		if err != nil {
 			return nil, err
 		}
 		h.Root = root
+	}
+	// Disk-root resolution (the two-root world, T6b): explicit option > the
+	// ASB_DISK_ROOT env (the SAME override the spawned asb honors) > the
+	// state root itself. The fallback keeps the single-root layout
+	// byte-identical (windows default: no env, no option → DiskRoot==Root).
+	h.DiskRoot = opts.DiskRoot
+	if h.DiskRoot == "" {
+		h.DiskRoot = strings.TrimSpace(os.Getenv("ASB_DISK_ROOT"))
+	}
+	if h.DiskRoot == "" {
+		h.DiskRoot = h.Root
 	}
 	if err := h.wireTemplateCache(); err != nil {
 		return nil, err
@@ -159,6 +199,13 @@ func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string
 		cmd.Dir = workDir
 	}
 	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
+	// two-root world: when the fixture's disk side is split off the state
+	// root, spawned asb children MUST resolve the same disk root (the app's
+	// ResolveDiskRootFor honors ASB_DISK_ROOT on every platform). In the
+	// single-root layout nothing is added — byte-identical today.
+	if h.DiskRoot != h.Root {
+		cmd.Env = append(cmd.Env, "ASB_DISK_ROOT="+h.DiskRoot)
+	}
 	if len(extraEnv) > 0 {
 		cmd.Env = append(cmd.Env, extraEnv...)
 	}
@@ -196,6 +243,9 @@ func (h *Harness) RunWithStdin(name, workDir, stdin string, args ...string) RunR
 		cmd.Dir = workDir
 	}
 	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
+	if h.DiskRoot != h.Root {
+		cmd.Env = append(cmd.Env, "ASB_DISK_ROOT="+h.DiskRoot)
+	}
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -343,8 +393,10 @@ func (h *Harness) Teardown() {
 	}
 	h.Run("fixture-delete", "", "delete", h.FixtureID, "--force", "--delete-disk")
 	// a failed run RETAINS the state root (logs are the debugging surface);
-	// -keep retains it on success too
-	if h.Opts.Root == "" && len(h.failures) == 0 && !h.fatal {
+	// -keep retains it on success too. A PINNED root (-root flag or the
+	// ASB_STATE_ROOT/ASB_DISK_ROOT envs — the operator's own directories) is
+	// never auto-removed; only the harness-GENERATED root is.
+	if !h.pinnedRoot && len(h.failures) == 0 && !h.fatal {
 		_ = os.RemoveAll(h.Root)
 	}
 }
@@ -363,6 +415,14 @@ func (h *Harness) StateJSON() []byte {
 		return nil
 	}
 	return raw
+}
+
+// DiskJoin resolves a path under the fixture's DISK root (two-root aware —
+// T6b). Disk artefacts (workspaces/, sandboxes/<id> clone disks, base/,
+// .templates/) live under DiskRoot, which equals Root in the single-root
+// layout: DiskJoin then returns exactly the historical path.
+func (h *Harness) DiskJoin(elem ...string) string {
+	return filepath.Join(h.DiskRoot, filepath.Join(elem...))
 }
 
 // SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 through the provider's
@@ -413,12 +473,20 @@ func SleepCtx(d time.Duration) {
 }
 
 // wireTemplateCache shares the template cache with the fixture state root
-// (§22: the harness must NOT rebuild templates per suite). From the cache
-// root (E2E_TEMPLATE_CACHE, default ~/.asb): base/ (the converted cloud
-// image), .build-info.json, sandboxes/.templates/*, and the CLI-managed SSH
-// key. Template disks are referenced by build-info paths — copy the FILES so
-// the fixture root is self-consistent; the template VMs themselves are
-// host-global provider objects referenced by name.
+// (§22: the harness must NOT rebuild templates per suite). The cache root
+// (E2E_TEMPLATE_CACHE, default ~/.asb) is treated as an ASB STATE ROOT and
+// split against the fixture's two roots (T6b):
+//
+//	STATE side (cache) → h.Root:      .build-info.json, ssh/ (CLI-managed keys)
+//	DISK side (cache disk) → h.DiskRoot: base/, sandboxes/.templates/
+//
+// The cache's DISK side resolves like the app's own: the
+// E2E_TEMPLATE_DISK_CACHE env / SetCacheDiskRoot option when pinned, else
+// app.ResolveDiskRootFor(goos, cache, "") — the libvirt pool on linux (where
+// `asb build` put the disks), the cache root itself on windows (single-root,
+// byte-identical). Template disks are referenced by build-info names — copy
+// the FILES so the fixture root is self-consistent; the template VMs
+// themselves are host-global provider objects referenced by name.
 func (h *Harness) wireTemplateCache() error {
 	cache := h.Opts.SetCacheRoot
 	if cache == "" {
@@ -431,53 +499,66 @@ func (h *Harness) wireTemplateCache() error {
 		}
 		cache = filepath.Join(home, ".asb")
 	}
-	if cache == h.Root {
-		return nil // same root; nothing to share
+	cacheDisk := h.Opts.SetCacheDiskRoot
+	if cacheDisk == "" {
+		cacheDisk = strings.TrimSpace(os.Getenv("E2E_TEMPLATE_DISK_CACHE"))
 	}
-	// base image
-	if err := copyTree(filepath.Join(cache, "base"), filepath.Join(h.Root, "base")); err != nil {
-		return fmt.Errorf("share base image: %w", err)
+	if cacheDisk == "" {
+		cacheDisk = app.ResolveDiskRootFor(runtime.GOOS, cache, "")
 	}
-	// build-info
-	if err := copyTree(filepath.Join(cache, ".build-info.json"), filepath.Join(h.Root, ".build-info.json")); err != nil {
-		return fmt.Errorf("share build-info: %w", err)
-	}
-	// template disks + seed ISOs
-	if err := copyTree(filepath.Join(cache, "sandboxes", ".templates"), filepath.Join(h.Root, "sandboxes", ".templates")); err != nil {
-		return fmt.Errorf("share templates: %w", err)
-	}
-	// CLI-managed SSH key (the templates' authorized_keys was rendered from
-	// THIS pubkey — the fixture must present the same key). Plain-Go copy on
-	// ALL platforms (no Copy-Item / icacls in the harness); afterwards the
-	// private key is tightened per host OS — OpenSSH refuses a too-open
-	// private key on every platform, only the mechanism differs (Windows
-	// OpenSSH rejects world-readable keys with "Bad permissions", so the ACL
-	// is re-scoped to the current user via icacls; unix mode bits ARE the
-	// ACL — 0600 chmod). The tighten is NOT optional: a freshly created file
-	// inherits the DESTINATION dir's mode/ACL (on windows, the repo root's
-	// with BUILTIN\Users + orphaned SIDs — the same shape the Copy-Item this
-	// replaced produced), not the source's.
-	sshDir := filepath.Join(h.Root, "ssh")
-	if err := os.MkdirAll(sshDir, 0o700); err != nil {
-		return err
-	}
-	for _, name := range []string{"id_ed25519", "id_ed25519.pub"} {
-		src := filepath.Join(cache, "ssh", name)
-		if _, err := os.Stat(src); err != nil {
-			return fmt.Errorf("share ssh key: %w", err)
+	// --- STATE side: build-info + the CLI-managed SSH key ---
+	if cache != h.Root {
+		// build-info (state metadata — ALWAYS the state root, both layouts)
+		if err := copyTree(filepath.Join(cache, ".build-info.json"), filepath.Join(h.Root, ".build-info.json")); err != nil {
+			return fmt.Errorf("share build-info: %w", err)
 		}
-		dst := filepath.Join(sshDir, name)
-		// Plain-Go copy (plan P5: no direct shell left in internal/e2e);
-		// 0600 at creation on every platform (the .pub is tightened too —
-		// harmless there, and ssh keys off the private mode alone).
-		raw, err := os.ReadFile(src)
-		if err != nil {
-			return fmt.Errorf("share ssh key %s: %w", name, err)
+		// CLI-managed SSH key (the templates' authorized_keys was rendered
+		// from THIS pubkey — the fixture must present the same key).
+		// Plain-Go copy on ALL platforms (no Copy-Item / icacls in the
+		// harness); afterwards the private key is tightened per host OS —
+		// OpenSSH refuses a too-open private key on every platform, only the
+		// mechanism differs (Windows OpenSSH rejects world-readable keys
+		// with "Bad permissions", so the ACL is re-scoped to the current
+		// user via icacls; unix mode bits ARE the ACL — 0600 chmod). The
+		// tighten is NOT optional: a freshly created file inherits the
+		// DESTINATION dir's mode/ACL (on windows, the repo root's with
+		// BUILTIN\Users + orphaned SIDs — the same shape the Copy-Item this
+		// replaced produced), not the source's.
+		sshDir := filepath.Join(h.Root, "ssh")
+		if err := os.MkdirAll(sshDir, 0o700); err != nil {
+			return err
 		}
-		if err := os.WriteFile(dst, raw, 0o600); err != nil {
-			return fmt.Errorf("share ssh key %s: %w", name, err)
+		for _, name := range []string{"id_ed25519", "id_ed25519.pub"} {
+			src := filepath.Join(cache, "ssh", name)
+			if _, err := os.Stat(src); err != nil {
+				return fmt.Errorf("share ssh key: %w", err)
+			}
+			dst := filepath.Join(sshDir, name)
+			// Plain-Go copy (plan P5: no direct shell left in internal/e2e);
+			// 0600 at creation on every platform (the .pub is tightened too
+			// — harmless there, and ssh keys off the private mode alone).
+			raw, err := os.ReadFile(src)
+			if err != nil {
+				return fmt.Errorf("share ssh key %s: %w", name, err)
+			}
+			if err := os.WriteFile(dst, raw, 0o600); err != nil {
+				return fmt.Errorf("share ssh key %s: %w", name, err)
+			}
+			tightenSSHACL(dst)
 		}
-		tightenSSHACL(dst)
+	}
+	// --- DISK side: the base image + template disks (and seed ISOs) ---
+	// Skipped when the fixture disk root IS the cache's disk side — the
+	// runAll chain pins both after the first suite (re-copying disks onto a
+	// running fixture's parent VHDXs corrupts the clones — VMMS drops them
+	// to Unknown).
+	if cacheDisk != h.DiskRoot {
+		if err := copyTree(filepath.Join(cacheDisk, "base"), filepath.Join(h.DiskRoot, "base")); err != nil {
+			return fmt.Errorf("share base image: %w", err)
+		}
+		if err := copyTree(filepath.Join(cacheDisk, "sandboxes", ".templates"), filepath.Join(h.DiskRoot, "sandboxes", ".templates")); err != nil {
+			return fmt.Errorf("share templates: %w", err)
+		}
 	}
 	return nil
 }

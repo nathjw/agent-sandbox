@@ -10,6 +10,8 @@ package app
 import (
 	"strings"
 	"testing"
+
+	"asb/internal/libvirt"
 )
 
 func TestResolveProviderNameFor(t *testing.T) {
@@ -45,6 +47,34 @@ func TestResolveProviderNameFor(t *testing.T) {
 			}
 			if got != c.want {
 				t.Fatalf("resolved = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The disk-root resolution matrix (T6b: ASB_DISK_ROOT override — linux-kvm
+// plan §4 storage note + §22 e2e isolation): the explicit env wins on ANY
+// host OS; empty falls through to the platform default (linux: the libvirt
+// dir pool — AppArmor's virt-aa-helper denies home-dir disk paths; windows:
+// the state root itself, the byte-identical legacy layout).
+func TestResolveDiskRootFor(t *testing.T) {
+	cases := []struct {
+		name      string
+		goos      string
+		stateRoot string
+		envDisk   string
+		want      string
+	}{
+		{"windows default rides state root", "windows", `C:\u`, "", `C:\u`},
+		{"linux default is the pool", "linux", "/home/u/.asb", "", libvirt.PoolRoot},
+		{"explicit override wins on windows", "windows", `C:\u`, `D:\disks`, `D:\disks`},
+		{"explicit override wins on linux", "linux", "/home/u/.asb", "/var/lib/libvirt/asb-e2e", "/var/lib/libvirt/asb-e2e"},
+		{"blank env is not an override", "linux", "/home/u/.asb", "  ", "/var/lib/libvirt/asb"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ResolveDiskRootFor(c.goos, c.stateRoot, c.envDisk); got != c.want {
+				t.Fatalf("ResolveDiskRootFor(%q, %q, %q) = %q, want %q", c.goos, c.stateRoot, c.envDisk, got, c.want)
 			}
 		})
 	}

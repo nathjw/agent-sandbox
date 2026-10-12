@@ -203,6 +203,10 @@ type SandboxDeps interface {
 	PushProxyEnvFiles(ctx context.Context) error
 	PushCAAndTrust(ctx context.Context) error
 	PrepDisks(ctx context.Context) error
+	// EnsureWorkspaceDir mkdir -p's an empty workspace dir in-guest (§10:
+	// the default workspace is usable with NO host repo — the repo path
+	// creates the dir via the bundle clone, the empty path has no creator).
+	EnsureWorkspaceDir(ctx context.Context, inVmPath string) error
 	ApplyGitIdentity(ctx context.Context, name, email string) error
 }
 

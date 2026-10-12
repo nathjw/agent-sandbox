@@ -5,6 +5,13 @@
 // the fixture reuses the shared template cache (~/.asb build-info + ssh
 // key) while keeping a per-suite ASB_STATE_ROOT.
 //
+// Two-root runs (T6b): the harness honors the SAME root envs the asb binary
+// under test does — ASB_STATE_ROOT (per-run state root) and ASB_DISK_ROOT
+// (per-run disk root: base/, .templates/, clone disks, workspaces/). Without
+// them everything stays under the harness-generated single root, exactly as
+// on windows. The template cache is split the same way (state side from
+// ~/.asb; disk side from the platform default / E2E_TEMPLATE_DISK_CACHE).
+//
 // Usage:
 //
 //	asb-e2e -suite=core            # template+create+run coverage (§22)
@@ -70,8 +77,13 @@ func main() {
 // runAll chains every suite against ONE retained fixture/state root.
 func runAll(opts e2e.Options) int {
 	// the root must survive across suites (Teardown removes it on success
-	// when it was harness-generated) — pass it explicitly
+	// when it was harness-generated) — pass it explicitly. Honored like the
+	// asb binary under test: the -root flag, else ASB_STATE_ROOT, else the
+	// harness-generated root.
 	root := opts.Root
+	if root == "" {
+		root = strings.TrimSpace(os.Getenv("ASB_STATE_ROOT"))
+	}
 	if root == "" {
 		r, err := e2e.DefaultRoot()
 		if err != nil {
@@ -81,6 +93,14 @@ func runAll(opts e2e.Options) int {
 		root = r
 	}
 	opts.Root = root
+	// the fixture's disk root rides the SAME two-root resolution the spawned
+	// asb children get (Options.DiskRoot > ASB_DISK_ROOT > Root, e2e.New):
+	// pin it here so every chained suite lands on the SAME disk side.
+	disk := opts.DiskRoot
+	if disk == "" {
+		disk = strings.TrimSpace(os.Getenv("ASB_DISK_ROOT"))
+	}
+	opts.DiskRoot = disk
 	chain := []string{"core", "network", "sync", "mount", "secrets", "lifecycle", "config"}
 	total := 0
 	// Reseed the default profile: the config suite (LAST) leaves its test
@@ -107,8 +127,13 @@ func runAll(opts e2e.Options) int {
 			// first suite — re-copying it OVER the running fixture's parent
 			// VHDXs corrupts the clones (VMMS drops them to Unknown). Point
 			// the cache at the root itself: wireTemplateCache short-circuits
-			// on cache==root.
+			// on cache==root (both sides: state and disk).
 			opts.SetCacheRoot = root
+			if disk != "" {
+				opts.SetCacheDiskRoot = disk
+			} else {
+				opts.SetCacheDiskRoot = root
+			}
 		}
 		h, err := e2e.New(opts)
 		if err != nil {

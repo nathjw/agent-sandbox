@@ -267,6 +267,9 @@ func (s *createSandboxDeps) PushCAAndTrust(ctx context.Context) error {
 func (s *createSandboxDeps) PrepDisks(ctx context.Context) error {
 	return s.o.sbAdapter.PrepDisks(ctx)
 }
+func (s *createSandboxDeps) EnsureWorkspaceDir(ctx context.Context, inVmPath string) error {
+	return s.o.sbAdapter.EnsureWorkspaceDir(ctx, inVmPath)
+}
 func (s *createSandboxDeps) ApplyGitIdentity(ctx context.Context, name, email string) error {
 	return s.o.sbAdapter.ApplyGitIdentity(ctx, name, email)
 }
