@@ -10,6 +10,7 @@ import (
 	"asb/internal/config"
 	"asb/internal/gateway"
 	"asb/internal/guest"
+	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -326,7 +327,21 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 	for _, s := range resolved {
 		ports = append(ports, s.Port)
 	}
-	if err := r.Hyperv.ApplyEgressPolicy(ctx, virt.EgressSpec{
+	if err := r.Hyperv.ApplyEgressPolicy(ctx, egressSpecForReapply(st, ports)); err != nil {
+		return err
+	}
+	st.HostServices = resolved
+	return state.NewStore(r.Env.SandboxDir(st.ID)).Save(st)
+}
+
+// egressSpecForReapply builds the §3.3 contract input from the persisted
+// state (the same fields the create pipeline's ApplyFirewall passes - the
+// re-apply must not drift from create-time policy). The gateway's EGRESS IP
+// is sourced from the state record's CIDROctet via network.EgressIP (the
+// same constant the netplan push rendered at create time): libvirt pins
+// clean-traffic to it; Hyper-V ignores the field.
+func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
+	return virt.EgressSpec{
 		SandboxVM:        st.VMS.Sandbox.Name,
 		GatewayVM:        st.VMS.Gateway.Name,
 		PrivateNetwork:   st.VMS.VSwitch,
@@ -335,11 +350,8 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 		EgressCIDR:       "192.168.64.0/24",
 		HostIP:           "192.168.64.1",
 		HostServicePorts: ports,
-	}); err != nil {
-		return err
+		GatewayEgressIP:  network.EgressIP(st.VMS.CIDROctet),
 	}
-	st.HostServices = resolved
-	return state.NewStore(r.Env.SandboxDir(st.ID)).Save(st)
 }
 
 // WarmRefresh applies the hash-gated re-pushes (§11 step 3): CA material,

@@ -79,7 +79,15 @@ func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, c
 func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.cloneSandbox(ctx) }
 func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
 func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
-	return h.o.hyperv.ApplyEgressPolicy(ctx, virt.EgressSpec{
+	return h.o.hyperv.ApplyEgressPolicy(ctx, h.egressSpec(ports))
+}
+
+// egressSpec builds the §3.3 contract input from the clone context. The
+// gateway's EGRESS IP rides GatewayEgressIP (network.EgressIP of the
+// allocated CIDR octet - the same constant the egress netplan push renders):
+// the libvirt backend pins clean-traffic to it; Hyper-V ignores the field.
+func (h *createHyperv) egressSpec(ports []int) virt.EgressSpec {
+	return virt.EgressSpec{
 		SandboxVM:        h.cx.names.SandboxVM,
 		GatewayVM:        h.cx.names.GatewayVM,
 		PrivateNetwork:   h.cx.names.PrivateSw,
@@ -88,7 +96,8 @@ func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
 		EgressCIDR:       "192.168.64.0/24",
 		HostIP:           "192.168.64.1",
 		HostServicePorts: ports,
-	})
+		GatewayEgressIP:  network.EgressIP(h.cx.octet),
+	}
 }
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
 	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun

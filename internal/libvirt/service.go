@@ -11,16 +11,18 @@
 // tolerated) — instead of a query per VM.
 //
 // This file set covers the §4 map by milestone: lifecycle + CreateVM rows
-// (service.go/create.go), disk + sizing rows (disks.go, T2), and the
-// network/IP/MAC rows (network.go, T3a). The one remaining loud
-// errNotImplemented stub is ApplyEgressPolicy (nwfilter — task T3b). Every
-// method now exists, so the virt.Provider assertion holds (service-level:
-// the Service is the compile-time proof the §4 map is fully covered).
+// (service.go/create.go), disk + sizing rows (disks.go, T2), the
+// network/IP/MAC rows (network.go, T3a), and the egress enforcement
+// (egress.go, T3b) - nwfilter IS the egress mechanism there: the role
+// filters are defined through virtnwfilterd and instantiated in the host
+// kernel at VM start, with libvirt owning its own chains (no global
+// iptables mutation, §9.4). Every method exists, so the virt.Provider
+// assertion holds (service-level: the Service is the compile-time proof the
+// §4 map is fully covered).
 package libvirt
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -443,23 +445,7 @@ func (s *Service) removeWithGrace(ctx context.Context, name string, grace time.D
 
 // virt.Provider completeness: every §4 row now has a libvirt implementation
 // (T1 lifecycle/create in service.go+create.go, T2 disks/sizing in
-// disks.go, T3a networks/IP/MAC in network.go — T3b owns ApplyEgressPolicy's
-// nwfilter rendering). Compile-time proof — a missing or mis-named method
-// breaks the build, not a caller.
+// disks.go, T3a networks/IP/MAC in network.go, T3b egress in egress.go).
+// Compile-time proof - a missing or mis-named method breaks the build, not
+// a caller.
 var _ virt.Provider = (*Service)(nil)
-
-// ---- remaining T3 row (§4 map): loud stub until T3b ----
-
-// errNotImplemented marks the §4 row owned by task T3b (nwfilter egress
-// enforcement). Wrapped with the method name so a caller hitting it fails
-// loudly and unambiguously — never a silent wrong answer.
-var errNotImplemented = errors.New("not implemented on the libvirt backend yet (task T3b)")
-
-func notImplemented(method string) error {
-	return fmt.Errorf("libvirt %s: %w", method, errNotImplemented)
-}
-
-// ApplyEgressPolicy: T3b — nwfilter-define per NIC role (§3).
-func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
-	return notImplemented("ApplyEgressPolicy")
-}

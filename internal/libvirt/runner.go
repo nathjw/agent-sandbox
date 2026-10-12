@@ -178,15 +178,26 @@ func errText(err error) string {
 	return strings.ToLower(err.Error())
 }
 
-// isNotFound reports a virsh "domain/network not found" failure (the exact
-// wording varies by virsh release; all known forms carry one of these).
+// isNotFound reports a virsh "domain/network/filter not found" failure (the
+// exact wording varies by virsh release; all known forms carry one of these).
+// The FILTER wordings cover nwfilter-dumpxml on an undefined filter
+// (defineFilter's fresh-define probe). Verified against libvirt 8.x/10.x
+// source: virsh prints TWO stderr lines for a missing filter — its own
+// "error: failed to get nwfilter 'x'" (virsh-nwfilter.c's
+// virshCommandOptNWFilter) followed by the daemon's "error: Network filter
+// not found: no nwfilter with matching name 'x'" (vshCommandRun →
+// vshReportError prints the saved virError; vshErrorHandler only SAVEs it).
+// A filter name can never appear in a domain/network call, so the filter
+// patterns cannot misclassify those.
 func isNotFound(err error) bool {
 	t := errText(err)
 	return strings.Contains(t, "not found") ||
 		strings.Contains(t, "unknown domain") ||
 		strings.Contains(t, "failed to get domain") ||
 		strings.Contains(t, "failed to get network") ||
-		strings.Contains(t, "unknown network")
+		strings.Contains(t, "unknown network") ||
+		strings.Contains(t, "failed to get nwfilter") ||
+		strings.Contains(t, "no nwfilter with matching name")
 }
 
 // isNotRunning reports the benign destroy/shutdown failure on a domain that

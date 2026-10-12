@@ -833,22 +833,6 @@ func TestProbe(t *testing.T) {
 	})
 }
 
-// The remaining T3 stub (ApplyEgressPolicy — nwfilter, task T3b) fails
-// loudly with the sentinel wrapped in the method name — never a silent
-// wrong answer. The T1/T2 rows and the T3a network/IP/MAC rows have real
-// implementations.
-func TestNotImplementedStubs(t *testing.T) {
-	s := NewService(NewRunner())
-	ctx := context.Background()
-	err := s.ApplyEgressPolicy(ctx, virt.EgressSpec{})
-	if !errors.Is(err, errNotImplemented) {
-		t.Errorf("ApplyEgressPolicy: want errNotImplemented sentinel, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "ApplyEgressPolicy") {
-		t.Errorf("error must name the method, got %v", err)
-	}
-}
-
 // isNotFound covers the NETWORK plane too: virsh's two-line stderr for a
 // missing network ("failed to get network 'x'" + "Network not found: …")
 // must classify (the net-status absent verdict rides it). A genuine

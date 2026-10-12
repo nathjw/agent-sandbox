@@ -125,6 +125,18 @@ type EgressSpec struct {
 	// HostServicePorts are the host services reachable from the egress
 	// network (TCP to HostIP); empty = none.
 	HostServicePorts []int
+	// GatewayEgressIP is the gateway's static IP ON the shared egress
+	// network (192.168.64.<octet> via the pipeline's CIDROctet) - the
+	// per-NIC identity for backends that pin anti-spoof to the statically
+	// known address (libvirt: clean-traffic's IP parameter on the egress
+	// NIC, plan §3 "new explicit requirement"). OPTIONAL: "" means the
+	// caller cannot source the value - the libvirt backend then applies no
+	// IP pinning on that NIC (documented residual). Hyper-V IGNORES this
+	// field entirely: its ExtendedAcls are address-family rules, not
+	// per-NIC anti-spoof bindings, so apply-firewall.ps1 takes no extra
+	// argument (additive field, both backends compile unchanged in
+	// behaviour).
+	GatewayEgressIP string
 }
 
 // DiskInfo is one virtual disk's facts.
