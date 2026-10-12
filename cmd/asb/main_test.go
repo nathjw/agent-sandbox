@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -141,5 +143,61 @@ func TestWorkspaceRequiredFlagsCobraEnforced(t *testing.T) {
 		} else if !strings.Contains(err.Error(), tc.flag) {
 			t.Errorf("%s: error %v does not name --%s", tc.verb, err, tc.flag)
 		}
+	}
+}
+
+// P3 (C8): exactly `host diag` + `host natfix` carry the Windows host-OS
+// annotation — through the legacy `vm` shim too — and NO other verb is
+// marked (everything else must keep working on a future non-Windows host).
+// The walk itself: a leaf marked for another OS refuses; a leaf marked for
+// THIS OS is a no-op (Windows behavior unchanged); an unmarked verb never
+// refuses; and a marked ANCESTOR gates the leaf (the gate can't be dodged
+// by nesting).
+func TestHostOSVerbMarking(t *testing.T) {
+	root := newRoot()
+	var marked []string
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Annotations["hostos"] != "" {
+			marked = append(marked, c.CommandPath())
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
+	sort.Strings(marked)
+	want := []string{
+		"asb host diag", "asb host natfix",
+		"asb vm host diag", "asb vm host natfix",
+	}
+	if len(marked) != len(want) {
+		t.Fatalf("hostos-marked commands = %v, want exactly %v", marked, want)
+	}
+	for i := range want {
+		if marked[i] != want[i] {
+			t.Fatalf("hostos-marked commands = %v, want %v", marked, want)
+		}
+	}
+
+	other := runtime.GOOS
+	if other == "windows" {
+		other = "linux"
+	}
+	leafOther := &cobra.Command{Use: "diag", Annotations: map[string]string{"hostos": other}}
+	if !hostOSUnsupported(leafOther) {
+		t.Errorf("leaf marked for %q must refuse on %s", other, runtime.GOOS)
+	}
+	leafSame := &cobra.Command{Use: "diag", Annotations: map[string]string{"hostos": runtime.GOOS}}
+	if hostOSUnsupported(leafSame) {
+		t.Errorf("leaf marked for %q must NOT refuse on %s (host-OS gate is a no-op here)", runtime.GOOS, runtime.GOOS)
+	}
+	if hostOSUnsupported(&cobra.Command{Use: "list"}) {
+		t.Errorf("unmarked verb must never refuse")
+	}
+	parent := &cobra.Command{Use: "host", Annotations: map[string]string{"hostos": other}}
+	parent.AddCommand(&cobra.Command{Use: "sub"})
+	if !hostOSUnsupported(parent.Commands()[0]) {
+		t.Errorf("marked ancestor must refuse the leaf")
 	}
 }

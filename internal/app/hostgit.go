@@ -1,5 +1,3 @@
-//go:build windows
-
 package app
 
 import (
@@ -19,7 +17,9 @@ import (
 	"asb/internal/virt"
 )
 
-// Host-side git + sync plumbing (Windows build; §12 host bundle service).
+// Host-side git + sync plumbing (§12 host bundle service). Cross-platform
+// since P2/P3: plain `exec git` + provider-based RunFlow (virt.Provider) —
+// no windows-only imports or syscalls, so no build tag (host-OS axis §3.1).
 
 // probeGit reads user.name/email from the repo dir's git config.
 func probeGit(dir string) (name, email string) {

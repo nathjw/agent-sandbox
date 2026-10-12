@@ -313,7 +313,10 @@ func newHostCmd() *cobra.Command {
 	// §17: host diag is GATE-FREE — a pure host-side read (vNIC/NAT/routes +
 	// one ICMP probe, no Hyper-V module; its own comment says it should work
 	// without the gate). natfix stays gated (it mutates the host stack).
-	diag := gateFree(&cobra.Command{
+	// P3 (C8): BOTH are Windows host-OS features — on any other host OS the
+	// root PersistentPreRunE refuses them with exit 3 (platform) before the
+	// verb body runs.
+	diag := hostOSWindows(gateFree(&cobra.Command{
 		Use:   "diag",
 		Short: "dump the host egress stack state (vNIC, NAT, routes, adapters)",
 		Long: `Dumps everything that governs the gateway's internet path on the HOST:
@@ -323,9 +326,9 @@ hosts WinNAT follows the wrong interface), and an ICMP probe to an upstream.
 Read-only; safe to run anytime. Elevation is required for the full picture.`,
 		Args: cobra.NoArgs,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
-	})
+	}))
 	c.AddCommand(diag)
-	natfix := &cobra.Command{
+	natfix := hostOSWindows(&cobra.Command{
 		Use:   "natfix",
 		Short: "repair the host egress stack (vNIC IP, NAT, prefix) — elevated",
 		Long: `Runs reconcile-host-nat.ps1 against the shared host egress stack:
@@ -335,7 +338,7 @@ re-binds the NAT prefix. Run this when egress is dead and 'asb host diag'
 shows the vNIC IP or NAT drifted. Elevation is required.`,
 		Args: cobra.NoArgs,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNATFix(cmd) }),
-	}
+	})
 	c.AddCommand(natfix)
 	return c
 }

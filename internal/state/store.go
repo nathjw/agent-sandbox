@@ -131,9 +131,9 @@ const (
 // ErrLockTimeout is the lock acquisition failure.
 var ErrLockTimeout = errors.New("timed out waiting for the state lock")
 
-// withLock opens the lock file with exclusive share (CreateFile without
-// sharing) and polls until acquired (§host-layout). Windows-only; other
-// platforms fall back to a no-op (unit tests run anywhere).
+// withLock holds the cross-process write lock for the duration of fn:
+// CreateFile without sharing (Windows), flock LOCK_EX (POSIX), O_EXCL
+// create (exotic GOOS) — each polling 100 ms up to 30 s (§host-layout).
 func withLock(path string, fn func() error) error {
 	release, err := acquireLock(path)
 	if err != nil {

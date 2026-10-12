@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 )
 
 // ---- interactive launch via ssh.exe (§11 Claude launch) ----
@@ -62,22 +63,38 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	return 0
 }
 
-// SSHInteractiveOpts is the ssh.exe option set for TTY hand-offs (run/shell/
+// SSHInteractiveOpts is the ssh option set for TTY hand-offs (run/shell/
 // gateway shell). Single source of truth so the spawn sites stay in
 // lockstep. LogLevel=ERROR suppresses ssh's WARNING-level chatter ("Warning:
 // Permanently added … to the list of known hosts") — that warning fires on
 // EVERY interactive verb because the CLI dials bare IPs with a CLI-managed
-// key and a NUL known-hosts file; real errors (connection refused, auth
-// failure) are ERROR level and still print.
+// key and a null known-hosts file (NUL on Windows, /dev/null elsewhere);
+// real errors (connection refused, auth failure) are ERROR level and still
+// print.
 func SSHInteractiveOpts() []string {
 	return []string{
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=" + nullDevice(),
 		"-o", "LogLevel=ERROR",
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6",
 	}
 }
 
+// nullDevice is the OS-appropriate sink for ssh's known-hosts file: NUL on
+// Windows (the Win32 null device), /dev/null elsewhere. Windows behavior is
+// byte-identical to the pre-P3 literal "NUL".
+func nullDevice() string {
+	if runtime.GOOS == "windows" {
+		return "NUL"
+	}
+	return "/dev/null"
+}
+
 func findSSHExe() string {
+	if runtime.GOOS != "windows" {
+		// Non-Windows hosts have no System32\OpenSSH convention — plain
+		// "ssh" from PATH, and exec reports the missing binary if absent.
+		return "ssh"
+	}
 	for _, p := range []string{"ssh", `C:\Windows\System32\OpenSSH\ssh.exe`} {
 		if p == "ssh" {
 			if _, err := exec.LookPath("ssh"); err == nil {

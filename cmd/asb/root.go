@@ -10,6 +10,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"asb/internal/app"
@@ -73,6 +74,30 @@ func gateFree(c *cobra.Command) *cobra.Command {
 func isGateFree(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
 		if c.Annotations["gate"] == "free" {
+			return true
+		}
+	}
+	return false
+}
+
+// hostOSWindows marks a command as a Windows HOST-OS feature (C8, P3): on
+// any other host OS the verb refuses with the platform exit code before
+// running. This is the §3.1 build-tagged host-OS axis, orthogonal to the
+// hypervisor axis: a gateFree verb skips the VM-runtime probe but may still
+// be Windows-host-only (`asb host diag` reads the Windows egress stack).
+func hostOSWindows(c *cobra.Command) *cobra.Command {
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations["hostos"] = "windows"
+	return c
+}
+
+// hostOSUnsupported walks to the root looking for a host-OS annotation this
+// host does not satisfy.
+func hostOSUnsupported(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if want := c.Annotations["hostos"]; want != "" && want != runtime.GOOS {
 			return true
 		}
 	}
@@ -145,6 +170,14 @@ Common flow:
 			debug, _ := cmd.Flags().GetBool("debug")
 			env = app.ResolveEnv(debug)
 			c := env.Console
+			// P3 (C8): Windows host-OS verbs (host diag/natfix) refuse on any
+			// other host with the platform exit code — the §3.1 build-tagged
+			// axis, independent of the VM-runtime probe (and checked first so
+			// a hostOS-marked gateFree verb can't slip past it).
+			if hostOSUnsupported(cmd) {
+				c.WriteError("%v (this host is %s)", cli.PlatformError, runtime.GOOS)
+				return fail(cli.ExitPlatform)
+			}
 			// §17 gating: list/secret/workspace-list work WITHOUT Hyper-V;
 			// everything else requires the probe (exit 4 when unavailable).
 			if !isGateFree(cmd) {
