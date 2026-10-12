@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"asb/internal/hyperv"
+	"asb/internal/virt"
 )
 
 // Options configures one harness run.
@@ -24,6 +27,13 @@ type Options struct {
 	// shared root after the first suite: re-copying the cache onto a running
 	// fixture's parent VHDXs corrupts the clones).
 	SetCacheRoot string
+	// Provider is the VM runtime the harness's hypervisor-facing helpers
+	// route through (orphan sweep, mgmt-IP resolution; plan P5/C9 — the
+	// harness used to shell out to Hyper-V directly). Nil = the Windows
+	// default (hyperv.Service over the pinned runner), constructed here so
+	// cmd/asb-e2e needs no wiring; a second backend later passes its
+	// provider here to run the same suites (ASB_PROVIDER=libvirt).
+	Provider virt.Provider
 }
 
 // Harness is one suite run.
@@ -35,6 +45,8 @@ type Harness struct {
 	Chained   bool
 	FixtureID string
 	KeyPath   string
+	// vp is the resolved provider (Opts.Provider or the default backend).
+	vp        virt.Provider
 	logDir    string
 	failures  []string
 	fatal     bool
@@ -44,6 +56,12 @@ type Harness struct {
 // New builds a fresh asb.exe under the harness temp dir (unless -asb given).
 func New(opts Options) (*Harness, error) {
 	h := &Harness{Opts: opts, started: time.Now()}
+	h.vp = opts.Provider
+	if h.vp == nil {
+		// the Windows default backend; constructing it spawns nothing (all
+		// methods exec on demand), so this is safe on any host
+		h.vp = hyperv.NewService(hyperv.NewRunner())
+	}
 	if opts.Root != "" {
 		h.Root = opts.Root
 	} else {
@@ -270,13 +288,28 @@ func (h *Harness) Fixture() {
 	}
 }
 
-// cleanOrphanVMs removes any Hyper-V VMs left by a previous crashed harness
-// run for this fixture id (name-scoped; never touches other sandboxes).
+// cleanOrphanVMs removes any VMs left by a previous crashed harness run for
+// this fixture id (name-scoped; never touches other sandboxes). Provider-
+// routed (plan P5/C9): a prefix scan per VM family + DestroyVM, which is
+// force-stop + remove with vanished-VM-is-no-op semantics — exactly the
+// best-effort shape the direct call it replaced had, minus the Hyper-V
+// vocabulary (a second backend sweeps through the same code).
 func (h *Harness) cleanOrphanVMs(id string) {
-	script := fmt.Sprintf(
-		"Get-VM -Name 'asb-sbx-%s-*','asb-gw-%s-*' -ErrorAction SilentlyContinue | ForEach-Object { Stop-VM -Name $_.Name -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name $_.Name -Force -ErrorAction SilentlyContinue }",
-		id, id)
-	_ = exec.Command("pwsh", "-NoProfile", "-Command", script).Run()
+	ctx := context.Background()
+	for _, prefix := range []string{"asb-sbx-" + id, "asb-gw-" + id} {
+		names, err := h.vp.ListVMs(ctx, prefix)
+		if err != nil {
+			// the sweep is best-effort: a failed listing must not break
+			// fixture setup (the vm new below surfaces real errors)
+			if h.Opts.VV {
+				fmt.Fprintf(os.Stderr, "[e2e] orphan sweep %s*: %v\n", prefix, err)
+			}
+			continue
+		}
+		for _, name := range names {
+			_ = h.vp.DestroyVM(ctx, name)
+		}
+	}
 }
 
 // TeardownVMs removes the fixture's VM pair (used before Fatalf so a failed
@@ -321,29 +354,52 @@ func (h *Harness) StateJSON() []byte {
 	return raw
 }
 
-// SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 via Hyper-V KVP
-// (pwsh, elevated context inherited from the harness process). The sandbox
-// has TWO NICs (mgmt on the Default Switch + privnet 10.42.x.x); the adapter
-// enumeration order is not stable across a stop/start cycle, so the switch
-// is filtered EXPLICITLY — an unfiltered [0] can return the privnet adapter
-// (10.42.x.10), which the host cannot reach, and the clock probe fails all
-// retries (run-11 lesson).
-func (h *Harness) SandboxMgmtIP() string {
-	out, err := exec.Command("pwsh", "-NoProfile", "-Command",
-		fmt.Sprintf("(Get-VMNetworkAdapter -VMName 'asb-sbx-%s-*' | Where-Object SwitchName -eq 'Default Switch')[0].IPAddresses[0]", h.FixtureID)).Output()
+// SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 through the provider's
+// snapshot contract (plan P5/C9; was a direct Hyper-V adapter query). The
+// sandbox has TWO NICs (mgmt + privnet 10.42.x.x): the provider resolves the
+// MGMT IP by contract — the Hyper-V backend filters the Default-Switch
+// adapter, the run-11 lesson (adapter enumeration order is not stable across
+// a stop/start cycle and an unfiltered [0] can return the host-UNREACHABLE
+// privnet address, failing every clock probe).
+//
+// Semantics preserved from the wildcard query: "" when the VM (or its IP)
+// is not reported yet — callers retry; a provider failure is recorded as a
+// harness failure. The backend keeps its wildcard (the exact VM name is
+// unknown to the harness — orphan-tolerant), so this is a ListVMs scan +
+// one batched snapshot.
+func (h *Harness) SandboxMgmtIP() string { return h.mgmtIP("asb-sbx-") }
+
+// GatewayMgmtIP is SandboxMgmtIP for the fixture's gateway VM (same
+// contract; the old direct query grabbed adapter [0] UNFILTERED — the exact
+// run-11 bug class, now routed through the mgmt-by-contract resolver).
+func (h *Harness) GatewayMgmtIP() string { return h.mgmtIP("asb-gw-") }
+
+func (h *Harness) mgmtIP(prefix string) string {
+	names, err := h.vp.ListVMs(context.Background(), prefix+h.FixtureID)
 	if err != nil {
-		h.Failf("resolve sandbox mgmt IP: %v", err)
+		h.Failf("resolve %s%s VM name: %v", prefix, h.FixtureID, err)
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	if len(names) == 0 {
+		return "" // VM absent: the same silent "" the wildcard query produced
+	}
+	snap, err := h.vp.SnapshotVMs(context.Background(), names)
+	if err != nil {
+		h.Failf("snapshot %v: %v", names, err)
+		return ""
+	}
+	for _, n := range names {
+		if info := snap[n]; info.Found && info.IP != "" {
+			return info.IP
+		}
+	}
+	return ""
 }
 
 // SleepCtx is a bounded sleep respecting the harness lifetime.
 func SleepCtx(d time.Duration) {
 	time.Sleep(d)
 }
-
-var _ = context.Background
 
 // wireTemplateCache shares the template cache with the fixture state root
 // (§22: the harness must NOT rebuild templates per suite). From the cache
@@ -395,9 +451,16 @@ func (h *Harness) wireTemplateCache() error {
 			return fmt.Errorf("share ssh key: %w", err)
 		}
 		dst := filepath.Join(sshDir, name)
-		if err := exec.Command("pwsh", "-NoProfile", "-Command",
-			fmt.Sprintf("Copy-Item -LiteralPath %q -Destination %q -Force", src, dst)).Run(); err != nil {
-			return fmt.Errorf("copy ssh key %s: %w", name, err)
+		// Plain-Go copy (plan P5: no direct shell left in internal/e2e).
+		// A freshly created file inherits the DESTINATION dir's ACL — the
+		// same shape the Copy-Item this replaced produced. The re-tighten
+		// below is still NOT optional (see its comment).
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			return fmt.Errorf("share ssh key %s: %w", name, err)
+		}
+		if err := os.WriteFile(dst, raw, 0o600); err != nil {
+			return fmt.Errorf("share ssh key %s: %w", name, err)
 		}
 		// Copy-Item inherits the DESTINATION parent's ACL (the repo root's,
 		// with BUILTIN\Users + orphaned SIDs) — NOT the source's. Without

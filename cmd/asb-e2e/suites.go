@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -328,15 +327,11 @@ func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
 	return res
 }
 
-// gatewayMgmtIP resolves the gateway's mgmt IPv4.
+// gatewayMgmtIP resolves the gateway's mgmt IPv4 (provider-routed via the
+// harness, plan P5/C9: the resolver filters the mgmt adapter by contract —
+// the old direct query grabbed adapter [0] unfiltered, the run-11 bug class).
 func gatewayMgmtIP(h *e2e.Harness) string {
-	out, err := exec.Command("pwsh", "-NoProfile", "-Command",
-		fmt.Sprintf("(Get-VMNetworkAdapter asb-gw-%s-*)[0].IPAddresses[0]", h.FixtureID)).Output()
-	if err != nil {
-		h.Failf("resolve gateway mgmt IP: %v", err)
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return h.GatewayMgmtIP()
 }
 
 // vmSuffix returns the current VM-name suffix from state.
