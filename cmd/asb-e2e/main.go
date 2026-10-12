@@ -1,7 +1,9 @@
 // asb-e2e — the §22 tier-3 harness binary: drives the REAL asb binary
-// against real Hyper-V. Run elevated, on a Hyper-V host with templates
-// already built (vm build) — the fixture reuses the shared template cache
-// (~/.asb build-info + ssh key) while keeping a per-suite ASB_STATE_ROOT.
+// against the resolved VM runtime (provider.go: ASB_PROVIDER override, else
+// the host-OS default — Hyper-V on windows, KVM/libvirt on linux). Run
+// elevated / in the libvirt group, with templates already built (vm build) —
+// the fixture reuses the shared template cache (~/.asb build-info + ssh
+// key) while keeping a per-suite ASB_STATE_ROOT.
 //
 // Usage:
 //
@@ -12,7 +14,10 @@
 //	asb-e2e -suite=secrets         # credential store + injection (own fixture)
 //	asb-e2e -suite=all             # everything, in that order
 //	asb-e2e -keep -vv              # retain fixture + stream asb output
-//	asb-e2e -asb=.\bin\asb.exe     # test a specific binary
+//	asb-e2e -asb=./bin/asb.exe     # test a specific binary (./bin/asb on Linux)
+//
+// mount is windows-host-only (the SMB/MPR client; plan §6) and SKIPs with a
+// reason everywhere else.
 package main
 
 import (
@@ -45,7 +50,7 @@ func main() {
 		case a == "-vv":
 			opts.VV = true
 		default:
-			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|full|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n", a)
+			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|full|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n       (mount: windows-host-only, SKIPped elsewhere)\n", a)
 			os.Exit(2)
 		}
 	}
@@ -88,6 +93,14 @@ func runAll(opts e2e.Options) int {
 		return 1
 	}
 	for i, s := range chain {
+		// host-bound suites (mount) SKIP with a reason on a non-windows
+		// host and ride on: the fixture is shared, later suites still run.
+		// The teardown rider is config (the LAST suite, never host-bound),
+		// so the fixture pair is always cleaned up.
+		if reason := e2e.SuiteSkipReason(s); reason != "" {
+			fmt.Fprintf(os.Stderr, "\n%s suite: SKIP (%s)\n", s, reason)
+			continue
+		}
 		opts.Suite = s
 		if i > 0 {
 			// the root already carries the shared template cache after the
@@ -206,6 +219,16 @@ func runSuite(h *e2e.Harness, suite string) {
 }
 
 func runOne(opts e2e.Options, suite string) bool {
+	// host-bound suites SKIP before any harness/fixture work (exit 0: a
+	// skip is not a failure)
+	if _, known := suiteNames[suite]; !known {
+		fmt.Fprintf(os.Stderr, "unknown suite %q\n", suite)
+		return false
+	}
+	if reason := e2e.SuiteSkipReason(suite); reason != "" {
+		fmt.Fprintf(os.Stderr, "%s suite: SKIP (%s)\n", suite, reason)
+		return true
+	}
 	opts.Suite = suite
 	h, err := e2e.New(opts)
 	if err != nil {
@@ -214,10 +237,6 @@ func runOne(opts e2e.Options, suite string) bool {
 	}
 	defer h.Teardown()
 	h.Fixture()
-	if _, known := suiteNames[suite]; !known {
-		fmt.Fprintf(os.Stderr, "unknown suite %q\n", suite)
-		return false
-	}
 	runSuite(h, suite)
 	if fails := h.Failures(); len(fails) > 0 {
 		fmt.Fprintf(os.Stderr, "\n%s suite: %d FAILURES\n", suite, len(fails))

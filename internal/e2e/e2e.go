@@ -9,10 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
-	"asb/internal/hyperv"
 	"asb/internal/virt"
 )
 
@@ -29,38 +29,49 @@ type Options struct {
 	SetCacheRoot string
 	// Provider is the VM runtime the harness's hypervisor-facing helpers
 	// route through (orphan sweep, mgmt-IP resolution; plan P5/C9 — the
-	// harness used to shell out to Hyper-V directly). Nil = the Windows
-	// default (hyperv.Service over the pinned runner), constructed here so
-	// cmd/asb-e2e needs no wiring; a second backend later passes its
-	// provider here to run the same suites (ASB_PROVIDER=libvirt).
+	// harness used to shell out to Hyper-V directly). Nil = the resolved
+	// default (provider.go: the ASB_PROVIDER override, else the host-OS
+	// default — hyperv on windows, libvirt on linux), constructed here so
+	// cmd/asb-e2e needs no wiring; a test pins a fake via this field
+	// (e2e_test.go's fakeProvider).
 	Provider virt.Provider
 }
 
 // Harness is one suite run.
 type Harness struct {
-	Opts      Options
-	Root      string // ASB_STATE_ROOT in effect
+	Opts Options
+	Root string // ASB_STATE_ROOT in effect
 	// Chained = one suite inside the -suite=all sweep: the fixture RIDES to
 	// later suites, so fixture-destroying tails must use a throwaway id.
 	Chained   bool
 	FixtureID string
 	KeyPath   string
 	// vp is the resolved provider (Opts.Provider or the default backend).
-	vp        virt.Provider
-	logDir    string
-	failures  []string
-	fatal     bool
-	started   time.Time
+	vp       virt.Provider
+	logDir   string
+	failures []string
+	fatal    bool
+	started  time.Time
 }
 
-// New builds a fresh asb.exe under the harness temp dir (unless -asb given).
+// New builds a fresh asb binary under the harness temp dir (unless -asb
+// given; the name follows the host OS — asb.exe on windows, asb elsewhere).
 func New(opts Options) (*Harness, error) {
 	h := &Harness{Opts: opts, started: time.Now()}
 	h.vp = opts.Provider
 	if h.vp == nil {
-		// the Windows default backend; constructing it spawns nothing (all
-		// methods exec on demand), so this is safe on any host
-		h.vp = hyperv.NewService(hyperv.NewRunner())
+		// resolve the backend the same way the asb-under-test does
+		// (provider.go: ASB_PROVIDER override, else the host-OS default) so
+		// the harness's helper routing matches the binary's own
+		name, err := resolveProviderName()
+		if err != nil {
+			return nil, err
+		}
+		p, err := newProviderFor(name)
+		if err != nil {
+			return nil, err
+		}
+		h.vp = p
 	}
 	if opts.Root != "" {
 		h.Root = opts.Root
@@ -75,7 +86,7 @@ func New(opts Options) (*Harness, error) {
 		return nil, err
 	}
 	if opts.Asb == "" {
-		bin := filepath.Join(h.Root, "asb.exe")
+		bin := filepath.Join(h.Root, asbBinaryName())
 		build := exec.Command("go", "build", "-o", bin, "./cmd/asb")
 		build.Dir = repoRoot()
 		out, err := build.CombinedOutput()
@@ -405,9 +416,9 @@ func SleepCtx(d time.Duration) {
 // (§22: the harness must NOT rebuild templates per suite). From the cache
 // root (E2E_TEMPLATE_CACHE, default ~/.asb): base/ (the converted cloud
 // image), .build-info.json, sandboxes/.templates/*, and the CLI-managed SSH
-// key. Template VHDXs are referenced by build-info paths — copy the FILES so
+// key. Template disks are referenced by build-info paths — copy the FILES so
 // the fixture root is self-consistent; the template VMs themselves are
-// host-global Hyper-V objects referenced by name.
+// host-global provider objects referenced by name.
 func (h *Harness) wireTemplateCache() error {
 	cache := h.Opts.SetCacheRoot
 	if cache == "" {
@@ -431,16 +442,21 @@ func (h *Harness) wireTemplateCache() error {
 	if err := copyTree(filepath.Join(cache, ".build-info.json"), filepath.Join(h.Root, ".build-info.json")); err != nil {
 		return fmt.Errorf("share build-info: %w", err)
 	}
-	// template VHDXs + seed ISOs
+	// template disks + seed ISOs
 	if err := copyTree(filepath.Join(cache, "sandboxes", ".templates"), filepath.Join(h.Root, "sandboxes", ".templates")); err != nil {
 		return fmt.Errorf("share templates: %w", err)
 	}
 	// CLI-managed SSH key (the templates' authorized_keys was rendered from
-	// THIS pubkey — the fixture must present the same key). Windows OpenSSH
-	// REJECTS world-readable private keys ("Bad permissions"), so after the
-	// copy the ACL is re-tightened to the current user (icacls /inheritance:r
-	// /grant:r <whoami>:F). Copy-Item inherits the destination dir's ACL,
-	// not the source's — the tighten below is NOT optional.
+	// THIS pubkey — the fixture must present the same key). Plain-Go copy on
+	// ALL platforms (no Copy-Item / icacls in the harness); afterwards the
+	// private key is tightened per host OS — OpenSSH refuses a too-open
+	// private key on every platform, only the mechanism differs (Windows
+	// OpenSSH rejects world-readable keys with "Bad permissions", so the ACL
+	// is re-scoped to the current user via icacls; unix mode bits ARE the
+	// ACL — 0600 chmod). The tighten is NOT optional: a freshly created file
+	// inherits the DESTINATION dir's mode/ACL (on windows, the repo root's
+	// with BUILTIN\Users + orphaned SIDs — the same shape the Copy-Item this
+	// replaced produced), not the source's.
 	sshDir := filepath.Join(h.Root, "ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
 		return err
@@ -451,10 +467,9 @@ func (h *Harness) wireTemplateCache() error {
 			return fmt.Errorf("share ssh key: %w", err)
 		}
 		dst := filepath.Join(sshDir, name)
-		// Plain-Go copy (plan P5: no direct shell left in internal/e2e).
-		// A freshly created file inherits the DESTINATION dir's ACL — the
-		// same shape the Copy-Item this replaced produced. The re-tighten
-		// below is still NOT optional (see its comment).
+		// Plain-Go copy (plan P5: no direct shell left in internal/e2e);
+		// 0600 at creation on every platform (the .pub is tightened too —
+		// harmless there, and ssh keys off the private mode alone).
 		raw, err := os.ReadFile(src)
 		if err != nil {
 			return fmt.Errorf("share ssh key %s: %w", name, err)
@@ -462,20 +477,25 @@ func (h *Harness) wireTemplateCache() error {
 		if err := os.WriteFile(dst, raw, 0o600); err != nil {
 			return fmt.Errorf("share ssh key %s: %w", name, err)
 		}
-		// Copy-Item inherits the DESTINATION parent's ACL (the repo root's,
-		// with BUILTIN\Users + orphaned SIDs) — NOT the source's. Without
-		// this re-tighten, Windows OpenSSH rejects the key ("Bad
-		// permissions ... Permissions are too open") and every sshGuest
-		// probe in the suites fails with Permission denied.
 		tightenSSHACL(dst)
 	}
 	return nil
 }
 
-// tightenSSHACL restricts one file's ACL to the current user (OpenSSH
-// private-key requirement on Windows). sudo/ elevated contexts resolve the
-// user via `whoami` (USERNAME may differ from the token's account).
+// tightenSSHACL restricts the ssh key's permissions to its owner, per host
+// OS — OpenSSH's "Permissions are too open" check fires on every platform;
+// only the mechanism differs:
+//   - windows: icacls /inheritance:r /grant:r <whoami>:F (sudo/elevated
+//     contexts resolve the user via `whoami` — USERNAME may differ from the
+//     token's account).
+//   - everything else: chmod 0600 (the unix permission bits ARE the ACL;
+//     the copy above wrote 0600 already — re-applied idempotently in case
+//     the destination pre-existed with looser mode).
 func tightenSSHACL(path string) {
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, 0o600)
+		return
+	}
 	user, err := exec.Command("cmd", "/c", "whoami").Output()
 	if err != nil || len(user) == 0 {
 		user = []byte(os.Getenv("USERNAME"))

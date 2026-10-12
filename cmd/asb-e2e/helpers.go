@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -65,7 +66,18 @@ func portOf(hostPort string) int {
 	return n
 }
 
-// ---- gateway log streaming (§22: vm gateway logs via ssh.exe subprocess) ----
+// ---- gateway log streaming (§22: vm gateway logs via the ssh CLI) ----
+
+// knownHostsFile is the ssh(1) UserKnownHostsFile target — the host OS's
+// null device (the probes dial fixture IPs with StrictHostKeyChecking=no;
+// nothing may be persisted): NUL on windows, /dev/null elsewhere (a literal
+// "NUL" file on unix would accumulate and poison cross-run entries).
+func knownHostsFile() string {
+	if runtime.GOOS == "windows" {
+		return "NUL"
+	}
+	return "/dev/null"
+}
 
 var logStreamCmd *exec.Cmd
 
@@ -76,7 +88,7 @@ func startGatewayLogs(h *e2e.Harness) string {
 	key := filepath.Join(h.Root, "ssh", "id_ed25519")
 	out := filepath.Join(h.Root, "e2e-logs", "gateway-stream.txt")
 	cmd := exec.Command("ssh", "-i", key,
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile="+knownHostsFile(),
 		"agent@"+gwIP, "sudo tail -F -n 5 /var/log/squid/access.log")
 	f, err := os.Create(out)
 	if err != nil {

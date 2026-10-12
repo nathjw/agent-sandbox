@@ -181,7 +181,7 @@ func runLifecycle(h *e2e.Harness) {
 	st := h.Run("lc-start", "", "start", h.FixtureID)
 	h.ExpectExit(st, 0, "vm start")
 	// clock within 5 min of host (§22). The probe rides `asb exec` (the
-	// product's guest channel): the DIRECT host→guest ssh.exe probe races a
+	// product's guest channel): the DIRECT host→guest ssh probe races a
 	// ~2-minute post-start window where fresh connections to :22 fast-fail
 	// (ACL/sshd settle after the stop/start cycle — runs 9-11: 24 consecutive
 	// direct-ssh failures, then success seconds later, while `asb exec` on
@@ -303,8 +303,13 @@ func runSecrets(h *e2e.Harness) {
 	}
 }
 
-// runMount covers the §16 mount suite; SKIPPED with a note when the host
-// SMB client refuses VMnet targets (§21 deviation on this build).
+// runMount covers the §16 mount suite. HOST-BOUND: the host-side mapping is
+// the Windows SMB/MPR client (New-SmbMapping via pwsh), and plan §6 keeps
+// `asb mount` unsupported on Linux by design — main.go SKIPS this suite
+// (SKIP + reason, never a failure) unless the harness resolved the Hyper-V
+// backend on windows (SuiteSkipReason). The pwsh call below is therefore the
+// harness's one remaining INTENTIONAL host-exec; the §21 deviation note
+// stands: the mapping outcome is deliberately unverified.
 func runMount(h *e2e.Harness) {
 	// guest-side path is always verifiable
 	sbxIP := h.SandboxMgmtIP()

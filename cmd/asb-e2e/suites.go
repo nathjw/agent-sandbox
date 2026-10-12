@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -232,24 +233,30 @@ func runCore(h *e2e.Harness) {
 	// not-found message, regardless of the operator's own VS Code install
 	// (per-user installs live on PATH; the pre-audit os.Stat check only
 	// passed this test on hosts WITHOUT such an install). pwsh/ssh entries
-	// carry no code executable and survive the scrub, so the Hyper-V probe
+	// carry no code executable and survive the scrub, so the provider probe
 	// (which gates this verb) still succeeds.
 	noCode := pathWithoutCode()
 	mc := h.RunWithEnv("core-code-missing", "", []string{"PATH=" + noCode}, "code", h.FixtureID)
 	if mc.Exit != 1 || !strings.Contains(mc.Stderr, "not found on PATH") {
 		h.Failf("vm code without code CLI: exit %d (stderr: %s)", mc.Exit, oneLineOut(mc.Stderr))
 	}
-	// PRESENT: a stub code.cmd prepended to PATH is found + launched, and
-	// its exit code propagates (§09: exit code propagated).
+	// PRESENT: a stub code executable prepended to PATH is found + launched,
+	// and its exit code propagates (§09: exit code propagated). Shape per
+	// host OS: windows launches code.cmd (a batch file); unix has no
+	// extension fallback in exec.LookPath, so the stub is a +x script named
+	// exactly `code`.
 	stubDir, err := os.MkdirTemp("", "asb-e2e-code-stub-*")
 	if err != nil {
 		h.Failf("code stub dir: %v", err)
 	}
-	stub := "@rem asb e2e code stub\r\n@exit 0\r\n"
-	if err := os.WriteFile(filepath.Join(stubDir, "code.cmd"), []byte(stub), 0o644); err != nil {
+	stubName, stubBody := "code", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		stubName, stubBody = "code.cmd", "@rem asb e2e code stub\r\n@exit 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(stubDir, stubName), []byte(stubBody), 0o755); err != nil {
 		h.Failf("code stub write: %v", err)
 	}
-	pc := h.RunWithEnv("core-code-stub", "", []string{"PATH=" + stubDir + ";" + os.Getenv("PATH")}, "code", h.FixtureID)
+	pc := h.RunWithEnv("core-code-stub", "", []string{"PATH=" + stubDir + string(os.PathListSeparator) + os.Getenv("PATH")}, "code", h.FixtureID)
 	if pc.Exit != 0 {
 		h.Failf("vm code with stub CLI: exit %d (stderr: %s)", pc.Exit, oneLineOut(pc.Stderr))
 	}
@@ -305,12 +312,12 @@ func runCore(h *e2e.Harness) {
 	}
 }
 
-// sshGuest runs one captured SSH exec against a guest IP (in-box ssh.exe;
-// the harness talks directly — vm exec rides the default workspace).
+// sshGuest runs one captured SSH exec against a guest IP (PATH ssh; the
+// harness talks directly — vm exec rides the default workspace).
 func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
 	key := filepath.Join(h.Root, "ssh", "id_ed25519")
 	cmd := exec.Command("ssh", "-i", key,
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile="+knownHostsFile(),
 		"-o", "ConnectTimeout=20",
 		"agent@"+ip, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
 	var out strings.Builder
@@ -392,9 +399,9 @@ func sshGuestRetryRe(h *e2e.Harness, reIP func() string, body string) e2e.RunRes
 }
 
 // pathWithoutCode returns PATH with every entry that carries a `code`
-// executable (code.com/cmd/exe/bat) removed — the `vm code` not-found branch
-// must not depend on the operator's own VS Code install (the verb checks via
-// exec.LookPath; per-user installs live on PATH).
+// executable removed — the `vm code` not-found branch must not depend on the
+// operator's own VS Code install (the verb checks via exec.LookPath;
+// per-user installs live on PATH). The list separator is the host OS's.
 func pathWithoutCode() string {
 	var kept []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
@@ -403,11 +410,18 @@ func pathWithoutCode() string {
 		}
 		kept = append(kept, dir)
 	}
-	return strings.Join(kept, ";")
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
+// dirHasCodeExecutable reports whether dir carries a `code` executable —
+// windows resolves code.com/.exe/.cmd/.bat (PATHEXT); unix only an
+// exactly-named `code`.
 func dirHasCodeExecutable(dir string) bool {
-	for _, name := range []string{"code.com", "code.exe", "code.cmd", "code.bat"} {
+	names := []string{"code"}
+	if runtime.GOOS == "windows" {
+		names = []string{"code.com", "code.exe", "code.cmd", "code.bat"}
+	}
+	for _, name := range names {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
