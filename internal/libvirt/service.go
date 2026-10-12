@@ -11,9 +11,11 @@
 // tolerated) — instead of a query per VM.
 //
 // This file set is milestone M1 (§10): the lifecycle + CreateVM rows of the
-// §4 map. The network/nwfilter and disk/sizing rows are loud
-// errNotImplemented stubs until tasks T2/T3 land (no `var _ virt.Provider`
-// assertion yet — it arrives with T2 when every method exists).
+// §4 map (service.go/create.go) plus the disk + sizing rows (disks.go, T2).
+// The network/nwfilter and IP/MAC rows remain loud errNotImplemented stubs
+// until T3 lands. Every method now exists, so the virt.Provider assertion
+// holds (service-level: the Service is the compile-time proof the §4 map is
+// fully covered).
 package libvirt
 
 import (
@@ -439,13 +441,18 @@ func (s *Service) removeWithGrace(ctx context.Context, name string, grace time.D
 	return nil
 }
 
-// ---- T2/T3 rows (§4 map): loud stubs until they land ----
+// virt.Provider completeness: every §4 row now has a libvirt implementation
+// (T1 lifecycle/create in service.go+create.go, T2 disks/sizing in
+// disks.go, T3 network rows still loud stubs below). Compile-time proof —
+// a missing or mis-named method breaks the build, not a caller.
+var _ virt.Provider = (*Service)(nil)
 
-// errNotImplemented marks the §4 rows owned by tasks T2 (disks + sizing)
-// and T3 (networks + nwfilter + IP/MAC resolution). Wrapped with the method
-// name so a caller hitting one fails loudly and unambiguously — never a
-// silent wrong answer.
-var errNotImplemented = errors.New("not implemented on the libvirt backend yet (task T2/T3)")
+// ---- T3 rows (§4 map): loud stubs until they land ----
+
+// errNotImplemented marks the §4 rows owned by task T3 (networks +
+// nwfilter + IP/MAC resolution). Wrapped with the method name so a caller
+// hitting one fails loudly and unambiguously — never a silent wrong answer.
+var errNotImplemented = errors.New("not implemented on the libvirt backend yet (task T3)")
 
 func notImplemented(method string) error {
 	return fmt.Errorf("libvirt %s: %w", method, errNotImplemented)
@@ -475,31 +482,4 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 // the derivation, this surface needs the network→role mapping).
 func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, error) {
 	return "", notImplemented("GetNicMAC")
-}
-
-// PrepareBaseDisk: T2 — copy/normalize the verified noble qcow2 (§5: no
-// conversion needed on this backend).
-func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
-	return notImplemented("PrepareBaseDisk")
-}
-
-// EnsureWorkspaceDisk: T2 — qemu-img create + attach-disk --config.
-func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, path string, sizeBytes int64) error {
-	return notImplemented("EnsureWorkspaceDisk")
-}
-
-// DiskInfo: T2 — qemu-img info --output=json per path (§4 DiskInfo row).
-func (s *Service) DiskInfo(ctx context.Context, paths ...string) (map[string]virt.DiskInfo, error) {
-	return nil, notImplemented("DiskInfo")
-}
-
-// ResizeDisk: T2 — qemu-img resize, grow-only (§4: qemu-img refuses shrink
-// natively; the guard is nearly free).
-func (s *Service) ResizeDisk(ctx context.Context, path string, sizeBytes int64) error {
-	return notImplemented("ResizeDisk")
-}
-
-// DeleteCloneDisk: T2 — qemu-img info parent guard under templateDir (§4).
-func (s *Service) DeleteCloneDisk(ctx context.Context, clonePath, templateDir string) error {
-	return notImplemented("DeleteCloneDisk")
 }

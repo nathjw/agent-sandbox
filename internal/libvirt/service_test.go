@@ -30,6 +30,7 @@ const libvirtStubGo = `package main
 
 import (
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -42,6 +43,28 @@ func main() {
 		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			_, _ = f.WriteString(strings.Join(args, " ") + "\n")
 			_ = f.Close()
+		}
+	}
+	// LIBVIRT_TEST_FAIL_NTH fails exactly the Nth invocation (1-based,
+	// counted over the LIBVIRT_TEST_LOG line count, which this process has
+	// already appended to): scripted ONE-SHOT failures for retry/fallback
+	// sequences (the ApplySizing refused-maximum-leg fallback).
+	if nth := os.Getenv("LIBVIRT_TEST_FAIL_NTH"); nth != "" {
+		if n, err := strconv.Atoi(nth); err == nil {
+			if p, ok := os.LookupEnv("LIBVIRT_TEST_LOG"); ok {
+				if b, err := os.ReadFile(p); err == nil {
+					lines := 0
+					for _, l := range strings.Split(string(b), "\n") {
+						if l != "" {
+							lines++
+						}
+					}
+					if lines == n {
+						_, _ = os.Stderr.WriteString(os.Getenv("LIBVIRT_TEST_ERRMSG") + "\n")
+						os.Exit(1)
+					}
+				}
+			}
 		}
 	}
 	if p, ok := os.LookupEnv("LIBVIRT_TEST_ARGS"); ok {
@@ -68,6 +91,7 @@ func main() {
 		"domstate":      "LIBVIRT_TEST_DOMSTATE",
 		"list":          "LIBVIRT_TEST_LIST",
 		"nwfilter-list": "LIBVIRT_TEST_NWFILTERS",
+		"dumpxml":       "LIBVIRT_TEST_DUMPXML",
 		"info":          "LIBVIRT_TEST_QEMUINFO",
 	}[sub]
 	if out != "" {
@@ -775,8 +799,9 @@ func TestProbe(t *testing.T) {
 	})
 }
 
-// The ten T2/T3 stubs fail loudly with the sentinel wrapped in the method
-// name — never a silent wrong answer.
+// The five T3 stubs (networks/nwfilter/IP-MAC) fail loudly with the
+// sentinel wrapped in the method name — never a silent wrong answer. The
+// T2 disk/sizing rows have real implementations (disks_test.go).
 func TestNotImplementedStubs(t *testing.T) {
 	s := NewService(NewRunner())
 	ctx := context.Background()
@@ -789,11 +814,6 @@ func TestNotImplementedStubs(t *testing.T) {
 		{"ApplyEgressPolicy", func() error { return s.ApplyEgressPolicy(ctx, virt.EgressSpec{}) }},
 		{"GetVMIP", func() error { _, err := s.GetVMIP(ctx, "vm"); return err }},
 		{"GetNicMAC", func() error { _, err := s.GetNicMAC(ctx, "vm", "net"); return err }},
-		{"PrepareBaseDisk", func() error { return s.PrepareBaseDisk(ctx, "src", "dst") }},
-		{"EnsureWorkspaceDisk", func() error { return s.EnsureWorkspaceDisk(ctx, "vm", "path", 1) }},
-		{"DiskInfo", func() error { _, err := s.DiskInfo(ctx, "p"); return err }},
-		{"ResizeDisk", func() error { return s.ResizeDisk(ctx, "p", 1) }},
-		{"DeleteCloneDisk", func() error { return s.DeleteCloneDisk(ctx, "clone", "tpldir") }},
 	}
 	for _, c := range cases {
 		err := c.call()

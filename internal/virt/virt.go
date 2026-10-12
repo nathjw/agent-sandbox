@@ -241,8 +241,14 @@ type Provider interface {
 	// size and is SCSI-attached to the VM (idempotent, §vm-factory).
 	EnsureWorkspaceDisk(ctx context.Context, vm, path string, sizeBytes int64) error
 	// DiskInfo returns VirtualSize + Parent per queried path. Paths the
-	// backend cannot resolve are absent from the map (batching contract:
-	// all paths in ONE query — §warm-run spawn budget).
+	// backend cannot resolve are absent from the map. SPAWN SHAPE (the
+	// §warm-run budget): minimise spawns, but the batching is BACKEND-OWNED
+	// — Hyper-V resolves ALL paths in ONE Get-VHD query, while libvirt pays
+	// one qemu-img invocation per path (qemu-img takes exactly ONE image;
+	// plan §4's DiskInfo row sanctions this). Callers get a MAP and must not
+	// assume a spawn count: batch-friendly call sites (the §15 sweeps) pass
+	// all paths at once and tolerate absent entries rather than looping per
+	// path.
 	DiskInfo(ctx context.Context, paths ...string) (map[string]DiskInfo, error)
 	// ResizeDisk grows one disk to sizeBytes. CONTRACT: grow-only — a
 	// shrink must error, never silently shrink (§15/§03).
