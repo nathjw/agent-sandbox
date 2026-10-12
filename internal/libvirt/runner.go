@@ -185,6 +185,7 @@ func isNotFound(err error) bool {
 	return strings.Contains(t, "not found") ||
 		strings.Contains(t, "unknown domain") ||
 		strings.Contains(t, "failed to get domain") ||
+		strings.Contains(t, "failed to get network") ||
 		strings.Contains(t, "unknown network")
 }
 
@@ -192,4 +193,11 @@ func isNotFound(err error) bool {
 // is already inactive.
 func isNotRunning(err error) bool {
 	return strings.Contains(errText(err), "not running")
+}
+
+// isAlreadyActive reports the benign net-start failure on a network that
+// was activated between our net-status probe and the start (the mirror of
+// isNotRunning for the network plane).
+func isAlreadyActive(err error) bool {
+	return strings.Contains(errText(err), "already active")
 }

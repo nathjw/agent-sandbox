@@ -20,6 +20,7 @@ import (
 	"asb/internal/firstrun"
 	"asb/internal/guest"
 	"asb/internal/hyperv"
+	"asb/internal/libvirt"
 	"asb/internal/virt"
 )
 
@@ -92,26 +93,64 @@ func Elevated() bool { return elevatedToken() }
 
 // --- provider selection (hypervisor-abstraction plan §3.4) ---
 
-// providerHyperv is the Hyper-V backend's provider name (the only backend
-// today; the host-OS default on Windows).
+// providerHyperv is the Hyper-V backend's provider name (the host-OS default
+// on Windows).
 const providerHyperv = "hyperv"
 
+// providerLibvirt is the KVM/libvirt backend's provider name (the host-OS
+// default on Linux; the linux-kvm plan's second backend).
+const providerLibvirt = "libvirt"
+
+// providerHostOS records which host OS each backend supports (§3.4: an
+// override is validated against BOTH the known names and the host OS).
+var providerHostOS = map[string][]string{
+	providerHyperv:  {"windows"},
+	providerLibvirt: {"linux"},
+}
+
 // resolveProviderName resolves the VM runtime's provider name: the
-// ASB_PROVIDER override when set (hyperv today), else the host-OS default
-// (Windows → hyperv). An unknown override value or an unsupported host OS
-// errors — callers surface it on the probe-failure path (exit 4 semantics
-// preserved at the CLI layer).
+// ASB_PROVIDER override when set, else the host-OS default (Windows →
+// hyperv, Linux → libvirt). An unknown override value, or a known one on an
+// unsupported host OS, errors — callers surface it on the probe-failure
+// path (exit 4 semantics preserved at the CLI layer). Test seam: the pure
+// resolveProviderNameFor carries the logic (no env/GOOS reads).
 func resolveProviderName() (string, error) {
-	if v := strings.TrimSpace(os.Getenv("ASB_PROVIDER")); v != "" {
-		if strings.EqualFold(v, providerHyperv) {
-			return providerHyperv, nil
+	return resolveProviderNameFor(runtime.GOOS, os.Getenv("ASB_PROVIDER"))
+}
+
+// resolveProviderNameFor is the pure resolution core: goos + the override
+// string (already the raw env value) → the provider name. Build-tag-free so
+// the resolution matrix is testable for BOTH host OSes from any test host.
+func resolveProviderNameFor(goos, override string) (string, error) {
+	if v := strings.ToLower(strings.TrimSpace(override)); v != "" {
+		supported, known := providerHostOS[v]
+		if !known {
+			return "", fmt.Errorf("unknown ASB_PROVIDER %q (supported: %s, %s)",
+				override, providerHyperv, providerLibvirt)
 		}
-		return "", fmt.Errorf("unknown ASB_PROVIDER %q (supported: %s)", v, providerHyperv)
+		if !osSupported(supported, goos) {
+			return "", fmt.Errorf("ASB_PROVIDER=%s cannot run on host OS %q — %s is only supported on %s (clear ASB_PROVIDER to use the host default)",
+				v, goos, v, strings.Join(supported, ", "))
+		}
+		return v, nil
 	}
-	if runtime.GOOS == "windows" {
+	switch goos {
+	case "windows":
 		return providerHyperv, nil
+	case "linux":
+		return providerLibvirt, nil
+	default:
+		return "", fmt.Errorf("no VM runtime supports host OS %q", goos)
 	}
-	return "", fmt.Errorf("no VM runtime supports host OS %q", runtime.GOOS)
+}
+
+func osSupported(supported []string, goos string) bool {
+	for _, s := range supported {
+		if s == goos {
+			return true
+		}
+	}
+	return false
 }
 
 // ProbeVMRuntime is the availability probe on the Env (exit 4 when
@@ -143,12 +182,12 @@ func (e *Env) VMRuntimeMarkerPath() string {
 }
 
 // VMRuntime resolves this env's VM runtime provider (plan §3.4): the host
-// default (Windows → hyperv) or the ASB_PROVIDER override. When nothing
-// resolves (unknown ASB_PROVIDER / unsupported host OS — a state the gated
-// verbs never reach because ProbeVMRuntime fails them with exit 4 first),
-// the returned provider fails every call with the resolution error so the
-// gate-free verbs (list/status) degrade to Unknown states instead of
-// panicking on a nil provider.
+// default (Windows → hyperv, Linux → libvirt) or the ASB_PROVIDER override.
+// When nothing resolves (unknown ASB_PROVIDER / unsupported host OS — a
+// state the gated verbs never reach because ProbeVMRuntime fails them with
+// exit 4 first), the returned provider fails every call with the resolution
+// error so the gate-free verbs (list/status) degrade to Unknown states
+// instead of panicking on a nil provider.
 func (e *Env) VMRuntime() virt.Provider {
 	name, err := resolveProviderName()
 	if err != nil {
@@ -158,11 +197,13 @@ func (e *Env) VMRuntime() virt.Provider {
 }
 
 // constructProvider builds the named backend (the §3.4 dispatch point).
-// Only hyperv exists today; the switch is where a second backend slots in.
+// The switch is the ONLY place in app that knows the concrete backends.
 func (e *Env) constructProvider(name string) virt.Provider {
 	switch name {
 	case providerHyperv:
 		return newHypervService(e)
+	case providerLibvirt:
+		return newLibvirtService(e)
 	default:
 		return failingProvider{fmt.Errorf("unknown provider %q", name)}
 	}
@@ -241,14 +282,22 @@ var dnsSuffixOnce struct {
 }
 
 // dnsSuffix returns the resolved provider's management DNS suffix (C7): the
-// provider is the single source of truth (the hyperv backend's Default-
-// Switch suffix). Resolved lazily and once — free of side effects, no
-// spawn. "" when nothing resolves (the dial/UNC name fallbacks then have no
-// suffix; the resolver-wired hot paths never use the fallback anyway).
+// provider is the single source of truth (Hyper-V: the Default-Switch
+// suffix; libvirt: "" — IP-only per the linux-kvm plan §3). Resolved lazily
+// and once — free of side effects, no spawn. "" when nothing resolves (the
+// dial/UNC name fallbacks then have no suffix; the resolver-wired hot paths
+// never use the fallback anyway).
 func dnsSuffix() string {
 	dnsSuffixOnce.Do(func() {
-		if name, err := resolveProviderName(); err == nil && name == providerHyperv {
+		name, err := resolveProviderName()
+		if err != nil {
+			return
+		}
+		switch name {
+		case providerHyperv:
 			dnsSuffixOnce.val = hyperv.NewService(hyperv.NewRunner()).DNSDomain()
+		case providerLibvirt:
+			dnsSuffixOnce.val = libvirt.NewService(libvirt.NewRunner()).DNSDomain()
 		}
 	})
 	return dnsSuffixOnce.val
@@ -292,6 +341,18 @@ func newHypervService(e *Env) *hyperv.Service {
 		svc.Status = func(line string) { cs("%s", line) }
 	}
 	return svc
+}
+
+// newLibvirtService wires the libvirt service + runner for this env (the
+// other construction site of the §3.4 dispatch). The virsh invocation log
+// rides the SAME file-log/debug surface as the hyperv runner's (one line per
+// spawn: subcommand + arg COUNT, never values — §13 redaction shape).
+func newLibvirtService(e *Env) *libvirt.Service {
+	r := libvirt.NewRunner()
+	if e.Debug {
+		r.DebugLog = func(line string) { invLogLine(e, line) }
+	}
+	return libvirt.NewService(r)
 }
 
 // asbArtifacts returns the embedded artifact tree (wired once).

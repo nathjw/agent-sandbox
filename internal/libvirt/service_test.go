@@ -86,13 +86,28 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// Name-scoped queries: LIBVIRT_TEST_<SUB>_<NAME> (both upper-cased,
+	// non-alphanumerics → _) wins over the generic LIBVIRT_TEST_<SUB> —
+	// one invocation may query SEVERAL networks (EnsureNetwork's per-plane
+	// matrix needs a different dumpxml per name).
+	if len(args) > 3 && args[0] == "-c" {
+		if p, ok := os.LookupEnv(stubScopedVar(sub, args[3])); ok {
+			if data, err := os.ReadFile(p); err == nil {
+				_, _ = os.Stdout.Write(data)
+			}
+			return
+		}
+	}
 	out := map[string]string{
-		"uri":           "LIBVIRT_TEST_URI",
-		"domstate":      "LIBVIRT_TEST_DOMSTATE",
-		"list":          "LIBVIRT_TEST_LIST",
-		"nwfilter-list": "LIBVIRT_TEST_NWFILTERS",
-		"dumpxml":       "LIBVIRT_TEST_DUMPXML",
-		"info":          "LIBVIRT_TEST_QEMUINFO",
+		"uri":            "LIBVIRT_TEST_URI",
+		"domstate":       "LIBVIRT_TEST_DOMSTATE",
+		"list":           "LIBVIRT_TEST_LIST",
+		"nwfilter-list":  "LIBVIRT_TEST_NWFILTERS",
+		"dumpxml":        "LIBVIRT_TEST_DUMPXML",
+		"info":           "LIBVIRT_TEST_QEMUINFO",
+		"net-info":       "LIBVIRT_TEST_NETINFO",
+		"net-dumpxml":    "LIBVIRT_TEST_NETDUMPXML",
+		"domifaddr":      "LIBVIRT_TEST_DOMIFADDR",
 	}[sub]
 	if out != "" {
 		if p, ok := os.LookupEnv(out); ok {
@@ -101,6 +116,25 @@ func main() {
 			}
 		}
 	}
+}
+
+// stubScopedVar builds LIBVIRT_TEST_<SUB>_<NAME> (upper-cased,
+// non-alphanumerics → '_') for name-scoped canned output.
+func stubScopedVar(sub, name string) string {
+	return "LIBVIRT_TEST_" + normKey(sub) + "_" + normKey(name)
+}
+
+func normKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		case r >= 'a' && r <= 'z':
+			return r - 32
+		default:
+			return '_'
+		}
+	}, s)
 }
 `
 
@@ -799,29 +833,42 @@ func TestProbe(t *testing.T) {
 	})
 }
 
-// The five T3 stubs (networks/nwfilter/IP-MAC) fail loudly with the
-// sentinel wrapped in the method name — never a silent wrong answer. The
-// T2 disk/sizing rows have real implementations (disks_test.go).
+// The remaining T3 stub (ApplyEgressPolicy — nwfilter, task T3b) fails
+// loudly with the sentinel wrapped in the method name — never a silent
+// wrong answer. The T1/T2 rows and the T3a network/IP/MAC rows have real
+// implementations.
 func TestNotImplementedStubs(t *testing.T) {
 	s := NewService(NewRunner())
 	ctx := context.Background()
-	cases := []struct {
-		name string
-		call func() error
-	}{
-		{"EnsureNetwork", func() error { return s.EnsureNetwork(ctx, virt.NetworkPlan{}) }},
-		{"ReconcileHostNetwork", func() error { return s.ReconcileHostNetwork(ctx, virt.NetworkPlan{}) }},
-		{"ApplyEgressPolicy", func() error { return s.ApplyEgressPolicy(ctx, virt.EgressSpec{}) }},
-		{"GetVMIP", func() error { _, err := s.GetVMIP(ctx, "vm"); return err }},
-		{"GetNicMAC", func() error { _, err := s.GetNicMAC(ctx, "vm", "net"); return err }},
+	err := s.ApplyEgressPolicy(ctx, virt.EgressSpec{})
+	if !errors.Is(err, errNotImplemented) {
+		t.Errorf("ApplyEgressPolicy: want errNotImplemented sentinel, got %v", err)
 	}
-	for _, c := range cases {
-		err := c.call()
-		if !errors.Is(err, errNotImplemented) {
-			t.Errorf("%s: want errNotImplemented sentinel, got %v", c.name, err)
+	if !strings.Contains(err.Error(), "ApplyEgressPolicy") {
+		t.Errorf("error must name the method, got %v", err)
+	}
+}
+
+// isNotFound covers the NETWORK plane too: virsh's two-line stderr for a
+// missing network ("failed to get network 'x'" + "Network not found: …")
+// must classify (the net-status absent verdict rides it). A genuine
+// host-side exec failure is the REAL runnerError shape (empty stderr, the
+// PathError as err) — errText then has no stderr to match, so it must NOT
+// classify as not-found (runner.go's masquerade guard).
+func TestIsNotFoundNetworkWording(t *testing.T) {
+	cases := map[string]bool{
+		"error: failed to get network 'asb-mgmt'\nerror: Network not found: no network with matching name 'asb-mgmt'": true,
+		"error: unknown network asb-mgmt":         true,
+		"error: internal error: daemon is wedged": false,
+	}
+	for text, want := range cases {
+		if got := isNotFound(&runnerError{stderr: text}); got != want {
+			t.Errorf("isNotFound(%q) = %v, want %v", text, got, want)
 		}
-		if !strings.Contains(err.Error(), c.name) {
-			t.Errorf("%s: error must name the method, got %v", c.name, err)
-		}
+	}
+	// the real missing-binary shape: exec failure, NO stderr at all
+	execFail := &runnerError{binary: "virsh", err: errors.New(`exec: "virsh": executable file not found in $PATH`)}
+	if isNotFound(execFail) {
+		t.Error("a host-side exec failure (empty stderr) must never classify as not-found")
 	}
 }

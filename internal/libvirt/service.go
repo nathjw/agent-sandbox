@@ -10,12 +10,12 @@
 // plus the asb-mgmt dnsmasq lease file (§9.8 defensive parse, missing file
 // tolerated) — instead of a query per VM.
 //
-// This file set is milestone M1 (§10): the lifecycle + CreateVM rows of the
-// §4 map (service.go/create.go) plus the disk + sizing rows (disks.go, T2).
-// The network/nwfilter and IP/MAC rows remain loud errNotImplemented stubs
-// until T3 lands. Every method now exists, so the virt.Provider assertion
-// holds (service-level: the Service is the compile-time proof the §4 map is
-// fully covered).
+// This file set covers the §4 map by milestone: lifecycle + CreateVM rows
+// (service.go/create.go), disk + sizing rows (disks.go, T2), and the
+// network/IP/MAC rows (network.go, T3a). The one remaining loud
+// errNotImplemented stub is ApplyEgressPolicy (nwfilter — task T3b). Every
+// method now exists, so the virt.Provider assertion holds (service-level:
+// the Service is the compile-time proof the §4 map is fully covered).
 package libvirt
 
 import (
@@ -443,43 +443,23 @@ func (s *Service) removeWithGrace(ctx context.Context, name string, grace time.D
 
 // virt.Provider completeness: every §4 row now has a libvirt implementation
 // (T1 lifecycle/create in service.go+create.go, T2 disks/sizing in
-// disks.go, T3 network rows still loud stubs below). Compile-time proof —
-// a missing or mis-named method breaks the build, not a caller.
+// disks.go, T3a networks/IP/MAC in network.go — T3b owns ApplyEgressPolicy's
+// nwfilter rendering). Compile-time proof — a missing or mis-named method
+// breaks the build, not a caller.
 var _ virt.Provider = (*Service)(nil)
 
-// ---- T3 rows (§4 map): loud stubs until they land ----
+// ---- remaining T3 row (§4 map): loud stub until T3b ----
 
-// errNotImplemented marks the §4 rows owned by task T3 (networks +
-// nwfilter + IP/MAC resolution). Wrapped with the method name so a caller
-// hitting one fails loudly and unambiguously — never a silent wrong answer.
-var errNotImplemented = errors.New("not implemented on the libvirt backend yet (task T3)")
+// errNotImplemented marks the §4 row owned by task T3b (nwfilter egress
+// enforcement). Wrapped with the method name so a caller hitting it fails
+// loudly and unambiguously — never a silent wrong answer.
+var errNotImplemented = errors.New("not implemented on the libvirt backend yet (task T3b)")
 
 func notImplemented(method string) error {
 	return fmt.Errorf("libvirt %s: %w", method, errNotImplemented)
 }
 
-// EnsureNetwork: T3 — net-define/start asb-mgmt + asb-egress + the private net.
-func (s *Service) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) error {
-	return notImplemented("EnsureNetwork")
-}
-
-// ReconcileHostNetwork: T3 — re-assert net definitions (mostly a no-op, §4).
-func (s *Service) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPlan) error {
-	return notImplemented("ReconcileHostNetwork")
-}
-
-// ApplyEgressPolicy: T3 — nwfilter-define per NIC role (§3).
+// ApplyEgressPolicy: T3b — nwfilter-define per NIC role (§3).
 func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
 	return notImplemented("ApplyEgressPolicy")
-}
-
-// GetVMIP: T3 — lease file / domifaddr for the asb-mgmt NIC (§4).
-func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
-	return "", notImplemented("GetVMIP")
-}
-
-// GetNicMAC: T3 — the deterministic MAC by role (§4; create.go already owns
-// the derivation, this surface needs the network→role mapping).
-func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, error) {
-	return "", notImplemented("GetNicMAC")
 }
