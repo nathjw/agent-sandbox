@@ -56,7 +56,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 	if status == nil {
 		status = func(string) {}
 	}
-	vhdx, _ := BaseImagePaths(b.diskRoot())
+	vhdx, _ := BaseImagePaths(b.DiskRoot)
 	if fileExists(vhdx) {
 		return false, nil
 	}

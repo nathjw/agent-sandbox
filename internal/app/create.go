@@ -57,27 +57,6 @@ func toServiceRefs(in []config.HostService) []create.HostServiceRef {
 	return out
 }
 
-// privateNetworkNameFor renders the per-sandbox private-network name for the
-// resolved provider ID (linux-kvm plan §3 topology table): libvirt isolated
-// networks are asb-priv-<id> (also the prefix roleForNetwork buckets as the
-// priv NIC role); the Hyper-V Internal vSwitch stays asb-net-<id>. An empty
-// or unknown provider ID keeps the historical asb-net-<id> (the gate-free
-// failing-provider paths never reach clone/network steps).
-func privateNetworkNameFor(providerID, id string) string {
-	if providerID == providerLibvirt {
-		return "asb-priv-" + id
-	}
-	return "asb-net-" + id
-}
-
-// providerIDOf nil-safely resolves the provider identifier.
-func providerIDOf(p virt.Provider) string {
-	if p == nil {
-		return ""
-	}
-	return p.ID()
-}
-
 // CreateInput is the CLI-resolved input for vm new.
 type CreateInput struct {
 	ID                string
@@ -152,16 +131,15 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	if err != nil {
 		return nil, err
 	}
-	// names (§10 preflight 3). PrivateSw is PROVIDER-AWARE (linux-kvm plan §3
-	// topology): Hyper-V Internal vSwitches keep asb-net-<id>, libvirt
-	// isolated networks are asb-priv-<id> — the prefix libvirt's
-	// roleForNetwork buckets as the private NIC role (GetNicMAC / netplan
-	// push). EVERY consumer (NICs[1], EnsureNetwork plan, GetNicMAC, the
-	// state record, teardown) flows from this one construction.
+	// names (§10 preflight 3). PrivateSw renders through the resolved
+	// provider itself (virt.Provider.PrivateNetworkName — T5b: the
+	// per-backend vocabulary lives on the backends; app holds none). Every
+	// consumer (NICs[1], EnsureNetwork plan, GetNicMAC, the state record,
+	// teardown) flows from this one construction.
 	names := create.VMNames{
 		SandboxVM: "asb-sbx-" + in.ID + "-" + suffix,
 		GatewayVM: "asb-gw-" + in.ID + "-" + suffix,
-		PrivateSw: privateNetworkNameFor(providerIDOf(o.Hyperv), in.ID),
+		PrivateSw: o.Hyperv.PrivateNetworkName(in.ID),
 		EgressSw:  "asb-egress",
 	}
 	// octet allocation (§10 step network; scan existing states)

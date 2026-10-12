@@ -11,7 +11,6 @@ import (
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
-	"asb/internal/libvirt"
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -57,12 +56,10 @@ type createHyperv struct {
 	cx *cloneCtx
 }
 
-func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, _ string) error {
-	// natName left the provider contract (P1): it was the constant
+func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr string) error {
+	// The NAT-network name is NOT in the plan (P1): it was the constant
 	// "asb-egress-nat" at every call site and is now provider-owned
-	// (hyperv.natNetworkName) — create.HypervDeps keeps its shape as the
-	// pipeline's vocabulary (P2: the adapter below is the ONLY place create
-	// touches provider specifics; it compiles against virt.Provider).
+	// (hyperv.natNetworkName) — the plan carries only names/IPs/ports.
 	return h.o.hyperv.EnsureNetwork(ctx, virt.NetworkPlan{
 		PrivateNetwork: privateSw,
 		EgressNetwork:  egressSw,
@@ -70,7 +67,7 @@ func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, h
 		HostIP:         hostIP,
 	})
 }
-func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, cidr, _ string) error {
+func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, cidr string) error {
 	return h.o.hyperv.ReconcileHostNetwork(ctx, virt.NetworkPlan{
 		EgressNetwork: egressSw,
 		EgressCIDR:    cidr,
@@ -140,17 +137,6 @@ func c2(o *CreateOrchestrator, names create.VMNames, octet int, sizing vmfactory
 	}
 }
 
-// mgmtNetworkNameFor resolves the management-network name the clone's NIC[0]
-// attaches to (linux-kvm plan §3): Hyper-V keeps the host's Default Switch;
-// libvirt clones attach to the asb-mgmt NAT network (the mgmtNetworkName
-// constant's exported twin). Unresolved providers keep the historical name.
-func mgmtNetworkNameFor(providerID string) string {
-	if providerID == providerLibvirt {
-		return libvirt.MgmtNetworkName
-	}
-	return "Default Switch"
-}
-
 // cloneSandbox clones + starts the sandbox VM (§vm-factory clone; sandbox
 // attaches the workspace VHDX).
 func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
@@ -167,7 +153,8 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		return err
 	}
 	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux
-	// (linux-kvm plan §4), the sandbox dir itself on Windows (DiskRoot "").
+	// (linux-kvm plan §4), the sandbox dir itself on Windows (DiskRoot ==
+	// StateRoot there — ResolveEnv declares both).
 	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "sandbox.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
@@ -182,7 +169,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		CPUs:         cx.sizing.CPUs,
 		PrivateSw:    cx.names.PrivateSw,
 	}, vmfactory.CreateVMOptions{
-		DefaultSwitch:     mgmtNetworkNameFor(providerIDOf(cx.o.Hyperv)),
+		DefaultSwitch:     cx.o.Hyperv.MgmtNetworkName(),
 		WorkspaceDiskPath: diskPath,
 		WorkspaceDiskSize: cx.sizing.WorkspaceDiskBytes,
 	})
@@ -217,7 +204,7 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 		CPUs:         cpus,
 		PrivateSw:    cx.names.PrivateSw,
 		ExtraSwitch:  []string{cx.names.EgressSw},
-	}, vmfactory.CreateVMOptions{DefaultSwitch: mgmtNetworkNameFor(providerIDOf(cx.o.Hyperv))})
+	}, vmfactory.CreateVMOptions{DefaultSwitch: cx.o.Hyperv.MgmtNetworkName()})
 }
 
 // ---- orchestration deps (wired lazily; nil until the full wiring lands) ----

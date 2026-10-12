@@ -47,6 +47,10 @@ func newFakeBackend(sourceDisk string) *fakeBackend {
 func (f *fakeBackend) ID() string                { return "fake" }
 func (f *fakeBackend) GuestAgentPackage() string { return "" }
 func (f *fakeBackend) DNSDomain() string         { return "" }
+func (f *fakeBackend) MgmtNetworkName() string   { return "fake-mgmt" }
+func (f *fakeBackend) PrivateNetworkName(id string) string {
+	return "fake-priv-" + id
+}
 func (f *fakeBackend) Probe(ctx context.Context) error {
 	return nil
 }

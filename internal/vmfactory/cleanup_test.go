@@ -136,7 +136,7 @@ func newSweepFixture(t *testing.T, ids ...string) *sweepFixture {
 	t.Setenv("ASB_TEST_PARENTS", f.parents)
 	t.Setenv("ASB_TEST_VMS", f.vms)
 	t.Setenv("ASB_TEST_VMREMOVALS", f.vmdel)
-	f.builder = &Builder{StateRoot: root, Hyperv: hyperv.NewService(hyperv.NewRunner())}
+	f.builder = &Builder{StateRoot: root, DiskRoot: root, Hyperv: hyperv.NewService(hyperv.NewRunner())}
 	for _, id := range ids {
 		if err := os.MkdirAll(filepath.Join(root, "sandboxes", id), 0o755); err != nil {
 			t.Fatal(err)

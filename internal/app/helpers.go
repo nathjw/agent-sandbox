@@ -202,7 +202,7 @@ func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	if err == nil && ip != "" {
 		return ip, nil
 	}
-	return "", fmt.Errorf("no mgmt IP for %s (KVP query failed: %v). The guest KVP daemon (hv-kvp-daemon) is the IP source for Get-VMNetworkAdapter — 'Key-Value Pair Exchange: No Contact' in `hv vm show` means it is dead; a stop/start does NOT revive it (the unit has no Restart=). Boot the VM cold (state Off → start) or repair the daemon in-guest.", vmName, err)
+	return "", fmt.Errorf("no mgmt IP for %s (provider query failed: %v). The guest agent is the management-IP source — check it is running in the VM (windows: 'Key-Value Pair Exchange: No Contact' in `hv vm show` means the KVP daemon is dead; a stop/start does NOT revive it — the unit has no Restart=). Boot the VM cold (state Off → start) or repair the agent in-guest.", vmName, err)
 }
 
 // VMSSHTarget is the exported resolver for cmd/asb (vm shell and friends):

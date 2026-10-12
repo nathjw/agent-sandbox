@@ -54,7 +54,7 @@ func stepTemplates(ctx context.Context, c *Context) error {
 // enters this call.
 func stepNetwork(ctx context.Context, c *Context) error {
 	if err := c.Hyperv.EnsureNetwork(ctx, c.VMNames.PrivateSw, c.VMNames.EgressSw, c.HostIP,
-		egressCidr(), natName()); err != nil {
+		egressCidr()); err != nil {
 		return fmt.Errorf("ensure network: %w", err)
 	}
 	// RECONCILE at create too (2026-10-08 cross-host finding): ensure is
@@ -63,7 +63,7 @@ func stepNetwork(ctx context.Context, c *Context) error {
 	// prefix) ran only at vm start/run — an `asb new` on a churned host
 	// baked a dead egress path into the whole create. Reconcile is a clean
 	// no-op on a healthy stack.
-	if err := c.Hyperv.ReconcileHostNAT(ctx, c.VMNames.EgressSw, c.HostIP, egressCidr(), natName()); err != nil {
+	if err := c.Hyperv.ReconcileHostNAT(ctx, c.VMNames.EgressSw, c.HostIP, egressCidr()); err != nil {
 		return fmt.Errorf("reconcile host NAT: %w", err)
 	}
 	c.HostServices = c.Input.Profile.HostServices
@@ -75,8 +75,6 @@ func networkSubnet(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet
 // egressCidr is the shared egress plane (§constants): drives the host vNIC
 // static IP + New-NetNat's InternalIPInterfaceAddressPrefix (§01).
 func egressCidr() string { return "192.168.64.0/24" }
-
-func natName() string { return "asb-egress-nat" }
 
 // stepCA generates the per-sandbox CA (§gateway); stamps CA material.
 func stepCA(ctx context.Context, c *Context) error {

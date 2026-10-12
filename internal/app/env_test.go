@@ -20,7 +20,10 @@ import (
 // (hyperv.SetRunnerBinaryForTests, vmsnapshot_test.go pattern).
 
 func TestProviderResolutionOverrideAndUnsupported(t *testing.T) {
-	env := &Env{StateRoot: t.TempDir()}
+	stateRoot := t.TempDir()
+	// DiskRoot is ALWAYS explicit (T5b): ResolveEnv declares it (== StateRoot
+	// on windows); the unconditional disk-root check below needs it too.
+	env := &Env{StateRoot: stateRoot, DiskRoot: stateRoot}
 	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))
 	t.Cleanup(reset)
 
@@ -56,6 +59,57 @@ func TestProviderResolutionOverrideAndUnsupported(t *testing.T) {
 	}
 	if err := p.Probe(t.Context()); err == nil {
 		t.Error("the no-runtime stand-in must error on every call")
+	}
+}
+
+// T5b: the disk-root check is UNCONDITIONAL (both backends) — a missing
+// root self-heals via MkdirAll and the probe dot-file is removed after the
+// check. On windows the root IS the state root; the path identity is what
+// the check exists to guarantee.
+func TestProbeDiskRootCheckSelfHeals(t *testing.T) {
+	stateRoot := t.TempDir()
+	diskRoot := filepath.Join(stateRoot, "disk") // deliberately missing
+	env := &Env{StateRoot: stateRoot, DiskRoot: diskRoot}
+	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	t.Setenv("ASB_PROVIDER", "hyperv")
+	if err := env.ProbeVMRuntime(); err != nil {
+		t.Fatalf("probe with a missing disk root must self-heal (create it): %v", err)
+	}
+	if fi, err := os.Stat(diskRoot); err != nil || !fi.IsDir() {
+		t.Fatalf("disk root not created by the probe check: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(diskRoot, ".asb-probe")); !os.IsNotExist(err) {
+		t.Errorf("the probe dot-file must be removed after the check: %v", err)
+	}
+}
+
+// The self-heal must not MASK a real failure: a disk root that cannot be
+// created (a parent path component is a file — the linux pool when a stale
+// file squats the path) fails the probe LOUDLY with the actionable pointer,
+// and no marker is written (the provider probe passed, the disk check
+// didn't — the probe verdict stays negative).
+func TestProbeDiskRootCheckFailureIsLoud(t *testing.T) {
+	stateRoot := t.TempDir()
+	blocker := filepath.Join(stateRoot, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{StateRoot: stateRoot, DiskRoot: filepath.Join(blocker, "sub")}
+	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	t.Setenv("ASB_PROVIDER", "hyperv")
+	err := env.ProbeVMRuntime()
+	if err == nil {
+		t.Fatal("an un-creatable disk root must fail the probe")
+	}
+	for _, want := range []string{"asb disk root", "mkdir failed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("probe error %q missing %q (the actionable pointer)", err.Error(), want)
+		}
+	}
+	if _, err := os.Stat(env.VMRuntimeMarkerPath()); !os.IsNotExist(err) {
+		t.Errorf("a failed disk-root check must not write the marker: %v", err)
 	}
 }
 

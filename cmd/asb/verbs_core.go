@@ -44,7 +44,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb new requires Hyper-V administration privileges: run from an elevated shell OR add your user to the Hyper-V Administrators group (then re-login). (Read-only verbs need no elevation.)")
+		c.WriteError("asb new requires VM-runtime administration privileges: run from an elevated shell OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — then re-login). (Read-only verbs need no elevation.)")
 		return cli.ExitNotElevated
 	}
 	name, _ := f.GetString("name")
@@ -146,14 +146,12 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 }
 
 // baseVhdxPath is the base disk's location: the disk root's base/ — the
-// state root on Windows, the libvirt pool on Linux (the two compositions
-// must stay consistent with vmfactory EnsureBaseImage's BaseImagePaths).
+// resolved backend's disk root (ResolveEnv declares it on BOTH platforms:
+// the state root for Hyper-V/Windows, the libvirt pool on Linux; the
+// composition must stay consistent with vmfactory EnsureBaseImage's
+// BaseImagePaths).
 func baseVhdxPath(env *app.Env) string {
-	root := env.StateRoot
-	if env.DiskRoot != "" {
-		root = env.DiskRoot
-	}
-	return filepath.Join(root, "base", vmfactory.BaseImageName)
+	return filepath.Join(env.DiskRoot, "base", vmfactory.BaseImageName)
 }
 
 func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }

@@ -21,11 +21,11 @@ func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
 
 type fakeHyperv struct{ f *fakeDeps }
 
-func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d, e string) error {
+func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d string) error {
 	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.64.0/24)
 	return nil
 }
-func (h *fakeHyperv) ReconcileHostNAT(ctx context.Context, a, b, c, d string) error {
+func (h *fakeHyperv) ReconcileHostNAT(ctx context.Context, a, b, c string) error {
 	h.f.log("reconcile-nat:" + c)
 	return nil
 }
@@ -119,7 +119,7 @@ type fakeSandbox struct{ f *fakeDeps }
 
 func (s *fakeSandbox) PushProxyEnvFiles(ctx context.Context) error { s.f.log("proxy-env"); return nil }
 func (s *fakeSandbox) PushCAAndTrust(ctx context.Context) error    { s.f.log("ca-trust"); return nil }
-func (s *fakeSandbox) PrepDisks(ctx context.Context) error { s.f.log("disk-prep"); return nil }
+func (s *fakeSandbox) PrepDisks(ctx context.Context) error         { s.f.log("disk-prep"); return nil }
 func (s *fakeSandbox) ApplyGitIdentity(ctx context.Context, n, e string) error {
 	s.f.log("git-identity")
 	return nil

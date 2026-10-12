@@ -1,5 +1,5 @@
 // Provider-selection resolution matrix (linux-kvm plan, T3a item 5) — PURE
-// tests over resolveProviderNameFor, runnable on ANY host so both OS
+// tests over ResolveProviderNameFor, runnable on ANY host so both OS
 // defaults and both rejection paths are covered from this tree. The
 // windows-probe/marker flows stay in env_test.go (windows-tagged: they drive
 // the hyperv stub runner); the marker content contract
@@ -33,7 +33,7 @@ func TestResolveProviderNameFor(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := resolveProviderNameFor(c.goos, c.override)
+			got, err := ResolveProviderNameFor(c.goos, c.override)
 			if c.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 					t.Fatalf("want error containing %q, got %v", c.wantErr, err)
@@ -53,7 +53,7 @@ func TestResolveProviderNameFor(t *testing.T) {
 // The rejection message must be actionable: it names the override, the host
 // OS and the supported platform (the exit-4 path surfaces it verbatim).
 func TestResolveProviderRejectionMessage(t *testing.T) {
-	_, err := resolveProviderNameFor("linux", "hyperv")
+	_, err := ResolveProviderNameFor("linux", "hyperv")
 	if err == nil {
 		t.Fatal("expected the rejection")
 	}

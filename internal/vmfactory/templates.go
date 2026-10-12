@@ -37,11 +37,12 @@ type Builder struct {
 	Hyperv    virt.Provider
 	StateRoot string
 	// DiskRoot is where DISK artefacts live (base image, template disks,
-	// seed ISOs, and the clone-parent guard root): the libvirt dir-pool root
-	// on Linux (libvirt.PoolRoot — plan §4 storage note; the state root
-	// stays under home for state/secrets/CA). "" = disks ride StateRoot —
-	// the Hyper-V/Windows layout, byte-identical. build-info and every state
-	// metadata ALWAYS stay in StateRoot either way.
+	// seed ISOs, and the clone-parent guard root): ALWAYS explicit (T5b —
+	// no ""-default). The libvirt dir-pool root on Linux (libvirt.PoolRoot —
+	// plan §4 storage note); the STATE root on Windows/Hyper-V (ResolveEnv
+	// declares DiskRoot=StateRoot there, keeping the legacy ~/.asb layout
+	// byte-identical). build-info and every state metadata ALWAYS stay in
+	// StateRoot either way.
 	DiskRoot     string
 	ArtifactsFS  fs.FS
 	Version      string
@@ -51,15 +52,6 @@ type Builder struct {
 	// Status (optional) receives one progress line per base-image step
 	// (download %, convert, verify). Nil = silent.
 	Status func(string)
-}
-
-// diskRoot resolves the disk root: DiskRoot when wired, else StateRoot (the
-// legacy layout every Hyper-V caller keeps).
-func (b *Builder) diskRoot() string {
-	if b.DiskRoot != "" {
-		return b.DiskRoot
-	}
-	return b.StateRoot
 }
 
 // ProviderID resolves the backend identifier for the P4 two-stage render
@@ -123,9 +115,10 @@ type TemplatePaths struct {
 	Iso  string
 }
 
-// TemplateDir is <stateRoot>/sandboxes/.templates.
-func TemplateDir(stateRoot string) string {
-	return filepath.Join(stateRoot, "sandboxes", ".templates")
+// TemplateDir is <diskRoot>/sandboxes/.templates (the disk root is the
+// state root on the Hyper-V wiring, the libvirt pool on the libvirt wiring).
+func TemplateDir(diskRoot string) string {
+	return filepath.Join(diskRoot, "sandboxes", ".templates")
 }
 
 // ExpandTemplate renders the template (§06 render sequence + P4 two-stage):

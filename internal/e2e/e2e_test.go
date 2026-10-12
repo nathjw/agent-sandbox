@@ -25,6 +25,10 @@ type fakeProvider struct {
 func (f *fakeProvider) ID() string                { return "fake" }
 func (f *fakeProvider) GuestAgentPackage() string { return "" }
 func (f *fakeProvider) DNSDomain() string         { return "" }
+func (f *fakeProvider) MgmtNetworkName() string   { return "fake-mgmt" }
+func (f *fakeProvider) PrivateNetworkName(id string) string {
+	return "fake-priv-" + id
+}
 func (f *fakeProvider) Probe(ctx context.Context) error {
 	return errors.New("fake: not exercised")
 }
@@ -179,9 +183,9 @@ func TestMgmtIPResolvesViaSnapshot(t *testing.T) {
 // exact semantics (callers retry while cloud-init settles).
 func TestMgmtIPAbsentVMSilent(t *testing.T) {
 	cases := map[string]*fakeProvider{
-		"no-vm":       {vms: map[string]virt.VMInfo{}},
-		"vm-no-ip":    {vms: map[string]virt.VMInfo{"asb-sbx-" + testFixtureID + "-ab12cd": {Found: true, State: virt.StateRunning}}},
-		"not-found":   {vms: map[string]virt.VMInfo{"asb-sbx-" + testFixtureID + "-ab12cd": {}}},
+		"no-vm":        {vms: map[string]virt.VMInfo{}},
+		"vm-no-ip":     {vms: map[string]virt.VMInfo{"asb-sbx-" + testFixtureID + "-ab12cd": {Found: true, State: virt.StateRunning}}},
+		"not-found":    {vms: map[string]virt.VMInfo{"asb-sbx-" + testFixtureID + "-ab12cd": {}}},
 		"snapshot-err": {vms: map[string]virt.VMInfo{"asb-sbx-" + testFixtureID + "-ab12cd": {Found: true}}, snapErr: errors.New("boom")},
 	}
 	// snapshot-err DOES record (a provider failure is a harness failure);

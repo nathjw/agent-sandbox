@@ -43,14 +43,11 @@ const (
 	defaultPollEvery   = 500 * time.Millisecond
 )
 
-// mgmtNetworkName is the management NAT network with DHCP (plan §3 — the
-// Default Switch analog; it is the IP-discovery channel). MgmtNetworkName is
-// its exported twin: the clone wiring's NIC[0] attach target on this backend
-// (the Hyper-V wiring keeps "Default Switch" — mgmtNetworkNameFor).
-const (
-	mgmtNetworkName = "asb-mgmt"
-	MgmtNetworkName = mgmtNetworkName
-)
+// mgmtNetworkName is the management NAT network with DHCP (plan §3 - the
+// Default Switch analog; it is the IP-discovery channel). It reaches the
+// clone wiring through virt.Provider.MgmtNetworkName() (T5b: the interface
+// carries the fact, app holds no per-provider vocabulary).
+const mgmtNetworkName = "asb-mgmt"
 
 // PoolRoot is the libvirt DIR-POOL ROOT hosting asb's disk artefacts on
 // Linux (plan §4 storage note). The pool simply carries asb's existing
@@ -139,10 +136,20 @@ func (s *Service) ID() string { return "libvirt" }
 func (s *Service) GuestAgentPackage() string { return "qemu-guest-agent" }
 
 // DNSDomain is the management-network DNS suffix (virt.Provider contract):
-// plan §3/§4 — libvirt is IP-ONLY (no .mshome.net equivalent; dial by IP,
+// plan §3/§4 - libvirt is IP-ONLY (no .mshome.net equivalent; dial by IP,
 // which is the primary path anyway). "" is the CONTRACT for "no name
 // fallback": callers must treat it as such, never append an empty suffix.
 func (s *Service) DNSDomain() string { return "" }
+
+// MgmtNetworkName is the clone's NIC[0] attach target (virt.Provider
+// contract): the asb-mgmt NAT network (§3 - the Default Switch analog).
+func (s *Service) MgmtNetworkName() string { return mgmtNetworkName }
+
+// PrivateNetworkName renders the per-sandbox private-network name
+// (virt.Provider contract): libvirt isolated networks are asb-priv-<id>
+// (§3) - the same privNetworkPrefix roleForNetwork buckets as the priv NIC
+// role. One constant, two uses: the prefix cannot drift from the bucketing.
+func (s *Service) PrivateNetworkName(id string) string { return privNetworkPrefix + id }
 
 // Probe is the availability probe (§4 Probe row / §vm-factory: a failed
 // probe → exit 4 at the CLI layer). THREE checks, each failing loudly with

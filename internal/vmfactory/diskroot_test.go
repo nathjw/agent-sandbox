@@ -9,26 +9,16 @@ import (
 )
 
 // TestDiskRootSplit pins the T5 disk-root contract (linux-kvm plan §4): with
-// DiskRoot set, DISK artefacts (template paths, base image) resolve under
-// DiskRoot while build-info (STATE) stays in StateRoot. With DiskRoot "" the
-// legacy layout is byte-identical (both roots collapse to StateRoot).
+// a SPLIT layout (DiskRoot != StateRoot — the libvirt backend), DISK
+// artefacts (template paths, base image) resolve under DiskRoot while
+// build-info (STATE) stays in StateRoot.
 func TestDiskRootSplit(t *testing.T) {
 	stateRoot := t.TempDir()
 	diskRoot := t.TempDir()
 	if stateRoot == diskRoot {
 		t.Fatal("distinct roots required for the split assertion")
 	}
-
-	// diskRoot() fallback: "" == StateRoot (Hyper-V byte-identical).
-	b0 := &Builder{StateRoot: stateRoot}
-	if got := b0.diskRoot(); got != stateRoot {
-		t.Fatalf("diskRoot() with empty DiskRoot = %q, want StateRoot %q", got, stateRoot)
-	}
-	// explicit DiskRoot wins.
 	b := &Builder{StateRoot: stateRoot, DiskRoot: diskRoot}
-	if got := b.diskRoot(); got != diskRoot {
-		t.Fatalf("diskRoot() = %q, want the DiskRoot %q", got, diskRoot)
-	}
 
 	// build-info is STATE: it lives (and loads) under StateRoot only.
 	bi := &state.BuildInfo{}
@@ -73,6 +63,32 @@ func TestDiskRootSplit(t *testing.T) {
 	vhdx, sha := BaseImagePaths(diskRoot)
 	if vhdx != filepath.Join(diskRoot, "base", BaseImageName) || sha != vhdx+".sha256" {
 		t.Fatalf("BaseImagePaths(diskRoot) = (%q, %q)", vhdx, sha)
+	}
+}
+
+// TestDiskRootIsAlwaysExplicit pins the T5b contract: DiskRoot is a PLAIN
+// field — there is no ""-means-StateRoot resolver. The Hyper-V/Windows
+// wiring declares DiskRoot == StateRoot, and every path then composes
+// BYTE-IDENTICALLY to the pre-split ~/.asb layout (the regression guard for
+// "both providers populate the same path").
+func TestDiskRootIsAlwaysExplicit(t *testing.T) {
+	stateRoot := t.TempDir()
+	b := &Builder{StateRoot: stateRoot, DiskRoot: stateRoot} // the Hyper-V wiring
+	bi := &state.BuildInfo{}
+	bi.Set(state.ImageKeySandbox, &state.TemplateBuildInfo{TemplateVmName: "asb-sbx-test-abc123"})
+	tplPath, err := b.TemplatePathFor(bi, state.ImageKeySandbox)
+	if err != nil {
+		t.Fatalf("TemplatePathFor: %v", err)
+	}
+	// the collapsed layout: the template lives under the STATE root's
+	// sandboxes/.templates — exactly the pre-T5 Hyper-V location.
+	want := filepath.Join(stateRoot, "sandboxes", ".templates", "asb-sbx-test-abc123.vhdx")
+	if tplPath != want {
+		t.Fatalf("TemplatePathFor = %q, want %q (DiskRoot == StateRoot collapse)", tplPath, want)
+	}
+	vhdx, _ := BaseImagePaths(b.DiskRoot)
+	if vhdx != filepath.Join(stateRoot, "base", BaseImageName) {
+		t.Fatalf("BaseImagePaths = %q, want under the state root", vhdx)
 	}
 }
 

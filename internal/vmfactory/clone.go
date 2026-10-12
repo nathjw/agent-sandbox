@@ -66,13 +66,14 @@ func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOption
 
 // TemplateVhdxFor resolves the live template VHDX path from build-info
 // (§host-layout: clone steps read templateVmName from this file, never from
-// the base constant).
-func TemplateVhdxFor(stateRoot string, bi *state.BuildInfo, key string) (string, error) {
+// the base constant). diskRoot is the DISK root (the composition is
+// identical on both backends — only the root differs).
+func TemplateVhdxFor(diskRoot string, bi *state.BuildInfo, key string) (string, error) {
 	info := bi.Get(key)
 	if info == nil || info.TemplateVmName == "" {
 		return "", fmt.Errorf("no template built for %q — run 'asb build' first", key)
 	}
-	return filepath.Join(TemplateDir(stateRoot), info.TemplateVmName+".vhdx"), nil
+	return filepath.Join(TemplateDir(diskRoot), info.TemplateVmName+".vhdx"), nil
 }
 
 // DeleteCloneVhdx removes a clone VHDX with the template-parent guard
@@ -80,18 +81,20 @@ func TemplateVhdxFor(stateRoot string, bi *state.BuildInfo, key string) (string,
 // guard body lives in the backend (the throw texts are part of the §15
 // contract and move with it).
 func (b *Builder) DeleteCloneVhdx(ctx context.Context, cloneVhdx string) error {
-	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.diskRoot()))
+	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.DiskRoot))
 }
 
 // BaseImagePaths are the base image locations (§constants configuration).
-func BaseImagePaths(stateRoot string) (vhdx, shaFile string) {
-	vhdx = filepath.Join(stateRoot, "base", BaseImageName)
+// root is the DISK root (the state root on the Hyper-V wiring, the libvirt
+// pool on the libvirt wiring — ResolveEnv declares it).
+func BaseImagePaths(diskRoot string) (vhdx, shaFile string) {
+	vhdx = filepath.Join(diskRoot, "base", BaseImageName)
 	return vhdx, vhdx + ".sha256"
 }
 
 // BaseImagePresent reports whether the converted base image exists.
-func BaseImagePresent(stateRoot string) bool {
-	vhdx, _ := BaseImagePaths(stateRoot)
+func BaseImagePresent(diskRoot string) bool {
+	vhdx, _ := BaseImagePaths(diskRoot)
 	return fileExists(vhdx)
 }
 

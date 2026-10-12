@@ -241,6 +241,21 @@ type Provider interface {
 	// fallback" rather than appending an empty suffix. Static per backend
 	// (the Hyper-V Default Switch's DNS proxy suffix); no spawn.
 	DNSDomain() string
+	// MgmtNetworkName is the management-network attach target for the
+	// clone's NIC[0] (the host-reachable plane, §3 topology): Hyper-V keeps
+	// the host's Default Switch; libvirt attaches its asb-mgmt NAT network.
+	// The backend owns the name — callers never hardcode either. Static per
+	// backend; no spawn.
+	MgmtNetworkName() string
+	// PrivateNetworkName renders the per-sandbox private-network name (the
+	// NIC[1] attach target AND the state record's VSwitch): libvirt
+	// isolated networks are asb-priv-<id> (the prefix its roleForNetwork
+	// buckets as the priv NIC role); the Hyper-V Internal vSwitch is
+	// asb-net-<id>. The backend owns the prefix vocabulary. id is the BARE
+	// sandbox id (the state-record id — never a VM name or suffixed form);
+	// every consumer (NICs[1], the state record, teardown) passes it
+	// unchanged. Static per backend; no spawn.
+	PrivateNetworkName(id string) string
 
 	// --- disks ---
 

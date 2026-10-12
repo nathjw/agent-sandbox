@@ -28,7 +28,7 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb build requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb build requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
 	f := cmd.Flags()
@@ -344,7 +344,7 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb delete requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb delete requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
 	f := cmd.Flags()
@@ -511,7 +511,7 @@ func verbResize(cmd *cobra.Command, args []string) int {
 		return cli.ExitPlatform
 	}
 	if !app.Elevated() {
-		c.WriteError("asb resize requires Hyper-V administration privileges: run elevated OR join the Hyper-V Administrators group (re-login after).")
+		c.WriteError("asb resize requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
 	f := cmd.Flags()

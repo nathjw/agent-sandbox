@@ -283,6 +283,14 @@ func TestServiceIdentity(t *testing.T) {
 	if got := s.DNSDomain(); got != "" {
 		t.Errorf("DNSDomain() = %q, want \"\" (IP-only, plan §3)", got)
 	}
+	// T5b: the naming facts are provider-owned - the mgmt attach target and
+	// the private-network prefix (shared with roleForNetwork's bucketing).
+	if got := s.MgmtNetworkName(); got != mgmtNetworkName {
+		t.Errorf("MgmtNetworkName() = %q, want %q", got, mgmtNetworkName)
+	}
+	if got, want := s.PrivateNetworkName("sbx1"), "asb-priv-sbx1"; got != want {
+		t.Errorf("PrivateNetworkName(sbx1) = %q, want %q", got, want)
+	}
 }
 
 // mapVMState: the virsh vocabulary → display states; anything else Unknown

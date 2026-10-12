@@ -52,10 +52,20 @@ func (s *Service) DNSDomain() string { return ".mshome.net" }
 func (s *Service) ID() string { return "hyperv" }
 
 // GuestAgentPackage is the guest agent the finalize assertion requires
-// (virt.Provider contract): the Hyper-V KVP daemon — the generic noble image
+// (virt.Provider contract): the Hyper-V KVP daemon - the generic noble image
 // ships the hv_kvp driver but no userspace daemon, so without it the CLI
 // cannot discover guest IPs host-side (§06).
 func (s *Service) GuestAgentPackage() string { return "hv-kvp-daemon" }
+
+// MgmtNetworkName is the clone's NIC[0] attach target (virt.Provider
+// contract): the host's Default Switch - the pre-existing host-reachable
+// plane (§3). The single source of truth - no other package hardcodes it.
+func (s *Service) MgmtNetworkName() string { return "Default Switch" }
+
+// PrivateNetworkName renders the per-sandbox private-network name
+// (virt.Provider contract): the Internal vSwitch per sandbox is
+// asb-net-<id> (§3). The single source of truth for the prefix.
+func (s *Service) PrivateNetworkName(id string) string { return "asb-net-" + id }
 
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
 func mapVMState(raw string) virt.VMState {

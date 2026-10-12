@@ -27,10 +27,13 @@ import (
 // Env is the resolved per-invocation environment.
 type Env struct {
 	StateRoot string
-	// DiskRoot is where DISK bytes live on Linux (linux-kvm plan §4 storage
-	// note): the libvirt dir-pool root hosting base/, sandboxes/<id>/ clone
-	// disks and workspaces/ — state/secrets/CA/build-info stay in StateRoot.
-	// "" = disks ride StateRoot (the Hyper-V/Windows layout, byte-identical).
+	// DiskRoot is where DISK bytes live — ALWAYS explicit (T5b: no ""
+	// =StateRoot default, both backends declare it). Hyper-V/Windows: the
+	// state root itself (~/.asb — the legacy layout, byte-identical);
+	// libvirt/Linux: the dir-pool root (linux-kvm plan §4 storage note)
+	// hosting base/, sandboxes/<id>/ clone disks and workspaces/ — state/
+	// secrets/CA/build-info stay in StateRoot on BOTH platforms. ResolveEnv
+	// is the single resolution point.
 	DiskRoot string
 	Debug    bool
 	Console  *cli.Console
@@ -51,12 +54,14 @@ func ResolveEnv(debugFlag bool) *Env {
 	globalEnvStateRoot = root
 	c := cli.NewConsole()
 	c.SetDebug(debug)
-	// Disk-root split (linux-kvm plan §4): on Linux every disk byte lives in
-	// the asb libvirt dir pool (AppArmor's virt-aa-helper denies home-dir
-	// disk paths, §9.2); Windows keeps the state-root layout byte-identical.
-	// Linux has exactly one backend (libvirt — resolveProviderNameFor), so
-	// the host OS alone decides this.
-	var diskRoot string
+	// Disk-root resolution (linux-kvm plan §4) — the SINGLE resolution point,
+	// both backends populate it (T5b: no ""-default). Hyper-V/Windows: disks
+	// ride the state root (the ~/.asb layout, byte-identical). libvirt/Linux:
+	// the asb dir pool (AppArmor's virt-aa-helper denies home-dir disk paths,
+	// §9.2). Linux has exactly one backend (resolveProviderName), so the
+	// host OS alone decides this — a platform-axis branch like GuardPlatform,
+	// not a provider-name switch.
+	diskRoot := root
 	if runtime.GOOS == "linux" {
 		diskRoot = libvirt.PoolRoot
 	}
@@ -75,21 +80,16 @@ func GuardPlatform() error {
 }
 
 // SandboxDir / state paths (§constants configuration file names).
-// SandboxDir carries the sandbox's STATE (state.json) and — on Windows where
-// DiskRoot is empty — its disks too. SandboxDiskDir is the DISK-side
-// directory: the pool's sandboxes/<id> on Linux, the same dir on Windows.
+// SandboxDir carries the sandbox's STATE (state.json) — on Windows the disks
+// ride the same dir (DiskRoot == StateRoot there). SandboxDiskDir is the
+// DISK-side directory: the pool's sandboxes/<id> on Linux, the same dir on
+// Windows.
 func (e *Env) SandboxDir(id string) string { return filepath.Join(e.StateRoot, "sandboxes", id) }
 func (e *Env) SandboxDiskDir(id string) string {
-	if e.DiskRoot == "" {
-		return e.SandboxDir(id)
-	}
 	return filepath.Join(e.DiskRoot, "sandboxes", id)
 }
 func (e *Env) WorkspaceVHDX(id string) string {
-	if e.DiskRoot != "" {
-		return filepath.Join(e.DiskRoot, "workspaces", id+".vhdx")
-	}
-	return filepath.Join(e.StateRoot, "workspaces", id+".vhdx")
+	return filepath.Join(e.DiskRoot, "workspaces", id+".vhdx")
 }
 func (e *Env) CADir(id string) string { return filepath.Join(e.StateRoot, "ca", id) }
 
@@ -141,15 +141,18 @@ var providerHostOS = map[string][]string{
 // hyperv, Linux → libvirt). An unknown override value, or a known one on an
 // unsupported host OS, errors — callers surface it on the probe-failure
 // path (exit 4 semantics preserved at the CLI layer). Test seam: the pure
-// resolveProviderNameFor carries the logic (no env/GOOS reads).
+// ResolveProviderNameFor carries the logic (no env/GOOS reads).
 func resolveProviderName() (string, error) {
-	return resolveProviderNameFor(runtime.GOOS, os.Getenv("ASB_PROVIDER"))
+	return ResolveProviderNameFor(runtime.GOOS, os.Getenv("ASB_PROVIDER"))
 }
 
-// resolveProviderNameFor is the pure resolution core: goos + the override
+// ResolveProviderNameFor is the pure resolution core: goos + the override
 // string (already the raw env value) → the provider name. Build-tag-free so
 // the resolution matrix is testable for BOTH host OSes from any test host.
-func resolveProviderNameFor(goos, override string) (string, error) {
+// EXPORTED single source (T5b): internal/e2e's harness routes through the
+// SAME matrix the asb binary under test resolves — the replicated copy (and
+// its pinned error strings) is gone.
+func ResolveProviderNameFor(goos, override string) (string, error) {
 	if v := strings.ToLower(strings.TrimSpace(override)); v != "" {
 		supported, known := providerHostOS[v]
 		if !known {
@@ -197,30 +200,31 @@ func (e *Env) ProbeVMRuntime() error {
 		_ = os.Remove(e.VMRuntimeMarkerPath())
 		return err
 	}
-	// Disk-root first-use check (linux-kvm plan §4 storage note): the pool
-	// root must exist and be writable by the invoking user — libvirt manages
-	// DAC for qemu AT START, but the CLI itself creates template/clone/
-	// workspace files there. A missing root means the installer never ran.
-	if e.DiskRoot != "" {
-		fi, err := os.Stat(e.DiskRoot)
-		if err != nil || !fi.IsDir() {
-			_ = os.Remove(e.VMRuntimeMarkerPath())
-			return fmt.Errorf("asb disk pool root %s is missing — run the installer (install.sh creates the libvirt 'asb' dir pool) or create it with: sudo mkdir -p %s && sudo chown $(id -un): %s",
-				e.DiskRoot, e.DiskRoot, e.DiskRoot)
-		}
-		// writability probe: create+remove a dot-file (portable — the pool
-		// tree is chowned to the invoking user; libvirt re-owns files for
-		// qemu at VM start)
-		probe := filepath.Join(e.DiskRoot, ".asb-probe")
-		f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			_ = os.Remove(e.VMRuntimeMarkerPath())
-			return fmt.Errorf("asb disk pool root %s is not writable by the invoking user — chown the pool tree to your user (libvirt re-owns files for qemu at VM start): %w",
-				e.DiskRoot, err)
-		}
-		_ = f.Close()
-		_ = os.Remove(probe)
+	// Disk-root first-use check (BOTH backends — linux-kvm plan §4 storage
+	// note): the CLI itself creates template/clone/workspace files in the
+	// disk root, so it must exist and be writable by the invoking user
+	// (libvirt re-owns files for qemu AT START; on Windows the root is
+	// ~/.asb). A missing root is created on the spot — pre-first-run Windows
+	// reaches the probe before the §23 seeding (which runs after gating in
+	// the CLI) and would create the state root moments later anyway — while
+	// a root that CANNOT be created (the linux pool before install.sh ran)
+	// fails the probe with the installer pointer.
+	if err := os.MkdirAll(e.DiskRoot, 0o755); err != nil {
+		_ = os.Remove(e.VMRuntimeMarkerPath())
+		return fmt.Errorf("asb disk root %s is missing — run the installer (linux: install.sh creates the libvirt 'asb' dir pool) or create it with: sudo mkdir -p %s && sudo chown $(id -un): %s (mkdir failed: %w)",
+			e.DiskRoot, e.DiskRoot, e.DiskRoot, err)
 	}
+	// writability probe: create+remove a dot-file (portable — the tree is
+	// chowned to the invoking user; libvirt re-owns files for qemu at VM start)
+	probe := filepath.Join(e.DiskRoot, ".asb-probe")
+	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = os.Remove(e.VMRuntimeMarkerPath())
+		return fmt.Errorf("asb disk root %s is not writable by the invoking user — chown the disk-root tree to your user (the VM runtime re-owns files for its VM processes at start): %w",
+			e.DiskRoot, err)
+	}
+	_ = f.Close()
+	_ = os.Remove(probe)
 	marker := `{"provider":"` + name + "\"}\n"
 	if err := os.WriteFile(e.VMRuntimeMarkerPath(), []byte(marker), 0o600); err != nil {
 		_ = os.Remove(e.VMRuntimeMarkerPath())
@@ -279,9 +283,9 @@ func (f failingProvider) ListVMs(context.Context, string) ([]string, error) {
 func (f failingProvider) SnapshotVMs(context.Context, []string) (map[string]virt.VMInfo, error) {
 	return nil, f.err
 }
-func (f failingProvider) StartVM(context.Context, string) error      { return f.err }
-func (f failingProvider) StopVM(context.Context, string) error       { return f.err }
-func (f failingProvider) DestroyVM(context.Context, string) error    { return f.err }
+func (f failingProvider) StartVM(context.Context, string) error   { return f.err }
+func (f failingProvider) StopVM(context.Context, string) error    { return f.err }
+func (f failingProvider) DestroyVM(context.Context, string) error { return f.err }
 func (f failingProvider) TeardownSandbox(context.Context, string, string, string, int) error {
 	return f.err
 }
@@ -305,10 +309,21 @@ func (f failingProvider) GetNicMAC(context.Context, string, string) (string, err
 	return "", f.err
 }
 func (f failingProvider) DNSDomain() string { return "" }
+
+// MgmtNetworkName / PrivateNetworkName keep the HISTORICAL names on the
+// stand-in (the pre-T5b fallbacks): the gate-free paths never reach
+// clone/network steps, so the values are never consumed — they only
+// preserve the shape a state record would carry. The live vocabulary lives
+// on the backends (virt.Provider).
+func (f failingProvider) MgmtNetworkName() string { return "Default Switch" }
+func (f failingProvider) PrivateNetworkName(id string) string {
+	return "asb-net-" + id
+}
+
 // ID "" keeps the {{ASB_PROVIDER}} token unresolved → Render fails loudly if
 // a template render is ever attempted without a provider (P4 discipline).
-func (f failingProvider) ID() string                 { return "" }
-func (f failingProvider) GuestAgentPackage() string  { return "" }
+func (f failingProvider) ID() string                { return "" }
+func (f failingProvider) GuestAgentPackage() string { return "" }
 func (f failingProvider) PrepareBaseDisk(context.Context, string, string) error {
 	return f.err
 }
@@ -335,8 +350,10 @@ var dnsSuffixOnce struct {
 
 // dnsSuffix returns the resolved provider's management DNS suffix (C7): the
 // provider is the single source of truth (Hyper-V: the Default-Switch
-// suffix; libvirt: "" — IP-only per the linux-kvm plan §3). Resolved lazily
-// and once — free of side effects, no spawn. "" when nothing resolves (the
+// suffix; libvirt: "" — IP-only per the linux-kvm plan §3). The value rides
+// the §3.4 dispatch (constructProvider) — NO provider-name switch here, the
+// interface fact (DNSDomain) is read off the backend. Resolved lazily and
+// once — free of side effects, no spawn. "" when nothing resolves (the
 // dial/UNC name fallbacks then have no suffix; the resolver-wired hot paths
 // never use the fallback anyway).
 func dnsSuffix() string {
@@ -345,12 +362,9 @@ func dnsSuffix() string {
 		if err != nil {
 			return
 		}
-		switch name {
-		case providerHyperv:
-			dnsSuffixOnce.val = hyperv.NewService(hyperv.NewRunner()).DNSDomain()
-		case providerLibvirt:
-			dnsSuffixOnce.val = libvirt.NewService(libvirt.NewRunner()).DNSDomain()
-		}
+		// constructing spawns nothing; a zero Env just skips the debug/status
+		// wiring (the suffix is a static backend property).
+		dnsSuffixOnce.val = (&Env{}).constructProvider(name).DNSDomain()
 	})
 	return dnsSuffixOnce.val
 }

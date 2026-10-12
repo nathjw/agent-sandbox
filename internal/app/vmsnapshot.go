@@ -241,7 +241,7 @@ type mgmtIPError struct {
 
 func (e *mgmtIPError) Error() string {
 	if e.cause != nil {
-		return "no mgmt IP for " + e.vm + " (KVP query failed: " + e.cause.Error() + "). The guest KVP daemon (hv-kvp-daemon) is the IP source for Get-VMNetworkAdapter — 'Key-Value Pair Exchange: No Contact' in `hv vm show` means it is dead; a stop/start does NOT revive it (the unit has no Restart=). Boot the VM cold (state Off → start) or repair the daemon in-guest."
+		return "no mgmt IP for " + e.vm + " (provider query failed: " + e.cause.Error() + "). The guest agent is the management-IP source — check it is running in the VM (windows: 'Key-Value Pair Exchange: No Contact' in `hv vm show` means the KVP daemon is dead; a stop/start does NOT revive it — the unit has no Restart=). Boot the VM cold (state Off → start) or repair the agent in-guest."
 	}
 	return "no mgmt IP for " + e.vm
 }

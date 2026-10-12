@@ -133,11 +133,11 @@ type StateStore interface {
 
 // HypervDeps is the Hyper-V surface the pipeline drives.
 type HypervDeps interface {
-	EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, natName string) error
+	EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr string) error
 	// ReconcileHostNAT repairs the shared host egress stack (static vNIC IP
 	// re-assert after host churn, colliding NetNat removal, NAT prefix
 	// re-bind). Runs at create (§10 network step) in addition to vm start.
-	ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr, natName string) error
+	ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr string) error
 	CloneSandbox(ctx context.Context) error
 	CloneGateway(ctx context.Context) error
 	ApplyFirewall(ctx context.Context, ports []int) error

@@ -219,10 +219,23 @@ func TestGetVMStateParsing(t *testing.T) {
 }
 
 // DNSDomain: the provider is the single source of truth for the management
-// DNS suffix (C7) — hyperv composes "<vm>.mshome.net" (leading dot).
+// DNS suffix (C7) - hyperv composes "<vm>.mshome.net" (leading dot).
 func TestDNSDomainIsMshomeSuffix(t *testing.T) {
 	s := NewService(NewRunner())
 	if got, want := s.DNSDomain(), ".mshome.net"; got != want {
 		t.Errorf("DNSDomain() = %q, want %q", got, want)
+	}
+}
+
+// The naming facts are provider-owned (T5b): the mgmt NIC attaches to the
+// host's Default Switch and the per-sandbox Internal vSwitch keeps the
+// asb-net-<id> shape (§3 topology) - app holds no per-provider vocabulary.
+func TestProviderOwnedNames(t *testing.T) {
+	s := NewService(NewRunner())
+	if got, want := s.MgmtNetworkName(), "Default Switch"; got != want {
+		t.Errorf("MgmtNetworkName() = %q, want %q", got, want)
+	}
+	if got, want := s.PrivateNetworkName("sbx1"), "asb-net-sbx1"; got != want {
+		t.Errorf("PrivateNetworkName(sbx1) = %q, want %q", got, want)
 	}
 }

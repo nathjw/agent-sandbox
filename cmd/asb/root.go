@@ -142,8 +142,8 @@ func parentRun(cmd *cobra.Command, args []string) error {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "asb",
-		Short: "agent sandbox — disposable Hyper-V VM pairs with a proxy gateway and workspace agents",
-		Long: `asb creates and manages agent sandboxes on Windows 11 + Hyper-V.
+		Short: "agent sandbox — disposable VM pairs with a proxy gateway and workspace agents",
+		Long: `asb creates and manages agent sandboxes (Windows + Hyper-V, Linux + KVM/libvirt).
 
 Each sandbox is a VM pair (gateway + sandbox) on a private network: the
 gateway terminates an egress allowlist + secrets injection; the sandbox VM
