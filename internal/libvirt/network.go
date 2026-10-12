@@ -495,9 +495,10 @@ func cidrPrefixLen(cidr string) (uint, error) {
 // --- IP + MAC resolution (§4 GetVMIP / GetNicMAC rows) ---
 
 // GetVMIP returns the management-network IPv4 (virt.Provider contract): the
-// asb-mgmt dnsmasq lease file keyed by the DETERMINISTIC mgmt MAC
-// (deterministicMAC(name, 0) — spawn-free, the SnapshotVMs path), falling
-// back to one `virsh domifaddr <name> --source lease` (§4 GetVMIP row; §9.8
+// mgmt network's DHCP lease records keyed by the DETERMINISTIC mgmt MAC
+// (deterministicMAC(name, 0) — one net-dumpxml + the lease file, the
+// spawn-free hot path; leasesForNetwork), falling back to one `virsh
+// domifaddr <name> --source lease` (§4 GetVMIP row; §9.8
 // parse-defensively). CONTRACT: a VM that exists but has no lease yet
 // returns ("", nil) — callers decide (VMSnapshot negative-caches an empty
 // result); a MISSING VM errors, matching GetVMState's absent ≠ unknown
@@ -506,7 +507,7 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 	if _, err := s.GetVMState(ctx, name); err != nil {
 		return "", err // missing VM errors; the lease lookup below is for real VMs
 	}
-	if ip, ok := loadLeases(mgmtNetworkName)[deterministicMAC(name, 0)]; ok {
+	if ip, ok := s.leasesForNetwork(ctx, mgmtNetworkName)[deterministicMAC(name, 0)]; ok {
 		return ip, nil
 	}
 	out, err := s.runner.Run(ctx, "domifaddr", name, "--source", "lease")

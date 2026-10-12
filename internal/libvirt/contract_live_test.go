@@ -33,10 +33,16 @@
 //   - private (Networks[1]): asb-ct-<6rand>-priv — the ISOLATED
 //     production shape (buildPrivNetworkXML: no <forward>, no <ip>, no
 //     DHCP — the Hyper-V Internal-switch analog).
+//
 // Neither is autostarted (they are transient). The scratch VM's mgmt IP
-// resolves through the DOMIFADDR fallback (the scratch net's lease file,
-// not asb-mgmt's) — virttest accepts an unresolved IP at provider level,
-// so DHCP on the scratch plane is best-effort, not a gate.
+// resolves through the SCRATCH net's own lease records (leasesForNetwork:
+// net-dumpxml → the net's bridge → <bridge>.status, then the domifaddr
+// fallback — never asb-mgmt's records) — though a bare cloud image with no
+// seed ISO never DHCPs at all (ds-identify finds no datasource, so
+// cloud-init writes no netplan), which is virttest's accepted-unresolved
+// shape: provider-level IP resolution is best-effort, not a gate.
+// (Verified live on the dev VM: bare noble + no seed → no DHCP on enp1s0,
+// systemd-networkd-wait-online hangs, no lease in the net's .status.)
 //
 // APPARMOR CAVEAT (plan §9.2): virt-aa-helper denies disk paths outside
 // libvirt-managed dirs at VM start — the classic "Cannot access storage

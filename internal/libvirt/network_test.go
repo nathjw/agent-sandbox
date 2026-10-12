@@ -657,8 +657,10 @@ func writeLeaseFile(t *testing.T, entries ...string) {
 	}
 }
 
-// Lease hit: spawn-free after the presence probe — exactly one domstate
-// spawn, no domifaddr (the §4 hot-path discipline).
+// Lease hit: the lease leg is ONE net-dumpxml (the bridge-keyed .status
+// lookup; the stub serves no body, so the LEGACY <net>.leases fixture
+// resolves) — exactly domstate + net-dumpxml, never domifaddr (the §4
+// hot-path discipline).
 func TestGetVMIPLeaseHit(t *testing.T) {
 	s := stubService(t)
 	t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "running.txt", "running\n"))
@@ -674,8 +676,50 @@ func TestGetVMIPLeaseHit(t *testing.T) {
 	if err != nil || ip != "192.168.65.3" {
 		t.Fatalf("GetVMIP = (%q, %v), want 192.168.65.3/nil", ip, err)
 	}
-	if lines := readLog(t, logPath); len(lines) != 1 || !strings.HasSuffix(lines[0], " domstate asb-sbx-x") {
-		t.Errorf("lease hit must not spawn domifaddr: %v", lines)
+	lines := readLog(t, logPath)
+	if len(lines) != 2 ||
+		!strings.HasSuffix(lines[0], " domstate asb-sbx-x") ||
+		!strings.HasSuffix(lines[1], " net-dumpxml "+mgmtNetworkName) {
+		t.Errorf("lease hit must be domstate + the net's lease lookup, never domifaddr: %v", lines)
+	}
+}
+
+// The MODERN lease path: the mgmt network's net-dumpxml names the bridge,
+// and the bridge-keyed <bridge>.status JSON resolves the IP (the Ubuntu
+// 24.04 reality - no <net>.leases is ever written there). .status WINS over
+// a coexisting legacy <net>.leases (precedence pin). One net-dumpxml spawn,
+// no domifaddr.
+func TestGetVMIPStatusLeases(t *testing.T) {
+	s := stubService(t)
+	t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "running.txt", "running\n"))
+	// Name-scoped net-dumpxml: LIBVIRT_TEST_NET_DUMPXML_ASB_MGMT (the stub's
+	// normKey upper-cases and underscores both the subcommand and the name).
+	t.Setenv("LIBVIRT_TEST_NET_DUMPXML_ASB_MGMT", stubFile(t, "mgmt.xml",
+		"<network><name>asb-mgmt</name><forward mode='nat'/>"+
+			"<bridge name='virbr9' stp='on' delay='0'/></network>"))
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	// A coexisting LEGACY <net>.leases with a DIFFERENT IP: the bridge-keyed
+	// .status file must WIN (precedence pin — on an upgraded host a stale
+	// legacy file must never shadow the modern lease records).
+	writeLeaseFile(t, "4000000000 "+deterministicMAC("asb-sbx-x", 0)+" 192.168.65.99 asb-sbx-x")
+	status := `[
+  {"ip-address": "192.168.65.3", "mac-address": "` + deterministicMAC("asb-sbx-x", 0) + `", "expiry-time": 4000000000},
+  {"ip-address": "192.168.65.9", "mac-address": "52:54:00:99:99:99", "expiry-time": 4000000000},
+  {"ip-address": "fd00::9", "mac-address": "52:54:00:aa:aa:aa", "expiry-time": 4000000000}
+]`
+	if err := os.WriteFile(filepath.Join(leaseDir, "virbr9.status"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ip, err := s.GetVMIP(context.Background(), "asb-sbx-x")
+	if err != nil || ip != "192.168.65.3" {
+		t.Fatalf("GetVMIP = (%q, %v), want 192.168.65.3/nil via the .status file", ip, err)
+	}
+	for _, line := range readLog(t, logPath) {
+		if strings.Contains(line, " domifaddr ") {
+			t.Errorf("the .status hit must not spawn domifaddr: %v", readLog(t, logPath))
+		}
 	}
 }
 

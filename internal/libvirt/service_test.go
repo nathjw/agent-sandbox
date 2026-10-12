@@ -482,10 +482,68 @@ func TestParseLeases(t *testing.T) {
 	}
 }
 
-// SnapshotVMs: ONE virsh spawn (list --all) + the lease file — never a
-// spawn per VM (the §15 hot-path contract). States come from the table,
-// the IP from name→deterministic-MAC→lease, absent VMs report Found=false
-// (never an error), malformed lease lines are ignored.
+// parseStatusLeases: mac→ip from the MODERN bridge-keyed <bridge>.status
+// JSON array (leaseshelper.c/virLeaseNew's exact shape, pinned against
+// libvirt v10.0.0 AND observed live on Ubuntu 24.04). IPv4 rows resolve,
+// IPv6/junk rows and malformed documents are skipped to an empty map
+// (§9.8), MACs are lowercased, and expired entries (expiry-time in the
+// past, bridges get recycled) never resolve.
+func TestParseStatusLeases(t *testing.T) {
+	// The REAL helper output shape: a JSON array; ipv4 lease + an ipv6
+	// lease (iaid/server-duid, no To4-able ip-address) + a junk row +
+	// an expired row + an upper-case MAC (the valid row's MAC is upper-case
+	// so the lowercase map key — the deterministicMAC lookup key — proves
+	// the ToLower normalization is load-bearing).
+	data := `[
+  {
+    "ip-address": "192.168.65.3",
+    "mac-address": "52:54:00:AA:BB:CC",
+    "expiry-time": 4000000000,
+    "hostname": "asb-sbx-x",
+    "client-id": "01:52:54:00:aa:bb:cc"
+  },
+  {
+    "iaid": "123456",
+    "ip-address": "fd00::3",
+    "mac-address": "52:54:00:aa:bb:cd",
+    "expiry-time": 4000000000,
+    "client-id": "00:04:ab:cd",
+    "server-duid": "00:01:00:01:aa:bb"
+  },
+  {
+    "ip-address": "not-an-ip",
+    "mac-address": "52:54:00:aa:bb:ce",
+    "expiry-time": 4000000000
+  },
+  {
+    "ip-address": "192.168.65.9",
+    "mac-address": "52:54:00:AA:BB:C0",
+    "expiry-time": 1760000000
+  }
+]`
+	got := parseStatusLeases([]byte(data))
+	if len(got) != 1 {
+		t.Fatalf("parsed %d leases, want 1 (ipv6/junk/expired rows skipped): %+v", len(got), got)
+	}
+	if got["52:54:00:aa:bb:cc"] != "192.168.65.3" {
+		t.Errorf("valid lease wrong: %+v", got)
+	}
+
+	// Malformed documents (junk, wrong shape) are an empty map, never an error.
+	for _, bad := range []string{"", "not json", `{"ip-address": "1.2.3.4"}`, `["string-not-object"]`} {
+		if got := parseStatusLeases([]byte(bad)); len(got) != 0 {
+			t.Errorf("parseStatusLeases(%q) = %+v, want empty", bad, got)
+		}
+	}
+}
+
+// SnapshotVMs: TWO virsh spawns per batch (list --all + ONE net-dumpxml for
+// the mgmt network's lease records) — never a spawn per VM (the §15
+// hot-path contract). States come from the table, the IP from
+// name→deterministic-MAC→lease, absent VMs report Found=false (never an
+// error), malformed lease lines are ignored. The stub serves no net-dumpxml
+// body here, so the bridge-keyed .status lookup misses and the LEGACY
+// <net>.leases fixture resolves (the fallback path is exercised for real).
 func TestSnapshotVMsOneBatch(t *testing.T) {
 	s := stubService(t)
 	logPath := stubLog(t)
@@ -510,11 +568,14 @@ func TestSnapshotVMsOneBatch(t *testing.T) {
 		t.Fatalf("SnapshotVMs: %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 1 {
-		t.Fatalf("spawn-per-VM regression: %d invocations, want exactly 1: %v", len(lines), lines)
+	if len(lines) != 2 {
+		t.Fatalf("batch must be exactly 2 spawns (list + the net's lease lookup), got %d: %v", len(lines), lines)
 	}
 	if lines[0] != "-c qemu:///system list --all" {
-		t.Errorf("batch argv = %q", lines[0])
+		t.Errorf("batch argv[0] = %q", lines[0])
+	}
+	if lines[1] != "-c qemu:///system net-dumpxml "+mgmtNetworkName {
+		t.Errorf("batch argv[1] = %q", lines[1])
 	}
 
 	if info := res["asb-sbx-x-abc"]; !info.Found || info.State != virt.StateRunning || info.IP != "192.168.65.3" {

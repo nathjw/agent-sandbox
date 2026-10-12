@@ -210,7 +210,11 @@ func run(tb testing.TB, p virt.Provider, cfg Config) {
 	// package doc). DeleteCloneDisk reuses the parent guard against the
 	// source's own directory: the clone's parent IS the source disk, so
 	// the guard passes for exactly the disk this suite created and refuses
-	// anything else.
+	// anything else. wrongDir (the guard-refusal fixture below) is part of
+	// the same contract: with a persistent cfg.WorkDir a leftover
+	// <name>-no-templates dir would be litter, so the sweep removes it too
+	// (it is empty — only MkdirAll ever touched it).
+	wrongDir := filepath.Join(workDir, name+"-no-templates")
 	tb.Cleanup(func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -222,6 +226,9 @@ func run(tb testing.TB, p virt.Provider, cfg Config) {
 		}
 		if err := os.Remove(dupDiskPath); err != nil && !os.IsNotExist(err) {
 			tb.Logf("cleanup: remove duplicate-create scratch disk %s: %v", dupDiskPath, err)
+		}
+		if err := os.Remove(wrongDir); err != nil && !os.IsNotExist(err) {
+			tb.Logf("cleanup: remove guard-test dir %s: %v", wrongDir, err)
 		}
 	})
 
@@ -409,8 +416,8 @@ func run(tb testing.TB, p virt.Provider, cfg Config) {
 
 	// DeleteCloneDisk guard: the parent is a clone of the source, so a
 	// template dir that does not contain the parent must be REFUSED and
-	// the disk must survive.
-	wrongDir := filepath.Join(workDir, name+"-no-templates")
+	// the disk must survive. (wrongDir is precomputed above the cleanup —
+	// the sweep removes it on every exit path.)
 	if err := os.MkdirAll(wrongDir, 0o755); err != nil {
 		tb.Fatalf("create wrong-dir: %v", err)
 	}

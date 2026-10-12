@@ -23,6 +23,7 @@ package libvirt
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"asb/internal/virt"
+	"libvirt.org/go/libvirtxml"
 )
 
 // Budgets (§constants + hyperv script parity): StartVM waits Running within
@@ -50,8 +52,22 @@ const mgmtNetworkName = "asb-mgmt"
 // host and the daemon stubs cannot fake an open(2).
 var kvmDevice = "/dev/kvm"
 
-// leaseDir is where libvirt's dnsmasq writes per-network lease files (§4
-// GetVMIP row). Var: tests repoint it at a temp dir.
+// leaseDir is where libvirt's dnsmasq records DHCP leases (§4 GetVMIP
+// row). TWO on-disk formats exist, keyed differently:
+//
+//   - MODERN libvirt (the leasehelper model — every release since ~1.3,
+//     incl. Ubuntu 22.04's 8.0 and 24.04's 10.0): dnsmasq runs with
+//     --leasefile-ro --dhcp-script=libvirt_leaseshelper and the helper
+//     writes a JSON ARRAY of lease objects to
+//     /var/lib/libvirt/dnsmasq/<bridge>.status — keyed by the network's
+//     BRIDGE name, not the network name (leaseshelper.c:
+//     LOCALSTATEDIR "/lib/libvirt/dnsmasq/%s.status", %s = VIR_BRIDGE_NAME;
+//     verified against libvirt v10.0.0 source AND on a live 24.04 host:
+//     no <net>.leases file is ever created). See statusPath/parseStatusLeases.
+//   - LEGACY: the classic dnsmasq text leasefile <net>.leases (see
+//     leasePath/parseLeases) — kept as the fallback reader.
+//
+// Var: tests repoint it at a temp dir.
 var leaseDir = "/var/lib/libvirt/dnsmasq"
 
 // virsh state vocabulary — domstate/list output, exact lowercase (mapVMState
@@ -212,16 +228,17 @@ func (s *Service) ListVMs(ctx context.Context, prefix string) ([]string, error) 
 // SnapshotVMs returns state + management IP for the named VMs in ONE batch
 // (contract: never spawn per name; libvirt has no spawn cost anyway, but
 // the batch is ALSO the correctness mechanism: one `virsh list --all` gives
-// every state, and the name→MAC→lease lookup resolves IPs — see
-// deterministicMAC). A missing VM reports Found=false, never an error; an
-// IP that no lease line matches is left "".
+// every state, and ONE net-dumpxml fetches the mgmt network's lease records
+// for the name→MAC→lease lookup — see deterministicMAC and leasesForNetwork).
+// A missing VM reports Found=false, never an error; an IP that no lease
+// record matches is left "".
 func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]virt.VMInfo, error) {
 	out, err := s.runner.Run(ctx, "list", "--all")
 	if err != nil {
 		return nil, err
 	}
 	states := parseListAll(out)
-	leases := loadLeases(mgmtNetworkName)
+	leases := s.leasesForNetwork(ctx, mgmtNetworkName)
 
 	res := make(map[string]virt.VMInfo, len(names))
 	for _, n := range names {
@@ -261,15 +278,63 @@ func parseListAll(out string) map[string]virt.VMState {
 	return res
 }
 
-// leasePath is the dnsmasq lease file libvirt maintains for a NAT network
-// with DHCP (§4 GetVMIP row): /var/lib/libvirt/dnsmasq/<net>.leases.
+// leasePath is the LEGACY dnsmasq lease file for a NAT network with DHCP:
+// /var/lib/libvirt/dnsmasq/<net>.leases. Modern libvirt never creates it
+// (the leasehelper writes the bridge-keyed .status JSON — see leaseDir);
+// this remains the fallback reader for older hosts.
 func leasePath(network string) string {
 	return filepath.Join(leaseDir, network+".leases")
 }
 
-// loadLeases reads the mgmt network's lease file. A missing/unreadable file
-// yields an empty map, never an error (§9.8: tolerate; IP resolution is
-// best-effort on the hot path — an empty result is a display concern).
+// statusPath is the MODERN bridge-keyed JSON lease file libvirt_leaseshelper
+// maintains for a NAT network with DHCP (§4 GetVMIP row): the helper is
+// invoked by dnsmasq with VIR_BRIDGE_NAME=<bridge> and appends the lease to
+// /var/lib/libvirt/dnsmasq/<bridge>.status (leaseshelper.c). The bridge, not
+// the network name, is the key — bridges are libvirt-allocated (virbrN) and
+// the mapping must be resolved per network (networkBridgeName).
+func statusPath(bridge string) string {
+	return filepath.Join(leaseDir, bridge+".status")
+}
+
+// leasesForNetwork resolves a network's DHCP leases to mac→ip (the
+// SnapshotVMs/GetVMIP hot path, §4 GetVMIP row). Modern libvirt keeps them
+// in the bridge-keyed <bridge>.status JSON (statusPath), which costs ONE
+// net-dumpxml spawn per CALL — per NETWORK, never per VM (the §15 batch
+// discipline). Every resolution failure (unknown network, no bridge in the
+// definition, missing/unreadable status file) falls back to the LEGACY
+// <net>.leases reader, which itself tolerates a missing file — IP
+// resolution is best-effort and never an error (§9.8).
+func (s *Service) leasesForNetwork(ctx context.Context, network string) map[string]string {
+	if bridge, ok := s.networkBridgeName(ctx, network); ok {
+		if data, err := os.ReadFile(statusPath(bridge)); err == nil {
+			return parseStatusLeases(data)
+		}
+	}
+	return loadLeases(network)
+}
+
+// networkBridgeName returns the bridge device of a defined+active network
+// (net-dumpxml → <bridge name=…/>). ok=false when the network is unknown,
+// its dump is unparseable, or the definition carries no bridge (an inactive
+// network has none) — the caller falls back to the legacy lease file. A
+// wedged daemon must NOT surface here: the caller's fallback is the
+// domifaddr leg (GetVMIP), which fails loudly on its own.
+func (s *Service) networkBridgeName(ctx context.Context, network string) (string, bool) {
+	out, err := s.runner.Run(ctx, "net-dumpxml", network)
+	if err != nil {
+		return "", false
+	}
+	var n libvirtxml.Network
+	if err := n.Unmarshal(out); err != nil || n.Bridge == nil || n.Bridge.Name == "" {
+		return "", false
+	}
+	return n.Bridge.Name, true
+}
+
+// loadLeases reads the LEGACY per-network dnsmasq lease file. A
+// missing/unreadable file yields an empty map, never an error (§9.8:
+// tolerate; IP resolution is best-effort on the hot path — an empty result
+// is a display concern).
 func loadLeases(network string) map[string]string {
 	data, err := os.ReadFile(leasePath(network))
 	if err != nil {
@@ -295,6 +360,47 @@ func parseLeases(data []byte) map[string]string {
 			continue
 		}
 		res[mac] = fields[2]
+	}
+	return res
+}
+
+// leaseStatusEntry is ONE object of the bridge-keyed <bridge>.status JSON
+// array (leaseshelper.c → virLeaseNew). Only the fields the mac→ip mapping
+// needs are declared; expiry-time is read to drop stale entries (bridges
+// are recycled — virbrN is reassigned to new networks — and expired leases
+// from a previous incarnation of the same bridge must not resolve); the
+// remaining keys (hostname, client-id, iaid, server-duid) are ignored.
+type leaseStatusEntry struct {
+	ExpiryTime int64  `json:"expiry-time"`
+	IPAddress  string `json:"ip-address"`
+	MACAddress string `json:"mac-address"`
+}
+
+// parseStatusLeases extracts mac→ip from the libvirt_leaseshelper JSON
+// format: an ARRAY of objects {"ip-address":…, "mac-address":…,
+// "expiry-time":…, …} (virLeaseNew's exact keys, libvirt v10.0.0).
+// Defensive (§9.8): a malformed/empty document yields an empty map, never
+// an error; entries without a colon-carrying MAC or an IPv4 ip-address are
+// skipped (IPv6 leases ride the same file — they have no usable To4());
+// expired entries are skipped (expiry-time > 0 only — a missing expiry is
+// unknown, not expired); MACs are lowercased.
+func parseStatusLeases(data []byte) map[string]string {
+	res := map[string]string{}
+	var arr []leaseStatusEntry
+	if err := json.Unmarshal(data, &arr); err != nil {
+		return res
+	}
+	now := time.Now().Unix()
+	for _, e := range arr {
+		mac := strings.ToLower(e.MACAddress)
+		ip := net.ParseIP(e.IPAddress)
+		if !strings.Contains(mac, ":") || ip == nil || ip.To4() == nil {
+			continue
+		}
+		if e.ExpiryTime > 0 && e.ExpiryTime < now {
+			continue
+		}
+		res[mac] = e.IPAddress
 	}
 	return res
 }
