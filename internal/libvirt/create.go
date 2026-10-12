@@ -1,0 +1,224 @@
+// VM creation (§4 CreateVM row): the qcow2 overlay + the domain XML + the
+// define/start/wait sequence. This is the T1 load-bearing surface — the
+// deterministic MACs authored here are what SnapshotVMs, the netplan push
+// (§04 MAC-matched) and clean-traffic anti-spoof (§3) all key off.
+package libvirt
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"os"
+	"strconv"
+
+	"asb/internal/virt"
+	"libvirt.org/go/libvirtxml"
+)
+
+// CreateVM materialises ONE VM per spec (§4 CreateVM row):
+//
+//  1. grow-only guard: `qemu-img info --output=json` the SourceDisk and
+//     refuse spec.SourceDiskSize < the parent's virtual size (create-vm.ps1's
+//     "-SizeBytes must be >= the parent's MAXIMUM" guard, ported verbatim —
+//     here there is no script, so the guard IS this function);
+//  2. `qemu-img create -f qcow2 -b <SourceDisk> -F qcow2 <DiskPath> <size>`
+//     — the ms-scale clone overlay; the backing path is recorded in the
+//     qcow2, so the parent must stay read-only + path-stable (§9.6);
+//  3. author the domain XML (buildDomainXML) → `virsh define <file>` →
+//     `virsh start` → poll domstate running within spec.StartTimeout
+//     (0 → the 300 s §constants budget).
+//
+// Called ONCE per VM — deliberately NO existence guard (§vm-factory
+// contract, create-vm.ps1 note): a name collision means the caller's state
+// is wrong, and `virsh define` fails loudly on the duplicate name; that
+// error propagates verbatim.
+func (s *Service) CreateVM(ctx context.Context, spec virt.VMSpec) error {
+	if err := s.guardGrowOnly(ctx, spec); err != nil {
+		return err
+	}
+	if _, err := s.qemuImg(ctx,
+		"create", "-f", "qcow2", "-b", spec.SourceDisk, "-F", "qcow2",
+		spec.DiskPath, strconv.FormatInt(spec.SourceDiskSize, 10),
+	); err != nil {
+		return fmt.Errorf("qcow2 overlay create for %s: %w", spec.Name, err)
+	}
+	xml, err := buildDomainXML(spec)
+	if err != nil {
+		return err
+	}
+	if err := s.define(ctx, spec.Name, xml); err != nil {
+		return err
+	}
+	if _, err := s.runner.Run(ctx, "start", spec.Name); err != nil {
+		// A fresh-defined domain cannot be active; any start failure is real.
+		return fmt.Errorf("start %s: %w", spec.Name, err)
+	}
+	budget := spec.StartTimeout
+	if budget <= 0 {
+		budget = defaultStartBudget
+	}
+	return s.waitVMRunning(ctx, spec.Name, budget)
+}
+
+// qemuImg runs one qemu-img invocation (separate binary path — no URI).
+func (s *Service) qemuImg(ctx context.Context, args ...string) (string, error) {
+	return runBinary(ctx, qemuImgBinary(), args...)
+}
+
+// qemuImgInfoVM is the slice of `qemu-img info --output=json` the guard
+// needs (virtual-size is the virtual/maximum size in bytes).
+type qemuImgInfoVM struct {
+	VirtualSize int64  `json:"virtual-size"`
+	Format      string `json:"format"`
+}
+
+// guardGrowOnly refuses a clone smaller than its parent's virtual size —
+// create-vm.ps1's text and semantics ("Disks are grow-only", the P1 review
+// fix keeps the guard in the backend). A qemu-img failure here is loud:
+// an unreadable parent must never produce a silently-wrong overlay.
+func (s *Service) guardGrowOnly(ctx context.Context, spec virt.VMSpec) error {
+	out, err := s.qemuImg(ctx, "info", "--output=json", spec.SourceDisk)
+	if err != nil {
+		return fmt.Errorf("parent disk check for %s: %w", spec.Name, err)
+	}
+	var info qemuImgInfoVM
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		return fmt.Errorf("parent disk check for %s: qemu-img info --output=json unparseable: %w", spec.Name, err)
+	}
+	if spec.SourceDiskSize < info.VirtualSize {
+		return fmt.Errorf("clone size %d bytes is smaller than the template parent's virtual size %d bytes (%s). Disks are grow-only",
+			spec.SourceDiskSize, info.VirtualSize, spec.SourceDisk)
+	}
+	return nil
+}
+
+// define writes the domain XML to a temp file and runs `virsh define
+// <file>` — virsh takes a path, there is no argv form. The file is removed
+// after; the define failure carries the name-collision hint (the contract
+// is fail-loud, never an existence guard).
+func (s *Service) define(ctx context.Context, name, xml string) error {
+	f, err := os.CreateTemp("", "asb-libvirt-define-*.xml")
+	if err != nil {
+		return fmt.Errorf("define %s: %w", name, err)
+	}
+	path := f.Name()
+	defer os.Remove(path)
+	if _, err := f.WriteString(xml); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("define %s: %w", name, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("define %s: %w", name, err)
+	}
+	if _, err := s.runner.Run(ctx, "define", path); err != nil {
+		return fmt.Errorf("virsh define %s failed (a name collision means the caller's state is wrong — no existence guard by contract): %w",
+			name, err)
+	}
+	return nil
+}
+
+// buildDomainXML authors the §4 CreateVM domain with go/libvirtxml:
+//
+//   - type kvm, q35 machine, BIOS/SeaBIOS boot (no <loader>/<nvram> — §2
+//     boot-firmware row: cloud images boot fine, no Secure Boot to disable);
+//   - FIXED memory (spec.MemoryBytes bytes, unit=b) + vcpus — "what you set
+//     is what the VM gets" (dynamic memory off is the libvirt default);
+//   - <on_reboot>restart</on_reboot> (§4 row);
+//   - the system disk = spec.DiskPath on virtio (target vda);
+//   - the seed ISO as a SATA cdrom (target sda) iff spec.SeedISO != ""
+//     (template build vs seedless clone dispatch, §vm-factory);
+//   - NICs from spec.NICs IN ORDER with deterministic MACs (role index =
+//     slice index) and the virtio model;
+//   - serial + console on pty (the SSH/console channel);
+//   - NOTHING else: no spice graphics, no USB controller/redirection, no
+//     tablet — §9.7 (unused devices are QEMU CVE surface) and the §4 row.
+func buildDomainXML(spec virt.VMSpec) (string, error) {
+	disks := []libvirtxml.DomainDisk{{
+		Device: "disk",
+		Driver: &libvirtxml.DomainDiskDriver{Name: "qemu", Type: "qcow2"},
+		Source: &libvirtxml.DomainDiskSource{File: &libvirtxml.DomainDiskSourceFile{File: spec.DiskPath}},
+		Target: &libvirtxml.DomainDiskTarget{Dev: "vda", Bus: "virtio"},
+	}}
+	if spec.SeedISO != "" {
+		disks = append(disks, libvirtxml.DomainDisk{
+			Device:   "cdrom",
+			Driver:   &libvirtxml.DomainDiskDriver{Name: "qemu", Type: "raw"},
+			Source:   &libvirtxml.DomainDiskSource{File: &libvirtxml.DomainDiskSourceFile{File: spec.SeedISO}},
+			Target:   &libvirtxml.DomainDiskTarget{Dev: "sda", Bus: "sata"},
+			ReadOnly: &libvirtxml.DomainDiskReadOnly{},
+		})
+	}
+
+	interfaces := make([]libvirtxml.DomainInterface, 0, len(spec.NICs))
+	for i, nic := range spec.NICs {
+		interfaces = append(interfaces, libvirtxml.DomainInterface{
+			MAC: &libvirtxml.DomainInterfaceMAC{Address: deterministicMAC(spec.Name, i)},
+			Source: &libvirtxml.DomainInterfaceSource{
+				Network: &libvirtxml.DomainInterfaceSourceNetwork{Network: nic.Network},
+			},
+			Model: &libvirtxml.DomainInterfaceModel{Type: "virtio"},
+		})
+	}
+
+	zero := uint(0)
+	dom := &libvirtxml.Domain{
+		Type:   "kvm",
+		Name:   spec.Name,
+		Memory: &libvirtxml.DomainMemory{Value: uint(spec.MemoryBytes), Unit: "b"},
+		VCPU:   &libvirtxml.DomainVCPU{Value: uint(spec.CPUs)},
+		OS: &libvirtxml.DomainOS{
+			Type:        &libvirtxml.DomainOSType{Arch: "x86_64", Machine: "q35", Type: "hvm"},
+			BootDevices: []libvirtxml.DomainBootDevice{{Dev: "hd"}},
+		},
+		Features: &libvirtxml.DomainFeatureList{
+			ACPI: &libvirtxml.DomainFeature{},
+			APIC: &libvirtxml.DomainFeatureAPIC{},
+		},
+		OnReboot: "restart",
+		Devices: &libvirtxml.DomainDeviceList{
+			Disks:      disks,
+			Interfaces: interfaces,
+			Serials: []libvirtxml.DomainSerial{{
+				Source: &libvirtxml.DomainChardevSource{Pty: &libvirtxml.DomainChardevSourcePty{}},
+				Target: &libvirtxml.DomainSerialTarget{Port: &zero},
+			}},
+			Consoles: []libvirtxml.DomainConsole{{
+				Source: &libvirtxml.DomainChardevSource{Pty: &libvirtxml.DomainChardevSourcePty{}},
+				Target: &libvirtxml.DomainConsoleTarget{Type: "serial", Port: &zero},
+			}},
+		},
+	}
+	xml, err := dom.Marshal()
+	if err != nil {
+		return "", fmt.Errorf("author domain XML for %s: %w", spec.Name, err)
+	}
+	return xml, nil
+}
+
+// deterministicMAC derives the load-bearing stable MAC (§4 GetNicMAC row:
+// "we assign MACs at clone time (deterministic 52:54:00:<hash>)"): three
+// bytes of FNV-1a over (VM name, 0x00 separator, NIC role index as
+// big-endian u16), rendered 52:54:00:xx:xx:xx. The same name+role ALWAYS
+// yields the same MAC, which is why:
+//
+//   - SnapshotVMs is spawn-free: name → MAC → asb-mgmt lease line;
+//   - the netplan push (§04) MAC-matches the NICs it configures;
+//   - clean-traffic anti-spoof can pin the MAC in domain XML (§3).
+//
+// The 52:54:00 prefix is QEMU's conventional unicast + locally-administered
+// OUI (0x52: I/G bit clear, U/L bit set). Role index = index in spec.NICs
+// ([0] = management). Same name on two hosts yields the same MACs — fine:
+// duplicate names cannot coexist on one daemon (define fails first), and
+// different daemons never share a bridge.
+func deterministicMAC(vm string, nicIndex int) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(vm))
+	_, _ = h.Write([]byte{0})
+	var idx [2]byte
+	binary.BigEndian.PutUint16(idx[:], uint16(nicIndex))
+	_, _ = h.Write(idx[:])
+	sum := h.Sum(nil)
+	return fmt.Sprintf("52:54:00:%02x:%02x:%02x", sum[0], sum[1], sum[2])
+}
