@@ -95,7 +95,7 @@ func (e *Env) ProbeHyperV() error {
 	// negative results re-probe every run (§vm-factory); a POSITIVE probe
 	// persists the availability marker (§01: .hyperv-available.json) for
 	// operators + the §22 skip-if-no-HyperV machinery
-	if err := NewService(e).ProbeHyperV(context.Background()); err != nil {
+	if err := NewService(e).Probe(context.Background()); err != nil {
 		_ = os.Remove(e.HypervMarkerPath())
 		return err
 	}
@@ -135,7 +135,14 @@ func NewService(e *Env) *hyperv.Service {
 			}
 		}
 	}
-	return hyperv.NewService(r)
+	svc := hyperv.NewService(r)
+	// provider-side long operations (base-disk conversion progress) report
+	// through the SAME console sink the builder's Status uses (§10 build TUI:
+	// percent lines drive the progress bar when a task is active).
+	if cs := e.ConsoleStatus(); cs != nil {
+		svc.Status = func(line string) { cs("%s", line) }
+	}
+	return svc
 }
 
 // asbArtifacts returns the embedded artifact tree (wired once).

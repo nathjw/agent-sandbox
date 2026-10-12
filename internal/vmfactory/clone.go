@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"asb/internal/artifacts"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // CloneSpec is one clone (sandbox or gateway) for create step `clone`.
@@ -31,31 +31,27 @@ type CreateVMOptions struct {
 	WorkspaceDiskSize int64
 }
 
-// Clone creates ONE VM via create-vm.ps1 (10-arg contract, §vm-factory):
+// Clone creates ONE VM via the provider's seedless-clone contract
+// (create-vm.ps1 under the Hyper-V backend, 10-arg shape, §vm-factory):
 // differencing VHDX (size ≥ parent max enforced by the script), Gen-2 VM,
 // fixed memory, cpus, Secure Boot Off, cold NICs, Time Sync on, Start-VM +
 // bounded wait. Called ONCE per VM — a name collision fails loudly.
 func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOptions) error {
-	script, err := artifacts.Script("scripts/hyperv/create-vm.ps1")
-	if err != nil {
-		return err
+	// NIC order is positional (§vm-factory): [mgmt, private, extras…].
+	nics := make([]virt.NICSpec, 0, 2+len(spec.ExtraSwitch))
+	nics = append(nics, virt.NICSpec{Network: opts.DefaultSwitch}, virt.NICSpec{Network: spec.PrivateSw})
+	for _, sw := range spec.ExtraSwitch {
+		nics = append(nics, virt.NICSpec{Network: sw})
 	}
-	extras := ""
-	if len(spec.ExtraSwitch) > 0 {
-		extras = joinCSV(spec.ExtraSwitch)
-	}
-	_, err = b.Hyperv.Runner().Run(ctx, script,
-		spec.VmName,
-		"true",
-		spec.TemplateVhdx,
-		spec.CloneVhdx,
-		fmt.Sprintf("%d", spec.SizeBytes),
-		fmt.Sprintf("%d", spec.MemoryBytes),
-		fmt.Sprintf("%d", spec.CPUs),
-		opts.DefaultSwitch,
-		spec.PrivateSw,
-		extras,
-	)
+	err := b.Hyperv.CreateVM(ctx, virt.VMSpec{
+		Name:           spec.VmName,
+		DiskPath:       spec.CloneVhdx,
+		SourceDisk:     spec.TemplateVhdx,
+		SourceDiskSize: spec.SizeBytes,
+		MemoryBytes:    spec.MemoryBytes,
+		CPUs:           spec.CPUs,
+		NICs:           nics,
+	})
 	if err != nil {
 		return fmt.Errorf("clone %s: %w", spec.VmName, err)
 	}
@@ -66,17 +62,6 @@ func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOption
 		}
 	}
 	return nil
-}
-
-func joinCSV(items []string) string {
-	out := ""
-	for i, s := range items {
-		if i > 0 {
-			out += ","
-		}
-		out += s
-	}
-	return out
 }
 
 // TemplateVhdxFor resolves the live template VHDX path from build-info
@@ -91,21 +76,11 @@ func TemplateVhdxFor(stateRoot string, bi *state.BuildInfo, key string) (string,
 }
 
 // DeleteCloneVhdx removes a clone VHDX with the template-parent guard
-// (§vm-factory): Get-VHD <clone>.ParentPath must reference a LIVE template
-// VHDX before Remove-Item (guards against deleting a template/base/workspace
-// disk).
+// (§vm-factory): thin wrapper over the provider's DeleteCloneDisk — the
+// guard body lives in the backend (the throw texts are part of the §15
+// contract and move with it).
 func (b *Builder) DeleteCloneVhdx(ctx context.Context, cloneVhdx string) error {
-	script := fmt.Sprintf(`
-$vhd = Get-VHD -Path %s -ErrorAction SilentlyContinue
-if (-not $vhd) { return }
-$parent = $vhd.ParentPath
-if (-not $parent) { throw "Refusing to delete %s: not a differencing disk (no parent)." }
-$templates = Get-ChildItem -LiteralPath %s -Filter *.vhdx -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
-if (-not ($templates -contains $parent)) { throw "Refusing to delete %s: parent '$parent' is not a template VHDX." }
-Remove-Item -LiteralPath %s -Force
-`, psQuote(cloneVhdx), psQuote(cloneVhdx), psQuote(TemplateDir(b.StateRoot)), psQuote(cloneVhdx), psQuote(cloneVhdx))
-	_, err := b.Hyperv.Runner().Run(ctx, script)
-	return err
+	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.StateRoot))
 }
 
 // BaseImagePaths are the base image locations (§constants configuration).

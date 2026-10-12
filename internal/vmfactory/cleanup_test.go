@@ -189,7 +189,8 @@ func (f *sweepFixture) addClone(id, file, parentVhdx string) {
 		f.t.Fatal(err)
 	}
 	defer pf.Close()
-	_, _ = pf.WriteString(clone + "|" + parentVhdx + "\n")
+	// hyperv.DiskInfo's line format: "path|VirtualSize|ParentPath".
+	_, _ = pf.WriteString(clone + "|16106127360|" + parentVhdx + "\n")
 }
 
 func (f *sweepFixture) setVMs(names ...string) {
@@ -368,21 +369,5 @@ func TestTemplateVhdxExistsSelfHeal(t *testing.T) {
 	f.writeTemplate("asb-sbx-template-real")
 	if !f.builder.templateVhdxExists("asb-sbx-template-real") {
 		t.Error("existing file must report present")
-	}
-}
-
-func TestParseParents(t *testing.T) {
-	known := map[string]bool{`C:\sb\default\sandbox.vhdx`: true}
-	got := parseParents("C:\\sb\\default\\sandbox.vhdx|C:\\tpl\\asb-sbx-template-old.vhdx\n\nnoise\n", known)
-	if len(got) != 1 {
-		t.Fatalf("want 1 parent, got %v", got)
-	}
-	for k := range got {
-		if !strings.Contains(strings.ToLower(k), "asb-sbx-template-old.vhdx") {
-			t.Errorf("wrong parent %q", k)
-		}
-	}
-	if got = parseParents("", known); len(got) != 0 {
-		t.Errorf("empty output must yield no parents, got %v", got)
 	}
 }

@@ -34,6 +34,12 @@ func TestMapVMState(t *testing.T) {
 // pattern-matches the script body and prints canned output. Built once per
 // test-binary run: cmd batch cannot carry the multi-line -Command argv and a
 // sh stub is not a Win32 executable on Windows.
+//
+// Capture surface (P1 argument-construction tests): HYPERV_TEST_ARGS gets
+// the post-"--" argv (the ESCAPED script args, one per line) and
+// HYPERV_TEST_BODY gets the full joined argv (script body + args) — both
+// only when the env var is set, so the existing canned-output tests are
+// untouched.
 const serviceStubGo = `package main
 
 import (
@@ -42,22 +48,39 @@ import (
 )
 
 func main() {
-	body := strings.Join(os.Args[1:], " ")
-	if strings.Contains(body, "foreach ($n in") {
+	args := os.Args[1:]
+	body := strings.Join(args, " ")
+	if p, ok := os.LookupEnv("HYPERV_TEST_ARGS"); ok {
+		for i, a := range args {
+			if a == "--" {
+				_ = os.WriteFile(p, []byte(strings.Join(args[i+1:], "\n")), 0o644)
+				break
+			}
+		}
+	}
+	if p, ok := os.LookupEnv("HYPERV_TEST_BODY"); ok {
+		_ = os.WriteFile(p, []byte(body), 0o644)
+	}
+	switch {
+	case strings.Contains(body, "Write-Output $_.Name"):
+		if p, ok := os.LookupEnv("HYPERV_TEST_VMS"); ok {
+			if b, err := os.ReadFile(p); err == nil {
+				os.Stdout.Write(b)
+			}
+		}
+	case strings.Contains(body, "foreach ($n in"):
 		if p, ok := os.LookupEnv("HYPERV_TEST_SNAPSHOT"); ok {
 			if b, err := os.ReadFile(p); err == nil {
 				os.Stdout.Write(b)
 			}
 		}
-	}
-	if strings.Contains(body, "Get-VM -Name") && !strings.Contains(body, "Get-VMNetworkAdapter") {
+	case strings.Contains(body, "Get-VM -Name") && !strings.Contains(body, "Get-VMNetworkAdapter"):
 		if p, ok := os.LookupEnv("HYPERV_TEST_STATE"); ok {
 			if b, err := os.ReadFile(p); err == nil {
 				os.Stdout.Write(b)
 			}
 		}
-	}
-	if strings.Contains(body, "Get-VHD") {
+	case strings.Contains(body, "Get-VHD"):
 		if p, ok := os.LookupEnv("HYPERV_TEST_VHD"); ok {
 			if b, err := os.ReadFile(p); err == nil {
 				os.Stdout.Write(b)

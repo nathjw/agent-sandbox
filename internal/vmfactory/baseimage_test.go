@@ -25,16 +25,6 @@ func TestParseSHA256Sums(t *testing.T) {
 	}
 }
 
-func TestLastProgressLine(t *testing.T) {
-	in := "(0.00/100%)\r(50.00/100%)\r(100.00/100%)\r"
-	if got := lastProgressLine(in); got != "(100.00/100%)" {
-		t.Fatalf("got %q", got)
-	}
-	if got := lastProgressLine(""); got != "" {
-		t.Fatalf("empty input: got %q", got)
-	}
-}
-
 // TestDownloadCompletePartPromoted pins the 2026-10-05 download loop: a part
 // whose size already equals the remote must be detected via the 416 + HEAD
 // arbitration and PROMOTED — never deleted or re-downloaded (the first cut

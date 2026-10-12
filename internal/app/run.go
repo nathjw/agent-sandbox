@@ -13,6 +13,7 @@ import (
 	"asb/internal/hyperv"
 	"asb/internal/secrets"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // RunFlow implements the warm-run sequence (§11 vm run): preflight →
@@ -327,8 +328,16 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 	for _, s := range resolved {
 		ports = append(ports, s.Port)
 	}
-	if err := r.Hyperv.ApplyFirewall(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name,
-		st.VMS.VSwitch, st.VMS.Gateway.IP, "asb-egress", "192.168.64.0/24", "192.168.64.1", ports); err != nil {
+	if err := r.Hyperv.ApplyEgressPolicy(ctx, virt.EgressSpec{
+		SandboxVM:        st.VMS.Sandbox.Name,
+		GatewayVM:        st.VMS.Gateway.Name,
+		PrivateNetwork:   st.VMS.VSwitch,
+		GatewayPrivIP:    st.VMS.Gateway.IP,
+		EgressNetwork:    "asb-egress",
+		EgressCIDR:       "192.168.64.0/24",
+		HostIP:           "192.168.64.1",
+		HostServicePorts: ports,
+	}); err != nil {
 		return err
 	}
 	st.HostServices = resolved

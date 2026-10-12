@@ -2,11 +2,13 @@ package vmfactory
 
 // Base image acquisition (§vm-factory "Base image"): download
 // noble-server-cloudimg-amd64.img (qcow2 despite the suffix), verify it
-// against the published SHA256SUMS, convert ONCE to a dynamic VHDX via
-// qemu-img, and leave the output at ~/.asb/base/noble-server-cloudimg-amd64.vhdx.
-// A present VHDX ⇒ no-op, so the first run sets everything up and every later
-// build/clone is idempotent. qemu-img remains a first-build host prerequisite
-// (the CLI owns the invocation, not the converter).
+// against the published SHA256SUMS, convert ONCE to the backend's base disk
+// format (provider PrepareBaseDisk — qcow2 → dynamic VHDX via qemu-img under
+// the Hyper-V backend), and leave the output at
+// ~/.asb/base/noble-server-cloudimg-amd64.vhdx. A present VHDX ⇒ no-op, so
+// the first run sets everything up and every later build/clone is idempotent.
+// qemu-img remains a first-build host prerequisite (the CLI owns the
+// invocation, not the converter).
 
 import (
 	"context"
@@ -17,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -41,15 +42,21 @@ var baseHTTPClient = &http.Client{
 }
 
 // EnsureBaseImage makes sure the converted base VHDX exists (§vm-factory).
-// status (nullable) receives progress lines. Returns true when the image was
-// acquired by this call. The base is NEVER replaced when present — templates
-// and clones are differencing disks whose parents must stay byte-identical.
-// To re-acquire: delete the VHDX, then run 'asb build'.
-func EnsureBaseImage(ctx context.Context, stateRoot string, status func(string)) (bool, error) {
+// b.Status (nullable) receives progress lines. Returns true when the image
+// was acquired by this call. The base is NEVER replaced when present —
+// templates and clones are differencing disks whose parents must stay
+// byte-identical. To re-acquire: delete the VHDX, then run 'asb build'.
+//
+// Provider split (P1): download + SHA256 verify stay HERE (network is
+// provider-neutral); the qcow2 → VHDX conversion + sparse flag are the
+// backend's PrepareBaseDisk. The builder method shape exists so the base
+// image path can ride the provider the Builder is wired to.
+func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
+	status := b.Status
 	if status == nil {
 		status = func(string) {}
 	}
-	vhdx, _ := BaseImagePaths(stateRoot)
+	vhdx, _ := BaseImagePaths(b.StateRoot)
 	if fileExists(vhdx) {
 		return false, nil
 	}
@@ -93,15 +100,15 @@ func EnsureBaseImage(ctx context.Context, stateRoot string, status func(string))
 	}
 
 	// convert to <name>.vhdx.tmp and rename: a crashed conversion must never
-	// leave a half-written file at the real path (the next run would skip it)
+	// leave a half-written file at the real path (the next run would skip it).
+	// The backend owns convert + sparse flag; the promotion stays here.
 	tmpVhdx := vhdx + ".tmp"
 	status("converting qcow2 → vhdx (qemu-img convert -O vhdx -o subformat=dynamic)")
-	if err := convertQcow2ToVhdx(ctx, imgPath, tmpVhdx, status); err != nil {
+	if err := b.Hyperv.PrepareBaseDisk(ctx, imgPath, tmpVhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
 		return false, fmt.Errorf("qemu-img convert: %w", err)
 	}
-	setSparseFlag(tmpVhdx, status)
 	if err := os.Rename(tmpVhdx, vhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
@@ -308,100 +315,3 @@ func writePartETag(part, etag string) {
 }
 
 func removePartETag(part string) { _ = os.Remove(part + ".etag") }
-
-// convertQcow2ToVhdx runs qemu-img convert (§vm-factory): qcow2 → dynamic
-// VHDX. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
-// status as throttled percent lines; stderr errors keep the last frame.
-func convertQcow2ToVhdx(ctx context.Context, src, dst string, status func(string)) error {
-	exe, err := exec.LookPath("qemu-img")
-	if err != nil {
-		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite (§vm-factory)")
-	}
-	cmd := exec.CommandContext(ctx, exe,
-		"convert", "-p", "-f", "qcow2", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)
-	// -p progress and errors both land on stderr; forward \r-frames as
-	// throttled status lines ((42.00/100%) → "converting 42%").
-	cmd.Stderr = &progressWriter{status: status, throttle: 2 * time.Second}
-	if err := cmd.Run(); err != nil {
-		tail.mu.Lock()
-		last := tail.val
-		tail.mu.Unlock()
-		return fmt.Errorf("%w: %s", err, lastProgressLine(last))
-	}
-	return nil
-}
-
-// progressWriter tees qemu-img stderr: \r-separated percent frames are
-// forwarded to status (throttled); everything else + the last frame is kept
-// for error reporting.
-type progressWriter struct {
-	status   func(string)
-	throttle time.Duration
-	buf      strings.Builder // current \r-frame accumulator
-	last     string          // last forwarded percent frame
-	lastEmit time.Time
-	mu       sync.Mutex
-}
-
-// tail is the last progress frame of the most recent convert (error context).
-var tail struct {
-	mu  sync.Mutex
-	val string
-}
-
-func (w *progressWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.buf.Write(p)
-	s := w.buf.String()
-	w.buf.Reset()
-	// qemu-img -p emits "(NN.NN/100%)\r" frames; errors arrive with \n.
-	for _, seg := range strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			continue
-		}
-		if strings.Contains(seg, "/100%)") {
-			tail.mu.Lock()
-			tail.val = seg
-			tail.mu.Unlock()
-			if time.Since(w.lastEmit) >= w.throttle && seg != w.last {
-				w.last = seg
-				w.lastEmit = time.Now()
-				w.status("converting " + seg)
-			}
-			continue
-		}
-		// non-progress stderr (warnings/errors): pass through once
-		w.status(seg)
-	}
-	return len(p), nil
-}
-
-// lastProgressLine returns the last non-empty segment of \r-separated
-// qemu-img progress output.
-func lastProgressLine(s string) string {
-	out := ""
-	for _, seg := range strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		if strings.TrimSpace(seg) != "" {
-			out = seg
-		}
-	}
-	return strings.TrimSpace(out)
-}
-
-// setSparseFlag marks the VHDX sparse (the base image's allocated clusters are
-// tiny relative to its virtual size). Best-effort: fsutil needs elevation and
-// the trailing-0 syntax is build-dependent — try both, never fatal.
-func setSparseFlag(path string, status func(string)) {
-	for _, args := range [][]string{
-		{"sparse", "setflag", path, "0"},
-		{"sparse", "setflag", path},
-	} {
-		if err := exec.Command("fsutil", args...).Run(); err == nil {
-			status("sparse flag set")
-			return
-		}
-	}
-	status("sparse flag not set (non-fatal)")
-}

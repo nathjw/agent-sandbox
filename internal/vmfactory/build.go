@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"asb/internal/artifacts"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // Image spec table (§06): two templates.
@@ -45,7 +45,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
 	}
-	if _, err := EnsureBaseImage(ctx, b.StateRoot, b.Status); err != nil {
+	if _, err := b.EnsureBaseImage(ctx); err != nil {
 		return nil, fmt.Errorf("base image: %w", err)
 	}
 	keys := opts.Images
@@ -129,20 +129,18 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	if err := WriteSeedISO(isoPath, liveName, rendered); err != nil {
 		return fmt.Errorf("write seed ISO: %w", err)
 	}
-	// disk + machine + boot (one invocation; build-template.ps1 owns VHDX creation)
-	script, err := artifacts.Script("scripts/hyperv/build-template.ps1")
-	if err != nil {
-		return err
+	// disk + machine + boot (one provider invocation; the backend owns VHDX
+	// creation — build-template.ps1 under the Hyper-V backend)
+	spec := virt.VMSpec{
+		Name:           liveName,
+		DiskPath:       vhdxPath,
+		SourceDisk:     b.BaseVhdxPath,
+		SourceDiskSize: sizeBytes,
+		SeedISO:        isoPath,
+		MemoryBytes:    memoryBytes,
+		CPUs:           cpus,
 	}
-	if _, err := b.Hyperv.Runner().Run(ctx, script,
-		liveName,
-		b.BaseVhdxPath,
-		vhdxPath,
-		fmt.Sprintf("%d", sizeBytes),
-		fmt.Sprintf("%d", memoryBytes),
-		fmt.Sprintf("%d", cpus),
-		isoPath,
-	); err != nil {
+	if err := b.Hyperv.CreateVM(ctx, spec); err != nil {
 		return fmt.Errorf("build-template %s: %w", key, err)
 	}
 	// ssh-wait (§03 3d: InsecureIgnoreHostKey scoped to this connection;
@@ -186,13 +184,11 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 }
 
 // failTemplate raises TemplateBuildFailed after best-effort cleanup (§03 3e:
-// Stop-VM -TurnOff + delete VHDX + VM).
+// Stop-VM -TurnOff + delete VHDX + VM — provider DestroyVM, errors ignored).
 func (b *Builder) failTemplate(key, liveName string, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	_, _ = b.Hyperv.Runner().Run(ctx, fmt.Sprintf(
-		"Stop-VM -Name %s -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name %s -Force -ErrorAction SilentlyContinue",
-		psQuote(liveName), psQuote(liveName)))
+	_ = b.Hyperv.DestroyVM(ctx, liveName)
 	_ = RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
 	return &TemplateBuildFailed{Role: key, LiveName: liveName, Cause: cause}
 }
@@ -210,13 +206,11 @@ func (e *TemplateBuildFailed) Error() string {
 
 func (e *TemplateBuildFailed) Unwrap() error { return e.Cause }
 
-// deleteTemplateVM removes a template VM + VHDX by its SUFFIXED name.
+// deleteTemplateVM removes a template VM + VHDX by its SUFFIXED name
+// (provider DestroyVM + the file remove).
 func (b *Builder) deleteTemplateVM(ctx context.Context, liveName string) error {
-	_, runErr := b.Hyperv.Runner().Run(ctx, fmt.Sprintf(
-		"Stop-VM -Name %s -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name %s -Force -ErrorAction SilentlyContinue",
-		psQuote(liveName), psQuote(liveName)))
-	if runErr != nil {
-		return runErr
+	if err := b.Hyperv.DestroyVM(ctx, liveName); err != nil {
+		return err
 	}
 	return RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
 }
@@ -238,22 +232,6 @@ func (b *Builder) waitVMIP(ctx context.Context, liveName string, timeout time.Du
 		case <-time.After(2 * time.Second):
 		}
 	}
-}
-
-func psQuote(s string) string {
-	return "'" + replaceAllSingle(s) + "'"
-}
-
-func replaceAllSingle(s string) string {
-	out := make([]rune, 0, len(s))
-	for _, r := range s {
-		if r == '\'' {
-			out = append(out, '\'', '\'')
-		} else {
-			out = append(out, r)
-		}
-	}
-	return string(out)
 }
 
 // RemoveFile removes dir/name if present (best-effort helper).

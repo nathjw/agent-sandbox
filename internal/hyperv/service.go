@@ -1,7 +1,8 @@
-// Package hyperv: the VM service + network service over the runner
+// Package hyperv: the Hyper-V backend — virt.Provider over the pwsh runner
 // (ASB-SPEC §vm-factory lifecycle + §network-model host scripts). Every
 // script invocation is one contract: artifacts.Script + Run with §constants
-// values.
+// values. As of the P1 phase of the hypervisor-abstraction plan this package
+// is the ONLY place outside spec/artifacts that touches Hyper-V PowerShell.
 package hyperv
 
 import (
@@ -12,26 +13,48 @@ import (
 	"time"
 
 	"asb/internal/artifacts"
+	"asb/internal/virt"
 )
 
-// Service wraps the runner with Hyper-V verb implementations. All methods
+// Service is the Hyper-V implementation of virt.Provider. All methods
 // require elevation at the CLI layer (§cli); this layer trusts the caller.
 type Service struct {
 	runner *Runner
+
+	// Status (optional) receives progress lines from long host operations
+	// (base-disk conversion: throttled qemu-img percent frames, the sparse
+	// flag). Nil = silent. Wired by app (env.Console.Info) so the lines
+	// land in the same sink as the builder's own progress lines.
+	Status func(string)
 }
 
 // NewService wires the runner (pwsh, §cli).
 func NewService(r *Runner) *Service { return &Service{runner: r} }
 
-// VMState is the mapped display state (§vm-factory: Running/Stopped/Paused/Saved).
-type VMState string
+// The service implements the provider contract (compile-time assertion).
+var _ virt.Provider = (*Service)(nil)
 
+// natNetworkName is the provider-owned NAT network name (§constants
+// "asb-egress-nat"): it was a constant at EVERY call site (create pipeline
+// stepNetwork + the natfix verb), so the P1 contract folds it into the
+// backend instead of threading it through NetworkPlan.
+const natNetworkName = "asb-egress-nat"
+
+// VMState/VMInfo alias the provider-neutral vocabulary so existing
+// references keep compiling (P2 of the abstraction plan removes these
+// aliases; consumers move to virt.*).
+type (
+	VMState = virt.VMState
+	VMInfo  = virt.VMInfo
+)
+
+// State constants re-exported until P2 (same values as virt.State*).
 const (
-	VMRunning VMState = "Running"
-	VMStopped VMState = "Stopped"
-	VMPaused  VMState = "Paused"
-	VMSaved   VMState = "Saved"
-	VMUnknown VMState = "Unknown"
+	VMRunning = virt.StateRunning
+	VMStopped = virt.StateStopped
+	VMPaused  = virt.StatePaused
+	VMSaved   = virt.StateSaved
+	VMUnknown = virt.StateUnknown
 )
 
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
@@ -50,7 +73,9 @@ func mapVMState(raw string) VMState {
 	}
 }
 
-// GetVMState returns the live VM state (30 s probe budget, §constants).
+// GetVMState returns the live VM state (30 s probe budget, §constants). A
+// missing VM errors — it never maps to VMUnknown (callers distinguish
+// "absent" from "unknown").
 func (s *Service) GetVMState(ctx context.Context, name string) (VMState, error) {
 	script := fmt.Sprintf("$vm = Get-VM -Name %s -ErrorAction SilentlyContinue; if ($vm) { $vm.State } else { 'NotFound' }", psSingleQuote(name))
 	out, err := s.runner.Run(ctx, script)
@@ -77,7 +102,8 @@ func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 // VMsRunning reports each named VM's presence+Running in ONE pwsh spawn
 // (thin wrapper over SnapshotVMs — the hot-path snapshot shares the spawn).
 // Returns name→running; a missing VM is absent from the map (caller treats
-// absence as not-found).
+// absence as not-found). Not part of virt.Provider (P2 moves callers to
+// SnapshotVMs).
 func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bool, error) {
 	snap, err := s.SnapshotVMs(ctx, names)
 	if err != nil {
@@ -88,17 +114,6 @@ func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bo
 		res[name] = info.State == VMRunning
 	}
 	return res, nil
-}
-
-// VMInfo is one VM's hot-path facts from a single snapshot: presence, state,
-// and the KVP-reported management IPv4 (§04).
-type VMInfo struct {
-	Found bool
-	State VMState
-	IP    string
-	// IPChecked marks "the IP was queried and the adapter reported none"
-	// (negative-cache flag; a stopped VM will not grow an IP mid-verb).
-	IPChecked bool
 }
 
 // SnapshotVMs returns state + mgmt IPv4 for the named VMs in ONE pwsh spawn
@@ -141,7 +156,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]V
 		if len(parts) != 3 {
 			continue
 		}
-		info := VMInfo{IP: strings.TrimSpace(parts[2])}
+		info := VMInfo{Name: parts[0], IP: strings.TrimSpace(parts[2])}
 		if parts[1] != "NotFound" {
 			info.Found = true
 			info.State = mapVMState(parts[1])
@@ -151,9 +166,9 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]V
 	return res, nil
 }
 
-// ProbeHyperV is the availability probe (§vm-factory): Get-VM presence on a
-// probe query; a failed probe → exit 4 at the CLI layer.
-func (s *Service) ProbeHyperV(ctx context.Context) error {
+// Probe is the availability probe (§vm-factory): Get-VM presence on a probe
+// query; a failed probe → exit 4 at the CLI layer.
+func (s *Service) Probe(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	script := "if (Get-Command Get-VM -ErrorAction SilentlyContinue) { 'ok' } else { throw 'Get-VM not available' }"
@@ -205,41 +220,48 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 
 // ---- host-side network scripts (§network-model table) ----
 
-// EnsureNetwork runs ensure-network.ps1 (5 positional args).
-func (s *Service) EnsureNetwork(ctx context.Context, privateSwitch, egressSwitch, hostIP, cidr, natName string) error {
+// EnsureNetwork runs ensure-network.ps1 (5 positional args): the private
+// vSwitch (create-if-absent), the shared egress vSwitch, the host vNIC IP,
+// the NAT prefix — and the provider-owned NAT name (natNetworkName; the
+// argument was a constant at every call site, so it left the P1 contract).
+func (s *Service) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	script, err := artifacts.Script("scripts/hyperv/ensure-network.ps1")
 	if err != nil {
 		return err
 	}
-	_, err = s.runner.Run(ctx, script, privateSwitch, egressSwitch, hostIP, cidr, natName)
+	_, err = s.runner.Run(ctx, script, plan.PrivateNetwork, plan.EgressNetwork, plan.HostIP, plan.EgressCIDR, natNetworkName)
 	return err
 }
 
-// ReconcileHostNAT runs reconcile-host-nat.ps1 (4 args — egress switch only).
-func (s *Service) ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr, natName string) error {
+// ReconcileHostNetwork runs reconcile-host-nat.ps1 (4 args — egress switch
+// only): the drift repair for the shared host NAT stack.
+func (s *Service) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	script, err := artifacts.Script("scripts/hyperv/reconcile-host-nat.ps1")
 	if err != nil {
 		return err
 	}
-	_, err = s.runner.Run(ctx, script, egressSwitch, hostIP, cidr, natName)
+	_, err = s.runner.Run(ctx, script, plan.EgressNetwork, plan.HostIP, plan.EgressCIDR, natNetworkName)
 	return err
 }
 
-// ApplyFirewall runs apply-firewall.ps1 (8 args, §hyperv-firewall).
-func (s *Service) ApplyFirewall(ctx context.Context, sandboxVM, gatewayVM, privateSwitch, gatewayIP, egressSwitch, egressPrefix, hostIP string, hostServicePorts []int) error {
+// ApplyEgressPolicy runs apply-firewall.ps1 (8 args, §hyperv-firewall): the
+// four rule sections of the egress contract (abstraction plan §3.3) rendered
+// as extended port ACLs. The policy is contract; this rendering is Hyper-V's.
+func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
 	script, err := artifacts.Script("scripts/hyperv/apply-firewall.ps1")
 	if err != nil {
 		return err
 	}
 	csv := ""
-	if len(hostServicePorts) > 0 {
-		parts := make([]string, len(hostServicePorts))
-		for i, p := range hostServicePorts {
+	if len(spec.HostServicePorts) > 0 {
+		parts := make([]string, len(spec.HostServicePorts))
+		for i, p := range spec.HostServicePorts {
 			parts[i] = strconv.Itoa(p)
 		}
 		csv = strings.Join(parts, ",")
 	}
-	_, err = s.runner.Run(ctx, script, sandboxVM, gatewayVM, privateSwitch, gatewayIP, egressSwitch, egressPrefix, hostIP, csv)
+	_, err = s.runner.Run(ctx, script, spec.SandboxVM, spec.GatewayVM, spec.PrivateNetwork,
+		spec.GatewayPrivIP, spec.EgressNetwork, spec.EgressCIDR, spec.HostIP, csv)
 	return err
 }
 
@@ -263,44 +285,18 @@ func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, vhdx string, size
 	return err
 }
 
-// GetNicMacAddress runs get-nic-mac-address.ps1 (returns ” when none).
-func (s *Service) GetNicMacAddress(ctx context.Context, vm, switchName string) (string, error) {
+// GetNicMAC runs get-nic-mac-address.ps1 (returns ” when none).
+func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, error) {
 	script, err := artifacts.Script("scripts/hyperv/get-nic-mac-address.ps1")
 	if err != nil {
 		return "", err
 	}
-	out, err := s.runner.Run(ctx, script, vm, switchName)
+	out, err := s.runner.Run(ctx, script, vm, network)
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(out), nil
 }
-
-// GetDefaultSwitchHostIP runs get-default-switch-host-ip.ps1.
-func (s *Service) GetDefaultSwitchHostIP(ctx context.Context) (string, error) {
-	script, err := artifacts.Script("scripts/hyperv/get-default-switch-host-ip.ps1")
-	if err != nil {
-		return "", err
-	}
-	out, err := s.runner.Run(ctx, script)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
-}
-
-// ConnectNic runs connect-nic-to-switch.ps1 <vm> <switch> (single-use).
-func (s *Service) ConnectNic(ctx context.Context, vm, switchName string) error {
-	script, err := artifacts.Script("scripts/hyperv/connect-nic-to-switch.ps1")
-	if err != nil {
-		return err
-	}
-	_, err = s.runner.Run(ctx, script, vm, switchName)
-	return err
-}
-
-// Runner exposes the underlying runner (for vmfactory orchestration).
-func (s *Service) Runner() *Runner { return s.runner }
 
 // ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing;
 // Stopped-only enforced at the CLI layer).
@@ -312,8 +308,21 @@ func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes 
 	return err
 }
 
-// ResizeVHD grows one VHDX (grow-only enforced by callers).
-func (s *Service) ResizeVHD(ctx context.Context, vhdxPath string, sizeBytes int64) error {
-	_, err := s.runner.Run(ctx, fmt.Sprintf("Resize-VHD -Path %s -SizeBytes %d", psSingleQuote(vhdxPath), sizeBytes))
+// ResizeDisk grows one disk to sizeBytes (§15/§03: grow-only). CONTRACT
+// (virt.Provider): a shrink must error, never silently shrink — Resize-VHD
+// itself WOULD shrink a VHDX (it only refuses below Get-VHD's MinimumSize),
+// so the guard is enforced here via DiskInfo: one extra Get-VHD spawn on
+// this rare interactive verb (§15 resize) is the price of the contract.
+// Callers keep their state-level rule too (vmfactory.ResolveSizing floors
+// the disk baseline; app's resizeGrowOnly gates the verb). A path Get-VHD
+// cannot resolve falls through to Resize-VHD's native loud failure.
+func (s *Service) ResizeDisk(ctx context.Context, path string, sizeBytes int64) error {
+	if infos, err := s.DiskInfo(ctx, path); err == nil {
+		if info, ok := infos[path]; ok && sizeBytes < info.VirtualSize {
+			return fmt.Errorf("refusing to shrink %s to %d bytes: current virtual size is %d — disks are grow-only (§15/§03)",
+				path, sizeBytes, info.VirtualSize)
+		}
+	}
+	_, err := s.runner.Run(ctx, fmt.Sprintf("Resize-VHD -Path %s -SizeBytes %d", psSingleQuote(path), sizeBytes))
 	return err
 }

@@ -48,8 +48,10 @@ if ($Differencing -eq 'true') {
     # Differencing disk: near-instant clone; parent stays read-only.
     # -SizeBytes must be >= the parent's MAXIMUM (grow-only contract enforced here too).
     $parent = Get-VHD -Path $ParentVhdxPath
-    if ($SizeBytes -lt $parent.MaximumSize) {
-        throw "Clone size $SizeBytes bytes is smaller than the template parent's maximum $($parent.MaximumSize) bytes. Disks are grow-only."
+    # NOTE: the VHDX object has no MaximumSize member (verified against the real
+    # module) - for a dynamic parent disk, Size IS the maximum growable size.
+    if ($SizeBytes -lt $parent.Size) {
+        throw "Clone size $SizeBytes bytes is smaller than the template parent's maximum $($parent.Size) bytes. Disks are grow-only."
     }
     New-VHD -Differencing -ParentPath $ParentVhdxPath -Path $VhdxPath -SizeBytes $SizeBytes | Out-Null
 }

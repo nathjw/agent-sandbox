@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"asb/internal/artifacts"
-	"asb/internal/hyperv"
 	"asb/internal/iso9660"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // Template names + paths (§constants, §host-layout).
@@ -31,7 +31,10 @@ const (
 // hash → skip-if-fresh → render ISO → build-template.ps1 → ssh-wait →
 // cloud-init wait → host-IP gate → finalize → graceful stop → build-info.
 type Builder struct {
-	Hyperv       *hyperv.Service
+	// Hyperv is the backend provider (constructed as *hyperv.Service; the
+	// interface is the P1 contract so vmfactory never touches PowerShell —
+	// no Runner(), no inline scripts). P2 re-points app/cmd to the same.
+	Hyperv       virt.Provider
 	StateRoot    string
 	ArtifactsFS  fs.FS
 	Version      string

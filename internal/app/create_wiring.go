@@ -15,6 +15,7 @@ import (
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 )
 
@@ -56,17 +57,37 @@ type createHyperv struct {
 	cx *cloneCtx
 }
 
-func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, natName string) error {
-	return h.o.hyperv.EnsureNetwork(ctx, privateSw, egressSw, hostIP, cidr, natName)
+func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, _ string) error {
+	// natName left the provider contract (P1): it was the constant
+	// "asb-egress-nat" at every call site and is now provider-owned
+	// (hyperv.natNetworkName) — create.HypervDeps keeps its shape until P2.
+	return h.o.hyperv.EnsureNetwork(ctx, virt.NetworkPlan{
+		PrivateNetwork: privateSw,
+		EgressNetwork:  egressSw,
+		EgressCIDR:     cidr,
+		HostIP:         hostIP,
+	})
 }
-func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, cidr, natName string) error {
-	return h.o.hyperv.ReconcileHostNAT(ctx, egressSw, hostIP, cidr, natName)
+func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, cidr, _ string) error {
+	return h.o.hyperv.ReconcileHostNetwork(ctx, virt.NetworkPlan{
+		EgressNetwork: egressSw,
+		EgressCIDR:    cidr,
+		HostIP:        hostIP,
+	})
 }
 func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.cloneSandbox(ctx) }
 func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
 func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
-	return h.o.hyperv.ApplyFirewall(ctx, h.cx.names.SandboxVM, h.cx.names.GatewayVM,
-		h.cx.names.PrivateSw, h.cx.gatewayIP, h.cx.names.EgressSw, "192.168.64.0/24", "192.168.64.1", ports)
+	return h.o.hyperv.ApplyEgressPolicy(ctx, virt.EgressSpec{
+		SandboxVM:        h.cx.names.SandboxVM,
+		GatewayVM:        h.cx.names.GatewayVM,
+		PrivateNetwork:   h.cx.names.PrivateSw,
+		GatewayPrivIP:    h.cx.gatewayIP,
+		EgressNetwork:    h.cx.names.EgressSw,
+		EgressCIDR:       "192.168.64.0/24",
+		HostIP:           "192.168.64.1",
+		HostServicePorts: ports,
+	})
 }
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
 	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun
@@ -77,7 +98,7 @@ func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
 	return h.o.hyperv.StartVM(ctx, vm) // Start-VM + bounded wait-Running
 }
 func (h *createHyperv) GetNicMac(ctx context.Context, vm, sw string) (string, error) {
-	return h.o.hyperv.GetNicMacAddress(ctx, vm, sw)
+	return h.o.hyperv.GetNicMAC(ctx, vm, sw)
 }
 func (h *createHyperv) GetVMIP(ctx context.Context, vm string) (string, error) {
 	return h.o.hyperv.GetVMIP(ctx, vm)

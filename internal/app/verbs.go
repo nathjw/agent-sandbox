@@ -16,6 +16,7 @@ import (
 	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 )
 
@@ -219,7 +220,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		if st.WorkspaceDisk != nil && st.WorkspaceDisk.Path != "" {
 			diskPath = st.WorkspaceDisk.Path
 		}
-		if err := svc.ResizeVHD(ctx, diskPath, newSizing.WorkspaceDiskBytes); err != nil {
+		if err := svc.ResizeDisk(ctx, diskPath, newSizing.WorkspaceDiskBytes); err != nil {
 			return err
 		}
 		if st.WorkspaceDisk != nil {
@@ -296,7 +297,11 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 // vm-run hot path (2026-10-09): a host-churn repair is an explicit verb.
 func RunHostNATFix(ctx context.Context, env *Env) error {
 	svc := env.NewHyperVService()
-	return svc.ReconcileHostNAT(ctx, "asb-egress", "192.168.64.1", "192.168.64.0/24", "asb-egress-nat")
+	return svc.ReconcileHostNetwork(ctx, virt.NetworkPlan{
+		EgressNetwork: "asb-egress",
+		HostIP:        "192.168.64.1",
+		EgressCIDR:    "192.168.64.0/24",
+	})
 }
 
 // ---- templates guest deps (vm build needs the live channel) ----
@@ -385,17 +390,21 @@ func manifestRunShapeRefersSettings(agent string) string {
 
 // teardownOrphanVMs force-removes any VM pair left behind for this sandbox
 // id when the state record is gone (§15 --force orphan cleanup): name-prefix
-// scan, stop (turnoff) + remove, best-effort.
+// scan, stop (turnoff) + remove, best-effort. Rides the provider's
+// ListVMs + DestroyVM (P1/C3): the old single Get-VM|Stop|Remove spawn is
+// decomposed (one ListVMs per name family + one DestroyVM per hit) — the
+// delete path is not hot, and the plan's C3 shape mandates the split.
 func teardownOrphanVMs(ctx context.Context, svc *hyperv.Service, id string) error {
-	script := fmt.Sprintf(
-		"Get-VM -Name 'asb-sbx-%s-*','asb-gw-%s-*' -ErrorAction SilentlyContinue | ForEach-Object { Stop-VM -Name $_.Name -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -Name $_.Name -Force -ErrorAction SilentlyContinue }",
-		psSingleQuoteArg(id), psSingleQuoteArg(id))
-	_, err := svc.Runner().Run(ctx, script)
-	return err
-}
-
-// psSingleQuoteArg makes an id literal safe inside a PowerShell single-quoted
-// string (' doubled).
-func psSingleQuoteArg(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
+	for _, prefix := range []string{"asb-sbx-" + id + "-", "asb-gw-" + id + "-"} {
+		names, err := svc.ListVMs(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := svc.DestroyVM(ctx, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

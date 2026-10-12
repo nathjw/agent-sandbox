@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"asb/internal/artifacts"
+	"asb/internal/virt"
 )
 
 // THE escaper table (§22 tier 1): empty→”; bare passes; each of
@@ -98,8 +101,14 @@ func TestRealPwshSpacesAndQuotes(t *testing.T) {
 // (Stronger than the old TestLoadScriptMissing: the exact loader error is
 // pinned, not just "some loud failure".)
 func TestServiceLoudWithoutArtifactFS(t *testing.T) {
+	artifacts.SetFS(nil) // order-independent: undo any test that wired a tree
 	s := NewService(NewRunner())
-	err := s.EnsureNetwork(context.Background(), "priv", "egress", "192.168.64.1", "192.168.64.0/24", "asb-nat")
+	err := s.EnsureNetwork(context.Background(), virt.NetworkPlan{
+		PrivateNetwork: "priv",
+		EgressNetwork:  "egress",
+		HostIP:         "192.168.64.1",
+		EgressCIDR:     "192.168.64.0/24",
+	})
 	if err == nil {
 		t.Fatal("expected loud loader error with no artifact FS wired")
 	}
@@ -114,7 +123,7 @@ func TestServiceLoudWithoutArtifactFS(t *testing.T) {
 // host-ip.ps1 reads the Default Switch's host vNIC IP (read-only; guarded by
 // skip-if-no-HyperV via a Get-Command probe), reconciles nothing.
 func TestIntegrationRunnerEmbeddedGetDefaultSwitchHostIP(t *testing.T) {
-	if err := NewService(NewRunner()).ProbeHyperV(context.Background()); err != nil {
+	if err := NewService(NewRunner()).Probe(context.Background()); err != nil {
 		t.Skipf("Hyper-V not available: %v", err)
 	}
 	// the unit-test binary has no loader wired — read the spec tree directly

@@ -20,9 +20,10 @@ import (
 // contributes nothing either — the full-copy fallback was never used in
 // practice and such a clone has no template lineage at all.
 //
-// Implementation rides ONE PowerShell invocation over ALL sandboxes (spawn
-// cost dominates; §warm-run batching) and prints "path|parent" per clone.
-// Per-item failures are silenced: a missing/detached clone VHDX must not fail
+// Implementation rides ONE provider query over ALL sandboxes (spawn
+// cost dominates; §warm-run batching — hyperv.DiskInfo batches every
+// Get-VHD into one pwsh spawn). Per-item failures are silenced: a
+// missing/detached clone VHDX is absent from the result and must not fail
 // the whole batch.
 func referencedTemplateVhdxs(ctx context.Context, b *Builder) (map[string]bool, error) {
 	sandboxesDir := filepath.Dir(TemplateDir(b.StateRoot)) // <stateRoot>/sandboxes
@@ -48,39 +49,17 @@ func referencedTemplateVhdxs(ctx context.Context, b *Builder) (map[string]bool, 
 	if len(clones) == 0 {
 		return map[string]bool{}, nil
 	}
-	var sb strings.Builder
-	sb.WriteString("$ErrorActionPreference='SilentlyContinue'; ")
-	for _, p := range clones {
-		sb.WriteString(fmt.Sprintf("$v=Get-VHD -Path %s; if ($v -and $v.ParentPath) { Write-Output (%s + '|' + $v.ParentPath) }; ",
-			psQuote(p), psQuote(p)))
-	}
-	out, err := b.Hyperv.Runner().Run(ctx, sb.String())
+	infos, err := b.Hyperv.DiskInfo(ctx, clones...)
 	if err != nil {
 		return nil, err
 	}
-	known := map[string]bool{}
-	for _, p := range clones {
-		known[p] = true
-	}
-	refs := parseParents(out, known)
-	return refs, nil
-}
-
-// parseParents extracts "path|parent" lines whose path is a known clone.
-func parseParents(out string, known map[string]bool) map[string]bool {
 	refs := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	for _, p := range clones {
+		if info, ok := infos[p]; ok && info.Parent != "" {
+			refs[strings.ToLower(info.Parent)] = true
 		}
-		p, parent, ok := strings.Cut(line, "|")
-		if !ok || !known[strings.TrimSpace(p)] {
-			continue
-		}
-		refs[strings.ToLower(strings.TrimSpace(parent))] = true
 	}
-	return refs
+	return refs, nil
 }
 
 // SweepTemplates is the reusable template-artefact cleanup (§vm-factory):
@@ -145,20 +124,17 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 		}
 		return err
 	}
-	// stale VMs: one pwsh spawn listing all VM names; a template-named VM
+	// stale VMs: one pwsh spawn listing all VM names (provider ListVMs);
+	// a template-named VM
 	// that is neither current nor parent-protected is removed (its VHDX is
 	// handled by the file pass below; a protected VHDX keeps its VM only if
 	// the VM name matches a liveName whose VHDX is protected — the VM pass
 	// must therefore consult the SAME protection set via the name→VHDX map).
-	out, err := b.Hyperv.Runner().Run(ctx, "Get-VM | ForEach-Object { Write-Output $_.Name }")
+	names, err := b.Hyperv.ListVMs(ctx, "")
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		vmName := strings.TrimSpace(line)
-		if vmName == "" {
-			continue
-		}
+	for _, vmName := range names {
 		stale := false
 		for _, base := range imageBaseNames {
 			if strings.HasPrefix(vmName, base+"-") {
