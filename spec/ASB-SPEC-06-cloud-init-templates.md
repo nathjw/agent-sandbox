@@ -104,10 +104,14 @@ No pentest variant exists; `imageVariant` does not exist in asb (§config-and-ag
 ## Template rendering (CLI side)
 
 1. Load the embedded template by logical name (`templates/<file>`).
-2. Expand includes from the SAME embedded tree.
-3. Substitute `{{ASB_HOST_SSH_PUBKEY}}`.
-4. Hash: `sha256("imageKey=<key>\n" + expanded)` (§host-layout).
-5. Write to the cidata ISO's `user-data` (§vm-factory).
+2. Substitute `{{ASB_PROVIDER}}` with the backend's `virt.Provider.ID()` (P4 two-stage render:
+   the token rides include PATHS — e.g. `cloud-init/packages.sandbox.{{ASB_PROVIDER}}.yaml` — so
+   it MUST be replaced BEFORE expansion; an unresolved token is a loud render error).
+3. Expand includes from the SAME embedded tree (the per-provider fragments select the
+   guest-agent story: Hyper-V bakes the KVP daemon, libvirt qemu-guest-agent).
+4. Substitute `{{ASB_HOST_SSH_PUBKEY}}`.
+5. Hash: `sha256("imageKey=<key>\n" + expanded)` (§host-layout).
+6. Write to the cidata ISO's `user-data` (§vm-factory).
 
 After cloud-init succeeds, the builder runs `artifacts/scripts/guest/finalize-template.sh`
 before graceful shutdown (§vm-factory). This is a separate lifecycle artifact, not runcmd.

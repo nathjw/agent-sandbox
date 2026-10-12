@@ -137,7 +137,10 @@ Embedded scripts (full positional contracts — the CLI passes §constants value
   (no existence guard — a name collision fails loudly).
 - `build-template.ps1 <LiveName> <BaseVhdx> <TemplateVhdx> <SizeBytes> <MemoryBytes> <CpuCount>
   <SeedIsoPath>` — template-build `disk`+`machine`+`boot` in one invocation (the build sequence, below).
-- `finalize-template.sh` — no args; root-only post-cloud-init finalization described in step 3g.
+- `finalize-template.sh` — takes the guest-agent package as argv[1] (the builder passes
+  `virt.Provider.GuestAgentPackage()` — `hv-kvp-daemon` for Hyper-V; an ABSENT arg keeps the
+  legacy default, an explicit EMPTY arg skips the assertion); root-only post-cloud-init
+  finalization described in step 3g.
 - `teardown-sandbox.ps1 <SandboxVm> <GatewayVm> <PrivateSwitchName> <GraceSeconds>` — delete
   flow VMs+switch in one invocation.
 - Clone VHDX deletion is CLI-side: `Get-VHD <clone>.ParentPath` must reference a LIVE template
@@ -171,7 +174,7 @@ Embedded scripts (full positional contracts — the CLI passes §constants value
 | delete | `teardown-sandbox.ps1` (graceful→force stop both VMs + private vSwitch); CLI deletes the clone VHDXs (template-parent guard, above) |
 | MAC lookup | `get-nic-mac-address.ps1 <vm> <switch>` (single NIC on that switch; '' if none) |
 | Default Switch host IP | `get-default-switch-host-ip.ps1` (intrinsic alias `vEthernet (Default Switch)`) |
-| availability probe | `Get-VMComputerSystem`-style probe (`Get-VM -Name` on a probe query, or `Get-Command Get-VM`); persist positive marker `.hyperv-available.json`; negative results re-probe each run; exit 4 when unavailable |
+| availability probe | `Get-VMComputerSystem`-style probe (`Get-VM -Name` on a probe query, or `Get-Command Get-VM`); persist positive marker `.vmruntime.json` (`{"provider": ...}`; a legacy `.hyperv-available.json` is ignored, never read); negative results re-probe each run; exit 4 when unavailable |
 
 Concurrent creates: vSwitch names are id-safe; template parents are read-only during clone;
 serialize template REBUILDS via the build-info hash gate (two concurrent `vm build` runs race on

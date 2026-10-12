@@ -117,8 +117,7 @@ it. The egress route-settle poll (§guest-channel) is the safety net either way.
 | `create-vm.ps1` / `build-template.ps1` / `teardown-sandbox.ps1` | §vm-factory |
 | `teardown-sandbox.ps1 <sandbox> <gateway> <privateSwitch> <grace>` | delete flow: both VMs (graceful→force) + private vSwitch, one invocation |
 | `ensure-workspace-disk.ps1 <vm> <vhdx> <sizeBytes>` | New-VHD dynamic if absent + SCSI attach if not attached |
-| `connect-nic-to-switch.ps1 <vm> <switch>` | add ONE new NIC (single-use) |
-| `get-default-switch-host-ip.ps1` | echo IPv4 of `vEthernet (Default Switch)` |
+| `get-default-switch-host-ip.ps1` | echo IPv4 of `vEthernet (Default Switch)` (kept as an embedded artifact; no production caller — the Go `GetDefaultSwitchHostIP`/`ConnectNic` methods were dropped in the 2026-10 hypervisor-abstraction refactor) |
 | `get-nic-mac-address.ps1 <vm> <switch>` | echo MAC ('' if none) |
 
 ## Egress uplink (single strategy)

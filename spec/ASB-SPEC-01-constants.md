@@ -47,7 +47,7 @@ hardcode these; everything is referenced from here.
   Template mgmt netplans   `/etc/netplan/01-asb-sandbox.yaml` / `/etc/netplan/01-asb-gateway.yaml` (name-match `eth0`; gateway also suppresses DHCP routes/DNS)  
   cloud-init output log   `/var/log/cloud-init-output.log`  
   Guest staging dir   `/tmp` (push staging `asb-push-<hex>`, scp staging `asb-scp-push-<hex>`)  
-  Hyper-V availability marker   `~/.asb/.hyperv-available.json`  
+  VM-runtime availability marker   `~/.asb/.vmruntime.json` (`{"provider": "hyperv"}`; legacy `.hyperv-available.json` ignored)  
   CA "expiring soon" window   30 days (drift advisory threshold)  
   SQL Server (baked)   container `sqlserver`, image `mcr.microsoft.com/mssql/server:2022-latest`, port 1433, SA password `Password01!`, env `SQL_IntegrationTest_{Instance,Username,Password}` = `localhost`/`sa`/`Password01!`  
   Proxy env files   `/etc/environment`, `/etc/profile.d/proxy.sh`, `/etc/apt/apt.conf.d/95proxy`, `/etc/skel/.npmrc`, `/etc/pip.conf`, `/etc/systemd/system/docker.service.d/proxy.conf`, `/home/agent/.docker/config.json`  

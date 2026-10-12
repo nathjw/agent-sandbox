@@ -14,8 +14,8 @@
 1. Load state (none → "No state for sandbox '<id>'", exit 1).
 2. **Gateway first** (`Start-VM`, wait Running) — egress must be up before the workload.
    The VM state query rides the snapshot when wired (`Running()` per VM, cache-backed);
-   the standalone path batches via `VMsRunning` (one spawn, now a thin wrapper over
-   `SnapshotVMs`).
+   the standalone path batches via `SnapshotVMs` (one spawn — the former `VMsRunning` thin
+   wrapper folded into the app-level `vmRunningStates` helper in the 2026-10 P2 refactor).
    (The host-uplink NAT reconcile MOVED to the explicit `asb host natfix` verb, 2026-10-09 —
    a host-churn repair is not a per-start step; create still reconciles at the §10 network
    step. There is NO lockdown drift guard: every ACL address is a CLI-owned constant —
