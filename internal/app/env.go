@@ -16,6 +16,7 @@ import (
 	"time"
 
 	asb "asb"
+	"asb/internal/artifacts"
 	"asb/internal/cli"
 	"asb/internal/firstrun"
 	"asb/internal/guest"
@@ -117,9 +118,7 @@ func (e *Env) EnsureFirstRun() error {
 
 // NewService wires the Hyper-V service + runner for this env.
 func NewService(e *Env) *hyperv.Service {
-	hyperv.SetLoader(func(name string) ([]byte, error) {
-		return fs.ReadFile(asbArtifacts(), name)
-	})
+	artifacts.SetFS(asbArtifacts())
 	r := hyperv.NewRunner()
 	if e.Debug {
 		// §23 debug surface: PowerShell invocations logged (script + arg

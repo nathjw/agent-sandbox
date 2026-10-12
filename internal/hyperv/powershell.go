@@ -1,6 +1,8 @@
 // Package hyperv hosts the ONE Hyper-V invocation contract (ASB-SPEC §cli):
-// a pwsh runner with the pinned argv shape, a source-level argument escaper,
-// and the go:embed loader for artifacts/scripts/hyperv/*.ps1.
+// a pwsh runner with the pinned argv shape and a source-level argument
+// escaper. Embedded scripts (artifacts/scripts/hyperv/*.ps1) load through
+// the general artifact accessor internal/artifacts (P0 of the hypervisor
+// abstraction: the loader is provider-neutral and no longer lives here).
 //
 // pwsh joins every remaining argv element after -Command into ONE string and
 // re-lexes it as PowerShell source (verified on pwsh 7.6.6). The runner shape
@@ -19,7 +21,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -135,50 +136,4 @@ func firstLine(s string) string {
 		s = s[:i]
 	}
 	return strings.TrimSpace(s)
-}
-
-// script cache: embedded name → bytes (per-name, §cli).
-var (
-	scriptCacheMu sync.Mutex
-	scriptCache   = map[string]string{}
-)
-
-// LoadScript returns the embedded script under logical name (e.g.
-// "scripts/hyperv/create-vm.ps1"). Missing name → loud error (§cli).
-func LoadScript(name string) (string, error) {
-	scriptCacheMu.Lock()
-	defer scriptCacheMu.Unlock()
-	if s, ok := scriptCache[name]; ok {
-		return s, nil
-	}
-	loaderMu.RLock()
-	l := artifactsFS
-	loaderMu.RUnlock()
-	if l == nil {
-		return "", fmt.Errorf("embedded script %q: no artifact loader wired (call hyperv.SetLoader)", name)
-	}
-	b, err := l(name)
-	if err != nil {
-		return "", fmt.Errorf("embedded script %q not found: %w", name, err)
-	}
-	s := string(b)
-	scriptCache[name] = s
-	return s, nil
-}
-
-// ScriptLoader abstracts the artifact tree (wired from the root embed package).
-type ScriptLoader func(name string) ([]byte, error)
-
-// artifactsFS is wired via SetLoader before first use (package main wires
-// asb.ArtifactFS); nil loader → loud error.
-var (
-	loaderMu    sync.RWMutex
-	artifactsFS ScriptLoader
-)
-
-// SetLoader wires the embedded artifact tree.
-func SetLoader(l ScriptLoader) {
-	loaderMu.Lock()
-	defer loaderMu.Unlock()
-	artifactsFS = l
 }

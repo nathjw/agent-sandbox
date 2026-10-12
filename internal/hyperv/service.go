@@ -1,6 +1,7 @@
 // Package hyperv: the VM service + network service over the runner
 // (ASB-SPEC §vm-factory lifecycle + §network-model host scripts). Every
-// script invocation is one contract: LoadScript + Run with §constants values.
+// script invocation is one contract: artifacts.Script + Run with §constants
+// values.
 package hyperv
 
 import (
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"asb/internal/artifacts"
 )
 
 // Service wraps the runner with Hyper-V verb implementations. All methods
@@ -204,7 +207,7 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 
 // EnsureNetwork runs ensure-network.ps1 (5 positional args).
 func (s *Service) EnsureNetwork(ctx context.Context, privateSwitch, egressSwitch, hostIP, cidr, natName string) error {
-	script, err := LoadScript("scripts/hyperv/ensure-network.ps1")
+	script, err := artifacts.Script("scripts/hyperv/ensure-network.ps1")
 	if err != nil {
 		return err
 	}
@@ -214,7 +217,7 @@ func (s *Service) EnsureNetwork(ctx context.Context, privateSwitch, egressSwitch
 
 // ReconcileHostNAT runs reconcile-host-nat.ps1 (4 args — egress switch only).
 func (s *Service) ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr, natName string) error {
-	script, err := LoadScript("scripts/hyperv/reconcile-host-nat.ps1")
+	script, err := artifacts.Script("scripts/hyperv/reconcile-host-nat.ps1")
 	if err != nil {
 		return err
 	}
@@ -224,7 +227,7 @@ func (s *Service) ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, ci
 
 // ApplyFirewall runs apply-firewall.ps1 (8 args, §hyperv-firewall).
 func (s *Service) ApplyFirewall(ctx context.Context, sandboxVM, gatewayVM, privateSwitch, gatewayIP, egressSwitch, egressPrefix, hostIP string, hostServicePorts []int) error {
-	script, err := LoadScript("scripts/hyperv/apply-firewall.ps1")
+	script, err := artifacts.Script("scripts/hyperv/apply-firewall.ps1")
 	if err != nil {
 		return err
 	}
@@ -242,7 +245,7 @@ func (s *Service) ApplyFirewall(ctx context.Context, sandboxVM, gatewayVM, priva
 
 // TeardownSandbox runs teardown-sandbox.ps1 (4 args).
 func (s *Service) TeardownSandbox(ctx context.Context, sandboxVM, gatewayVM, privateSwitch string, graceSeconds int) error {
-	script, err := LoadScript("scripts/hyperv/teardown-sandbox.ps1")
+	script, err := artifacts.Script("scripts/hyperv/teardown-sandbox.ps1")
 	if err != nil {
 		return err
 	}
@@ -252,7 +255,7 @@ func (s *Service) TeardownSandbox(ctx context.Context, sandboxVM, gatewayVM, pri
 
 // EnsureWorkspaceDisk runs ensure-workspace-disk.ps1 <vm> <vhdx> <sizeBytes>.
 func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, vhdx string, sizeBytes int64) error {
-	script, err := LoadScript("scripts/hyperv/ensure-workspace-disk.ps1")
+	script, err := artifacts.Script("scripts/hyperv/ensure-workspace-disk.ps1")
 	if err != nil {
 		return err
 	}
@@ -262,7 +265,7 @@ func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, vhdx string, size
 
 // GetNicMacAddress runs get-nic-mac-address.ps1 (returns ” when none).
 func (s *Service) GetNicMacAddress(ctx context.Context, vm, switchName string) (string, error) {
-	script, err := LoadScript("scripts/hyperv/get-nic-mac-address.ps1")
+	script, err := artifacts.Script("scripts/hyperv/get-nic-mac-address.ps1")
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +278,7 @@ func (s *Service) GetNicMacAddress(ctx context.Context, vm, switchName string) (
 
 // GetDefaultSwitchHostIP runs get-default-switch-host-ip.ps1.
 func (s *Service) GetDefaultSwitchHostIP(ctx context.Context) (string, error) {
-	script, err := LoadScript("scripts/hyperv/get-default-switch-host-ip.ps1")
+	script, err := artifacts.Script("scripts/hyperv/get-default-switch-host-ip.ps1")
 	if err != nil {
 		return "", err
 	}
@@ -288,7 +291,7 @@ func (s *Service) GetDefaultSwitchHostIP(ctx context.Context) (string, error) {
 
 // ConnectNic runs connect-nic-to-switch.ps1 <vm> <switch> (single-use).
 func (s *Service) ConnectNic(ctx context.Context, vm, switchName string) error {
-	script, err := LoadScript("scripts/hyperv/connect-nic-to-switch.ps1")
+	script, err := artifacts.Script("scripts/hyperv/connect-nic-to-switch.ps1")
 	if err != nil {
 		return err
 	}

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"asb/internal/hyperv"
+	"asb/internal/artifacts"
 	"asb/internal/state"
 )
 
@@ -36,7 +36,7 @@ type CreateVMOptions struct {
 // fixed memory, cpus, Secure Boot Off, cold NICs, Time Sync on, Start-VM +
 // bounded wait. Called ONCE per VM — a name collision fails loudly.
 func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOptions) error {
-	script, err := hyperv.LoadScript("scripts/hyperv/create-vm.ps1")
+	script, err := artifacts.Script("scripts/hyperv/create-vm.ps1")
 	if err != nil {
 		return err
 	}

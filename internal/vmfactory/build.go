@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"asb/internal/hyperv"
+	"asb/internal/artifacts"
 	"asb/internal/state"
 )
 
@@ -130,7 +130,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 		return fmt.Errorf("write seed ISO: %w", err)
 	}
 	// disk + machine + boot (one invocation; build-template.ps1 owns VHDX creation)
-	script, err := hyperv.LoadScript("scripts/hyperv/build-template.ps1")
+	script, err := artifacts.Script("scripts/hyperv/build-template.ps1")
 	if err != nil {
 		return err
 	}

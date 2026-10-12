@@ -91,13 +91,20 @@ func TestRealPwshSpacesAndQuotes(t *testing.T) {
 	}
 }
 
-func TestLoadScriptMissing(t *testing.T) {
-	_, err := LoadScript("scripts/hyperv/no-such-script.ps1")
+// P0: the hyperv service loads its scripts through the general artifacts
+// accessor (internal/artifacts.Script). With no artifact FS wired — the
+// state of this test binary; nothing calls artifacts.SetFS here — service
+// methods must fail LOUDLY naming the script, never run an empty body.
+// (Stronger than the old TestLoadScriptMissing: the exact loader error is
+// pinned, not just "some loud failure".)
+func TestServiceLoudWithoutArtifactFS(t *testing.T) {
+	s := NewService(NewRunner())
+	err := s.EnsureNetwork(context.Background(), "priv", "egress", "192.168.64.1", "192.168.64.0/24", "asb-nat")
 	if err == nil {
-		t.Fatal("expected loud error for missing script")
+		t.Fatal("expected loud loader error with no artifact FS wired")
 	}
-	if !strings.Contains(err.Error(), "no artifact loader wired") &&
-		!strings.Contains(err.Error(), "not found") {
+	if !strings.Contains(err.Error(), "ensure-network.ps1") ||
+		!strings.Contains(err.Error(), "no artifact loader wired") {
 		t.Errorf("unexpected error: %v", err)
 	}
 }

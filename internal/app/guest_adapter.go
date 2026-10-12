@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/artifacts"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 )
 
 // GuestAdapter implements create.GuestDeps + the runtime channel surface for
@@ -223,7 +223,7 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName string) erro
 		return err
 	}
 	defer c.Close()
-	body, err := hyperv.LoadScript("scripts/guest/finalize-template.sh")
+	body, err := artifacts.Script("scripts/guest/finalize-template.sh")
 	if err != nil {
 		return err
 	}
@@ -383,7 +383,7 @@ func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args .
 // carries the multi-statement body through the login shell; args ride
 // POSIX single quotes as positionals.
 func (g *GuestAdapter) pushScriptAs(ctx context.Context, asRoot bool, scriptName string, args ...string) (int, string, string, error) {
-	raw, err := hyperv.LoadScript(scriptName)
+	raw, err := artifacts.Script(scriptName)
 	if err != nil {
 		return 0, "", "", err
 	}
