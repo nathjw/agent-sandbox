@@ -11,6 +11,7 @@ import (
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
+	"asb/internal/libvirt"
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -139,6 +140,17 @@ func c2(o *CreateOrchestrator, names create.VMNames, octet int, sizing vmfactory
 	}
 }
 
+// mgmtNetworkNameFor resolves the management-network name the clone's NIC[0]
+// attaches to (linux-kvm plan §3): Hyper-V keeps the host's Default Switch;
+// libvirt clones attach to the asb-mgmt NAT network (the mgmtNetworkName
+// constant's exported twin). Unresolved providers keep the historical name.
+func mgmtNetworkNameFor(providerID string) string {
+	if providerID == providerLibvirt {
+		return libvirt.MgmtNetworkName
+	}
+	return "Default Switch"
+}
+
 // cloneSandbox clones + starts the sandbox VM (§vm-factory clone; sandbox
 // attaches the workspace VHDX).
 func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
@@ -150,11 +162,13 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tpl, err := vmfactory.TemplateVhdxFor(cx.o.Env.StateRoot, bi, state.ImageKeySandbox)
+	tpl, err := cx.o.factory.TemplatePathFor(bi, state.ImageKeySandbox)
 	if err != nil {
 		return err
 	}
-	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "sandbox.vhdx")
+	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux
+	// (linux-kvm plan §4), the sandbox dir itself on Windows (DiskRoot "").
+	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "sandbox.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
 	diskPath := cx.o.Env.WorkspaceVHDX(cx.input.ID)
@@ -168,7 +182,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		CPUs:         cx.sizing.CPUs,
 		PrivateSw:    cx.names.PrivateSw,
 	}, vmfactory.CreateVMOptions{
-		DefaultSwitch:     "Default Switch",
+		DefaultSwitch:     mgmtNetworkNameFor(providerIDOf(cx.o.Hyperv)),
 		WorkspaceDiskPath: diskPath,
 		WorkspaceDiskSize: cx.sizing.WorkspaceDiskBytes,
 	})
@@ -184,11 +198,11 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tpl, err := vmfactory.TemplateVhdxFor(cx.o.Env.StateRoot, bi, state.ImageKeyGateway)
+	tpl, err := cx.o.factory.TemplatePathFor(bi, state.ImageKeyGateway)
 	if err != nil {
 		return err
 	}
-	vhdx := filepath.Join(cx.o.Env.SandboxDir(cx.input.ID), "gateway.vhdx")
+	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "gateway.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	// a prior interrupted create may have left a clone VHDX for a DIFFERENT
 	// VM suffix; the fresh-suffix name owns the path now (§10 idempotent rerun)
@@ -203,7 +217,7 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 		CPUs:         cpus,
 		PrivateSw:    cx.names.PrivateSw,
 		ExtraSwitch:  []string{cx.names.EgressSw},
-	}, vmfactory.CreateVMOptions{DefaultSwitch: "Default Switch"})
+	}, vmfactory.CreateVMOptions{DefaultSwitch: mgmtNetworkNameFor(providerIDOf(cx.o.Hyperv))})
 }
 
 // ---- orchestration deps (wired lazily; nil until the full wiring lands) ----

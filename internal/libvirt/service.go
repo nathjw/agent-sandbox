@@ -44,8 +44,31 @@ const (
 )
 
 // mgmtNetworkName is the management NAT network with DHCP (plan §3 — the
-// Default Switch analog; it is the IP-discovery channel).
-const mgmtNetworkName = "asb-mgmt"
+// Default Switch analog; it is the IP-discovery channel). MgmtNetworkName is
+// its exported twin: the clone wiring's NIC[0] attach target on this backend
+// (the Hyper-V wiring keeps "Default Switch" — mgmtNetworkNameFor).
+const (
+	mgmtNetworkName = "asb-mgmt"
+	MgmtNetworkName = mgmtNetworkName
+)
+
+// PoolRoot is the libvirt DIR-POOL ROOT hosting asb's disk artefacts on
+// Linux (plan §4 storage note). The pool simply carries asb's existing
+// substructure — base/ (the verified cloud image), sandboxes/.templates/
+// (template disks + seed ISOs), sandboxes/<id>/ (clone disks) and
+// workspaces/ (workspace disks) — i.e. the SAME layout the Hyper-V backend
+// keeps under the state root, redirected here to dodge the classic
+// virt-aa-helper AppArmor "Cannot access storage file" failure for home-dir
+// paths (§9.2). ~/.asb remains the state/secrets/CA root; build-info and
+// every state record stay there — only DISK bytes live in the pool.
+//
+// DISK CONTENT NOTE (plan §5): disks keep their .vhdx NAMES on this backend
+// while their content is qcow2 — "qcow2 despite the suffix" is blessed by
+// the plan: content-driven tools (qemu-img, virsh) read the image header,
+// not the extension, and keeping the names leaves SweepTemplates /
+// referencedTemplateVhdxs / the build-info vocabulary byte-identical across
+// backends.
+const PoolRoot = "/var/lib/libvirt/asb"
 
 // kvmDevice is the accelerator check target (Probe). Var: tests point it at
 // a readable temp file — a real /dev/kvm cannot exist on the Windows dev

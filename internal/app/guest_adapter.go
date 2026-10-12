@@ -49,9 +49,17 @@ func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 // where the hostname IS the VM name).
 func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	// The mgmt DHCP lease renews after netplan applies (§04); KVP may lag the
-	// change — retry the resolve+dial a few times before giving up.
+	// change — retry the resolve+dial a few times before giving up. When the
+	// provider has NO management DNS suffix (libvirt: IP-only, plan §3) the
+	// resolver is the ONLY dial target — a bare VM name cannot resolve — so
+	// poll the resolver for the lease to appear instead (~45 s: a fresh
+	// clone's first DHCP and a post-netplan-apply lease renew both fit).
+	attempts := 3
+	if dnsSuffix() == "" {
+		attempts = 15
+	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		host, _ := g.dialTarget(g.VMName)
 		c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
 		if err == nil {

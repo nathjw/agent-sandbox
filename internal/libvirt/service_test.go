@@ -45,6 +45,16 @@ func main() {
 			_ = f.Close()
 		}
 	}
+	// LIBVIRT_TEST_CAPTURE_DEFINE copies the domain XML passed to the virsh
+	// define subcommand to the given path (the tempfile is removed by the
+	// caller, so this is the only way to assert the authored XML).
+	if p, ok := os.LookupEnv("LIBVIRT_TEST_CAPTURE_DEFINE"); ok {
+		if len(args) > 3 && args[0] == "-c" && args[2] == "define" {
+			if data, err := os.ReadFile(args[3]); err == nil {
+				_ = os.WriteFile(p, data, 0o644)
+			}
+		}
+	}
 	// LIBVIRT_TEST_FAIL_NTH fails exactly the Nth invocation (1-based,
 	// counted over the LIBVIRT_TEST_LOG line count, which this process has
 	// already appended to): scripted ONE-SHOT failures for retry/fallback

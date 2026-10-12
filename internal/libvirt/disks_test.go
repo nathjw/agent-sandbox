@@ -216,6 +216,63 @@ func TestEnsureWorkspaceDiskNextVdX(t *testing.T) {
 	}
 }
 
+// runningDomainFixture is domainFixture with an active-domain id attribute
+// (dumpxml of a RUNNING domain carries id='N'; an inactive one carries none
+// - the attribute domStateRunning keys off).
+func runningDomainFixture(t *testing.T, withCdrom bool, disks ...diskPair) string {
+	t.Helper()
+	return strings.Replace(domainFixture(t, withCdrom, disks...),
+		"<domain type='kvm'>", "<domain type='kvm' id='7'>", 1)
+}
+
+// TestEnsureWorkspaceDiskHotAttachWhenRunning: a RUNNING domain gets the
+// --live leg appended to the persistent --config attach (T5: the create
+// pipeline attaches the workspace disk to an already-started sandbox and
+// the in-guest prep runs in the SAME pipeline - a config-only attach would
+// leave the guest blind to its own data disk until reboot).
+func TestEnsureWorkspaceDiskHotAttachWhenRunning(t *testing.T) {
+	s := stubService(t)
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "workspaces", "ws.qcow2")
+	existingFile(t, ws)
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_DUMPXML", stubFile(t, "dom.xml",
+		runningDomainFixture(t, false, diskPair{"vda", filepath.Join(dir, "sys.qcow2")})))
+
+	if err := s.EnsureWorkspaceDisk(context.Background(), "asb-sbx-x", ws, 100<<30); err != nil {
+		t.Fatalf("EnsureWorkspaceDisk: %v", err)
+	}
+	lines := readLog(t, logPath)
+	if len(lines) != 2 { // existing file: no create - dumpxml + attach
+		t.Fatalf("want dumpxml+attach, got %d: %v", len(lines), lines)
+	}
+	if want := "-c qemu:///system attach-disk asb-sbx-x " + ws + " vdb --config --subdriver qcow2 --targetbus virtio --live"; lines[1] != want {
+		t.Errorf("hot-attach argv = %q, want --config + --live: %q", lines[1], want)
+	}
+}
+
+// TestEnsureWorkspaceDiskIdempotentNoOpWhenRunning: the already-attached
+// no-op holds for an ACTIVE domain too - a rerun against the running VM
+// must not re-attach (the T5 hot-attach leg never bypasses idempotency).
+func TestEnsureWorkspaceDiskIdempotentNoOpWhenRunning(t *testing.T) {
+	s := stubService(t)
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "workspaces", "ws.qcow2")
+	existingFile(t, ws)
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_DUMPXML", stubFile(t, "dom.xml",
+		runningDomainFixture(t, false, diskPair{"vda", filepath.Join(dir, "sys.qcow2")}, diskPair{"vdb", ws})))
+
+	if err := s.EnsureWorkspaceDisk(context.Background(), "asb-sbx-x", ws, 100<<30); err != nil {
+		t.Fatalf("EnsureWorkspaceDisk: %v", err)
+	}
+	if lines := readLog(t, logPath); len(lines) != 1 || !strings.Contains(lines[0], " dumpxml ") {
+		t.Errorf("already-attached running domain must be a dumpxml-only no-op: %v", lines)
+	}
+}
+
 // TestEnsureWorkspaceDiskMissingVMSurfaces: dumpxml's not-found surfaces —
 // never a silent create-without-attach against a nonexistent VM.
 func TestEnsureWorkspaceDiskMissingVMSurfaces(t *testing.T) {

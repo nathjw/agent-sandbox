@@ -26,7 +26,7 @@ import (
 // missing/detached clone VHDX is absent from the result and must not fail
 // the whole batch.
 func referencedTemplateVhdxs(ctx context.Context, b *Builder) (map[string]bool, error) {
-	sandboxesDir := filepath.Dir(TemplateDir(b.StateRoot)) // <stateRoot>/sandboxes
+	sandboxesDir := filepath.Dir(TemplateDir(b.diskRoot())) // <diskRoot>/sandboxes
 	entries, err := os.ReadDir(sandboxesDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -111,12 +111,12 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 	// clone-referenced parent.
 	protected := map[string]bool{}
 	for liveName := range current {
-		protected[strings.ToLower(filepath.Join(TemplateDir(b.StateRoot), liveName+".vhdx"))] = true
+		protected[strings.ToLower(filepath.Join(TemplateDir(b.diskRoot()), liveName+".vhdx"))] = true
 	}
 	for parent := range refs {
 		protected[parent] = true
 	}
-	tplDir := TemplateDir(b.StateRoot)
+	tplDir := TemplateDir(b.diskRoot())
 	entries, err := os.ReadDir(tplDir)
 	if err != nil {
 		if os.IsNotExist(err) {

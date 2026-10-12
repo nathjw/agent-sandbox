@@ -107,3 +107,62 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
+
+// TestExpandTemplatePinnedLibvirtHashes pins the libvirt renders' content
+// hashes (the T5 mirror of the Hyper-V pin: the linux-kvm backend's
+// rendered user-data — including the net.ifnames=0 grub drop-in and the
+// update-grub runcmd — must not drift silently). If one of these fails
+// after a DELIBERATE template change, re-derive the hash with the same
+// dummy key and update it consciously: the libvirt behaviour changed.
+func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
+	root := asb.ArtifactFS()
+	for key, want := range map[string]string{
+		state.ImageKeySandbox: "5d6c76196c95a072dac4e9371501727828454fcd2c7760771f9a112dd2d1b8f0",
+		state.ImageKeyGateway: "20c59e6db608e675eebab9c239db37b09d3e96bf851cb19e3a0ea5005461e13f",
+	} {
+		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if hash != want {
+			t.Errorf("%s libvirt content hash drifted:\n got %s\nwant %s\n(this is the T5 byte-identity pin - if the libvirt render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
+		}
+	}
+}
+
+// TestLibvirtFragmentNICNaming asserts the T5 NIC-naming story end to end:
+// the libvirt render bakes the net.ifnames=0 grub drop-in (write_files) AND
+// the update-grub regeneration (runcmd) — the pair that pins ethN guest
+// naming so the clone-stable netplan (matched by name "eth0") applies —
+// while the HYPER-V render carries NEITHER (the fragments are
+// provider-scoped includes; hv_netvsc is eth0 by construction).
+func TestLibvirtFragmentNICNaming(t *testing.T) {
+	root := asb.ArtifactFS()
+	for key, tpl := range map[string]string{
+		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
+		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
+	} {
+		libvirtRendered, _, err := ExpandTemplate(root, key, tpl, proofPubkey, "libvirt")
+		if err != nil {
+			t.Fatalf("%s[libvirt]: %v", tpl, err)
+		}
+		for _, want := range []string{
+			"/etc/default/grub.d/99-asb-eth-name.cfg",
+			"net.ifnames=0",
+			"update-grub",
+		} {
+			if !strings.Contains(libvirtRendered, want) {
+				t.Errorf("%s[libvirt]: missing NIC-naming content %q", tpl, want)
+			}
+		}
+		hypervRendered, _, err := ExpandTemplate(root, key, tpl, proofPubkey, "hyperv")
+		if err != nil {
+			t.Fatalf("%s[hyperv]: %v", tpl, err)
+		}
+		for _, banned := range []string{"net.ifnames=0", "99-asb-eth-name.cfg", "update-grub"} {
+			if strings.Contains(hypervRendered, banned) {
+				t.Errorf("%s[hyperv]: must NOT contain libvirt NIC-naming content %q", tpl, banned)
+			}
+		}
+	}
+}

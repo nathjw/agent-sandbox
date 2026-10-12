@@ -113,14 +113,14 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 	if liveName == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(TemplateDir(b.StateRoot), liveName+".vhdx"))
+	_, err := os.Stat(filepath.Join(TemplateDir(b.diskRoot()), liveName+".vhdx"))
 	return err == nil
 }
 
 // buildOne builds ONE template (§vm-factory 3 render→…→stop + build-info).
 func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *state.BuildInfo) error {
 	liveName := imageBaseNames[key] + "-" + NewSuffix()
-	tplDir := TemplateDir(b.StateRoot)
+	tplDir := TemplateDir(b.diskRoot())
 	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
 	isoPath := filepath.Join(tplDir, liveName+"-seed.iso")
 	sizeBytes, memoryBytes, cpus := imageSizing(key)
@@ -190,7 +190,7 @@ func (b *Builder) failTemplate(key, liveName string, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	_ = b.Hyperv.DestroyVM(ctx, liveName)
-	_ = RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
+	_ = RemoveFile(TemplateDir(b.diskRoot()), liveName+".vhdx")
 	return &TemplateBuildFailed{Role: key, LiveName: liveName, Cause: cause}
 }
 
@@ -213,7 +213,7 @@ func (b *Builder) deleteTemplateVM(ctx context.Context, liveName string) error {
 	if err := b.Hyperv.DestroyVM(ctx, liveName); err != nil {
 		return err
 	}
-	return RemoveFile(TemplateDir(b.StateRoot), liveName+".vhdx")
+	return RemoveFile(TemplateDir(b.diskRoot()), liveName+".vhdx")
 }
 
 // waitVMIP polls Get-VMNetworkAdapter.IPAddresses for an IPv4 (§03 3f).
@@ -270,11 +270,23 @@ func (b *Builder) TemplateVhdx(key string) string {
 	if err != nil {
 		return ""
 	}
-	p, err := TemplateVhdxFor(b.StateRoot, bi, key)
+	p, err := b.TemplatePathFor(bi, key)
 	if err != nil {
 		return ""
 	}
 	return p
+}
+
+// TemplatePathFor resolves the live template disk path for one image key
+// from the given build-info (the clone steps' resolver, disk-root aware:
+// build-info may be loaded from the state root while the DISK it names
+// lives under DiskRoot).
+func (b *Builder) TemplatePathFor(bi *state.BuildInfo, key string) (string, error) {
+	info := bi.Get(key)
+	if info == nil || info.TemplateVmName == "" {
+		return "", fmt.Errorf("no template built for %q — run 'asb build' first", key)
+	}
+	return filepath.Join(TemplateDir(b.diskRoot()), info.TemplateVmName+".vhdx"), nil
 }
 
 // BuildWithGuests is Build with an explicit guest-deps wiring (vm build verb).

@@ -1,3 +1,10 @@
 # libvirt guest agent: enable the unit (the package postinst enables it too,
 # but the explicit enable keeps provider parity with the Hyper-V runcmd).
 - 'systemctl enable --now qemu-guest-agent.service'
+# NIC NAMING: regenerate grub.cfg so the 99-asb-eth-name.cfg drop-in baked by
+# write-files (net.ifnames=0) lands in the boot config the clones inherit.
+# Template-build only — runcmd never runs on seedless clones, which is the
+# point: the file must already be IN the baked grub.cfg. Fail loudly: an
+# unregenerated grub means every clone's mgmt netplan matches nothing (no SSH
+# channel).
+- 'update-grub'

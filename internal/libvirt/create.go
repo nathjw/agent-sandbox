@@ -34,7 +34,25 @@ import (
 // contract, create-vm.ps1 note): a name collision means the caller's state
 // is wrong, and `virsh define` fails loudly on the duplicate name; that
 // error propagates verbatim.
+//
+// Template-build parity (SeedISO set): the Hyper-V build-template.ps1 pins
+// ONE Default-Switch NIC inside the script ("spec.NICs are not passed
+// there"), so a spec with NO NICs gets the mgmt plane here — the DHCP
+// channel the ssh-wait/cloud-init sequence rides — and the mgmt NETWORK is
+// ensured (idempotent define/start) before the define: a template build runs
+// before create's EnsureNetwork step, and a domain referencing an undefined
+// network fails at define time. Clone specs (SeedISO == "") are untouched —
+// the create pipeline's network step has already ensured every plane they
+// reference, so their spawn sequence stays byte-identical.
 func (s *Service) CreateVM(ctx context.Context, spec virt.VMSpec) error {
+	if spec.SeedISO != "" {
+		if len(spec.NICs) == 0 {
+			spec.NICs = []virt.NICSpec{{Network: mgmtNetworkName}}
+		}
+		if err := s.ensureNetwork(ctx, mgmtNetworkName, mustMgmtNetworkXML(), true); err != nil {
+			return fmt.Errorf("ensure management network for %s: %w", spec.Name, err)
+		}
+	}
 	if err := s.guardGrowOnly(ctx, spec); err != nil {
 		return err
 	}
@@ -125,13 +143,25 @@ func (s *Service) define(ctx context.Context, name, xml string) error {
 //     boot-firmware row: cloud images boot fine, no Secure Boot to disable);
 //   - FIXED memory (spec.MemoryBytes bytes, unit=b) + vcpus — "what you set
 //     is what the VM gets" (dynamic memory off is the libvirt default);
+//   - <cpu mode='host-passthrough'/>: libvirt's default model is qemu64 — a
+//     Pentium-era feature set (no SSE4.2/POPCNT/AVX) — on which modern
+//     static binaries (bun/claude installer) BUSY-SPIN. The Hyper-V backend
+//     exposes host CPU features by construction; host-passthrough is the
+//     libvirt parity (local VMs — no live-migration portability concern);
 //   - <on_reboot>restart</on_reboot> (§4 row);
 //   - the system disk = spec.DiskPath on virtio (target vda);
 //   - the seed ISO as a SATA cdrom (target sda) iff spec.SeedISO != ""
 //     (template build vs seedless clone dispatch, §vm-factory);
 //   - NICs from spec.NICs IN ORDER with deterministic MACs (role index =
-//     slice index) and the virtio model;
+//     slice index) and the virtio model — plus the ethN GUEST naming scheme
+//     via the cloud-init libvirt fragments (net.ifnames=0 baked into grub at
+//     template-build time: the clone-stable netplan matches the name "eth0",
+//     Hyper-V's hv_netvsc default; virtio would otherwise land as ensX);
 //   - serial + console on pty (the SSH/console channel);
+//   - the qemu guest-agent virtio channel (org.qemu.guest_agent.0) — the
+//     device the packaged qemu-guest-agent unit binds to; without it the
+//     agent has nothing to open and the finalize-template assertion
+//     (GuestAgentPackage) fails with systemctl's exit 3 (inactive);
 //   - NOTHING else: no spice graphics, no USB controller/redirection, no
 //     tablet — §9.7 (unused devices are QEMU CVE surface) and the §4 row.
 func buildDomainXML(spec virt.VMSpec) (string, error) {
@@ -177,6 +207,7 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 			APIC: &libvirtxml.DomainFeatureAPIC{},
 		},
 		OnReboot: "restart",
+		CPU:      &libvirtxml.DomainCPU{Mode: "host-passthrough"},
 		Devices: &libvirtxml.DomainDeviceList{
 			Disks:      disks,
 			Interfaces: interfaces,
@@ -187,6 +218,12 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 			Consoles: []libvirtxml.DomainConsole{{
 				Source: &libvirtxml.DomainChardevSource{Pty: &libvirtxml.DomainChardevSourcePty{}},
 				Target: &libvirtxml.DomainConsoleTarget{Type: "serial", Port: &zero},
+			}},
+			Channels: []libvirtxml.DomainChannel{{
+				Source: &libvirtxml.DomainChardevSource{UNIX: &libvirtxml.DomainChardevSourceUNIX{}},
+				Target: &libvirtxml.DomainChannelTarget{
+					VirtIO: &libvirtxml.DomainChannelTargetVirtIO{Name: "org.qemu.guest_agent.0"},
+				},
 			}},
 		},
 	}

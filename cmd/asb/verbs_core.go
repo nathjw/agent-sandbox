@@ -136,6 +136,7 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	return &vmfactory.Builder{
 		Hyperv:       svc,
 		StateRoot:    env.StateRoot,
+		DiskRoot:     env.DiskRoot,
 		ArtifactsFS:  app.Artifacts(),
 		Version:      cli.Version(),
 		HostPubkey:   pub,
@@ -144,8 +145,15 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	}
 }
 
+// baseVhdxPath is the base disk's location: the disk root's base/ — the
+// state root on Windows, the libvirt pool on Linux (the two compositions
+// must stay consistent with vmfactory EnsureBaseImage's BaseImagePaths).
 func baseVhdxPath(env *app.Env) string {
-	return filepath.Join(env.StateRoot, "base", vmfactory.BaseImageName)
+	root := env.StateRoot
+	if env.DiskRoot != "" {
+		root = env.DiskRoot
+	}
+	return filepath.Join(root, "base", vmfactory.BaseImageName)
 }
 
 func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }

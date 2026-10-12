@@ -1,2 +1,18 @@
 # libvirt: no guest-agent write_files drop-in (qemu-guest-agent's packaged
 # unit needs no restart-policy override; the slot exists for providers that do).
+#
+# NIC NAMING (linux-kvm plan §3): the clone-stable netplan baked below in the
+# shared template matches the management NIC by NAME "eth0" (clones have
+# different MACs, so the mgmt match must be name-based — §vm-factory). The
+# Hyper-V backend's hv_netvsc NICs are eth0 by construction; libvirt's virtio
+# NICs on q35 get predictable names (ensX) and would never match. Pin the
+# ethN scheme in grub so the baked file matches on every clone (eth0 = NIC[0]
+# = mgmt, the spec.NICs order; the pushed privnet/egress netplans are
+# MAC-matched and naming-agnostic). runcmd regenerates grub.cfg once, at
+# template-build time — clones boot the regenerated config (runcmd does not
+# run on clones, seedless).
+- path: /etc/default/grub.d/99-asb-eth-name.cfg
+  permissions: "0644"
+  owner: root:root
+  content: |
+    GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT net.ifnames=0"

@@ -82,12 +82,16 @@ func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 //  2. `virsh dumpxml <vm>` decides attach vs no-op: a disk whose source
 //     file is already the SAME host path means fully done (idempotent);
 //     a missing VM errors — dumpxml's not-found surfaces verbatim;
-//  3. otherwise `virsh attach-disk <vm> <path> <target> --config
-//     --subdriver qcow2 --targetbus virtio` — virtio-blk per plan §4 (the
+//  3. otherwise `virsh attach-disk <vm> <path> <target>` with --config
+//     (the persistent config carries it across boots) PLUS --live when the
+//     domain is RUNNING: create attaches the workspace disk to an already-
+//     started sandbox and the in-guest prep (prepare-disks.sh growpart on
+//     vdb) runs in the SAME pipeline — a config-only attach on an active
+//     domain would leave the guest blind to its own data disk until reboot.
+//     --subdriver qcow2 --targetbus virtio — virtio-blk per plan §4 (the
 //     virt.Provider comment says "SCSI-attached", which is the Hyper-V
-//     flavour; the §4 map's virtio-blk is what libvirt realises), --config
-//     so the persistent config carries it (cold attach), target = the next
-//     free vdX letter from the XML (nextVirtioTarget).
+//     flavour; the §4 map's virtio-blk is what libvirt realises), target =
+//     the next free vdX letter from the XML (nextVirtioTarget).
 func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, path string, sizeBytes int64) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if _, err := s.qemuImg(ctx, "create", "-f", "qcow2",
@@ -115,11 +119,29 @@ func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, path string, size
 	if err != nil {
 		return err
 	}
-	if _, err := s.runner.Run(ctx, "attach-disk", vm, path, target,
-		"--config", "--subdriver", "qcow2", "--targetbus", "virtio"); err != nil {
+	args := []string{"attach-disk", vm, path, target, "--config", "--subdriver", "qcow2", "--targetbus", "virtio"}
+	if domStateRunning(out) {
+		// hot-attach leg: the running guest sees the disk immediately (the
+		// --config leg above already persisted it for future boots)
+		args = append(args, "--live")
+	}
+	if _, err := s.runner.Run(ctx, args...); err != nil {
 		return fmt.Errorf("attach workspace disk %s to %s: %w", path, vm, err)
 	}
 	return nil
+}
+
+// domStateRunning reports whether a dumpxml document describes an ACTIVE
+// domain (<domain type=… id='N'> — the id attribute is present iff running;
+// an inactive domain's dump carries no id). A parse ambiguity is treated as
+// inactive: the caller's --config-only attach is always safe, the extra
+// --live is merely an optimisation.
+func domStateRunning(domXML string) bool {
+	var dom libvirtxml.Domain
+	if err := dom.Unmarshal(domXML); err != nil {
+		return false
+	}
+	return dom.ID != nil && *dom.ID > 0
 }
 
 // domainHasDiskFile reports whether the domain already carries a file-backed

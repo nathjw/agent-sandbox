@@ -10,6 +10,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +185,20 @@ func TestBuildDomainXML(t *testing.T) {
 		t.Errorf("console wrong: %+v", dom.Devices.Consoles)
 	}
 
+	// host-passthrough CPU (T5: libvirt's default qemu64 model lacks the
+	// feature set modern static binaries need; Hyper-V exposes host features
+	// by construction - this is the parity element) and the qemu guest-agent
+	// virtio channel (the device the packaged qemu-guest-agent unit binds to
+	// - without it the finalize-template assertion fails with systemctl 3).
+	if dom.CPU == nil || dom.CPU.Mode != "host-passthrough" {
+		t.Errorf("cpu mode wrong: %+v (want host-passthrough)", dom.CPU)
+	}
+	if len(dom.Devices.Channels) != 1 || dom.Devices.Channels[0].Target == nil ||
+		dom.Devices.Channels[0].Target.VirtIO == nil ||
+		dom.Devices.Channels[0].Target.VirtIO.Name != "org.qemu.guest_agent.0" {
+		t.Errorf("guest-agent channel wrong: %+v", dom.Devices.Channels)
+	}
+
 	// §9.7: no spice graphics, no USB redirection, no tablet, no nvram device
 	if len(dom.Devices.Graphics) != 0 {
 		t.Errorf("graphics must be absent (§9.7), got %+v", dom.Devices.Graphics)
@@ -223,6 +239,18 @@ func TestBuildDomainXMLSeedISO(t *testing.T) {
 	}
 	if cd.ReadOnly == nil {
 		t.Error("cdrom must be readonly")
+	}
+
+	// the template path carries the SAME load-bearing elements as the clone
+	// (asserted on both spec shapes): host-passthrough CPU + guest-agent
+	// channel - the finalize-template sequence depends on both.
+	if dom.CPU == nil || dom.CPU.Mode != "host-passthrough" {
+		t.Errorf("cpu mode wrong: %+v (want host-passthrough)", dom.CPU)
+	}
+	if len(dom.Devices.Channels) != 1 || dom.Devices.Channels[0].Target == nil ||
+		dom.Devices.Channels[0].Target.VirtIO == nil ||
+		dom.Devices.Channels[0].Target.VirtIO.Name != "org.qemu.guest_agent.0" {
+		t.Errorf("guest-agent channel wrong: %+v", dom.Devices.Channels)
 	}
 }
 
@@ -331,4 +359,137 @@ func mustXML(t *testing.T, spec virt.VMSpec) string {
 		t.Fatalf("buildDomainXML: %v", err)
 	}
 	return xml
+}
+
+// templateSpec is the build-template shape the vmfactory authors (build.go):
+// base-disk overlay + seed ISO + NO NICs (the Hyper-V build-template.ps1
+// pins the Default-Switch NIC inside the script, so the spec never carries
+// one - the libvirt backend must add the mgmt plane itself).
+func templateSpec() virt.VMSpec {
+	spec := testSpec()
+	spec.SeedISO = "/var/lib/libvirt/asb/sandboxes/.templates/asb-sbx-template-abc-seed.iso"
+	spec.NICs = nil
+	return spec
+}
+
+// TestCreateVMTemplateBuildAddsMgmtNIC pins the SeedISO-and-no-NICs auto-NIC
+// (T5 template-build parity): the mgmt NETWORK is ensured (net-info absent
+// leg: net-define + net-autostart + net-start) BEFORE the define - a domain
+// referencing an undefined network fails at define time - and the defined
+// domain carries exactly ONE interface, on asb-mgmt, with the role-0
+// deterministic MAC (the DHCP channel WaitSSH/WaitCloudInit ride).
+func TestCreateVMTemplateBuildAddsMgmtNIC(t *testing.T) {
+	s := stubService(t)
+	spec := templateSpec()
+
+	logPath := stubLog(t)
+	capture := filepath.Join(t.TempDir(), "defined.xml")
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_CAPTURE_DEFINE", capture)
+	t.Setenv("LIBVIRT_TEST_FAIL", "net-info")
+	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: Network not found: no network with matching name 'asb-mgmt'")
+	t.Setenv("LIBVIRT_TEST_QEMUINFO", stubFile(t, "info.json",
+		`{"virtual-size": 10737418240, "filename": "parent.qcow2", "format": "qcow2"}`))
+	t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "state.txt", "running\n"))
+	spec.StartTimeout = 5 * time.Second
+
+	if err := s.CreateVM(context.Background(), spec); err != nil {
+		t.Fatalf("CreateVM: %v", err)
+	}
+	lines := readLog(t, logPath)
+	if len(lines) != 9 {
+		t.Fatalf("expected 9 invocations (net-info, net-define, net-autostart, net-start, info, create, define, start, domstate), got %d: %v", len(lines), lines)
+	}
+	if lines[0] != "-c qemu:///system net-info asb-mgmt" {
+		t.Errorf("net probe argv = %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "-c qemu:///system net-define ") {
+		t.Errorf("net define argv = %q", lines[1])
+	}
+	if lines[2] != "-c qemu:///system net-autostart asb-mgmt" {
+		t.Errorf("net-autostart argv = %q", lines[2])
+	}
+	if lines[3] != "-c qemu:///system net-start asb-mgmt" {
+		t.Errorf("net-start argv = %q", lines[3])
+	}
+	if want := "info --output=json " + spec.SourceDisk; lines[4] != want {
+		t.Errorf("guard argv = %q, want %q", lines[4], want)
+	}
+	if !strings.HasPrefix(lines[6], "-c qemu:///system define ") {
+		t.Errorf("define argv = %q", lines[6])
+	}
+
+	// the defined domain: exactly one NIC - the mgmt plane, role-0 MAC.
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatalf("captured define XML: %v", err)
+	}
+	var dom libvirtxml.Domain
+	if err := dom.Unmarshal(string(raw)); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(dom.Devices.Interfaces) != 1 {
+		t.Fatalf("want 1 auto-added interface, got %d: %+v", len(dom.Devices.Interfaces), dom.Devices.Interfaces)
+	}
+	nic := dom.Devices.Interfaces[0]
+	if nic.Source == nil || nic.Source.Network == nil || nic.Source.Network.Network != mgmtNetworkName {
+		t.Errorf("auto NIC source wrong: %+v (want network %s)", nic.Source, mgmtNetworkName)
+	}
+	if nic.MAC == nil || nic.MAC.Address != deterministicMAC(spec.Name, 0) {
+		t.Errorf("auto NIC MAC wrong: %+v (want %s)", nic.MAC, deterministicMAC(spec.Name, 0))
+	}
+	// the seed ISO rides the auto-NIC spec too (the cdrom shape).
+	found := false
+	for _, d := range dom.Devices.Disks {
+		if d.Device == "cdrom" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("seed cdrom missing from the template-build domain")
+	}
+}
+
+// TestCreateVMTemplateBuildKeepsExplicitNICs: a SeedISO spec that DOES
+// carry NICs is authored verbatim (no silent append) - the auto-add is a
+// default, not a merge - and the mgmt network is still ensured first.
+func TestCreateVMTemplateBuildKeepsExplicitNICs(t *testing.T) {
+	s := stubService(t)
+	spec := templateSpec()
+	spec.NICs = []virt.NICSpec{{Network: "asb-mgmt"}, {Network: "asb-priv-7"}}
+
+	logPath := stubLog(t)
+	capture := filepath.Join(t.TempDir(), "defined.xml")
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_CAPTURE_DEFINE", capture)
+	t.Setenv("LIBVIRT_TEST_FAIL", "net-info")
+	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: Network not found: no network with matching name 'asb-mgmt'")
+	t.Setenv("LIBVIRT_TEST_QEMUINFO", stubFile(t, "info.json", `{"virtual-size": 10737418240}`))
+	t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "state.txt", "running\n"))
+	spec.StartTimeout = 5 * time.Second
+
+	if err := s.CreateVM(context.Background(), spec); err != nil {
+		t.Fatalf("CreateVM: %v", err)
+	}
+	lines := readLog(t, logPath)
+	if len(lines) != 9 {
+		t.Fatalf("expected 9 invocations, got %d: %v", len(lines), lines)
+	}
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatalf("captured define XML: %v", err)
+	}
+	var dom libvirtxml.Domain
+	if err := dom.Unmarshal(string(raw)); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(dom.Devices.Interfaces) != 2 {
+		t.Fatalf("want the 2 explicit interfaces verbatim, got %d", len(dom.Devices.Interfaces))
+	}
+	for i, want := range spec.NICs {
+		if dom.Devices.Interfaces[i].Source.Network.Network != want.Network {
+			t.Errorf("interface %d = %q, want %q (verbatim NIC order)",
+				i, dom.Devices.Interfaces[i].Source.Network.Network, want.Network)
+		}
+	}
 }

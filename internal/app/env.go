@@ -27,8 +27,13 @@ import (
 // Env is the resolved per-invocation environment.
 type Env struct {
 	StateRoot string
-	Debug     bool
-	Console   *cli.Console
+	// DiskRoot is where DISK bytes live on Linux (linux-kvm plan §4 storage
+	// note): the libvirt dir-pool root hosting base/, sandboxes/<id>/ clone
+	// disks and workspaces/ — state/secrets/CA/build-info stay in StateRoot.
+	// "" = disks ride StateRoot (the Hyper-V/Windows layout, byte-identical).
+	DiskRoot string
+	Debug    bool
+	Console  *cli.Console
 }
 
 // ResolveEnv applies the debug surface (§23): ASB_STATE_ROOT override,
@@ -46,21 +51,44 @@ func ResolveEnv(debugFlag bool) *Env {
 	globalEnvStateRoot = root
 	c := cli.NewConsole()
 	c.SetDebug(debug)
-	return &Env{StateRoot: root, Debug: debug, Console: c}
+	// Disk-root split (linux-kvm plan §4): on Linux every disk byte lives in
+	// the asb libvirt dir pool (AppArmor's virt-aa-helper denies home-dir
+	// disk paths, §9.2); Windows keeps the state-root layout byte-identical.
+	// Linux has exactly one backend (libvirt — resolveProviderNameFor), so
+	// the host OS alone decides this.
+	var diskRoot string
+	if runtime.GOOS == "linux" {
+		diskRoot = libvirt.PoolRoot
+	}
+	return &Env{StateRoot: root, DiskRoot: diskRoot, Debug: debug, Console: c}
 }
 
-// GuardPlatform enforces Windows-only (§overview: every verb exits early,
-// code 3).
+// GuardPlatform enforces the host-OS support matrix (§overview): Windows was
+// the only host pre-abstraction; the Linux (KVM/libvirt) backend now shares
+// the verb surface (linux-kvm plan §10 M3+). Any other host OS still refuses
+// with the platform exit code. Windows behaviour is unchanged.
 func GuardPlatform() error {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		return fmt.Errorf("%w (this host is %s)", cli.PlatformError, runtime.GOOS)
 	}
 	return nil
 }
 
 // SandboxDir / state paths (§constants configuration file names).
+// SandboxDir carries the sandbox's STATE (state.json) and — on Windows where
+// DiskRoot is empty — its disks too. SandboxDiskDir is the DISK-side
+// directory: the pool's sandboxes/<id> on Linux, the same dir on Windows.
 func (e *Env) SandboxDir(id string) string { return filepath.Join(e.StateRoot, "sandboxes", id) }
+func (e *Env) SandboxDiskDir(id string) string {
+	if e.DiskRoot == "" {
+		return e.SandboxDir(id)
+	}
+	return filepath.Join(e.DiskRoot, "sandboxes", id)
+}
 func (e *Env) WorkspaceVHDX(id string) string {
+	if e.DiskRoot != "" {
+		return filepath.Join(e.DiskRoot, "workspaces", id+".vhdx")
+	}
 	return filepath.Join(e.StateRoot, "workspaces", id+".vhdx")
 }
 func (e *Env) CADir(id string) string { return filepath.Join(e.StateRoot, "ca", id) }
@@ -168,6 +196,30 @@ func (e *Env) ProbeVMRuntime() error {
 	if err := e.constructProvider(name).Probe(context.Background()); err != nil {
 		_ = os.Remove(e.VMRuntimeMarkerPath())
 		return err
+	}
+	// Disk-root first-use check (linux-kvm plan §4 storage note): the pool
+	// root must exist and be writable by the invoking user — libvirt manages
+	// DAC for qemu AT START, but the CLI itself creates template/clone/
+	// workspace files there. A missing root means the installer never ran.
+	if e.DiskRoot != "" {
+		fi, err := os.Stat(e.DiskRoot)
+		if err != nil || !fi.IsDir() {
+			_ = os.Remove(e.VMRuntimeMarkerPath())
+			return fmt.Errorf("asb disk pool root %s is missing — run the installer (install.sh creates the libvirt 'asb' dir pool) or create it with: sudo mkdir -p %s && sudo chown $(id -un): %s",
+				e.DiskRoot, e.DiskRoot, e.DiskRoot)
+		}
+		// writability probe: create+remove a dot-file (portable — the pool
+		// tree is chowned to the invoking user; libvirt re-owns files for
+		// qemu at VM start)
+		probe := filepath.Join(e.DiskRoot, ".asb-probe")
+		f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = os.Remove(e.VMRuntimeMarkerPath())
+			return fmt.Errorf("asb disk pool root %s is not writable by the invoking user — chown the pool tree to your user (libvirt re-owns files for qemu at VM start): %w",
+				e.DiskRoot, err)
+		}
+		_ = f.Close()
+		_ = os.Remove(probe)
 	}
 	marker := `{"provider":"` + name + "\"}\n"
 	if err := os.WriteFile(e.VMRuntimeMarkerPath(), []byte(marker), 0o600); err != nil {
@@ -352,6 +404,11 @@ func newLibvirtService(e *Env) *libvirt.Service {
 	if e.Debug {
 		r.DebugLog = func(line string) { invLogLine(e, line) }
 	}
+	// the embedded-artifact loader (guest scripts: finalize-template.sh,
+	// apply-egress-masquerade.sh, …) — the hyperv wiring sets it in
+	// newHypervService; the libvirt path needs the same (a template build's
+	// finalize runs the embedded script through the in-process channel).
+	artifacts.SetFS(asbArtifacts())
 	return libvirt.NewService(r)
 }
 

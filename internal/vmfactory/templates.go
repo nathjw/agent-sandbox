@@ -34,8 +34,15 @@ type Builder struct {
 	// Hyperv is the backend provider (virt.Provider — wired from
 	// env.VMRuntime() since P2; vmfactory never touches PowerShell — no
 	// Runner(), no inline scripts).
-	Hyperv       virt.Provider
-	StateRoot    string
+	Hyperv    virt.Provider
+	StateRoot string
+	// DiskRoot is where DISK artefacts live (base image, template disks,
+	// seed ISOs, and the clone-parent guard root): the libvirt dir-pool root
+	// on Linux (libvirt.PoolRoot — plan §4 storage note; the state root
+	// stays under home for state/secrets/CA). "" = disks ride StateRoot —
+	// the Hyper-V/Windows layout, byte-identical. build-info and every state
+	// metadata ALWAYS stay in StateRoot either way.
+	DiskRoot     string
 	ArtifactsFS  fs.FS
 	Version      string
 	SSHKey       GuestDeps // guest channel dependency surface (below)
@@ -44,6 +51,15 @@ type Builder struct {
 	// Status (optional) receives one progress line per base-image step
 	// (download %, convert, verify). Nil = silent.
 	Status func(string)
+}
+
+// diskRoot resolves the disk root: DiskRoot when wired, else StateRoot (the
+// legacy layout every Hyper-V caller keeps).
+func (b *Builder) diskRoot() string {
+	if b.DiskRoot != "" {
+		return b.DiskRoot
+	}
+	return b.StateRoot
 }
 
 // ProviderID resolves the backend identifier for the P4 two-stage render

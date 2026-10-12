@@ -55,10 +55,11 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		if err := svc.TeardownSandbox(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name, st.VMS.VSwitch, 120); err != nil && !opts.Force {
 			return fmt.Errorf("teardown: %w", err)
 		}
-		// clone VHDXs (template-parent guarded)
-		f := &vmfactory.Builder{StateRoot: env.StateRoot, Hyperv: svc}
+		// clone VHDXs (template-parent guarded). The builder carries the
+		// disk root so the parent guard reads the pool's .templates on Linux.
+		f := &vmfactory.Builder{StateRoot: env.StateRoot, DiskRoot: env.DiskRoot, Hyperv: svc}
 		for _, vhdx := range []string{"sandbox.vhdx", "gateway.vhdx"} {
-			p := filepath.Join(env.SandboxDir(id), vhdx)
+			p := filepath.Join(env.SandboxDiskDir(id), vhdx)
 			if err := f.DeleteCloneVhdx(ctx, p); err != nil && !opts.Force {
 				return fmt.Errorf("delete %s: %w", vhdx, err)
 			}
@@ -79,8 +80,8 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		if err := teardownOrphanVMs(ctx, svc, id); err != nil && !opts.Force {
 			return err
 		}
-		f := &vmfactory.Builder{StateRoot: env.StateRoot, Hyperv: svc}
-		entries, _ := os.ReadDir(env.SandboxDir(id))
+		f := &vmfactory.Builder{StateRoot: env.StateRoot, DiskRoot: env.DiskRoot, Hyperv: svc}
+		entries, _ := os.ReadDir(env.SandboxDiskDir(id))
 		for _, e := range entries {
 			if !strings.EqualFold(filepath.Ext(e.Name()), ".vhdx") {
 				continue
@@ -209,7 +210,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		newSizing.WorkspaceDiskBytes = wsNew
 	}
 	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing)
-	sbxVhdx := filepath.Join(env.SandboxDir(id), "sandbox.vhdx")
+	sbxVhdx := filepath.Join(env.SandboxDiskDir(id), "sandbox.vhdx")
 	if err := svc.ApplySizing(ctx, st.VMS.Sandbox.Name, newSizing.CPUs, newSizing.MemoryBytes, sbxVhdx, newSizing.DiskBytes); err != nil {
 		return err
 	}
@@ -308,17 +309,23 @@ func RunHostNATFix(ctx context.Context, env *Env) error {
 // TemplateGuestDeps implements vmfactory.GuestDeps for template builds.
 type TemplateGuestDeps struct{ Env *Env }
 
+// adapter stamps the mgmt-IP resolver: on libvirt the DNS name is NOT a
+// dial target (no management DNS suffix, plan §3) so template-build ssh-waits
+// MUST resolve the provider-reported address; on Hyper-V the resolver
+// degrades to the historical DNS-name fallback whenever KVP has not yet
+// reported (pre-KVP generic image) — behaviour there is unchanged.
+func (t *TemplateGuestDeps) adapter(vmName string) *GuestAdapter {
+	return &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env), ResolveIP: t.Env.ResolveVMIP()}
+}
+
 func (t *TemplateGuestDeps) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
-	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
-	return g.WaitSSH(ctx, vmName, timeout)
+	return t.adapter(vmName).WaitSSH(ctx, vmName, timeout)
 }
 func (t *TemplateGuestDeps) WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (bool, bool, string, error) {
-	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
-	return g.WaitCloudInit(ctx, vmName, timeout)
+	return t.adapter(vmName).WaitCloudInit(ctx, vmName, timeout)
 }
 func (t *TemplateGuestDeps) FinalizeTemplate(ctx context.Context, vmName string, guestAgentPackage string) error {
-	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env)}
-	return g.FinalizeTemplate(ctx, vmName, guestAgentPackage)
+	return t.adapter(vmName).FinalizeTemplate(ctx, vmName, guestAgentPackage)
 }
 
 // ---- misc wiring helpers ----

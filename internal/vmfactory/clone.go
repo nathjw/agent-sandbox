@@ -80,7 +80,7 @@ func TemplateVhdxFor(stateRoot string, bi *state.BuildInfo, key string) (string,
 // guard body lives in the backend (the throw texts are part of the §15
 // contract and move with it).
 func (b *Builder) DeleteCloneVhdx(ctx context.Context, cloneVhdx string) error {
-	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.StateRoot))
+	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.diskRoot()))
 }
 
 // BaseImagePaths are the base image locations (§constants configuration).
