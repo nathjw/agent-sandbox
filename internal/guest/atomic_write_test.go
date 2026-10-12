@@ -96,7 +96,7 @@ func TestUpsertPruneSSHBlockAtomic(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte("Host other\n    HostName other.example\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	block := RenderSSHBlock("sbx", "vm-sbx", `C:\k`)
+	block := RenderSSHBlock("sbx", "vm-sbx", `C:\k`, ".mshome.net")
 	if err := UpsertSSHBlock(cfg, block); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}

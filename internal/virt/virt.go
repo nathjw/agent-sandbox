@@ -2,8 +2,8 @@
 // hypervisor-abstraction plan §3.2): the Provider interface every backend
 // (Hyper-V today, libvirt next) implements, plus the neutral value types
 // that cross it. It is a LEAF package — stdlib only — imported by the
-// backends AND by the consumers; a contracts package is required because
-// internal/hyperv cannot implement an interface defined in internal/app
+// backends AND by the consumers; a contracts package is required because a
+// backend package cannot implement an interface defined in internal/app
 // (import cycle).
 //
 // The egress policy enforced by ApplyEgressPolicy (the four rule sections of
@@ -205,6 +205,13 @@ type Provider interface {
 	// GetNicMAC returns the MAC of the VM's NIC on the given network (the
 	// netplan match set needs it, §04).
 	GetNicMAC(ctx context.Context, vm, network string) (string, error)
+	// DNSDomain is the DNS suffix under which VM names resolve on the
+	// MANAGEMENT network (the host-reachable path): dial/UNC name fallbacks
+	// compose "<vmname><DNSDomain>". CONTRACT: "" when the backend has no
+	// such suffix (IP-only resolution) — callers must treat "" as "no name
+	// fallback" rather than appending an empty suffix. Static per backend
+	// (the Hyper-V Default Switch's DNS proxy suffix); no spawn.
+	DNSDomain() string
 
 	// --- disks ---
 

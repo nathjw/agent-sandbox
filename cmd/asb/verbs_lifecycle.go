@@ -11,8 +11,8 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/gateway"
-	"asb/internal/hyperv"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 
 	"charm.land/lipgloss/v2"
@@ -34,7 +34,7 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 	f := cmd.Flags()
 	force, _ := f.GetBool("force")
 	images, _ := f.GetString("images")
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
 	opts := vmfactory.BuildOptions{Force: force}
 	if images != "" {
@@ -101,7 +101,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	entries := make([]listEntry, 0, len(ids))
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	// ONE batched snapshot covers every VM of every sandbox (audit fix: the
 	// old loop spawned one GetVMState per VM per sandbox - 2N spawns ≈ 6s/N;
 	// SnapshotVMs takes N names in one pwsh spawn).
@@ -120,7 +120,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 		}
 	}
 	snap := app.NewVMSnapshot(ctxOf(), svc, allVMs...)
-	states := map[string]hyperv.VMState{}
+	states := map[string]virt.VMState{}
 	for _, name := range allVMs {
 		s, _ := snap.State(ctxOf(), name)
 		states[name] = s
@@ -186,7 +186,7 @@ func verbStart(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
+	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
 	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
@@ -219,7 +219,7 @@ func verbStop(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
+	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
 	if all, _ := cmd.Flags().GetBool("all"); all {
 		return stopAll(env, flow)
 	}
@@ -398,7 +398,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	if st.VMS != nil {
 		// ONE snapshot spawn covers both VM states AND both IPs (audit fix:
 		// the old loop did 2 separate GetVMState probes + an eager one-VM
@@ -446,7 +446,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-func stateOrUnknown(s hyperv.VMState, err error) string {
+func stateOrUnknown(s virt.VMState, err error) string {
 	if err != nil {
 		return "Unknown"
 	}

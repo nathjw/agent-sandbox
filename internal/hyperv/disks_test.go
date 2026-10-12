@@ -175,3 +175,47 @@ func TestResizeDiskUnresolvableFallsThrough(t *testing.T) {
 		t.Errorf("Resize-VHD must run verbatim for an unresolvable path, body:\n%s", body)
 	}
 }
+
+// TestApplySizingGrowReachesResizeVHD: the P1-review guard applies to the
+// ApplySizing disk leg too — a grow passes and the final spawn is the
+// Resize-VHD leg (the stub overwrites HYPERV_TEST_BODY per invocation).
+func TestApplySizingGrowReachesResizeVHD(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	s := NewService(NewRunner())
+	t.Setenv("HYPERV_TEST_VHD", writeFile(t, `C:\x\sandbox.vhdx|1000|`))
+	bodyPath := filepath.Join(t.TempDir(), "body")
+	t.Setenv("HYPERV_TEST_BODY", bodyPath)
+
+	if err := s.ApplySizing(context.Background(), "asb-sbx-x", 4, 8*1024*1024*1024, `C:\x\sandbox.vhdx`, 2000); err != nil {
+		t.Fatalf("ApplySizing grow: %v", err)
+	}
+	raw, _ := os.ReadFile(bodyPath)
+	if body := string(raw); !strings.Contains(body, `Resize-VHD -Path 'C:\x\sandbox.vhdx' -SizeBytes 2000`) {
+		t.Errorf("disk leg must reach Resize-VHD verbatim, body:\n%s", body)
+	}
+}
+
+// TestApplySizingRefusesShrink pins the grow-only contract on the sizing
+// path: a disk shrink errors and Resize-VHD is NEVER invoked (the captured
+// body stays the guard's Get-VHD spawn).
+func TestApplySizingRefusesShrink(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	s := NewService(NewRunner())
+	t.Setenv("HYPERV_TEST_VHD", writeFile(t, `C:\x\sandbox.vhdx|1000|`))
+	bodyPath := filepath.Join(t.TempDir(), "body")
+	t.Setenv("HYPERV_TEST_BODY", bodyPath)
+
+	err := s.ApplySizing(context.Background(), "asb-sbx-x", 4, 8*1024*1024*1024, `C:\x\sandbox.vhdx`, 999)
+	if err == nil {
+		t.Fatal("disk shrink must error (grow-only contract)")
+	}
+	if !strings.Contains(err.Error(), "grow-only") {
+		t.Errorf("error must name the contract: %v", err)
+	}
+	raw, _ := os.ReadFile(bodyPath)
+	if body := string(raw); strings.Contains(body, "Resize-VHD") {
+		t.Errorf("Resize-VHD must not run for a shrink, body:\n%s", body)
+	}
+}

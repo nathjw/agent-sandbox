@@ -182,19 +182,20 @@ func sprintf(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
 
-// vmSSHTarget resolves the SSH dial target: the KVP-reported mgmt IPv4 (the
-// .mshome.net name does not register for seedless clones, §04). The mgmt NIC
-// on the Default Switch is the only HOST-reachable path — the state-recorded
-// VMRef.IP is the PRIVNET address 10.42.N.10, which the host cannot route and
-// which is never a valid dial target. A KVP miss therefore ERRORS: the old
-// privnet fallback turned a resolution failure into a silent ~75 s connect
-// timeout (2026-10-09 stop/start incident — the guest KVP daemon was dead,
-// every dial went to 10.42.3.10 and timed out). The vmsnapshot.go counterpart
+// vmSSHTarget resolves the SSH dial target: the provider-reported mgmt
+// IPv4 (the provider's DNS-suffix name does not register for seedless
+// clones, §04). The mgmt NIC on the Default Switch is the only
+// HOST-reachable path — the state-recorded VMRef.IP is the PRIVNET address
+// 10.42.N.10, which the host cannot route and which is never a valid dial
+// target. A resolution miss therefore ERRORS: the old privnet fallback
+// turned a resolution failure into a silent ~75 s connect timeout
+// (2026-10-09 stop/start incident — the guest KVP daemon was dead, every
+// dial went to 10.42.3.10 and timed out). The vmsnapshot.go counterpart
 // (VMSSHTargetWith) carries the same contract. The stateIP parameter is
 // retained for call-shape compatibility and deliberately unused.
 func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	_ = stateIP // privnet fallback REMOVED — see the doc comment
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ip, err := svc.GetVMIP(ctx, vmName)
@@ -205,10 +206,11 @@ func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 }
 
 // VMSSHTarget is the exported resolver for cmd/asb (vm shell and friends):
-// KVP-reported mgmt IPv4 (Default-Switch adapter only). Builds a one-VM
-// snapshot first (ONE pwsh spawn, cached) — the same facts the per-dial
-// resolver fetched, without a second spawn when both the state probe and the
-// dial target resolve together. NO privnet fallback (see vmSSHTarget).
+// provider-reported mgmt IPv4 (Default-Switch adapter only). Builds a
+// one-VM snapshot first (ONE pwsh spawn, cached) — the same facts the
+// per-dial resolver fetched, without a second spawn when both the state
+// probe and the dial target resolve together. NO privnet fallback (see
+// vmSSHTarget).
 func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	snap := appSnapshot(env, vmName)
 	return VMSSHTargetWith(snap, env, vmName, stateIP)
@@ -216,5 +218,5 @@ func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 
 // appSnapshot builds a one-VM snapshot (hot-path entry; §23 spawn budget).
 func appSnapshot(env *Env, vmName string) *VMSnapshot {
-	return NewVMSnapshot(context.Background(), env.NewHyperVService(), vmName)
+	return NewVMSnapshot(context.Background(), env.VMRuntime(), vmName)
 }

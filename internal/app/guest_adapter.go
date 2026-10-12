@@ -18,22 +18,23 @@ type GuestAdapter struct {
 	Key    []byte // host private key PEM
 	Warnf  func(format string, args ...any)
 
-	// ResolveIP returns the VM's management IPv4 from Hyper-V KVP
+	// ResolveIP returns the VM's management IPv4 from the provider
 	// (§04: after any detached netplan apply the management address must be
-	// re-resolved from Get-VMNetworkAdapter before every SSH attempt —
-	// seedless clones keep the template hostname, so the .mshome.net DNS
-	// name is NOT reliable for the CLI transport).
+	// re-resolved before every SSH attempt — seedless clones keep the
+	// template hostname, so the provider's management DNS-suffix name is NOT
+	// reliable for the CLI transport).
 	ResolveIP func(vm string) (string, error)
 }
 
-// dialTarget resolves the SSH dial target for vmName (§04): the KVP-reported
-// mgmt IP when a resolver is wired, else the .mshome.net DNS name (template
-// builds, where the hostname IS the VM name). Seedless clones never register
-// .mshome.net — dialing the DNS name on a clone spins to timeout or (worse)
-// handshakes the WRONG VM (a clone shares the template's baked host key, so
-// auth succeeds against it). Returns (host, host:port).
+// dialTarget resolves the SSH dial target for vmName (§04): the reported
+// mgmt IP when a resolver is wired, else the DNS name under the provider's
+// management DNS suffix (C7 — the provider is the single source of truth for
+// the suffix; template builds, where the hostname IS the VM name). Seedless
+// clones never register that name — dialing it on a clone spins to timeout
+// or (worse) handshakes the WRONG VM (a clone shares the template's baked
+// host key, so auth succeeds against it). Returns (host, host:port).
 func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
-	host := vmName + ".mshome.net"
+	host := vmName + dnsSuffix()
 	if g.ResolveIP != nil {
 		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
 			host = ip
@@ -42,9 +43,10 @@ func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 	return host, net.JoinHostPort(host, "22")
 }
 
-// Connect dials the VM's management address (§09 user agent + §04 KVP
-// re-resolution): the KVP-reported IPv4 when a resolver is wired, else the
-// .mshome.net DNS name (template builds, where the hostname IS the VM name).
+// Connect dials the VM's management address (§09 user agent + §04
+// re-resolution): the provider-reported IPv4 when a resolver is wired, else
+// the DNS name under the provider's management DNS suffix (template builds,
+// where the hostname IS the VM name).
 func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	// The mgmt DHCP lease renews after netplan applies (§04); KVP may lag the
 	// change — retry the resolve+dial a few times before giving up.

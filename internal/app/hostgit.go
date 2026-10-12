@@ -15,8 +15,8 @@ import (
 
 	"asb/internal/gateway"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // Host-side git + sync plumbing (Windows build; §12 host bundle service).
@@ -435,7 +435,7 @@ func (f *RunFlow) StopAll(ctx context.Context, st *state.State) (bool, error) {
 	}
 	sbx, errSbx := f.Hyperv.GetVMState(ctx, st.VMS.Sandbox.Name)
 	gw, errGw := f.Hyperv.GetVMState(ctx, st.VMS.Gateway.Name)
-	if errSbx == nil && errGw == nil && sbx == hyperv.VMStopped && gw == hyperv.VMStopped {
+	if errSbx == nil && errGw == nil && sbx == virt.StateStopped && gw == virt.StateStopped {
 		return true, nil // both confirmed Off → skip
 	}
 	if err := f.Hyperv.StopVM(ctx, st.VMS.Sandbox.Name); err != nil {

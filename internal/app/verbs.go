@@ -13,7 +13,6 @@ import (
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -51,7 +50,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			st = s
 		}
 	}
-	svc := NewService(env)
+	svc := env.VMRuntime()
 	if st != nil && st.VMS != nil {
 		if err := svc.TeardownSandbox(ctx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name, st.VMS.VSwitch, 120); err != nil && !opts.Force {
 			return fmt.Errorf("teardown: %w", err)
@@ -165,14 +164,14 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	if st.VMS == nil {
 		return fmt.Errorf("sandbox '%s' has no VM record", id)
 	}
-	svc := NewService(env)
+	svc := env.VMRuntime()
 	// VM must be Stopped (§15)
 	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
 		s, err := svc.GetVMState(ctx, ref.Name)
 		if err != nil {
 			return err
 		}
-		if s == hyperv.VMRunning || s == hyperv.VMPaused || s == hyperv.VMSaved {
+		if s == virt.StateRunning || s == virt.StatePaused || s == virt.StateSaved {
 			return fmt.Errorf("VM must be stopped to resize ('asb stop %s' first)", id)
 		}
 	}
@@ -264,7 +263,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 // the sandbox's SSH channel (privnet DNS/gateway route). Grow-only, so this
 // also covers the root disk when --disk changed.
 func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	if err := svc.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
 		return fmt.Errorf("start gateway: %w", err)
 	}
@@ -296,7 +295,7 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 // implementation the create pipeline's network step calls. Moved off the
 // vm-run hot path (2026-10-09): a host-churn repair is an explicit verb.
 func RunHostNATFix(ctx context.Context, env *Env) error {
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	return svc.ReconcileHostNetwork(ctx, virt.NetworkPlan{
 		EgressNetwork: "asb-egress",
 		HostIP:        "192.168.64.1",
@@ -394,7 +393,7 @@ func manifestRunShapeRefersSettings(agent string) string {
 // ListVMs + DestroyVM (P1/C3): the old single Get-VM|Stop|Remove spawn is
 // decomposed (one ListVMs per name family + one DestroyVM per hit) — the
 // delete path is not hot, and the plan's C3 shape mandates the split.
-func teardownOrphanVMs(ctx context.Context, svc *hyperv.Service, id string) error {
+func teardownOrphanVMs(ctx context.Context, svc virt.Provider, id string) error {
 	for _, prefix := range []string{"asb-sbx-" + id + "-", "asb-gw-" + id + "-"} {
 		names, err := svc.ListVMs(ctx, prefix)
 		if err != nil {

@@ -19,7 +19,7 @@
 #                          '' = none). Each becomes its own NIC, in order.
 #
 # Security/idempotency notes:
-#   - Called ONCE per create (like connect-nic-to-switch.ps1 there is deliberately NO existence
+#   - Called ONCE per create (deliberately NO existence
 #     guard — a name collision means the caller's state is wrong; fail loudly).
 #   - SecureBoot is DISABLED for cross-host compatibility. The PoC confirmed current Noble
 #     boots under both Microsoft templates; a future option may enable either explicitly.

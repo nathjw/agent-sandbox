@@ -10,7 +10,6 @@ import (
 	"asb/internal/config"
 	"asb/internal/gateway"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -21,7 +20,7 @@ import (
 // advisories → hash-gated refresh → readiness → agent launch.
 type RunFlow struct {
 	Env     *Env
-	Hyperv  *hyperv.Service
+	Hyperv  virt.Provider
 	Console ConsoleI
 
 	// Snap is the invocation-scoped VM facts cache (state + mgmt IP from ONE
@@ -178,9 +177,8 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			// definitive absence is (false, nil) (the batch snapshot entry or
 			// VMExists' explicit 'no'), a query failure is (false, err) — and
 			// it is consulted FIRST, so a transient failure is not
-			// negative-cached as absence. (A typed not-found in
-			// internal/hyperv would be cleaner; kept run.go-local per the
-			// audit scope.)
+			// negative-cached as absence. (A typed not-found in the backend
+			// would be cleaner; kept run.go-local per the audit scope.)
 			states = map[string]bool{}
 			for _, name := range []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name} {
 				found, ferr := r.Snap.Exists(ctx, name)
@@ -200,7 +198,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			return nil
 		}
 		var e error
-		states, e = r.Hyperv.VMsRunning(ctx, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
+		states, e = vmRunningStates(ctx, r.Hyperv, []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name})
 		return e
 	})
 	if err != nil {
@@ -676,13 +674,33 @@ func HostPathForWorkspace(ws *state.Workspace) (string, error) {
 
 // resolveVMIP resolves the management IPv4 (§04): through the invocation
 // snapshot when one is wired (cache hit = zero spawns; miss = one live query
-// that refreshes the cache), else the per-call KVP query (standalone verbs).
+// that refreshes the cache), else the per-call provider query (standalone
+// verbs).
 func (r *RunFlow) resolveVMIP(vm string) (string, error) {
 	if r.Snap != nil {
 		return r.Snap.IP(context.Background(), vm)
 	}
 	if r.Hyperv == nil {
-		r.Hyperv = r.Env.NewHyperVService()
+		r.Hyperv = r.Env.VMRuntime()
 	}
 	return r.Hyperv.GetVMIP(context.Background(), vm)
+}
+
+// vmRunningStates maps the provider's ONE batch snapshot onto the
+// name→running shape the start flow consumes (the former hyperv.VMsRunning
+// thin wrapper, folded here in P2 when the field became virt.Provider).
+// Every name the backend reports maps to State==Running — a MISSING VM
+// arrives as a NotFound line with no state and maps to false, so the flow
+// proceeds to a cold start whose Start-VM then fails natively (behavior
+// identical to the P1 wrapper).
+func vmRunningStates(ctx context.Context, p virt.Provider, names []string) (map[string]bool, error) {
+	snap, err := p.SnapshotVMs(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	res := make(map[string]bool, len(snap))
+	for name, info := range snap {
+		res[name] = info.State == virt.StateRunning
+	}
+	return res, nil
 }

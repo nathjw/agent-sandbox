@@ -40,43 +40,32 @@ var _ virt.Provider = (*Service)(nil)
 // backend instead of threading it through NetworkPlan.
 const natNetworkName = "asb-egress-nat"
 
-// VMState/VMInfo alias the provider-neutral vocabulary so existing
-// references keep compiling (P2 of the abstraction plan removes these
-// aliases; consumers move to virt.*).
-type (
-	VMState = virt.VMState
-	VMInfo  = virt.VMInfo
-)
-
-// State constants re-exported until P2 (same values as virt.State*).
-const (
-	VMRunning = virt.StateRunning
-	VMStopped = virt.StateStopped
-	VMPaused  = virt.StatePaused
-	VMSaved   = virt.StateSaved
-	VMUnknown = virt.StateUnknown
-)
+// DNSDomain is the management-network DNS suffix (virt.Provider contract):
+// VM names resolve as "<name>.mshome.net" through the Default Switch's host
+// DNS proxy. The single source of truth — no other package hardcodes the
+// suffix (plan §P2/C7). Leading dot: callers compose name + suffix.
+func (s *Service) DNSDomain() string { return ".mshome.net" }
 
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
-func mapVMState(raw string) VMState {
+func mapVMState(raw string) virt.VMState {
 	switch strings.TrimSpace(raw) {
 	case "Running":
-		return VMRunning
+		return virt.StateRunning
 	case "Off":
-		return VMStopped
+		return virt.StateStopped
 	case "Paused":
-		return VMPaused
+		return virt.StatePaused
 	case "Saved":
-		return VMSaved
+		return virt.StateSaved
 	default:
-		return VMUnknown
+		return virt.StateUnknown
 	}
 }
 
 // GetVMState returns the live VM state (30 s probe budget, §constants). A
-// missing VM errors — it never maps to VMUnknown (callers distinguish
-// "absent" from "unknown").
-func (s *Service) GetVMState(ctx context.Context, name string) (VMState, error) {
+// missing VM errors — it never maps to virt.StateUnknown (callers
+// distinguish "absent" from "unknown").
+func (s *Service) GetVMState(ctx context.Context, name string) (virt.VMState, error) {
 	script := fmt.Sprintf("$vm = Get-VM -Name %s -ErrorAction SilentlyContinue; if ($vm) { $vm.State } else { 'NotFound' }", psSingleQuote(name))
 	out, err := s.runner.Run(ctx, script)
 	if err != nil {
@@ -99,23 +88,6 @@ func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 	return strings.TrimSpace(out) == "yes", nil
 }
 
-// VMsRunning reports each named VM's presence+Running in ONE pwsh spawn
-// (thin wrapper over SnapshotVMs — the hot-path snapshot shares the spawn).
-// Returns name→running; a missing VM is absent from the map (caller treats
-// absence as not-found). Not part of virt.Provider (P2 moves callers to
-// SnapshotVMs).
-func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bool, error) {
-	snap, err := s.SnapshotVMs(ctx, names)
-	if err != nil {
-		return nil, err
-	}
-	res := map[string]bool{}
-	for name, info := range snap {
-		res[name] = info.State == VMRunning
-	}
-	return res, nil
-}
-
 // SnapshotVMs returns state + mgmt IPv4 for the named VMs in ONE pwsh spawn
 // (hot-path §15: every SSH dial used to re-resolve the IP through its own
 // Get-VMNetworkAdapter spawn ≈ 3 s and state checks were separate spawns;
@@ -131,7 +103,7 @@ func (s *Service) VMsRunning(ctx context.Context, names []string) (map[string]bo
 // KVP daemon empties the mgmt adapter first — an unfiltered first-IPv4 grab
 // then silently yields the UNREACHABLE privnet IP (the run-11 e2e lesson:
 // internal/e2e SandboxMgmtIP filters the same way).
-func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]VMInfo, error) {
+func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]virt.VMInfo, error) {
 	quoted := make([]string, 0, len(names))
 	for _, n := range names {
 		quoted = append(quoted, psSingleQuote(n))
@@ -146,7 +118,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]V
 	if err != nil {
 		return nil, err
 	}
-	res := map[string]VMInfo{}
+	res := map[string]virt.VMInfo{}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -156,7 +128,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]V
 		if len(parts) != 3 {
 			continue
 		}
-		info := VMInfo{Name: parts[0], IP: strings.TrimSpace(parts[2])}
+		info := virt.VMInfo{Name: parts[0], IP: strings.TrimSpace(parts[2])}
 		if parts[1] != "NotFound" {
 			info.Found = true
 			info.State = mapVMState(parts[1])
@@ -299,13 +271,27 @@ func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, er
 }
 
 // ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing;
-// Stopped-only enforced at the CLI layer).
+// Stopped-only enforced at the CLI layer). The disk leg rides the SAME
+// grow-only guard as ResizeDisk (P1 review follow-up: Resize-VHD itself
+// WOULD shrink, so the DiskInfo-based guard is enforced here too — one
+// extra spawn on this rare interactive verb is the price of the contract).
+// Callers keep their state-level gates (vmfactory.ResolveSizing floors the
+// disk baseline; app's resizeGrowOnly gates the verb).
+//
+// Failure semantics: cpu/mem are applied FIRST and the disk leg runs AFTER,
+// so a refused shrink (or any disk-leg error) leaves the cpu/mem changes
+// APPLIED while the disk stays unchanged — the caller surfaces the disk
+// error and a retry of the same verb re-applies cpu/mem idempotently before
+// retrying the disk leg. A size Get-VHD cannot resolve falls through to
+// Resize-VHD's native loud failure.
 func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes int64, vhdxPath string, diskBytes int64) error {
 	script := fmt.Sprintf(
-		"Set-VMProcessor -VMName %s -Count %d; Set-VMMemory -VMName %s -DynamicMemoryEnabled $false -StartupBytes %d; Resize-VHD -Path %s -SizeBytes %d",
-		psSingleQuote(vm), cpus, psSingleQuote(vm), memoryBytes, psSingleQuote(vhdxPath), diskBytes)
-	_, err := s.runner.Run(ctx, script)
-	return err
+		"Set-VMProcessor -VMName %s -Count %d; Set-VMMemory -VMName %s -DynamicMemoryEnabled $false -StartupBytes %d",
+		psSingleQuote(vm), cpus, psSingleQuote(vm), memoryBytes)
+	if _, err := s.runner.Run(ctx, script); err != nil {
+		return err
+	}
+	return s.ResizeDisk(ctx, vhdxPath, diskBytes)
 }
 
 // ResizeDisk grows one disk to sizeBytes (§15/§03: grow-only). CONTRACT

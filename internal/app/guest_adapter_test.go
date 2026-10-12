@@ -14,6 +14,10 @@ import (
 // the DNS name there handshakes the WRONG VM); resolver nil/miss/error → the
 // .mshome.net DNS name (template builds, where the hostname IS the VM name).
 func TestDialTarget(t *testing.T) {
+	// P2: the suffix comes from the process-cached dnsSuffix() (the provider's
+	// DNSDomain) — pin the override so the expectation is deterministic
+	// regardless of the ambient ASB_PROVIDER.
+	t.Setenv("ASB_PROVIDER", "hyperv")
 	// resolver nil → DNS name
 	g := &GuestAdapter{VMName: "asb-sbx-x"}
 	host, addr := g.dialTarget("asb-sbx-x")

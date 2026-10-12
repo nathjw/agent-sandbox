@@ -29,7 +29,7 @@ func TestDriveLabel(t *testing.T) {
 // deviceless records. Pure-function pieces are tested here; the MPR calls
 // themselves are e2e (§16).
 func TestUnmountSweepCoversBothForms(t *testing.T) {
-	f := &MountFlow{VMName: "asb-sbx-x-aaa", SandboxIP: "10.42.2.10"}
+	f := &MountFlow{VMName: "asb-sbx-x-aaa", SandboxIP: "10.42.2.10", DNSSuffix: ".mshome.net"}
 	nameUNC := "///" + "asb-sbx-x-aaa.mshome.net/data"
 	ipUNC := "///" + "10.42.2.10/data"
 	_ = f

@@ -35,6 +35,7 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 		Guest:       &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: resolver}},
 		VMName:      st.VMS.Sandbox.Name,
 		SandboxIP:   mgmtIP,
+		DNSSuffix:   dnsSuffix(),
 		Store:       &smbStore{env: env, scope: st.ID},
 		DriveLetter: drive,
 		Status:      env.ConsoleStatus(),
@@ -43,7 +44,7 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 	if err != nil {
 		return err
 	}
-	env.Console.Info("mapped %s → %s (share: %s via %s, user: agent)", st.VMS.Sandbox.Name, used, st.VMS.Sandbox.Name+".mshome.net/data", kind)
+	env.Console.Info("mapped %s → %s (share: %s via %s, user: agent)", st.VMS.Sandbox.Name, used, st.VMS.Sandbox.Name+dnsSuffix()+"/data", kind)
 	return nil
 }
 
@@ -60,6 +61,7 @@ func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string
 		Guest:     &mountGuest{g: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: snap.ResolveIP()}},
 		VMName:    st.VMS.Sandbox.Name,
 		SandboxIP: mgmtIP,
+		DNSSuffix: dnsSuffix(),
 		Status:    env.ConsoleStatus(),
 	}
 	if err := flow.Unmount(ctx, drive); err != nil {

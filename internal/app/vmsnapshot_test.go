@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"asb/internal/hyperv"
+	"asb/internal/virt"
 )
 
 // The snapshot is the §15 hot-path spawn-budget surface: ONE pwsh spawn
@@ -112,7 +113,7 @@ func newSnapshotFixture(t *testing.T, snapOut, ipOut string) (*VMSnapshot, *Env)
 	t.Setenv("ASB_TEST_SNAP", snapFile)
 	t.Setenv("ASB_TEST_IP", ipFile)
 	env := &Env{StateRoot: t.TempDir(), Debug: false}
-	return NewVMSnapshot(t.Context(), env.NewHyperVService(), "asb-gw-x-aaa", "asb-sbx-x-aaa"), env
+	return NewVMSnapshot(t.Context(), env.VMRuntime(), "asb-gw-x-aaa", "asb-sbx-x-aaa"), env
 }
 
 func writeFile664(p string, b []byte) error {
@@ -128,7 +129,7 @@ func TestSnapshotServesStateAndIPFromOneSpawn(t *testing.T) {
 		t.Fatalf("ip=%q err=%v, want 10.42.2.4/nil", ip, err)
 	}
 	st, err := snap.State(t.Context(), "asb-sbx-x-aaa")
-	if err != nil || st != hyperv.VMStopped {
+	if err != nil || st != virt.StateStopped {
 		t.Fatalf("state=%v err=%v, want Off/nil", st, err)
 	}
 	// Running() through the cache

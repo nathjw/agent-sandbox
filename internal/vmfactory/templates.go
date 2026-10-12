@@ -31,9 +31,9 @@ const (
 // hash → skip-if-fresh → render ISO → build-template.ps1 → ssh-wait →
 // cloud-init wait → host-IP gate → finalize → graceful stop → build-info.
 type Builder struct {
-	// Hyperv is the backend provider (constructed as *hyperv.Service; the
-	// interface is the P1 contract so vmfactory never touches PowerShell —
-	// no Runner(), no inline scripts). P2 re-points app/cmd to the same.
+	// Hyperv is the backend provider (virt.Provider — wired from
+	// env.VMRuntime() since P2; vmfactory never touches PowerShell — no
+	// Runner(), no inline scripts).
 	Hyperv       virt.Provider
 	StateRoot    string
 	ArtifactsFS  fs.FS

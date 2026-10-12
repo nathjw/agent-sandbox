@@ -9,19 +9,21 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"asb/internal/virt"
 )
 
 // mapVMState maps the Hyper-V state vocabulary to display states; anything
 // else is Unknown (never a panic).
 func TestMapVMState(t *testing.T) {
-	cases := map[string]VMState{
-		"Running": VMRunning,
-		"Off":     VMStopped,
-		"Paused":  VMPaused,
-		"Saved":   VMSaved,
-		"":        VMUnknown,
-		"junk":    VMUnknown,
-		"running": VMUnknown, // case-sensitive on purpose (pwsh emits exact)
+	cases := map[string]virt.VMState{
+		"Running": virt.StateRunning,
+		"Off":     virt.StateStopped,
+		"Paused":  virt.StatePaused,
+		"Saved":   virt.StateSaved,
+		"":        virt.StateUnknown,
+		"junk":    virt.StateUnknown,
+		"running": virt.StateUnknown, // case-sensitive on purpose (pwsh emits exact)
 	}
 	for raw, want := range cases {
 		if got := mapVMState(raw); got != want {
@@ -159,13 +161,13 @@ func TestSnapshotVMsParsing(t *testing.T) {
 	if len(res) != 3 {
 		t.Fatalf("got %d entries, want 3 (junk/2-part lines skipped): %+v", len(res), res)
 	}
-	if info := res["asb-gw-x"]; !info.Found || info.State != VMRunning || info.IP != "10.42.2.2" {
+	if info := res["asb-gw-x"]; !info.Found || info.State != virt.StateRunning || info.IP != "10.42.2.2" {
 		t.Errorf("gateway entry wrong: %+v", info)
 	}
 	// The Default-Switch filter lives in the SCRIPT; the parser just carries
 	// whatever IP came back. Empty IP must survive as empty (negative-cache
 	// semantics in app rely on it).
-	if info := res["asb-sbx-x"]; !info.Found || info.State != VMStopped || info.IP != "" {
+	if info := res["asb-sbx-x"]; !info.Found || info.State != virt.StateStopped || info.IP != "" {
 		t.Errorf("sandbox entry wrong: %+v", info)
 	}
 	if info := res["asb-missing"]; info.Found {
@@ -211,30 +213,16 @@ func TestGetVMStateParsing(t *testing.T) {
 
 	t.Setenv("HYPERV_TEST_STATE", writeFile(t, "Off"))
 	st, err := s.GetVMState(context.Background(), "asb-x")
-	if err != nil || st != VMStopped {
+	if err != nil || st != virt.StateStopped {
 		t.Fatalf("state=%q err=%v, want Off/nil", st, err)
 	}
 }
 
-// VMsRunning: one spawn over N names; missing VMs are absent from the map.
-func TestVMsRunningMapping(t *testing.T) {
-	reset := SetRunnerBinaryForTests(stubBinary(t))
-	t.Cleanup(reset)
-	svc := NewRunner()
-	svc.DebugLog = func(string) {}
-	s := NewService(svc)
-	t.Setenv("HYPERV_TEST_SNAPSHOT", writeFile(t, "gw|Running|\nsbx|Off|\n"))
-	running, err := s.VMsRunning(context.Background(), []string{"gw", "sbx", "ghost"})
-	if err != nil {
-		t.Fatalf("VMsRunning: %v", err)
-	}
-	if !running["gw"] {
-		t.Errorf("gw should be running: %+v", running)
-	}
-	if running["sbx"] {
-		t.Errorf("sbx should not be running: %+v", running)
-	}
-	if _, ok := running["ghost"]; ok {
-		t.Errorf("missing VM must be absent (caller treats absence as not-found)")
+// DNSDomain: the provider is the single source of truth for the management
+// DNS suffix (C7) — hyperv composes "<vm>.mshome.net" (leading dot).
+func TestDNSDomainIsMshomeSuffix(t *testing.T) {
+	s := NewService(NewRunner())
+	if got, want := s.DNSDomain(), ".mshome.net"; got != want {
+		t.Errorf("DNSDomain() = %q, want %q", got, want)
 	}
 }

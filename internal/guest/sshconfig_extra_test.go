@@ -9,7 +9,7 @@ import (
 // checking off (seedless clones keep a template hostname), the agent user,
 // and the identity file.
 func TestRenderSSHBlockSecurityPins(t *testing.T) {
-	block := RenderSSHBlock("mysbx", "asb-sbx-mysbx-abc123", `C:\asb\ssh\id_ed25519`)
+	block := RenderSSHBlock("mysbx", "asb-sbx-mysbx-abc123", `C:\asb\ssh\id_ed25519`, ".mshome.net")
 	for _, want := range []string{
 		"Host mysbx",
 		"asb-sbx-mysbx-abc123",
@@ -58,8 +58,8 @@ func TestRandHex(t *testing.T) {
 // replaceBlockForAlias: marker-delimited blocks are replaced by alias and
 // neighbors survive; an absent alias appends the new block.
 func TestReplaceBlockForAlias(t *testing.T) {
-	oldBlock := RenderSSHBlock("b", "vm-b-old", "k")
-	newBlock := RenderSSHBlock("b", "vm-b-new", "k")
+	oldBlock := RenderSSHBlock("b", "vm-b-old", "k", ".mshome.net")
+	newBlock := RenderSSHBlock("b", "vm-b-new", "k", ".mshome.net")
 	content := "keep-a\n" + oldBlock + "\nkeep-c\n"
 
 	got := replaceBlockForAlias(content, "b", newBlock)
@@ -81,7 +81,7 @@ func TestReplaceBlockForAlias(t *testing.T) {
 
 // hostAliasOf extracts the alias from a rendered block.
 func TestHostAliasOf(t *testing.T) {
-	block := RenderSSHBlock("alias-x", "vm-x", "k")
+	block := RenderSSHBlock("alias-x", "vm-x", "k", ".mshome.net")
 	if got := hostAliasOf(block); got != "alias-x" {
 		t.Errorf("hostAliasOf = %q, want alias-x", got)
 	}

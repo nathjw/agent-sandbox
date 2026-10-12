@@ -1,7 +1,7 @@
 // General artifact accessor: every embedded script (guest *.sh, hyperv *.ps1,
 // windows *.ps1) loads through here, cached per logical name. Moved out of
-// internal/hyperv (P0 of the hypervisor-abstraction plan): the loader is
-// provider-neutral — hyperv was both "Hyper-V driver" AND "artifact loader",
+// the Hyper-V package (P0 of the hypervisor-abstraction plan): the loader is
+// provider-neutral - hyperv was both "Hyper-V driver" AND "artifact loader",
 // so guest scripts rode the Hyper-V package.
 package artifacts
 

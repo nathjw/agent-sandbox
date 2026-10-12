@@ -11,7 +11,6 @@ import (
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
-	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -60,7 +59,9 @@ type createHyperv struct {
 func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr, _ string) error {
 	// natName left the provider contract (P1): it was the constant
 	// "asb-egress-nat" at every call site and is now provider-owned
-	// (hyperv.natNetworkName) — create.HypervDeps keeps its shape until P2.
+	// (hyperv.natNetworkName) — create.HypervDeps keeps its shape as the
+	// pipeline's vocabulary (P2: the adapter below is the ONLY place create
+	// touches provider specifics; it compiles against virt.Provider).
 	return h.o.hyperv.EnsureNetwork(ctx, virt.NetworkPlan{
 		PrivateNetwork: privateSw,
 		EgressNetwork:  egressSw,
@@ -92,7 +93,7 @@ func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
 	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun
 	// re-ran Start-VM on a LIVE clone instead of waiting on its state).
-	if state, err := h.o.hyperv.GetVMState(ctx, vm); err == nil && state == hyperv.VMRunning {
+	if state, err := h.o.hyperv.GetVMState(ctx, vm); err == nil && state == virt.StateRunning {
 		return nil
 	}
 	return h.o.hyperv.StartVM(ctx, vm) // Start-VM + bounded wait-Running

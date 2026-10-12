@@ -152,7 +152,7 @@ Common flow:
 					c.WriteError("%v", err)
 					return fail(cli.ExitPlatform)
 				}
-				if err := env.ProbeHyperV(); err != nil {
+				if err := env.ProbeVMRuntime(); err != nil {
 					c.WriteError("VM runtime not available: %v", err)
 					return fail(cli.ExitNoVMRuntime)
 				}

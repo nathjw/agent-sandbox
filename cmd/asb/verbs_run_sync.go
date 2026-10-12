@@ -29,7 +29,7 @@ func verbRun(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	flow := &app.RunFlow{Env: env, Hyperv: env.NewHyperVService(), Console: env.Console}
+	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
 	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
 		flow.ForceAgentInstall = true
 	}

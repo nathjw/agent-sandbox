@@ -17,8 +17,12 @@ type MountFlow struct {
 	Guest GuestExec
 	// VMName is the sandbox VM name (UNC host).
 	VMName string
-	// SandboxIP is the KVP-reported mgmt IPv4 (fallback UNC host).
+	// SandboxIP is the provider-reported mgmt IPv4 (fallback UNC host).
 	SandboxIP string
+	// DNSSuffix is the management DNS suffix the VM name resolves under
+	// (C7 — passed in by app from the provider; this package does not
+	// import virt). Composed as `\\<VMName><DNSSuffix>\data`.
+	DNSSuffix string
 	// Store is the credential store surface (__smb logical, §16).
 	Store SecretStore
 	// DriveLetter picker ("" = highest free D..Z; §16 free-drive-letter.ps1).
@@ -46,6 +50,13 @@ func (f *MountFlow) statusf(format string, args ...any) {
 	}
 }
 
+// nameUNC composes the name-form UNC for this sandbox: the VM name under the
+// management DNS suffix passed in by app (C7 — the provider owns the
+// suffix; this package never hardcodes it).
+func (f *MountFlow) nameUNC() string {
+	return fmt.Sprintf(`\\%s%s\data`, f.VMName, f.DNSSuffix)
+}
+
 // Mount runs the §16 flow: ensure per-sandbox password → staged
 // /root/.asb-smbpasswd → smbpasswd -s -a agent → enable --now smbd →
 // WNetUseConnectionW. Returns the mapped drive letter + which UNC form
@@ -54,7 +65,7 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	// Idempotency gate FIRST (§16): an alive mapping short-circuits BEFORE
 	// any guest work (no SSH dials, no smbpasswd round-trip). Stale mappings
 	// get reconnected in place below.
-	nameUNC0 := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
+	nameUNC0 := f.nameUNC()
 	ipUNC0 := ""
 	if f.SandboxIP != "" {
 		ipUNC0 = fmt.Sprintf(`\\%s\data`, f.SandboxIP)
@@ -105,12 +116,12 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	}
 	// host side (§16 mount UX): idempotency gate FIRST - already mapped and
 	// alive → report the existing letter, zero guest/host work. Then try the
-	// user-facing .mshome.net name; a transient name-resolution/netpath
+	// user-facing provider-DNS name; a transient name-resolution/netpath
 	// failure (53/67 - the Default Switch DNS is flaky at cold-VPN moments)
-	// retries with escalating backoff, then falls back to the KVP IP. A name
-	// that cannot resolve at all (e.g. NRPT rule absent on this host) is
-	// SKIPPED after the first verdict rather than burned twice.
-	nameUNC := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
+	// retries with escalating backoff, then falls back to the reported IP.
+	// A name that cannot resolve at all (e.g. NRPT rule absent on this host)
+	// is SKIPPED after the first verdict rather than burned twice.
+	nameUNC := f.nameUNC()
 	ipUNC := ""
 	if f.SandboxIP != "" {
 		ipUNC = fmt.Sprintf(`\\%s\data`, f.SandboxIP)
@@ -139,8 +150,8 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 			// resolvability gate: a name-UNC whose host does not resolve
 			// fails 67/53 instantly and deterministically - probing it twice
 			// is pure waste (audit: 2 name attempts + sleeps burned on a
-			// host with no mshome.net DNS). One gate probe, skip on verdict.
-			if cand.kind == "name" && !nameResolvableFunc(f.VMName+".mshome.net") {
+			// host with no provider DNS). One gate probe, skip on verdict.
+			if cand.kind == "name" && !nameResolvableFunc(f.VMName + f.DNSSuffix) {
 				f.statusf("skipping %s (host name does not resolve on this machine)", displayUNC(cand.unc))
 				break
 			}
@@ -198,7 +209,7 @@ func (f *MountFlow) Unmount(ctx context.Context, drive string) error {
 	if _, _, _, err := f.Guest.ExecRoot(ctx, body, 30*time.Second); err != nil {
 		return err
 	}
-	nameUNC := fmt.Sprintf(`\\%s.mshome.net\data`, f.VMName)
+	nameUNC := f.nameUNC()
 	ipUNC := ""
 	if f.SandboxIP != "" {
 		ipUNC = fmt.Sprintf(`\\%s\data`, f.SandboxIP)

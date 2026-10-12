@@ -35,6 +35,7 @@ func newTestFlow(guest *fakeGuest, store *fakeStore) *MountFlow {
 		Guest:     guest,
 		VMName:    "asb-sbx-x-aaa",
 		SandboxIP: "10.42.2.10",
+		DNSSuffix: ".mshome.net", // the provider-passed suffix (C7)
 		Store:     store,
 	}
 }

@@ -17,8 +17,8 @@ import (
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 
 	"github.com/spf13/cobra"
@@ -63,7 +63,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	// templates step pre-work: build-if-changed (elevated; §10 step templates)
-	svc := env.NewHyperVService()
+	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
 	if err := ensureTemplates(ctxOf(), factory, env); err != nil {
 		c.WriteError("%v", err)
@@ -127,7 +127,10 @@ func runTemplateTask(env *app.Env, fn func() (map[string]string, error)) (map[st
 	return hashes, err
 }
 
-func newFactory(env *app.Env, svc *hyperv.Service) *vmfactory.Builder {
+// newFactory builds the vmfactory builder against this env's VM runtime
+// provider (plan §P2: cmd passes env.VMRuntime(); no concrete backend type
+// crosses here).
+func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	paths, _ := guest.EnsureHostKey(env.StateRoot)
 	pub, _ := guest.ReadHostPublicKey(paths)
 	return &vmfactory.Builder{
@@ -254,7 +257,7 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string
 		GatewayIP:     st.VMS.Gateway.IP,
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      hostLine,
-		SSHLine:       guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name),
+		SSHLine:       guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name, env.DNSDomain()),
 		NextCmds:      next,
 	})
 }

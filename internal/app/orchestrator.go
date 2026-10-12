@@ -9,15 +9,15 @@ import (
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 )
 
 // NewCreateOrchestrator wires all concrete deps for one vm new run.
 func NewCreateOrchestrator(
 	env *Env,
-	svc *hyperv.Service,
+	svc virt.Provider,
 	factory *vmfactory.Builder,
 	key []byte,
 	pubkey string,

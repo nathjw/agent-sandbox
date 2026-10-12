@@ -67,7 +67,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 	alias := "asb-" + st.VMS.Sandbox.Name
 	switch verb {
 	case "ssh":
-		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)
+		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath, env.DNSDomain())
 		if write, _ := cmd.Flags().GetBool("write"); write {
 			cfgPath := sshConfigPath()
 			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
@@ -78,11 +78,11 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			return cli.ExitOK
 		}
 		fmt.Fprintln(c.Out, block)
-		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name))
+		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name, env.DNSDomain()))
 		return cli.ExitOK
 	case "code":
 		// ensure ssh block → launch code --remote ssh-remote+<alias> (§15)
-		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath)); err != nil {
+		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath, env.DNSDomain())); err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
@@ -98,8 +98,9 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
 	case "shell":
 		// ssh -t <target> direct login shell as agent (§15; no fallback).
-		// Seedless clones keep the template hostname — the .mshome.net DNS
-		// name does not register (§04); dial the KVP-reported mgmt IP.
+		// Seedless clones keep the template hostname — the provider's
+		// management DNS-suffix name does not register (§04); dial the
+		// resolved mgmt IP.
 		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
 		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
 		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",

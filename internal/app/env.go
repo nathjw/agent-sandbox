@@ -1,5 +1,5 @@
 // Package app wires the concrete implementations behind the CLI verbs
-// (ASB-SPEC §17): state root resolution, elevation, Hyper-V probe, guest
+// (ASB-SPEC §17): state root resolution, elevation, VM-runtime probe, guest
 // adapters, and the verb implementations.
 package app
 
@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	asb "asb"
 	"asb/internal/artifacts"
@@ -21,6 +20,7 @@ import (
 	"asb/internal/firstrun"
 	"asb/internal/guest"
 	"asb/internal/hyperv"
+	"asb/internal/virt"
 )
 
 // Env is the resolved per-invocation environment.
@@ -90,34 +90,179 @@ func (e *Env) ListSandboxIDs() ([]string, error) {
 // TokenElevation). Non-Windows returns false.
 func Elevated() bool { return elevatedToken() }
 
-// ProbeHyperV is the availability probe on the Env (exit 4 when unavailable).
-func (e *Env) ProbeHyperV() error {
-	// negative results re-probe every run (§vm-factory); a POSITIVE probe
-	// persists the availability marker (§01: .hyperv-available.json) for
-	// operators + the §22 skip-if-no-HyperV machinery
-	if err := NewService(e).Probe(context.Background()); err != nil {
-		_ = os.Remove(e.HypervMarkerPath())
+// --- provider selection (hypervisor-abstraction plan §3.4) ---
+
+// providerHyperv is the Hyper-V backend's provider name (the only backend
+// today; the host-OS default on Windows).
+const providerHyperv = "hyperv"
+
+// resolveProviderName resolves the VM runtime's provider name: the
+// ASB_PROVIDER override when set (hyperv today), else the host-OS default
+// (Windows → hyperv). An unknown override value or an unsupported host OS
+// errors — callers surface it on the probe-failure path (exit 4 semantics
+// preserved at the CLI layer).
+func resolveProviderName() (string, error) {
+	if v := strings.TrimSpace(os.Getenv("ASB_PROVIDER")); v != "" {
+		if strings.EqualFold(v, providerHyperv) {
+			return providerHyperv, nil
+		}
+		return "", fmt.Errorf("unknown ASB_PROVIDER %q (supported: %s)", v, providerHyperv)
+	}
+	if runtime.GOOS == "windows" {
+		return providerHyperv, nil
+	}
+	return "", fmt.Errorf("no VM runtime supports host OS %q", runtime.GOOS)
+}
+
+// ProbeVMRuntime is the availability probe on the Env (exit 4 when
+// unavailable). Negative results re-probe every run (§vm-factory): a failed
+// probe deletes the marker; a POSITIVE probe persists it (§01:
+// .vmruntime.json, {"provider": ...}) for operators + the §22
+// skip-if-no-VM-runtime machinery. A legacy .hyperv-available.json may
+// remain on disk — it is ignored, never read.
+func (e *Env) ProbeVMRuntime() error {
+	name, err := resolveProviderName()
+	if err != nil {
+		_ = os.Remove(e.VMRuntimeMarkerPath())
 		return err
 	}
-	marker := `{"probe":"ok","ts":"` + time.Now().UTC().Format(time.RFC3339) + "\"}\n"
-	if err := os.WriteFile(e.HypervMarkerPath(), []byte(marker), 0o600); err != nil {
-		_ = os.Remove(e.HypervMarkerPath())
+	if err := e.constructProvider(name).Probe(context.Background()); err != nil {
+		_ = os.Remove(e.VMRuntimeMarkerPath())
+		return err
+	}
+	marker := `{"provider":"` + name + "\"}\n"
+	if err := os.WriteFile(e.VMRuntimeMarkerPath(), []byte(marker), 0o600); err != nil {
+		_ = os.Remove(e.VMRuntimeMarkerPath())
 	}
 	return nil
 }
 
-// HypervMarkerPath is the Hyper-V availability marker (§01).
-func (e *Env) HypervMarkerPath() string {
-	return filepath.Join(e.StateRoot, ".hyperv-available.json")
+// VMRuntimeMarkerPath is the VM-runtime availability marker (§01).
+func (e *Env) VMRuntimeMarkerPath() string {
+	return filepath.Join(e.StateRoot, ".vmruntime.json")
 }
+
+// VMRuntime resolves this env's VM runtime provider (plan §3.4): the host
+// default (Windows → hyperv) or the ASB_PROVIDER override. When nothing
+// resolves (unknown ASB_PROVIDER / unsupported host OS — a state the gated
+// verbs never reach because ProbeVMRuntime fails them with exit 4 first),
+// the returned provider fails every call with the resolution error so the
+// gate-free verbs (list/status) degrade to Unknown states instead of
+// panicking on a nil provider.
+func (e *Env) VMRuntime() virt.Provider {
+	name, err := resolveProviderName()
+	if err != nil {
+		return failingProvider{err}
+	}
+	return e.constructProvider(name)
+}
+
+// constructProvider builds the named backend (the §3.4 dispatch point).
+// Only hyperv exists today; the switch is where a second backend slots in.
+func (e *Env) constructProvider(name string) virt.Provider {
+	switch name {
+	case providerHyperv:
+		return newHypervService(e)
+	default:
+		return failingProvider{fmt.Errorf("unknown provider %q", name)}
+	}
+}
+
+// failingProvider is the no-runtime stand-in: every method reports the
+// resolution error (consumers treat provider errors as degraded service —
+// e.g. VMSnapshot starts empty and the verb renders Unknown states).
+type failingProvider struct{ err error }
+
+func (f failingProvider) Probe(context.Context) error { return f.err }
+func (f failingProvider) VMExists(context.Context, string) (bool, error) {
+	return false, f.err
+}
+func (f failingProvider) GetVMState(context.Context, string) (virt.VMState, error) {
+	return "", f.err
+}
+func (f failingProvider) ListVMs(context.Context, string) ([]string, error) {
+	return nil, f.err
+}
+func (f failingProvider) SnapshotVMs(context.Context, []string) (map[string]virt.VMInfo, error) {
+	return nil, f.err
+}
+func (f failingProvider) StartVM(context.Context, string) error      { return f.err }
+func (f failingProvider) StopVM(context.Context, string) error       { return f.err }
+func (f failingProvider) DestroyVM(context.Context, string) error    { return f.err }
+func (f failingProvider) TeardownSandbox(context.Context, string, string, string, int) error {
+	return f.err
+}
+func (f failingProvider) ApplySizing(context.Context, string, int64, int64, string, int64) error {
+	return f.err
+}
+func (f failingProvider) CreateVM(context.Context, virt.VMSpec) error { return f.err }
+func (f failingProvider) EnsureNetwork(context.Context, virt.NetworkPlan) error {
+	return f.err
+}
+func (f failingProvider) ReconcileHostNetwork(context.Context, virt.NetworkPlan) error {
+	return f.err
+}
+func (f failingProvider) ApplyEgressPolicy(context.Context, virt.EgressSpec) error {
+	return f.err
+}
+func (f failingProvider) GetVMIP(context.Context, string) (string, error) {
+	return "", f.err
+}
+func (f failingProvider) GetNicMAC(context.Context, string, string) (string, error) {
+	return "", f.err
+}
+func (f failingProvider) DNSDomain() string { return "" }
+func (f failingProvider) PrepareBaseDisk(context.Context, string, string) error {
+	return f.err
+}
+func (f failingProvider) EnsureWorkspaceDisk(context.Context, string, string, int64) error {
+	return f.err
+}
+func (f failingProvider) DiskInfo(context.Context, ...string) (map[string]virt.DiskInfo, error) {
+	return nil, f.err
+}
+func (f failingProvider) ResizeDisk(context.Context, string, int64) error { return f.err }
+func (f failingProvider) DeleteCloneDisk(context.Context, string, string) error {
+	return f.err
+}
+
+// compile-time: the stand-in IS a provider.
+var _ virt.Provider = failingProvider{}
+
+// dnsSuffixOnce caches the management DNS suffix for the process (the CLI
+// is single-invocation; the suffix is a static provider property).
+var dnsSuffixOnce struct {
+	sync.Once
+	val string
+}
+
+// dnsSuffix returns the resolved provider's management DNS suffix (C7): the
+// provider is the single source of truth (the hyperv backend's Default-
+// Switch suffix). Resolved lazily and once — free of side effects, no
+// spawn. "" when nothing resolves (the dial/UNC name fallbacks then have no
+// suffix; the resolver-wired hot paths never use the fallback anyway).
+func dnsSuffix() string {
+	dnsSuffixOnce.Do(func() {
+		if name, err := resolveProviderName(); err == nil && name == providerHyperv {
+			dnsSuffixOnce.val = hyperv.NewService(hyperv.NewRunner()).DNSDomain()
+		}
+	})
+	return dnsSuffixOnce.val
+}
+
+// DNSDomain exposes the management DNS suffix to callers that compose
+// name-based dial targets / UNCs (C7). "" when no provider resolves.
+func (e *Env) DNSDomain() string { return dnsSuffix() }
 
 // EnsureFirstRun performs the implicit first-run seeding (§23).
 func (e *Env) EnsureFirstRun() error {
 	return firstrun.Ensure(e.StateRoot, asbArtifacts())
 }
 
-// NewService wires the Hyper-V service + runner for this env.
-func NewService(e *Env) *hyperv.Service {
+// newHypervService wires the Hyper-V service + runner for this env (the
+// construction site of the plan §3.4 dispatch — the only place in app that
+// knows the concrete backend).
+func newHypervService(e *Env) *hyperv.Service {
 	artifacts.SetFS(asbArtifacts())
 	r := hyperv.NewRunner()
 	if e.Debug {
@@ -155,9 +300,6 @@ func asbArtifacts() fs.FS {
 
 var wiredFS fs.FS
 
-// NewHyperVService is the env-scoped service (renamed wiring helper).
-func (e *Env) NewHyperVService() *hyperv.Service { return NewService(e) }
-
 // Artifacts exposes the embedded tree.
 func Artifacts() fs.FS { return asbArtifacts() }
 
@@ -167,19 +309,19 @@ func (e *Env) EnsureHostKeyWired() error {
 	return err
 }
 
-// ResolveVMIP returns a resolver closure bound to this env's Hyper-V service
-// (§04: re-resolve the management IPv4 from KVP before every SSH attempt).
+// ResolveVMIP returns a resolver closure bound to this env's VM runtime
+// provider (§04: re-resolve the management IPv4 before every SSH attempt).
 func (e *Env) ResolveVMIP() func(string) (string, error) {
-	svc := e.NewHyperVService()
+	svc := e.VMRuntime()
 	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
 }
 
 // ResolveVMIPSnapshot returns a cache-backed resolver for ONE VM (§15 hot
 // path for standalone verbs: shell/exec/logs/diag dial repeatedly and each
-// dial used to spawn its own Get-VMNetworkAdapter query; the first resolve
-// takes one spawn, the rest hit the cache).
+// dial used to spawn its own query; the first resolve takes one spawn, the
+// rest hit the cache).
 func (e *Env) ResolveVMIPSnapshot(vmName string) func(string) (string, error) {
-	snap := NewVMSnapshot(context.Background(), e.NewHyperVService(), vmName)
+	snap := NewVMSnapshot(context.Background(), e.VMRuntime(), vmName)
 	return snap.ResolveIP()
 }
 

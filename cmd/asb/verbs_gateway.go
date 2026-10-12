@@ -76,7 +76,7 @@ func verbGatewaySSH(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPathOf(env), target))
+	fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPathOf(env), target, env.DNSDomain()))
 	return cli.ExitOK
 }
 

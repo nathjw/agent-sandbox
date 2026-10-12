@@ -36,8 +36,9 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(ws.InVmPath), runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
-	// seedless clones keep the template hostname - the .mshome.net DNS name
-	// is unreliable for the transport (§04); dial the KVP-reported IP.
+	// seedless clones keep the template hostname — the provider's
+	// management DNS-suffix name is unreliable for the transport (§04);
+	// dial the resolved mgmt IP.
 	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

@@ -1,4 +1,4 @@
-// Hot-path VM snapshot cache (§15/§23 2026-10-09): ONE Hyper-V query per
+// Hot-path VM snapshot cache (§15/§23 2026-10-09): ONE VM-runtime query per
 // verb entry, shared by every dialer in the invocation.
 package app
 
@@ -7,14 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"asb/internal/hyperv"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // VMSnapshot is the invocation-scoped VM facts cache. Hot paths (run, shell,
 // exec, sync, stop) dial guests repeatedly; every dial used to re-resolve the
-// mgmt IP through its own Get-VMNetworkAdapter pwsh spawn (≈3 s) and state
-// checks were separate spawns. A snapshot takes ONE pwsh spawn for BOTH VMs
+// mgmt IP through its own pwsh spawn (≈3 s) and state checks were separate
+// spawns. A snapshot takes ONE pwsh spawn for BOTH VMs
 // (state + IP together) and serves every later lookup from memory for the
 // rest of the invocation. Complexity stays where it belongs (create — whose
 // VMs do not exist until mid-pipeline — keeps the live resolver).
@@ -26,16 +26,17 @@ import (
 // adapter IP until it boots, so a start-then-dial flow must re-resolve; that
 // fallback costs the old one-spawn path exactly when it is genuinely needed).
 type VMSnapshot struct {
-	svc    *hyperv.Service
+	svc    virt.Provider
 	mu     sync.RWMutex
-	byName map[string]hyperv.VMInfo
+	byName map[string]virt.VMInfo
 }
 
-// NewVMSnapshot queries state+IP for the given VM names in ONE pwsh spawn.
+// NewVMSnapshot queries state+IP for the given VM names in ONE provider
+// spawn.
 // A failed snapshot is not fatal — the cache starts empty and every lookup
 // falls back to a live query (degraded to the old behavior, never worse).
-func NewVMSnapshot(ctx context.Context, svc *hyperv.Service, names ...string) *VMSnapshot {
-	s := &VMSnapshot{svc: svc, byName: map[string]hyperv.VMInfo{}}
+func NewVMSnapshot(ctx context.Context, svc virt.Provider, names ...string) *VMSnapshot {
+	s := &VMSnapshot{svc: svc, byName: map[string]virt.VMInfo{}}
 	if info, err := svc.SnapshotVMs(ctx, names); err == nil {
 		// Negative-cache empty IPs ONLY for non-Running VMs (audit fix): a
 		// stopped/off VM will not grow an adapter IP mid-verb, so re-querying
@@ -43,7 +44,7 @@ func NewVMSnapshot(ctx context.Context, svc *hyperv.Service, names ...string) *V
 		// A RUNNING VM with an empty IP is booting/KVP-lagging - the next
 		// lookup must stay live-query-able (the start-then-dial contract).
 		for name, inf := range info {
-			if inf.IP == "" && inf.State != hyperv.VMRunning {
+			if inf.IP == "" && inf.State != virt.StateRunning {
 				inf.IPChecked = true
 			}
 			info[name] = inf
@@ -58,7 +59,7 @@ func NewVMSnapshot(ctx context.Context, svc *hyperv.Service, names ...string) *V
 // State returns the VM's state (live query on a cache miss; the miss result
 // — including not-found — is cached so a repeated lookup costs one spawn
 // total, not one per dial).
-func (s *VMSnapshot) State(ctx context.Context, name string) (hyperv.VMState, error) {
+func (s *VMSnapshot) State(ctx context.Context, name string) (virt.VMState, error) {
 	s.mu.RLock()
 	info, ok := s.byName[name]
 	s.mu.RUnlock()
@@ -70,7 +71,7 @@ func (s *VMSnapshot) State(ctx context.Context, name string) (hyperv.VMState, er
 		// cache the not-found/unresolvable verdict (negative caching): every
 		// later lookup in this invocation short-circuits without a spawn
 		s.mu.Lock()
-		s.byName[name] = hyperv.VMInfo{Found: false}
+		s.byName[name] = virt.VMInfo{Found: false}
 		s.mu.Unlock()
 		return "", err
 	}
@@ -151,7 +152,7 @@ func (s *VMSnapshot) noteEmptyIPVerdict(ctx context.Context, name string) {
 // empty-IP result may be negative-cached: only a confirmed non-Running VM.
 func (s *VMSnapshot) emptyIPNegativeCacheable(ctx context.Context, name string) bool {
 	st, err := s.State(ctx, name)
-	return err == nil && st != hyperv.VMRunning
+	return err == nil && st != virt.StateRunning
 }
 
 // Exists reports VM presence (cache hit; miss = live probe).
@@ -171,7 +172,7 @@ func (s *VMSnapshot) Running(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return st == hyperv.VMRunning, nil
+	return st == virt.StateRunning, nil
 }
 
 // Invalidate drops the cached facts for one VM (call after a state-changing
@@ -210,7 +211,7 @@ func VMSSHTargetWith(snap *VMSnapshot, env *Env, vmName, stateIP string) (string
 // state record (hot paths only; create is exempt — it keeps the live
 // resolver because its VMs do not exist until mid-pipeline).
 func snapshotFor(ctx context.Context, env *Env, st *state.State) *VMSnapshot {
-	return NewVMSnapshot(ctx, env.NewHyperVService(), st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
+	return NewVMSnapshot(ctx, env.VMRuntime(), st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
 }
 
 // ensureSnapshot returns snap, or a one-VM snapshot for the sandbox when nil
@@ -220,7 +221,7 @@ func ensureSnapshot(env *Env, st *state.State, snap *VMSnapshot) *VMSnapshot {
 	if snap != nil {
 		return snap
 	}
-	return NewVMSnapshot(context.Background(), env.NewHyperVService(), st.VMS.Sandbox.Name)
+	return NewVMSnapshot(context.Background(), env.VMRuntime(), st.VMS.Sandbox.Name)
 }
 
 func errNoMgmtIP(vm string, cause error) error {

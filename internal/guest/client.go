@@ -17,7 +17,7 @@ import (
 
 // Client is one SSH/SFTP connection to a guest VM (§09 transports): captured
 // execs, file push/pull, streaming tails. Host-key verification is
-// InsecureIgnoreHostKey scoped to CLI-managed connections (the .mshome.net
+// InsecureIgnoreHostKey scoped to CLI-managed connections (the provider DNS
 // name is reused across recreates with fresh host keys).
 type Client struct {
 	addr   string // host:port

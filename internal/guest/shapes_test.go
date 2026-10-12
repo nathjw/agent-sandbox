@@ -109,7 +109,7 @@ func equal(a, b []string) bool {
 // SSH config block: exact render, replace-stale, prune (§22).
 func TestSSHBlockLifecycle(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config")
-	block := RenderSSHBlock("asb-my-vm", "my-vm", `C:\asb\ssh\id_ed25519`)
+	block := RenderSSHBlock("asb-my-vm", "my-vm", `C:\asb\ssh\id_ed25519`, ".mshome.net")
 	if !strings.Contains(block, "Host asb-my-vm") ||
 		!strings.Contains(block, "HostName my-vm.mshome.net") ||
 		!strings.Contains(block, "UserKnownHostsFile NUL") ||
@@ -125,7 +125,7 @@ func TestSSHBlockLifecycle(t *testing.T) {
 		t.Errorf("one block expected:\n%s", raw)
 	}
 	// idempotent (same alias, different content — stale replaced)
-	block2 := RenderSSHBlock("asb-my-vm", "my-vm-2", `C:\asb\ssh\id_ed25519`)
+	block2 := RenderSSHBlock("asb-my-vm", "my-vm-2", `C:\asb\ssh\id_ed25519`, ".mshome.net")
 	if err := UpsertSSHBlock(cfg, block2); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestSSHBlockLifecycle(t *testing.T) {
 }
 
 func TestSSHOneLiner(t *testing.T) {
-	got := SSHOneLiner(`C:\k`, "vm1")
+	got := SSHOneLiner(`C:\k`, "vm1", ".mshome.net")
 	// keepalives pinned (2026-10-07): ServerAlive 30s×6 refreshes the mgmt
 	// NIC stateful ACL entry (§05 IdleSessionTimeout 3600) so idle sessions
 	// don't freeze after 1h.

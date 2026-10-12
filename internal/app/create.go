@@ -11,23 +11,23 @@ import (
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/guest"
-	"asb/internal/hyperv"
 	"asb/internal/network"
 	"asb/internal/state"
+	"asb/internal/virt"
 	"asb/internal/vmfactory"
 )
 
 // CreateOrchestrator runs the concrete vm new pipeline (§10).
 type CreateOrchestrator struct {
 	Env      *Env
-	Hyperv   *hyperv.Service
+	Hyperv   virt.Provider
 	Factory  *vmfactory.Builder
 	GuestKey []byte
 	Pubkey   string
 	Console  *consoleAdapter
 
 	// concrete dep values (wired in the constructor):
-	hyperv         *hyperv.Service
+	hyperv         virt.Provider
 	factory        *vmfactory.Builder
 	multi          *multiGuest
 	guestDepsVal   create.GuestDeps
@@ -291,10 +291,10 @@ func (o *CreateOrchestrator) warnf(format string, args ...any) {
 	}
 }
 
-// resolveVMIP resolves the management IPv4 via Hyper-V KVP (§04).
+// resolveVMIP resolves the management IPv4 via the provider (§04 KVP).
 func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
 	if o.hyperv == nil {
-		return "", fmt.Errorf("hyperv service not wired")
+		return "", fmt.Errorf("vm runtime not wired")
 	}
 	return o.hyperv.GetVMIP(context.Background(), vm)
 }

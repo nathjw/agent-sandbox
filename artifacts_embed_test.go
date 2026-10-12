@@ -21,7 +21,6 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"scripts/guest/prepare-disks.sh",
 		"scripts/hyperv/apply-firewall.ps1",
 		"scripts/hyperv/build-template.ps1",
-		"scripts/hyperv/connect-nic-to-switch.ps1",
 		"scripts/hyperv/create-vm.ps1",
 		"scripts/hyperv/ensure-network.ps1",
 		"scripts/hyperv/ensure-workspace-disk.ps1",
