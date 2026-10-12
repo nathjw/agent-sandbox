@@ -6,10 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	"asb/internal/agents"
+	"asb/internal/secrets"
 )
 
 // seedAllowGroups is the FULL seeded egress set (§23). Everything lives in
@@ -133,6 +135,16 @@ const SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
 // seed profiles/default + agents/claude IF ABSENT (never overwritten once
 // present); no interactive wizard.
 func Ensure(stateRoot string, embedded fs.FS) error {
+	// 0. host secrets key (§6): the age identity keyfile is ensured BEFORE
+	// any command's work, so the secret store is never reached without it
+	// (the store fails loudly on a missing key — fail-closed, no plaintext
+	// fallback). Linux only: the Windows DPAPI path needs no keyfile and the
+	// Windows behavior stays byte-identical (no key, no keys/ dir).
+	if runtime.GOOS == "linux" {
+		if _, err := secrets.EnsureAgeKey(stateRoot); err != nil {
+			return err
+		}
+	}
 	// 1. skeleton: profiles/, agents/, logs/ created eagerly (§23)
 	for _, d := range []string{"profiles", "agents", "logs"} {
 		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0o755); err != nil {

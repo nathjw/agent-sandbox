@@ -1,6 +1,7 @@
-// Package secrets: the DPAPI credential store (§secrets) —
-// ~/.asb/secrets/<scope>/<logical>.bin (CurrentUser DPAPI), binding sidecars,
-// presets, merge + profile filter, canonical hash.
+// Package secrets: the host credential store (§secrets) —
+// ~/.asb/secrets/<scope>/<logical>.bin (encrypted at rest: DPAPI on Windows,
+// age keyfile on Linux, §6), binding sidecars, presets, merge + profile
+// filter, canonical hash.
 package secrets
 
 import (
@@ -51,13 +52,19 @@ func fingerprint8(v string) string {
 	return hex8(sum)
 }
 
-// Store is the DPAPI credential store rooted at <stateRoot>/secrets.
+// Store is the host credential store rooted at <stateRoot>/secrets. The
+// at-rest mechanism is per-GOOS (tagged files): DPAPI on Windows, the age
+// keyfile (§6) on Linux, a loud stub elsewhere.
 type Store struct {
-	root string
+	root    string
+	keyPath string
 }
 
-// NewStore returns the store.
-func NewStore(stateRoot string) *Store { return &Store{root: filepath.Join(stateRoot, "secrets")} }
+// NewStore returns the store. keyPath is the age identity keyfile (§6) —
+// unused by the DPAPI path, required by the Linux one.
+func NewStore(stateRoot string) *Store {
+	return &Store{root: filepath.Join(stateRoot, "secrets"), keyPath: AgeKeyPath(stateRoot)}
+}
 
 // scopeDir maps the CLI scope token to the directory (global → _global).
 func scopeDir(root, scope string) string {
@@ -75,7 +82,7 @@ func (s *Store) metaPath(scope, logical string) string {
 	return filepath.Join(scopeDir(s.root, scope), logical+".json")
 }
 
-// Set writes the DPAPI-encrypted value + binding metadata sidecar
+// Set writes the encrypted value + binding metadata sidecar
 // (§secrets: `secret remove` deletes BOTH files). Scope + logical name are
 // validated FIRST — they become directory/file names under the store, and a
 // hostile one is a filesystem-write primitive (path traversal, the reserved
@@ -103,9 +110,9 @@ func (s *Store) Set(scope, logical string, value *Secret, bindings []state.Bindi
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	enc, err := protect([]byte(plain))
+	enc, err := protect(s.keyPath, []byte(plain))
 	if err != nil {
-		return fmt.Errorf("dpapi protect: %w", err)
+		return fmt.Errorf("%s protect: %w", cryptoName, err)
 	}
 	if err := os.WriteFile(s.valuePath(scope, logical), enc, 0o600); err != nil {
 		return err
@@ -133,9 +140,9 @@ func (s *Store) Get(scope, logical string) (*Secret, error) {
 	if err != nil {
 		return nil, err
 	}
-	plain, err := unprotect(raw)
+	plain, err := unprotect(s.keyPath, raw)
 	if err != nil {
-		return nil, fmt.Errorf("dpapi unprotect %s/%s: %w", scope, logical, err)
+		return nil, fmt.Errorf("%s unprotect %s/%s: %w", cryptoName, scope, logical, err)
 	}
 	return NewSecret(string(plain)), nil
 }

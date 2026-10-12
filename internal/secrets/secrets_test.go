@@ -3,6 +3,7 @@ package secrets
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,10 +69,18 @@ func TestMergeAndFilter(t *testing.T) {
 	}
 }
 
-// DPAPI store (§22 tier 2a Windows): set/get round-trip; file not plaintext.
+// DPAPI store (§22 tier 2a Windows) / age store (§6 Linux): set/get
+// round-trip; file not plaintext.
 func TestStoreRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	s := NewStore(root)
+	if runtime.GOOS == "linux" {
+		// firstrun does this in production (§6); the store itself fails
+		// loudly without the keyfile.
+		if _, err := EnsureAgeKey(root); err != nil {
+			t.Fatal(err)
+		}
+	}
 	val := "ghp_supersecretvalue"
 	_, bindings := PresetGH()
 	if err := s.Set(GlobalScope, "github-token", NewSecret(val), bindings); err != nil {
@@ -126,6 +135,29 @@ func TestStoreMissingIsNil(t *testing.T) {
 	got, err := s.Get(GlobalScope, "nope")
 	if err != nil || got != nil {
 		t.Errorf("missing: %v %v", got, err)
+	}
+}
+
+// Empty values ride through the store as empty (ValidateSecretValue accepts
+// them): Set must NOT panic — the DPAPI DataBlob path used to on &plain[0] —
+// and Get must round-trip "". Skips where the platform has no at-rest crypto.
+func TestStoreEmptyValue(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	if runtime.GOOS == "linux" {
+		if _, err := EnsureAgeKey(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Set(GlobalScope, "empty", NewSecret(""), nil); err != nil {
+		t.Skipf("platform crypto unavailable: %v", err)
+	}
+	got, err := s.Get(GlobalScope, "empty")
+	if err != nil || got == nil {
+		t.Fatalf("get empty: %v %v", got, err)
+	}
+	if got.Reveal() != "" {
+		t.Errorf("empty round-trip: %q", got.Reveal())
 	}
 }
 
