@@ -38,7 +38,7 @@ workspaces*. The plan:
 | Auth | startup **logs `dsh web: http://127.0.0.1:3080/?token=…`** (format confirmed in POC); the root **exchanges the token for a browser session cookie** | asb scrapes this line from the service log and hands the URL to the user; treat the token as a secret (never log it to the invocation log) |
 | Workspaces | chosen with a **directory picker inside the Web UI** (explicitly *not* a CLI flag) | asb does nothing per-workspace; the agent user already owns `/data/workspace/*` |
 | State home | `~/.dsh` by default, **`DSH_HOME` overrides** (sessions `sessions/`, profiles `profiles/web/`, credentials `.credentials.yaml` 0600, env `.env`, `settings.yaml`) | set `DSH_HOME=/data/.config/harness/dsh` → everything lands on the persistent disk |
-| Credentials | priority: process env → `~/.dsh/.credentials.yaml` → cwd `.env` → **`$DSH_HOME/.env`**; `DEEPSEEK_API_KEY`/`LITELLM_API_KEY` etc.; also pasteable in **Web UI → Settings** | asb writes `$DSH_HOME/.env` from the secrets store (§5.3); the `.env` fallback is dsh's documented env layer |
+| Credentials | priority: process env → `~/.dsh/.credentials.yaml` → cwd `.env` → **`$DSH_HOME/.env`**; `DEEPSEEK_API_KEY`/`LITELLM_API_KEY` etc.; also pasteable in **Web UI → Settings** | the seed's `.env` lands at `$DSH_HOME/.env` (§4.5) — dsh's documented env-fallback layer |
 | Config | dsh profile = `profiles/<name>/` with `cordis.yml` (root, keep empty), `cordis.patch.yml` (the user's patch layer), `package.json` (`dsh.profile.bundles`), `pnpm-workspace.yaml` | this tree IS the user's portable config — see §4 |
 | Headless | `dsh --profile headless "task"` — run-and-exit, no ports | future `asb exec`-style one-offs; not needed for v1 |
 | Telemetry | `DSH_TELEMETRY_DISABLED=1` / `DSH_TELEMETRY_MODE=DISABLED` keeps everything local | set it in the service unit (sandbox hygiene) |
@@ -86,11 +86,10 @@ pushed into the guest — but with **seed-once** semantics and a first-boot danc
 {
   "name": "dsh",
   "install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh",
-  "serve":   "dsh --profile web web --no-open --port {port}",
+  "serve":   "dsh --profile web --no-open --port {port}",
   "health":  "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",
   "port": 3080,
   "env": { "DSH_HOME": "/data/.config/harness/dsh", "DSH_TELEMETRY_DISABLED": "1" },
-  "secrets": ["litellm"],
   "workdir": "/data/workspace"
 }
 ```
@@ -106,10 +105,9 @@ pushed into the guest — but with **seed-once** semantics and a first-boot danc
   `RenderRun`. `DSH_HOME` uses asb's `.config` convention
   (`/data/.config/workspace/<name>/agent-home` is the per-workspace analog);
   the POC used `/data/config/dsh` — same idea.
-- `secrets` lists logical names in the existing secrets store; `load` writes them
-  into `$DSH_HOME/.env` (0600, agent-owned) — dsh's documented env-fallback layer
-  (§5.3). The POC derived `LITELLM_API_KEY` by grepping claude's settings.json; the
-  manifest-declared secret is the asb-native version of that hack.
+- Credentials ride the seed config, not the secrets store (all litellm services are
+  local — same approach as the existing `agents/opencode/config/opencode.json`,
+  which carries the key literally). See §5.3.
 
 **Unit file**: rendered in Go from the manifest and pushed with the existing
 `pushText` pattern:
@@ -255,6 +253,8 @@ git repo**, so every sandbox gets the identical dsh configuration on first `load
 
 ```
 harnesses/dsh/config/
+  .env                   # LITELLM_API_KEY=sk-… — pushed to $DSH_HOME/.env, dsh's
+                         # documented env-fallback layer; the literal key lives here
   profiles/web/
     cordis.yml            # root file — stays an empty entry list; edit the patch
     cordis.patch.yml      # THE user layer: providers, models, presets, MCP wiring
@@ -303,23 +303,30 @@ invocation (`autoSyncConfig`). Add `harnesses/` to the synced set:
 ```
 my-asb-config/            (the user's git repo)
   agents/claude/…         (existing)
-  profiles/default/…      (existing — includes the litellm HostService)
+  agents/opencode/…       (existing — creds-in-config precedent)
+  profiles/agent/…        (existing — includes the litellm allowlist entry)
   harnesses/dsh/          (NEW — manifest + config seed)
 ```
 
 One commit now provisions dsh identically on every sandbox (and reinstalls it after
 every recreate). Local state-root copies of `harnesses/` follow the same
 content-addressed rules as agents (seed-if-absent, repo sync for distribution).
+The user's repo is `github.com/nathjw/agent-sandbox-config` (profile `agent`, not
+`default`), and its `harnesses/dsh/` is already committed and pushed.
 
-**Credential caveat**: the POC's seed carries a *literal* MCP bearer token
-(`headers: Authorization: Bearer …`) — dsh's MCP client config takes a literal
-header. Two mitigations: (a) treat the config repo as secret-bearing (private repo —
-it already ships git credentials/agent config today), or (b) check whether the
-LiteLLM MCP endpoint can authenticate via a header the gateway already injects on
-the host-service path (open question, §10). The *LLM* key needs no literal: it rides
-`apiKeyEnv: LITELLM_API_KEY` + the `.env` push (§5.3).
+### 4.5 Credentials in the seed — accepted (all litellm services are local)
 
-### 4.5 Config cloning between sandboxes (P2)
+dsh's provider schema is **`apiKeyEnv`-only** (the `dsh-llm-pi-ai` README: a
+credential *reference* resolved per request "so no secret enters the configuration
+file") — a literal key inside the provider block is not a documented option. The
+credential therefore rides the seed's **`.env`** → `$DSH_HOME/.env`, dsh's documented
+env-fallback layer: still a config file in the repo, the same approach as
+`agents/opencode/config/opencode.json`, which carries its `apiKey` literally. The
+MCP bridge header keeps its literal `Authorization: Bearer …` in `cordis.patch.yml`,
+exactly like `opencode.json`'s MCP `headers`. No secrets-store involvement in v1;
+the config repo is the credential carrier for local litellm services.
+
+### 4.6 Config cloning between sandboxes (P2)
 
 The POC's `-CloneFrom <sandbox>` (clone another sandbox's live `/data` dsh config
 instead of the repo seed) maps to a future `asb load dsh <id> --clone-config-from
@@ -335,14 +342,13 @@ instead of the repo seed) maps to a future `asb load dsh <id> --clone-config-fro
 proxy**, not the DeepSeek API — the POC proves the pattern (provider
 `apiKeyEnv`/`baseURL` in `cordis.patch.yml`; MCP bridge to the same proxy).
 
-- If LiteLLM runs on the **asb host**: declare it as a profile **HostService**
-  (`asb secret`/profile `hostServices: [{name: "litellm", port: 4000}]`) — the guest
-  reaches `host.agent-sbx.internal:4000` through the gateway with no allowlist
-  changes; this is the same path claude's litellm key header already uses. The seed's
-  `baseURL`/MCP `url` point at `host.agent-sbx.internal:4000`.
-- If it runs **elsewhere on the LAN**: add its hostname (or IP) to the profile's
-  `networkAllow` — a normal profile edit riding the config repo like any other.
-- npm install egress is already covered (`node-python` group).
+The user's profile (`profiles/agent` in the config repo) **already** carries
+`"litellm": ["192.168.0.189:4000"]` in `networkAllow` — the same entry opencode and
+claude ride. The seed's `baseURL`/MCP `url` point at that IP:port, so dsh needs
+**zero** egress changes on any sandbox provisioned from this config repo. npm
+install egress is already covered (`node-python` group). A future HostService
+migration (LAN IP → `host.agent-sbx.internal:<port>`) would be a seed + profile
+edit riding the same repo — nothing in asb code.
 
 ### 5.2 `internal/firstrun` + config repo touch points
 
@@ -356,16 +362,17 @@ proxy**, not the DeepSeek API — the POC proves the pattern (provider
 - *Existing state roots:* seeds never overwrite — document that a pre-existing state
   root gains `harnesses/dsh` via the config repo (or delete the seed dir to reseed).
 
-### 5.3 Secrets → `$DSH_HOME/.env`
+### 5.3 Credentials — the seed's `.env`, not the secrets store
 
-`harness.json` `secrets: ["litellm"]` names logical names in the existing store
-(`internal/secrets`; scopes + logical names, DPAPI/age encrypted at rest). `load`
-resolves each value host-side and pushes `$DSH_HOME/.env` (staged SFTP, 0600,
-agent-owned) as `NAME=value` lines — dsh's documented env-fallback layer, so the
-service unit needs no `EnvironmentFile`. This is a small new guest-env path (today
-secrets only flow as gateway-injected headers); it reuses the store, the push
-machinery, and the redaction invariant (values never logged). The POC's
-grep-the-key-out-of-claude-settings hack is the non-asb-native version of this.
+All litellm services are local and the established convention is **credentials
+literal in the config files** (`agents/opencode/config/opencode.json` carries the
+key in `apiKey` and MCP `headers`). dsh follows suit, adapted to its schema: the
+provider block uses `apiKeyEnv: LITELLM_API_KEY` (dsh's only config-file credential
+mechanism), and the seed's `config/.env` — pushed to `$DSH_HOME/.env`, dsh's
+documented env-fallback layer — carries the literal key. The MCP header stays
+literal in `cordis.patch.yml`. Nothing new: no secrets-store resolution, no
+guest-env plumbing, no `EnvironmentFile` in the unit. (A secrets-store → `.env`
+push remains a possible P2 for users who prefer central credential management.)
 
 ## 6. CLI
 
@@ -397,8 +404,9 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
 - Telemetry disabled via `DSH_TELEMETRY_DISABLED=1`.
 - `DSH_PERMISSION_MODE` stays at dsh's `workspace-write` default; the guest is already
   the sandbox boundary.
-- The config seed may carry credentials (MCP header) — keep the config repo private;
-  prefer `apiKeyEnv` + `.env` for anything that supports env indirection.
+- Credentials live in the seed config by decision (all litellm services are local,
+  matching `opencode.json`) — §4.5. The config repo is the credential carrier;
+  keep it access-controlled as today.
 
 ## 8. POC checklist — what's proven vs what still needs a live check
 
@@ -430,15 +438,17 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
    worked on its layout; confirm asb's paths.
 5. Delete + `asb new` → confirm `/data/.config/harness/dsh` survived and `load`
    reinstalls/re-seeds cleanly (the recreate story, end to end).
-6. HostService path: dsh → `host.agent-sbx.internal:4000` for both `/v1` and `/mcp`.
+6. Litellm reachability: dsh → `192.168.0.189:4000` (the existing `litellm`
+   allowlist entry) for both `/v1` and `/mcp` — same entry opencode rides; and the
+   seed `.env` lands at `$DSH_HOME/.env` with the key resolving per request.
 
 ## 9. Implementation order (after the live checklist)
 
 1. `internal/harnesses` package (manifest + seeds + tests) — pure, no deps.
 2. `firstrun` harness seeding; `harnesses/` in the config-repo synced set.
 3. `state.State.Harnesses` stamp field.
-4. `internal/app/load_harness.go`: install/health exec, config-seed push +
-   first-boot dance, `.env` secret push, unit render+push, restart, `dsh web:` URL
+4. `internal/app/load_harness.go`: install/health exec, config-seed push (including
+   the seed `.env`) + first-boot dance, unit render+push, restart, `dsh web:` URL
    capture, port pick.
 5. `cmd/asb/verbs_harness.go` + `commands.go` wiring.
 6. Docs: `docs/agent-testing.md` manual section; README verb list.
@@ -455,9 +465,6 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
 - **`StandardOutput=append:` behavior under the agent user**: if the dir isn't
   writable at unit start (first load creates it before the push — ordering handles
   it), fall back to journald capture.
-- **MCP header env-indirection**: whether dsh's MCP client config can reference an
-  env var for `headers` (the provider `apiKeyEnv` pattern exists for LLM keys). If
-  not, the MCP token stays literal in the config seed → private repo requirement.
 - **npm global installs vs `~/.local` prefix**: dsh's launcher is a small bin that
   resolves its deps from the prefix — same shape as codex/opencode, but live check
   #1 confirms native addons don't need extra build tools.
@@ -466,12 +473,14 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
 
 ## 11. What we are explicitly NOT doing in v1
 
-- **No `api.deepseek.com` egress group** — dsh rides the user's LiteLLM proxy via
-  host services; nothing new opens to the DeepSeek API.
+- **No `api.deepseek.com` egress group** — dsh rides the user's LiteLLM proxy
+  (`192.168.0.189:4000`, already allowlisted); nothing new opens to the DeepSeek API.
 - No per-workspace dsh wiring anywhere (create pipeline untouched — no new step).
 - No template/cloud-init changes (no pinned-hash re-derivation).
 - No default `config/` seed shipped by firstrun — the user's seed rides the config
   repo; out-of-the-box dsh uses its own profile defaults.
-- No secret-store → guest-env plumbing *beyond* the harness `.env` push (§5.3).
+- No secrets-store involvement — credentials live literally in the seed config
+  (`config/.env` + the MCP header in `cordis.patch.yml`), per the opencode.json
+  precedent for local litellm services (§4.5, §5.3).
 - No background/detached tunnels, no `asb harness list`, no eager profile install,
   no `--clone-config-from`.
