@@ -166,7 +166,7 @@ else
         | run_root virsh -c "$VIRSH_URI" pool-define /dev/stdin
     echo "pool '$POOL_NAME' defined"
 fi
-if [ "$(run_root virsh -c "$VIRSH_URI" pool-info "$POOL_NAME" | awk '/^Active:/{print $2}')" != "yes" ]; then
+if [ "$(run_root virsh -c "$VIRSH_URI" pool-info "$POOL_NAME" | awk '/^State:/{print $2}')" = "inactive" ]; then
     run_root virsh -c "$VIRSH_URI" pool-start "$POOL_NAME"
     echo "pool '$POOL_NAME' started"
 else

@@ -105,8 +105,9 @@ switch ($Command) {
         try {
             & scp (Get-SshOpts) $tarball "${User}@${ip}:/tmp/asb-src.tar.gz"
             if ($LASTEXITCODE -ne 0) { throw "scp failed with exit $LASTEXITCODE" }
-            $code = Invoke-Remote 'mkdir -p ~/asb-src && tar -xzf /tmp/asb-src.tar.gz -C ~/asb-src && rm -f /tmp/asb-src.tar.gz'
+            $code = Invoke-Remote 'mkdir -p ~/asb-src && tar -xzf /tmp/asb-src.tar.gz -C ~/asb-src && rm -f /tmp/asb-src.tar.gz && { chmod +x ~/asb-src/install.sh 2>/dev/null || true; }'
             if ($code -ne 0) { throw "remote untar failed with exit $code" }
+
             Write-Host "synced $RepoRoot -> ${User}@${ip}:~/asb-src"
         } finally {
             Remove-Item $tarball -ErrorAction SilentlyContinue

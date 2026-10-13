@@ -90,8 +90,12 @@ the binary to `~/.local/bin/asb`. It also warns when no global git identity is s
 `asb new`/`asb sync` derive the sandbox's git identity from it.
 
 **Re-login after the first run**: new group memberships (and a just-created
-`~/.local/bin`) only apply to sessions started afterwards — `install.sh` says when that
+`~/.local/bin`) only apply to sessions started afterwards - `install.sh` says when that
 applies. Verify with `asb version`.
+
+> **Sizing note:** the default profile sizes the pair at 16 GiB (sandbox) +
+> 4 GiB (gateway). On hosts with ~20 GB RAM or less, pass an explicit
+> `--memory 2G` to `asb new` (the template build itself always fits).
 
 ## Quick start
 
