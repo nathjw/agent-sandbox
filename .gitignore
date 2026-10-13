@@ -7,3 +7,7 @@ asb-e2e.exe
 .e2e-run/
 Codeagent-sandbox.e2e-run/
 /.vs
+
+# stale root binaries (build to bin/); local copies kept for firewall-ruled e2e paths
+asb.exe
+asb-e2e.exe
