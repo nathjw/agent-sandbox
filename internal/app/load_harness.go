@@ -188,8 +188,8 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		if opts.ForceInstall {
 			Logf("harness=%s install FORCED (--force-harness-install)", harnessName)
 		}
-		r.cons().info("harness %s: install (one exec, 10-min budget)", harnessName)
-		if err := r.SubStep("harness", "install", "harness install (ONE 10-min-budget exec)", func() error {
+		r.stepTimed("harness", "installing "+harnessName)
+		if err := r.SubStep("harness", "install", "harness install", func() error {
 			return r.harnessInstall(ctx, sb, st, manifest)
 		}); err != nil {
 			return LoadResult{}, err
@@ -221,7 +221,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 			return LoadResult{}, fmt.Errorf("harness seed marker check: %w", err)
 		}
 		if strings.TrimSpace(mOut) != "present" || opts.Reseed {
-			r.cons().info("harness %s: seeding config (%d files)", harnessName, len(seedFiles))
+			r.stepTimed("harness", fmt.Sprintf("seeding config (%d files)", len(seedFiles)))
 			if err := r.SubStep("harness", "seed", "config seed push (staged pushes + one root chown/chmod pass)", func() error {
 				return r.pushHarnessSeed(ctx, sb, dshHome, cfgDir, seedFiles)
 			}); err != nil {
@@ -236,6 +236,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	unitText := manifest.RenderUnit(unitName)
 	unitBody := "cat > /etc/systemd/system/" + unitName + " <<'ASB_UNIT_EOF'\n" + unitText + "\nASB_UNIT_EOF\n" +
 		"chmod 644 /etc/systemd/system/" + unitName + "\nsystemctl daemon-reload"
+	r.stepTimed("harness", "pushing systemd unit")
 	if err := r.SubStep("harness", "unit", "systemd unit push + daemon-reload", func() error {
 		exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-unit", unitBody), 60*time.Second)
 		if err != nil {
@@ -254,6 +255,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// stop + re-push the pristine seed. URL detection during the dance is
 	// best-effort — the authoritative capture happens after the real start.
 	if freshSeeded && dshHome != "" {
+		r.stepTimed("harness", "first-boot dance (boot → stop → re-seed)")
 		if err := r.SubStep("harness", "first-boot", "first-boot dance (boot → stop → re-seed)", func() error {
 			return r.harnessFirstBoot(ctx, sb, dshHome, unitName, cfgDir, seedFiles)
 		}); err != nil {
@@ -262,6 +264,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 
 	// start for real (fresh web.log so the URL capture reads THIS boot).
+	r.stepTimed("harness", "starting "+unitName+" (health poll ≤60 s)")
 	startBody := "systemctl restart " + unitName
 	if dshHome != "" {
 		startBody = "rm -f " + guest.POSIXSingleQuote(dshHome+"/web.log") + "\n" + startBody
@@ -344,6 +347,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		return LoadResult{}, err
 	}
 	// NO URL/token here (or anywhere on the console/log) — LoadResult only.
+	r.endStep()
 	r.cons().info("harness %s ready (guest port %d forwarded to host port %d)", harnessName, manifest.Port, hostPort)
 	return LoadResult{Harness: harnessName, URL: launchURL, HostPort: hostPort, GuestPort: manifest.Port}, nil
 }
