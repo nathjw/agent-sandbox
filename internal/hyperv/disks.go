@@ -45,7 +45,7 @@ func (s *Service) statusSink() func(string) {
 func convertQcow2ToVhdx(ctx context.Context, src, dst string, status func(string)) error {
 	exe, err := exec.LookPath("qemu-img")
 	if err != nil {
-		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite (§vm-factory)")
+		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
 	}
 	cmd := exec.CommandContext(ctx, exe,
 		"convert", "-p", "-f", "qcow2", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)

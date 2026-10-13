@@ -281,7 +281,7 @@ func TestServiceIdentity(t *testing.T) {
 		t.Errorf("GuestAgentPackage() = %q, want qemu-guest-agent", got)
 	}
 	if got := s.DNSDomain(); got != "" {
-		t.Errorf("DNSDomain() = %q, want \"\" (IP-only, plan §3)", got)
+		t.Errorf("DNSDomain() = %q, want \"\" (IP-only)", got)
 	}
 	// The naming facts are provider-owned - the mgmt attach target and
 	// the private-network prefix (shared with roleForNetwork's bucketing).
@@ -906,7 +906,7 @@ func TestProbe(t *testing.T) {
 		t.Setenv("LIBVIRT_TEST_URI", stubFile(t, "uri.txt", "qemu:///session\n"))
 		err := s.Probe(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "session URI") || !strings.Contains(err.Error(), "qemu:///system is required") {
-			t.Errorf("session URI must be rejected with the §9.1 message: %v", err)
+			t.Errorf("session URI must be rejected with the session-mode message: %v", err)
 		}
 	})
 
@@ -927,7 +927,7 @@ func TestProbe(t *testing.T) {
 		t.Setenv("LIBVIRT_TEST_FAIL", "nwfilter-list")
 		err := s.Probe(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "virtnwfilterd") || !strings.Contains(err.Error(), "qemu:///system") {
-			t.Errorf("nwfilter failure must name virtnwfilterd + the §9.3 rule: %v", err)
+			t.Errorf("nwfilter failure must name virtnwfilterd + the system URI: %v", err)
 		}
 	})
 }

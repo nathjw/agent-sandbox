@@ -27,7 +27,7 @@ func TestSuiteSkipReasonFor(t *testing.T) {
 		t.Errorf("mount must run on the windows/Hyper-V harness: %q", reason)
 	}
 	if reason := suiteSkipReasonFor("linux", "libvirt", "mount"); reason == "" {
-		t.Error("mount must SKIP on linux (plan §6: asb mount unsupported by design)")
+		t.Error("mount must SKIP on linux (asb mount unsupported by design)")
 	}
 	if reason := suiteSkipReasonFor("windows", "libvirt", "mount"); reason == "" {
 		t.Error("mount must SKIP under a non-hyperv provider even on windows")

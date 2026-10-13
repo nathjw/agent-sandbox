@@ -101,10 +101,10 @@ func TestConstructProviderDispatchesLibvirt(t *testing.T) {
 		t.Fatalf("constructProvider(libvirt).ID() = %q, want libvirt", p.ID())
 	}
 	if p.DNSDomain() != "" {
-		t.Errorf("libvirt DNSDomain() = %q, want \"\" (IP-only, plan §3)", p.DNSDomain())
+		t.Errorf("libvirt DNSDomain() = %q, want \"\" (IP-only)", p.DNSDomain())
 	}
 	if p.GuestAgentPackage() != "qemu-guest-agent" {
-		t.Errorf("libvirt GuestAgentPackage() = %q, want qemu-guest-agent (plan §5)", p.GuestAgentPackage())
+		t.Errorf("libvirt GuestAgentPackage() = %q, want qemu-guest-agent", p.GuestAgentPackage())
 	}
 }
 

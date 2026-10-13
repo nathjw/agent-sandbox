@@ -28,9 +28,24 @@ func probeGit(dir string) (name, email string) {
 	return name, email
 }
 
+// gitLogFail surfaces a swallowed host-git failure on the invocation log
+// (Logf is always on; the console mirror rides --debug). The ""-fallback
+// semantics are unchanged — the line only makes the failure visible where
+// it happens instead of three suites away. The line carries ARGV only,
+// never command output (the redaction invariant); wrapped errors (the
+// snapshot's do()) already carry git's stderr, so there is no second
+// extraction here.
+func gitLogFail(dir string, args []string, err error) {
+	if err == nil {
+		return
+	}
+	Logf("hostgit: git -C %s %s failed: %v", dir, strings.Join(args, " "), err)
+}
+
 func gitOut(dir, key string) string {
 	out, err := exec.Command("git", "-C", dir, "config", "--get", key).Output()
 	if err != nil {
+		gitLogFail(dir, []string{"config", "--get", key}, err)
 		return ""
 	}
 	return strings.TrimSpace(string(out))
@@ -76,6 +91,7 @@ func gitOutDir(dir string, args ...string) string {
 	full := append([]string{"-C", dir}, args...)
 	out, err := exec.Command("git", full...).Output()
 	if err != nil {
+		gitLogFail(dir, args, err)
 		return ""
 	}
 	return strings.TrimSpace(string(out))
@@ -162,11 +178,17 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	_, _ = do("read-tree", "HEAD")
+	// read-tree/add failures are expected on broken trees and fall through
+	// to the best-effort path — logged, never fatal (the snapshot must still
+	// land; write-tree/commit-tree failures DO surface via exportHostBundle).
+	if _, err := do("read-tree", "HEAD"); err != nil {
+		gitLogFail(hostPath, []string{"read-tree", "HEAD"}, err)
+	}
 	// add -A can fail on unreadable entries (Windows device-name files such
 	// as NUL, ACL walls); fall back to tracked-only so the WIP still carries
 	// modifications of known files.
 	if _, err := do("add", "-A"); err != nil {
+		gitLogFail(hostPath, []string{"add", "-A"}, err)
 		_, _ = do("add", "-u")
 	}
 	tree, err := do("write-tree")
@@ -178,7 +200,9 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	if err != nil || commit == "" {
 		return ""
 	}
-	_, _ = do("update-ref", "refs/asb/sync", commit)
+	if _, err := do("update-ref", "refs/asb/sync", commit); err != nil {
+		gitLogFail(hostPath, []string{"update-ref", "refs/asb/sync", commit}, err)
+	}
 	return commit
 }
 

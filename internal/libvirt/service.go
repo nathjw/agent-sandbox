@@ -170,11 +170,11 @@ func (s *Service) Probe(ctx context.Context) error {
 
 	out, err := s.runner.Run(ctx, "uri")
 	if err != nil {
-		return fmt.Errorf("libvirt unavailable: virsh -c %s uri failed: %s — is libvirtd/virtqemud running and are you in the libvirt group? (%s is required: session mode has no nwfilter or managed networks, plan §9.1)",
+		return fmt.Errorf("libvirt unavailable: virsh -c %s uri failed: %s — is libvirtd/virtqemud running and are you in the libvirt group? (%s is required: session mode has no nwfilter or managed networks)",
 			uriSystem, err, uriSystem)
 	}
 	if uri := strings.TrimSpace(out); strings.Contains(uri, "session") {
-		return fmt.Errorf("libvirt connected to a session URI (%s) — %s is required (plan §9.1): join the libvirt group or start the system daemon",
+		return fmt.Errorf("libvirt connected to a session URI (%s) — %s is required (session mode has no nwfilter or managed networks): join the libvirt group or start the system daemon",
 			uri, uriSystem)
 	}
 
@@ -186,7 +186,7 @@ func (s *Service) Probe(ctx context.Context) error {
 	_ = f.Close()
 
 	if _, err := s.runner.Run(ctx, "nwfilter-list"); err != nil {
-		return fmt.Errorf("libvirt nwfilter unavailable: virsh nwfilter-list failed: %s — is virtnwfilterd running? (modular daemons on Ubuntu 24.04, plan §9.3: this must fail at probe, not mid-create; connection %s)",
+		return fmt.Errorf("libvirt nwfilter unavailable: virsh nwfilter-list failed: %s — is virtnwfilterd running? (modular daemons on Ubuntu 24.04 are socket-activated: this must fail at probe, not mid-create; connection %s)",
 			err, uriSystem)
 	}
 	return nil

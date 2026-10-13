@@ -106,7 +106,7 @@ func runCore(h *e2e.Harness) {
 			if s.ID == h.FixtureID {
 				found = true
 				if s.Network != "nat" {
-					h.Failf("list --json network = %q, want nat (§23 constant)", s.Network)
+					h.Failf("list --json network = %q, want nat", s.Network)
 				}
 				if s.VMs["sandbox"] != "Running" {
 					h.Failf("list --json vms.sandbox = %q", s.VMs["sandbox"])
@@ -214,7 +214,7 @@ func runCore(h *e2e.Harness) {
 		h.Failf("secret.conf mtime changed on every run (%s→%s→%s) — hash gates should skip", secretM1, secretM2, secretM3)
 	}
 	if allowM1 != allowM2 || allowM2 != allowM3 {
-		h.Failf("allowlist.conf mtime changed across unchanged warm runs (%s,%s,%s) — the §11 allowlist hash gate should skip", allowM1, allowM2, allowM3)
+		h.Failf("allowlist.conf mtime changed across unchanged warm runs (%s,%s,%s) — the allowlist hash gate should skip", allowM1, allowM2, allowM3)
 	}
 
 	// --- vm ssh: block print + --write idempotent ---

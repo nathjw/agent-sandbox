@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"asb/internal/firstrun"
 )
 
 // hostSnapshotCommit must embed an identity (author+committer env) so a
@@ -156,6 +158,39 @@ func TestValidateGuestMeta(t *testing.T) {
 		}
 		if !tc.ok && err == nil {
 			t.Errorf("%s: validateGuestMeta(%v) = nil, want error", tc.name, tc.meta)
+		}
+	}
+}
+
+// A swallowed host-git failure must be visible on the invocation log at the
+// point it happens (a silent "" from gitOut/gitOutDir used to surface three
+// suites away, in the linux e2e). The ""-fallback semantics are unchanged —
+// this pins the LOG LINE on a failing git call, hermetically (a missing dir
+// makes `git -C` fail without touching any repo).
+func TestGitOutLogsFailure(t *testing.T) {
+	gitBin(t)
+	root := t.TempDir()
+	l := firstrun.OpenInvLog(root, "hostgit-test")
+	SetInvLog(l)
+	defer SetInvLog(nil)
+
+	missing := filepath.Join(root, "no-such-dir")
+	if got := gitOut(missing, "user.name"); got != "" {
+		t.Fatalf("gitOut on a missing dir = %q, want the empty fallback", got)
+	}
+	l.Close(0)
+	entries, err := os.ReadDir(filepath.Join(root, "logs"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("inv log dir: %v (%d entries)", err, len(entries))
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "logs", entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := string(raw)
+	for _, want := range []string{"hostgit:", "no-such-dir", "config --get user.name"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("inv log missing %q:\n%s", want, line)
 		}
 	}
 }

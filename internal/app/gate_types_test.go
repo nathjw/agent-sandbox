@@ -48,7 +48,7 @@ func TestSyncGatesSourceWIPNotInSync(t *testing.T) {
 		t.Fatal("source WIP with clean destination must be allowed to transfer")
 	}
 	if inSync {
-		t.Fatal("source WIP must NOT fire the in-sync no-op (spec §12 step 4: no source WIP)")
+		t.Fatal("source WIP must NOT fire the in-sync no-op (in-sync requires no source WIP)")
 	}
 }
 

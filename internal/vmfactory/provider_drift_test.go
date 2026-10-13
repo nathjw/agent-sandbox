@@ -88,7 +88,7 @@ func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 			t.Fatalf("%s: %v", key, err)
 		}
 		if hash != want {
-			t.Errorf("%s hyperv content hash drifted:\n got %s\nwant %s\n(this is the P4 byte-identity pin — if the Hyper-V render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
+			t.Errorf("%s hyperv content hash drifted:\n got %s\nwant %s\n(this is the byte-identity pin — if the Hyper-V render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
 		}
 	}
 }
@@ -124,7 +124,7 @@ func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 			t.Fatalf("%s: %v", key, err)
 		}
 		if hash != want {
-			t.Errorf("%s libvirt content hash drifted:\n got %s\nwant %s\n(this is the T5 byte-identity pin - if the libvirt render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
+			t.Errorf("%s libvirt content hash drifted:\n got %s\nwant %s\n(this is the byte-identity pin - if the libvirt render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
 		}
 	}
 }

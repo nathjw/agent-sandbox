@@ -78,7 +78,7 @@ func suiteSkipReasonFor(goos, provider, suite string) string {
 		return ""
 	}
 	if goos != "windows" {
-		return "asb mount rides the Windows SMB/MPR host client and is unsupported on this host by design (plan §6)"
+		return "asb mount rides the Windows SMB/MPR host client and is unsupported on this host by design"
 	}
 	if provider != "hyperv" {
 		return fmt.Sprintf("the host-side SMB mapping needs the Hyper-V backend (resolved provider %q)", provider)

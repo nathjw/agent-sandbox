@@ -112,7 +112,7 @@ func TestDetachedApplyCommand(t *testing.T) {
 func TestAddressHelpers(t *testing.T) {
 	if SubnetFor(5) != "10.42.5.0/24" || SandboxIP(5) != "10.42.5.10" ||
 		GatewayIP(5) != "10.42.5.2" || EgressIP(5) != "192.168.64.5" {
-		t.Fatal("address helpers drifted from §constants")
+		t.Fatal("address helpers drifted from the documented values")
 	}
 }
 

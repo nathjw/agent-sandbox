@@ -217,7 +217,7 @@ func TestEgressPlanValidation(t *testing.T) {
 		}
 	}
 	if err := validateEgressPlan(testPlan()); err != nil {
-		t.Fatalf("the §3 plan must validate: %v", err)
+		t.Fatalf("the egress plan must validate: %v", err)
 	}
 }
 

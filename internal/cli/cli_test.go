@@ -81,11 +81,24 @@ func TestWorkspaceNames(t *testing.T) {
 	}
 }
 
+func TestPlatformGuardMessages(t *testing.T) {
+	// Two distinct exit-3 outcomes: a hostos-marked verb on a foreign host
+	// OS (the Windows host-tooling axis) vs a host OS with no VM-runtime
+	// backend at all (GuardPlatform). Both append "(this host is …)" at the
+	// call site; neither may claim a single-platform product.
+	if got := PlatformError.Error(); got != "this command requires the Windows host tooling" {
+		t.Errorf("PlatformError = %q", got)
+	}
+	if got := NoBackendError.Error(); got != "no asb VM-runtime backend for this host (supported: windows, linux)" {
+		t.Errorf("NoBackendError = %q", got)
+	}
+}
+
 func TestExitCodeConstants(t *testing.T) {
 	// exit-code mapping table: 0/1/2/3/4/5
 	if ExitOK != 0 || ExitFailure != 1 || ExitUsage != 2 ||
 		ExitPlatform != 3 || ExitNoVMRuntime != 4 || ExitNotElevated != 5 {
-		t.Fatal("exit code values drifted from §constants")
+		t.Fatal("exit code values drifted from the documented mapping")
 	}
 }
 

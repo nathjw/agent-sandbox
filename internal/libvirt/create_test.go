@@ -201,7 +201,7 @@ func TestBuildDomainXML(t *testing.T) {
 
 	// no spice graphics, no USB redirection, no tablet, no nvram device
 	if len(dom.Devices.Graphics) != 0 {
-		t.Errorf("graphics must be absent (§9.7), got %+v", dom.Devices.Graphics)
+		t.Errorf("graphics must be absent, got %+v", dom.Devices.Graphics)
 	}
 	if len(dom.Devices.Inputs) != 0 {
 		t.Errorf("input devices (tablet) must be absent, got %+v", dom.Devices.Inputs)

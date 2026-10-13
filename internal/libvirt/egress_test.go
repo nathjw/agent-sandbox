@@ -269,7 +269,7 @@ func TestEgressFilterRuleOrder(t *testing.T) {
 		t.Error("priv-sandbox must allow ESTABLISHED inbound (the ps1's -Stateful replies)")
 	}
 	if hasEstablishedRule(t, goldenPrivSandbox, "out") {
-		t.Error("priv-sandbox outbound allows must not carry a state attr (plan §3 sketch)")
+		t.Error("priv-sandbox outbound allows must not carry a state attr")
 	}
 	// S2/S3: the reply legs of host-initiated connections
 	if !hasEstablishedRule(t, goldenMgmt, "out") {
@@ -277,7 +277,7 @@ func TestEgressFilterRuleOrder(t *testing.T) {
 	}
 	// S4: stateless by ps1 parity (in-all + out-all)
 	if hasEstablishedRule(t, goldenEgressBase, "in") || hasEstablishedRule(t, goldenEgressBase, "out") {
-		t.Error("egress policy is stateless (ps1 §4 weights, no -Stateful)")
+		t.Error("egress policy is stateless (ps1 parity: no -Stateful)")
 	}
 }
 
@@ -462,7 +462,7 @@ func TestApplyEgressPolicySequence(t *testing.T) {
 	lines := readLog(t, logPath)
 	defines, updates, probes, states, dumps, iptables := logCounts(t, lines)
 	if len(iptables) > 0 {
-		t.Errorf("global firewall mutation attempted: %v (§9.4: nwfilter only)", iptables)
+		t.Errorf("global firewall mutation attempted: %v (nwfilter only)", iptables)
 	}
 	if defines != 4 {
 		t.Errorf("expected 4 nwfilter-define (priv-sandbox, mgmt, egress-gw, egress-gw-hs), got %d: %v", defines, lines)

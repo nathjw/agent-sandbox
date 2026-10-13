@@ -80,7 +80,7 @@ func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
 		t.Fatalf("PrepareBaseDisk: %v", err)
 	}
 	if lines := readLog(t, logPath); len(lines) != 0 {
-		t.Errorf("PrepareBaseDisk must not spawn (plain-Go copy, plan §5): %v", lines)
+		t.Errorf("PrepareBaseDisk must not spawn (plain-Go copy): %v", lines)
 	}
 
 	got, err := os.ReadFile(dst)

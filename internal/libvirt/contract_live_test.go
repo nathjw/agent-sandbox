@@ -252,7 +252,7 @@ func TestProviderContractLive(t *testing.T) {
 	if diskDir == "" {
 		diskDir = t.TempDir()
 	} else if err := os.MkdirAll(diskDir, 0o755); err != nil {
-		t.Fatalf("ASB_CONTRACT_DISK_DIR %s not creatable: %v — create it (or point it at the /var/lib/libvirt/asb dir pool, plan §9.2)", diskDir, err)
+		t.Fatalf("ASB_CONTRACT_DISK_DIR %s not creatable: %v — create it (or point it at the /var/lib/libvirt/asb dir pool)", diskDir, err)
 	}
 
 	virttest.Run(t, svc, virttest.Config{

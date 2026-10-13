@@ -20,9 +20,16 @@ const (
 	ExitNotElevated = 5 // not elevated
 )
 
-// PlatformError is the exit-3 guard outcome (every verb exits
-// early on non-Windows hosts).
-var PlatformError = errors.New("asb runs on Windows 11 + Hyper-V only")
+// PlatformError is the exit-3 outcome when a hostos-marked verb (the
+// Windows host-tooling axis, e.g. host diag/natfix) runs on a host OS
+// that axis does not support. Callers append the current host OS.
+var PlatformError = errors.New("this command requires the Windows host tooling")
+
+// NoBackendError is the exit-3 outcome when the host OS has no asb
+// VM-runtime backend at all (GuardPlatform's support matrix: the Windows
+// Hyper-V backend and the Linux KVM/libvirt backend). Callers append the
+// current host OS.
+var NoBackendError = errors.New("no asb VM-runtime backend for this host (supported: windows, linux)")
 
 // SandboxIDRE is the id charset: [A-Za-z0-9._-]+, single segment.
 var SandboxIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

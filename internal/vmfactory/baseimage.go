@@ -70,7 +70,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 	// prerequisite and there is no point fetching 600 MB for a
 	// conversion that cannot run.
 	if _, err := exec.LookPath("qemu-img"); err != nil {
-		return false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite (§vm-factory)")
+		return false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
 	}
 
 	// checksum list FIRST: small, fails fast before the long download

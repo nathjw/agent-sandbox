@@ -85,10 +85,11 @@ func ResolveDiskRootFor(goos, stateRoot, envDiskRoot string) string {
 
 // GuardPlatform enforces the host-OS support matrix: Windows and the
 // Linux (KVM/libvirt) backend share the verb surface. Any other host OS
-// refuses with the platform exit code.
+// refuses with the platform exit code (cli.NoBackendError — there is no
+// VM-runtime backend to probe).
 func GuardPlatform() error {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		return fmt.Errorf("%w (this host is %s)", cli.PlatformError, runtime.GOOS)
+		return fmt.Errorf("%w (this host is %s)", cli.NoBackendError, runtime.GOOS)
 	}
 	return nil
 }

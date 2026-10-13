@@ -259,7 +259,7 @@ func resolveBackingPath(imagePath, backing string) string {
 func (s *Service) ResizeDisk(ctx context.Context, path string, sizeBytes int64) error {
 	if infos, err := s.DiskInfo(ctx, path); err == nil {
 		if info, ok := infos[path]; ok && sizeBytes < info.VirtualSize {
-			return fmt.Errorf("refusing to shrink %s to %d bytes: current virtual size is %d - disks are grow-only (§15/§03)",
+			return fmt.Errorf("refusing to shrink %s to %d bytes: current virtual size is %d - disks are grow-only",
 				path, sizeBytes, info.VirtualSize)
 		}
 	}
