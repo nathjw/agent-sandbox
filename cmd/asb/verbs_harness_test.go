@@ -1,0 +1,124 @@
+// load verb tests: usage/validation exits, flag→LoadOptions mapping, and
+// the root+shim wiring (no VM, no tunnel path).
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"asb/internal/app"
+	"asb/internal/cli"
+	"asb/internal/harnesses"
+)
+
+// seedDSH writes the seeded dsh manifest into a temp state root's
+// harnesses/ dir (harnesses.Load reads only from disk; the available-set
+// error text comes from the dir listing).
+func seedDSH(t *testing.T, e *app.Env) {
+	t.Helper()
+	dir := filepath.Join(e.StateRoot, "harnesses", "dsh")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "harness.json"), []byte(harnesses.SeededHarness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A bare `asb load` shows help + the usage exit: args[0] is the harness
+// name (required), NOT the sandbox id.
+func TestVerbLoadMissingHarnessArgUsageExit(t *testing.T) {
+	withEnv(t, testEnv(t))
+	c := newLoadCmd()
+	c.SetOut(io.Discard)
+	if got := verbLoad(c, nil); got != cli.ExitUsage {
+		t.Errorf("load with no args exit = %d, want %d (usage)", got, cli.ExitUsage)
+	}
+}
+
+// Positional arity: harness + optional id — a third positional is a cobra
+// usage error (exit 2 via mapExit).
+func TestVerbLoadPositionalArity(t *testing.T) {
+	c := newLoadCmd()
+	if err := c.Args(c, []string{"dsh", "sbx", "extra"}); err == nil {
+		t.Errorf("Args accepted 3 positionals")
+	}
+	if err := c.Args(c, []string{"dsh"}); err != nil {
+		t.Errorf("Args rejected [dsh]: %v", err)
+	}
+	if err := c.Args(c, []string{"dsh", "sbx"}); err != nil {
+		t.Errorf("Args rejected [dsh sbx]: %v", err)
+	}
+}
+
+// An unknown harness fails BEFORE any VM work; the stderr error names the
+// available set (the seeded dsh must appear).
+func TestVerbLoadUnknownHarnessListsAvailable(t *testing.T) {
+	e := testEnv(t)
+	seedDSH(t, e)
+	withEnv(t, e)
+	c := newLoadCmd()
+	c.SetOut(io.Discard)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldErr := os.Stderr
+	os.Stderr = w
+	code := verbLoad(c, []string{"nope", "sbx"})
+	w.Close()
+	os.Stderr = oldErr
+	out, _ := io.ReadAll(r)
+	if code != cli.ExitFailure {
+		t.Errorf("unknown harness exit = %d, want %d (failure)", code, cli.ExitFailure)
+	}
+	if !strings.Contains(string(out), "dsh") {
+		t.Errorf("unknown-harness error %q does not list dsh", string(out))
+	}
+}
+
+// The load flags map onto LoadOptions through a pure helper — the mapping
+// is pinned without a VM.
+func TestLoadOptionsFromFlags(t *testing.T) {
+	for _, tc := range []struct {
+		force, reseed bool
+		want          app.LoadOptions
+	}{
+		{false, false, app.LoadOptions{}},
+		{true, false, app.LoadOptions{ForceInstall: true}},
+		{false, true, app.LoadOptions{Reseed: true}},
+		{true, true, app.LoadOptions{ForceInstall: true, Reseed: true}},
+	} {
+		if got := loadOptionsFrom(tc.force, tc.reseed); got != tc.want {
+			t.Errorf("loadOptionsFrom(%v,%v) = %+v, want %+v", tc.force, tc.reseed, got, tc.want)
+		}
+	}
+	// real flag parsing feeds the mapping
+	c := newLoadCmd()
+	if err := c.Flags().Parse([]string{"--force-harness-install", "--reseed"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadOptionsFrom(flagBoolOf(c, "force-harness-install"), flagBoolOf(c, "reseed")); !got.ForceInstall || !got.Reseed {
+		t.Errorf("parsed flags mapped to %+v, want ForceInstall+Reseed", got)
+	}
+	for _, name := range []string{"no-tunnel", "force-harness-install", "reseed"} {
+		if c.Flags().Lookup(name) == nil {
+			t.Errorf("load is missing --%s", name)
+		}
+	}
+}
+
+// load rides the root AND the hidden legacy vm shim (wireCommands calls
+// the same constructors fresh for both).
+func TestLoadWiredRootAndShim(t *testing.T) {
+	root := newRoot()
+	if findChild(t, root, "load") == nil {
+		t.Errorf("root is missing the load verb")
+	}
+	if findChild(t, findChild(t, root, "vm"), "load") == nil {
+		t.Errorf("the vm shim is missing the load verb")
+	}
+}

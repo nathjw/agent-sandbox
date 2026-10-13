@@ -28,6 +28,7 @@ func verbCommands() []*cobra.Command {
 		newDeleteCmd(),
 		newStatusCmd(),
 		newRunCmd(),
+		newLoadCmd(),
 		newWorkspaceCmd(),
 		newResizeCmd(),
 		newShellCmd(),
@@ -148,6 +149,30 @@ Everything after -- is forwarded verbatim to the agent, e.g.:
 	c.Flags().StringP("workspace", "w", "", "workspace to launch (default: default)")
 	c.Flags().Bool("force-agent-install", false, "re-run agent install + health even if already verified (stamped) on this VM")
 	c.RunE = runVerb(verbRun)
+	return c
+}
+
+func newLoadCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "load <harness> [<id>]",
+		Short: "install/start a global harness (web UI) and tunnel to it",
+		Long: `Install/start a global harness in the sandbox and open it on the host.
+
+A global harness is a sandbox-wide web service (e.g. dsh): it installs
+once per sandbox VM, runs under systemd on the guest loopback, and is
+reached through a foreground ssh tunnel. The tokenized launch URL prints
+to stdout.
+
+The tunnel rides the foreground: Ctrl-C closes it and the harness keeps
+running in the sandbox. --no-tunnel prints the URL + ssh one-liner so you
+can hold the tunnel yourself.`,
+		Args: cobra.MaximumNArgs(2),
+	}
+	f := c.Flags()
+	f.Bool("no-tunnel", false, "print the URL + ssh one-liner and exit (tunnel yourself)")
+	f.Bool("force-harness-install", false, "re-run install+health even when stamped")
+	f.Bool("reseed", false, "re-push the config seed and re-run the first-boot dance")
+	c.RunE = runVerb(verbLoad)
 	return c
 }
 

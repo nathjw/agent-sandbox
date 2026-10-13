@@ -1,0 +1,136 @@
+// Verb: load — global harness install/start + foreground ssh tunnel.
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"asb/internal/app"
+	"asb/internal/cli"
+	"asb/internal/harnesses"
+	"asb/internal/state"
+
+	"github.com/spf13/cobra"
+)
+
+// ---- asb load ----
+
+// verbLoad loads a global harness (positional 1 = harness name, positional
+// 2 = sandbox id with the cwd-basename default): LoadHarness starts the VM
+// pair, installs/seeds/starts the service, and returns the tokenized launch
+// URL; the verb then holds a foreground ssh local forward to it.
+func verbLoad(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	// The harness name is REQUIRED — a bare `asb load` shows help + the
+	// usage exit (args[0] is NOT the sandbox id).
+	if len(args) == 0 {
+		_ = cmd.Help()
+		return cli.ExitUsage
+	}
+	harness := args[0]
+	// Early validation: an unknown/invalid harness fails BEFORE any VM
+	// work — the error already names the available set.
+	if _, _, err := harnesses.Load(env.StateRoot, harness); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return cli.ExitFailure
+	}
+	if err := env.EnsureHostKeyWired(); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	id, err := resolveExistingID(env, idOf(args[1:]))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	// The tunnel dials the sandbox VM by name — the record must carry it.
+	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if st.VMS == nil {
+		c.WriteError("sandbox '%s' has no VM record — recreate with 'asb new'", id)
+		return cli.ExitFailure
+	}
+	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
+	res, err := flow.LoadHarness(ctxOf(), id, harness, loadOptionsFrom(
+		flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed")))
+	if err != nil {
+		if elev, ok := err.(*app.ElevationRequired); ok {
+			c.WriteError("%s", elev.Remediation)
+			return cli.ExitNotElevated
+		}
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	// Dial target AFTER the flow (it just started the pair): the same
+	// resolver the shell/run hand-offs use, one snapshot spawn.
+	target, err := app.VMSSHTarget(env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	// The tokenized URL rides RAW stdout only — console writes mirror into
+	// the per-invocation log, and the token must never land there.
+	fmt.Fprint(os.Stdout, loadResultText(res, id))
+	if flagBoolOf(cmd, "no-tunnel") {
+		fmt.Fprintf(os.Stdout, "\nTunnel yourself:\n\n  %s\n",
+			sshForwardOneLiner(res.HostPort, res.GuestPort, keyPathOf(env), target))
+		return cli.ExitOK
+	}
+	return runSSHForward(res.HostPort, res.GuestPort, keyPathOf(env), target)
+}
+
+// loadOptionsFrom maps the load flags onto the flow's LoadOptions (pure —
+// the flag wiring is testable without a VM).
+func loadOptionsFrom(forceInstall, reseed bool) app.LoadOptions {
+	return app.LoadOptions{ForceInstall: forceInstall, Reseed: reseed}
+}
+
+// flagBoolOf is a nil-tolerant bool flag read (the flagString shape).
+func flagBoolOf(cmd *cobra.Command, name string) bool {
+	v, _ := cmd.Flags().GetBool(name)
+	return v
+}
+
+// loadResultText renders the stdout launch banner: the tokenized URL, the
+// tunnel note, and a copy-pasteable reopen hint (it names the RESOLVED id,
+// so it works from any directory).
+func loadResultText(res app.LoadResult, id string) string {
+	return fmt.Sprintf("%s is up. Open:\n\n  %s\n\nCtrl-C closes the tunnel — the harness keeps running in the sandbox.\nReopen later with: asb load %s %s\n",
+		res.Harness, res.URL, res.Harness, id)
+}
+
+// sshForwardOneLiner renders the manual-tunnel command for --no-tunnel
+// (PowerShell- and POSIX-safe: the key path rides double-quoted; the
+// option set rides verbatim from app.SSHInteractiveOpts).
+func sshForwardOneLiner(hostPort, guestPort int, keyPath, target string) string {
+	opts := strings.Join(app.SSHInteractiveOpts(), " ")
+	return fmt.Sprintf(`ssh -N -L %d:127.0.0.1:%d -i "%s" %s agent@%s`,
+		hostPort, guestPort, keyPath, opts, target)
+}
+
+// runSSHForward holds the foreground local forward (the LaunchAgentTTY
+// spawn shape: the CLI-managed key + SSHInteractiveOpts, stdio inherited).
+// Ctrl-C closes the tunnel — the harness keeps running in the guest — and
+// ssh's exit code propagates.
+func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
+	args := []string{"-N", "-L", fmt.Sprintf("%d:127.0.0.1:%d", hostPort, guestPort),
+		"-i", keyPath}
+	args = append(args, app.SSHInteractiveOpts()...)
+	args = append(args, "agent@"+target)
+	cmd := exec.Command(findSSH(), args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
