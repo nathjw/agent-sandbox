@@ -16,6 +16,9 @@ func TestRestrictedPushPath(t *testing.T) {
 		{"/etc/squid/ssl_cert/asb-ca.pem", true},
 		{"/etc/squid/ssl_cert/private.key", true},
 		{"/tmp/asb-sync.bundle", true},
+		{"/data/.config/harness/dsh/.env", true}, // harness seed credentials
+		{"/data/.config/harness/dsh/profiles/web/.env.local", true},
+		{"/data/.config/harness/dsh/web.log", false}, // log text, not a secret file
 		{"/data/.config/workspace/default/agent-home/opencode.json", false},
 		{"/data/.config/workspace/default/agent-home/settings.json", false},
 		{"/etc/squid/allowlist.candidate", false},

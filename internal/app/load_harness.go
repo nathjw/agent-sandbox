@@ -299,7 +299,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if !healthy {
 		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within 60s (last: %s)", harnessName, lastHealthErr)
 	}
-	r.cons().info("harness %s healthy.", harnessName)
+	r.cons().info("harness %s healthy", harnessName)
 
 	// stamp only now: the stamp means install verified AND the service came
 	// up healthy — a failed poll must not silence the next run's

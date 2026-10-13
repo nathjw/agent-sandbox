@@ -355,12 +355,14 @@ func logStream(s string) string {
 }
 
 // restrictedPushPath reports whether a push target carries secret bytes
-// (credential-staging files, CA private keys, secret-store includes, and
-// git-bundle transfer blobs). ONE predicate drives both the 0600
-// host-staging PushOpt and the log redaction (a bare "secret" filename grep
-// would miss /root/.asb-smbpasswd and log the SMB password verbatim).
+// (credential-staging files, .env dotenv credentials, CA private keys,
+// secret-store includes, and git-bundle transfer blobs). ONE predicate
+// drives both the 0600 host-staging PushOpt and the log redaction (a bare
+// "secret" filename grep would miss /root/.asb-smbpasswd and log the SMB
+// password verbatim).
 func restrictedPushPath(finalPath string) bool {
 	if strings.Contains(finalPath, "secret") ||
+		strings.Contains(finalPath, ".env") ||
 		strings.HasPrefix(finalPath, "/root/.asb-smbpasswd") ||
 		strings.HasPrefix(finalPath, "/root/.asb-chpasswd") {
 		return true
