@@ -6,8 +6,7 @@ import (
 	"testing/fstest"
 )
 
-// Missing name → loud error (§cli), never silently empty. The contract that
-// lived at hyperv.TestLoadScriptMissing before the P0 loader move.
+// Missing name → loud error, never silently empty.
 func TestScriptMissingIsLoud(t *testing.T) {
 	SetFS(fstest.MapFS{"scripts/guest/present.sh": &fstest.MapFile{Data: []byte("echo hi")}})
 	_, err := Script("scripts/guest/no-such-script.sh")

@@ -1,5 +1,5 @@
-// Package artifacts: template include expansion + substitution tokens
-// (ASB-SPEC §cloud-init-templates). The regex + rules are normative.
+// Package artifacts: template include expansion + substitution tokens for
+// the embedded cloud-init templates. The regex + rules below are normative.
 package artifacts
 
 import (
@@ -14,11 +14,11 @@ import (
 var IncludeRE = regexp.MustCompile(`(?m)^([ \t]*)\{\{include:(.+?)\}\}[ \t]*$`)
 
 // HostPubkeyToken is the substitution token for the CLI-managed ed25519
-// public key (§cloud-init-templates); replaced BEFORE the content hash.
+// public key; replaced BEFORE the content hash.
 const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 
-// ProviderToken is the provider-selection token (hypervisor-abstraction plan
-// P4): the Builder replaces it with the backend's virt.Provider.ID() BEFORE
+// ProviderToken is the provider-selection token: the Builder replaces it
+// with the backend's virt.Provider.ID() BEFORE
 // Render — the token rides include PATHS
 // ({{include:cloud-init/packages.sandbox.{{ASB_PROVIDER}}.yaml}}), so the
 // two-stage render is load → substitute provider → expand → substitute
@@ -27,7 +27,7 @@ const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 const ProviderToken = "{{ASB_PROVIDER}}"
 
 // Expand replaces every {{include:<path>}} directive with the file's content
-// re-indented by the directive's leading whitespace (§cloud-init-templates):
+// re-indented by the directive's leading whitespace:
 // indent re-applied to every non-empty line; empty source lines stay truly
 // empty; the trailing split element (trailing newline) is DROPPED; missing
 // include = error (never silently empty).
@@ -42,7 +42,7 @@ func Expand(template string, resolve func(path string) ([]byte, error)) (string,
 			return line // keep; reported below as a build-time error
 		}
 		lines := strings.Split(string(body), "\n")
-		// trailing newline → trailing empty element → DROPPED (§06)
+		// trailing newline → trailing empty element → DROPPED
 		if n := len(lines); n > 0 && lines[n-1] == "" {
 			lines = lines[:n-1]
 		}
@@ -88,8 +88,8 @@ func SubstituteProvider(rendered, providerID string) string {
 	return strings.ReplaceAll(rendered, ProviderToken, providerID)
 }
 
-// Render is the full render sequence (§06): expand includes → substitute the
-// pubkey token. Provider-parameterized templates (P4) are pre-processed by
+// Render is the full render sequence: expand includes → substitute the
+// pubkey token. Provider-parameterized templates are pre-processed by
 // the CALLER with SubstituteProvider BEFORE this runs (the token selects
 // include paths); any unresolved {{include:, {{ASB_HOST_SSH_PUBKEY}} or
 // {{ASB_PROVIDER}} left in the output is an error (never silently empty /

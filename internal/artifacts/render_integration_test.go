@@ -10,7 +10,7 @@ import (
 	asb "asb"
 )
 
-// §22 tier 2a: real embedded templates × real expander → render both
+// Integration: real embedded templates × real expander → render both
 // templates; assert include resolution + no unresolved tokens; the
 // PoC-critical template features exist.
 func TestIntegrationRenderBothTemplates(t *testing.T) {
@@ -43,7 +43,7 @@ func TestIntegrationRenderBothTemplates(t *testing.T) {
 		switch tpl {
 		case "sandbox-template.user-data.yaml.template":
 			// stable name-matched mgmt netplan + cloud-init network disable +
-			// running-kernel KVP setup (§21 PoC fixes)
+			// running-kernel KVP setup
 			for _, want := range []string{
 				"01-asb-sandbox.yaml",
 				"99-asb-disable-network-config.cfg",
@@ -58,7 +58,7 @@ func TestIntegrationRenderBothTemplates(t *testing.T) {
 			if strings.Contains(rendered, "cloud-init clean") {
 				t.Errorf("sandbox template must not clean cloud-init in runcmd")
 			}
-			// setup-sql.sh include resolved (the mis-rename bug fix, §21)
+			// setup-sql.sh include resolved
 			for _, want := range []string{"setup-sql.sh", "workspace-CLAUDE.md", "asb-sql.sh"} {
 				if !strings.Contains(rendered, want) {
 					t.Errorf("sandbox template missing shared %q", want)
@@ -81,7 +81,7 @@ func TestIntegrationRenderBothTemplates(t *testing.T) {
 	}
 }
 
-// finalize-template.sh resolves as an embedded artifact (§03 3g).
+// finalize-template.sh resolves as an embedded artifact.
 func TestIntegrationFinalizerResolves(t *testing.T) {
 	b, err := fs.ReadFile(asb.ArtifactFS(), "scripts/guest/finalize-template.sh")
 	if err != nil {

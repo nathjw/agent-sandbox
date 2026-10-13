@@ -1,8 +1,7 @@
 // General artifact accessor: every embedded script (guest *.sh, hyperv *.ps1,
-// windows *.ps1) loads through here, cached per logical name. Moved out of
-// the Hyper-V package (P0 of the hypervisor-abstraction plan): the loader is
-// provider-neutral - hyperv was both "Hyper-V driver" AND "artifact loader",
-// so guest scripts rode the Hyper-V package.
+// windows *.ps1) loads through here, cached per logical name. The loader is
+// provider-neutral and lives OUTSIDE any backend, so guest scripts never
+// ride a hypervisor package.
 package artifacts
 
 import (
@@ -13,7 +12,7 @@ import (
 
 // Script returns the embedded script under logical name (e.g.
 // "scripts/hyperv/create-vm.ps1", "scripts/guest/finalize-template.sh").
-// Missing name → loud error (§cli).
+// Missing name → loud error, never silently empty.
 func Script(name string) (string, error) {
 	scriptCacheMu.Lock()
 	defer scriptCacheMu.Unlock()
@@ -35,7 +34,7 @@ func Script(name string) (string, error) {
 	return s, nil
 }
 
-// script cache: embedded name → bytes (per-name, §cli). Errors are NOT
+// script cache: embedded name → bytes. Errors are NOT
 // cached — a wired FS can still miss a name, and the retry must re-read.
 var (
 	scriptCacheMu sync.Mutex

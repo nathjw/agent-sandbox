@@ -13,7 +13,7 @@ func fsWith(files map[string]string) fstest.MapFS {
 	return m
 }
 
-// Directive contract (§22 tier 1): own-line regex, indent re-applied, empty
+// Directive contract: own-line regex, indent re-applied, empty
 // lines empty, trailing-newline dropped, missing include = error, nesting.
 func TestExpandContract(t *testing.T) {
 	tpl := "before:\n" +
