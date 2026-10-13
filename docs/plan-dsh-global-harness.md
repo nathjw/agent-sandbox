@@ -16,7 +16,7 @@ workspaces*. The plan:
    (models, providers, presets) carried in the **`asb config` git repo** and seeded into
    every sandbox's persistent dsh home on first `load`, with the POC-proven
    **first-boot dance** protecting it from dsh's own init rewrites.
-3. A new **`asb load <harness> [<id>]` verb** that installs the harness (once, stamped),
+3. A new **`asb harness <harness> [<id>]` verb** that installs the harness (once, stamped),
    seeds config, starts it as a **systemd service** with state on **`/data`** (survives
    recreate), opens an **SSH local forward** from the host, and prints dsh's
    **tokenized URL**.
@@ -74,7 +74,7 @@ config-repo distribution, lazy install + stamp):
 ```
 
 Separate directories make the type split physical: `--agent` validation can never
-offer a global harness for a workspace, and `asb load` can never take a TUI agent —
+offer a global harness for a workspace, and `asb harness` (renamed from `load`) can never take a TUI agent —
 no runtime checks needed. The `config/` subdir mirrors the existing
 `agents/<name>/config/` seed convention (`AgentDeps.SeedConfig`): an arbitrary tree
 pushed into the guest — but with **seed-once** semantics and a first-boot dance
@@ -89,10 +89,18 @@ pushed into the guest — but with **seed-once** semantics and a first-boot danc
   "serve":   "dsh --profile web --no-open --port {port}",
   "health":  "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",
   "port": 3080,
-  "env": { "DSH_HOME": "/data/.config/harness/dsh", "DSH_TELEMETRY_DISABLED": "1" },
+  "home": "/data/.config/harness/dsh",
+  "homeEnv": "DSH_HOME",
+  "logFile": "web.log",
+  "urlPattern": "dsh web:\\s*(\\S+)",
+  "env": { "DSH_TELEMETRY_DISABLED": "1" },
   "workdir": "/data/workspace"
 }
 ```
+
+The generic knobs (`home`, `homeEnv`, `logFile`, `urlPattern`) make the load flow
+fully manifest-driven — the flow code carries no dsh strings; each harness's
+startup-log name, home env var, and URL line format ride its own seed data.
 
 - `install` runs **as the agent user** (`--prefix ~/.local`, mirroring the codex/opencode
   seeds — the agent user must not need sudo). Idempotent + self-gating. Works today:
@@ -101,10 +109,12 @@ pushed into the guest — but with **seed-once** semantics and a first-boot danc
   how opencode installs). The POC proved npx-based install through the same proxy too.
 - `health` accepts any HTTP answer — presence of a response proves the server is up
   (the root may 401/302 pre-auth).
-- `env` + `workdir` render into the systemd unit; `{port}` is token-substituted like
-  `RenderRun`. `DSH_HOME` uses asb's `.config` convention
-  (`/data/.config/workspace/<name>/agent-home` is the per-workspace analog);
-  the POC used `/data/config/dsh` — same idea.
+- `home` is the harness's persistent state dir (asb's `.config` convention —
+  `/data/.config/workspace/<name>/agent-home` is the per-workspace analog); the POC
+  used `/data/config/dsh` — same idea. `homeEnv` names the env var that points the
+  harness at it (rendered into the unit alongside `env`); `logFile` is the startup
+  log (relative to `home`) the URL capture greps; `urlPattern` is the regex whose
+  last match yields the tokenized launch URL (group 1 when present).
 - Credentials ride the seed config, not the secrets store (all litellm services are
   local — same approach as the existing `agents/opencode/config/opencode.json`,
   which carries the key literally). See §5.3.
@@ -141,7 +151,7 @@ promote it to a pinned artifact + parity list.
 
 ### 3.1 Install globally — not per workspace, and why not `--profile`
 
-**Recommendation: lazy install on first `asb load dsh <id>`, stamped in sandbox state.**
+**Recommendation: lazy install on first `asb harness dsh <id>`, stamped in sandbox state.**
 
 - Consistent with the existing pattern (agent install is lazy at first `asb run`, and
   only after that stamped). Create stays fast; the 12-step pipeline is untouched.
@@ -228,7 +238,7 @@ POC-verified format: the process log contains a **`dsh web: <url>`** line. `load
    this changes. (journald `journalctl -u asb-harness-dsh -o cat` is the fallback if the
    `append:` file ever misbehaves.)
 7. Rewrite host:port if needed; print a banner block: the full URL, sandbox id, and
-   "Ctrl-C closes the tunnel — dsh keeps running; reopen with `asb load dsh`".
+   "Ctrl-C closes the tunnel — dsh keeps running; reopen with `asb harness dsh`".
 8. Foreground `ssh -N -L …`; propagate exit code.
 
 **Token discipline**: the token *is* a credential (it authenticates the whole UI).
@@ -330,7 +340,7 @@ the config repo is the credential carrier for local litellm services.
 ### 4.6 Config cloning between sandboxes (P2)
 
 The POC's `-CloneFrom <sandbox>` (clone another sandbox's live `/data` dsh config
-instead of the repo seed) maps to a future `asb load dsh <id> --clone-config-from
+instead of the repo seed) maps to a future `asb harness dsh <id> --clone-config-from
 <other-id>`. Useful for diverging one sandbox's config without a repo round-trip.
 
 ---
@@ -378,13 +388,14 @@ push remains a possible P2 for users who prefer central credential management.)
 ## 6. CLI
 
 ```
-asb load dsh [<id>]            # install-if-needed + seed + start + tunnel + print URL
-asb load dsh <id> --no-tunnel  # just print the URL + ssh one-liner
-asb load dsh <id> --force-harness-install
-asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
+asb harness dsh [<id>]            # install-if-needed + seed + start + tunnel + print URL
+asb harness dsh <id> --no-tunnel  # just print the URL + ssh one-liner
+asb harness dsh <id> --force-harness-install
+asb harness dsh <id> --reseed     # re-apply the config seed over the guest copy
 ```
 
-- `cmd/asb/commands.go`: one new verb (`load <harness> [<id>]`). Positional 1 =
+- The verb is `harness` (renamed from the originally planned `load`): one new verb
+  (`harness <harness> [<id>]`). Positional 1 =
   harness name (`harnesses.Load` errors listing available), positional 2 = sandbox id
   with the usual cwd-basename default.
 - `cmd/asb/verbs_harness.go` (new) + `internal/app/load_harness.go` (new): the flow
@@ -395,7 +406,7 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
   message* ("harness 'dsh' install failed (exit 41)"), not as the CLI's process
   exit code.
 - Stopping: `asb shell` + `sudo systemctl stop asb-harness-dsh` for v1 (the POC's
-  pid-file/port-holder kill dance is unnecessary under systemd). *P2:* `asb load
+  pid-file/port-holder kill dance is unnecessary under systemd). *P2:* `asb harness
   --stop dsh`; a harness line in `asb status`; `asb harness list`.
 
 ## 7. Security notes

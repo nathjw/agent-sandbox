@@ -78,6 +78,25 @@ Final HEAD at review time: `2b914f4` (2026-10-13).*
       linux→libvirt/bare-name, mirroring launch_test.go); stale asb-dsh-web
       comment in harnesses.RenderUnit fixed. All 27 packages green on Windows.
 
+### T6 — Genericize the flow + rename the verb (user ask)
+- [x] Implementer — commit `a8472b5`: manifest gains generic knobs
+      `home`/`homeEnv`/`logFile`/`urlPattern` (LogPath() helper; RenderUnit merges
+      homeEnv→Home into the sorted env map — dsh golden byte-identical); ZERO
+      dsh/DSH/web.log literals left in load_harness.go + verbs_harness.go
+      (extractHarnessURL/redactURLs pattern-parameterized; journalctl branch greps
+      nothing literal); verb renamed `asb load` → `asb harness` (root+shim,
+      TestHarnessWiredRootAndShim); seed JSON updated byte-exact vs the config repo
+      (SHA-256 proven + TestSeededHarnessMatchesConfigRepo); e2e config fixture
+      gained a valid urlPattern (deviation, flagged). Config repo pushed `386a08e`.
+      Mirror semantics verified: config-repo pull OVERWRITES the state-root
+      harness.json → existing sandboxes self-heal to the new fields.
+- [x] Validator pass — commit `6d7c8fc`: stale-seed error now actionable ("refresh
+      the manifest (asb config pull) or add urlPattern…"); home-without-homeEnv
+      RenderUnit test added; execQuiet comment nit; all items A–H pass, 24 packages
+      green. Flag: the completed tracker keeps `asb load` in its T4 heading
+      (historical snapshot — left as the record).
+- [x] Plan reconciled: §2 schema block = the new fields; §6 renamed-verb note.
+
 ### T5.6 — Live-check findings (dev VM @ 4687f3a, fresh root ~/dsh-live-state)
 - [x] Checklist ran: install ✅ (dsh 0.2.0-rc.2, node-pty ships prebuilds/linux-x64 —
       no addon compile); load ✅ after a workaround; stamp/skip ✅ (2nd load 14 s);
