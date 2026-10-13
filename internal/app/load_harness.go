@@ -52,6 +52,33 @@ func extractDSHWebURL(log string) string {
 	return matches[len(matches)-1][1]
 }
 
+// redactDSHWebURLs blanks every `dsh web: <url>` occurrence (diagnostic
+// excerpts of web.log/journald ride user-visible errors; the token must not).
+func redactDSHWebURLs(s string) string {
+	return dshWebURLRe.ReplaceAllString(s, "dsh web: [redacted]")
+}
+
+// execQuiet runs one captured exec WITHOUT the shared exec path's
+// stdout/stderr Logf lines (the redaction invariant: web.log and journal
+// excerpts carry the tokenized launch URL). Metadata-only logging — argv
+// bodies here are paths/greps, never values.
+func execQuiet(ctx context.Context, sb *GuestAdapter, argv []string, timeout time.Duration) (int, string, string, error) {
+	start := time.Now()
+	c, err := sb.connect(ctx)
+	if err != nil {
+		Logf("guest=%s quiet-exec connect-failed argv=%q err=%v took=%s", sb.VMName, logArgv(argv), err, time.Since(start).Round(time.Millisecond))
+		return 0, "", "", err
+	}
+	defer c.Close()
+	res, err := c.RunCaptured(ctx, argv, timeout)
+	if err != nil {
+		Logf("guest=%s quiet-exec argv=%q err=%v took=%s", sb.VMName, logArgv(argv), err, time.Since(start).Round(time.Millisecond))
+		return 0, "", "", err
+	}
+	Logf("guest=%s quiet-exec argv=%q exit=%d took=%s (output withheld: URL/token-bearing surface)", sb.VMName, logArgv(argv), res.ExitCode, time.Since(start).Round(time.Millisecond))
+	return res.ExitCode, res.Stdout, res.Stderr, nil
+}
+
 // pickHostPort finds a free host loopback port: the preferred port first,
 // then the next 19 upward — first bind wins (closed immediately; the
 // tunnel binds later, the race window is the usual TOCTOU and accepted).
@@ -116,7 +143,10 @@ func walkHostFiles(root string) ([]string, error) {
 // LoadResult — it must never reach the console or the invocation log (the
 // token grants unauthenticated access to the service).
 func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts LoadOptions) (LoadResult, error) {
-	r.stepTimed("harness", "Global harness: "+harnessName)
+	// The RunInteractive prelude window: Start recognizes an open preflight
+	// window and does not re-open it — any other open id would be closed by
+	// Start's own stepTimed and the outer timing window lost.
+	r.stepTimed("preflight", "Loading sandbox state")
 	defer r.endStep()
 	st, err := r.loadState(id)
 	if err != nil {
@@ -151,11 +181,11 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// pass succeeded on (delete→new recreates keep the state record but
 	// mint a new VM name → mismatch → fresh install).
 	if st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall {
-		Logf("harness=%s install+health SKIPPED (stamped vm=%s matches; force re-verifies)", harnessName, st.Harnesses[harnessName])
+		Logf("harness=%s install+health SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
 		r.cons().info("harness %s already installed (stamped) — skipping install+health", harnessName)
 	} else {
 		if opts.ForceInstall {
-			Logf("harness=%s install+health FORCED", harnessName)
+			Logf("harness=%s install+health FORCED (--force-harness-install)", harnessName)
 		}
 		r.cons().info("harness %s: install + health (one exec, 10-min budget)", harnessName)
 		if err := r.SubStep("harness", "install-health", "harness install + health (ONE 10-min-budget exec)", func() error {
@@ -279,16 +309,18 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 	r.cons().info("harness %s healthy.", harnessName)
 
-	// URL capture: web.log for home-carrying harnesses, journald otherwise.
+	// URL capture: web.log for home-carrying harnesses, journald otherwise
+	// (quiet exec — the captured text carries the tokenized URL).
 	var raw string
 	if dshHome != "" {
-		_, uOut, _, err := sb.execAgent(ctx, "cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null", 30*time.Second)
+		_, uOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
+			"cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null"), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
 		}
 		raw = extractDSHWebURL(uOut)
 	} else {
-		_, jOut, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-url",
+		_, jOut, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-url",
 			"journalctl -u "+unitName+" --no-pager -o cat | grep -E 'dsh web:' | tail -1"), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
@@ -393,7 +425,8 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, dshHom
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		_, out, _, err := sb.execAgent(ctx, "cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null", 15*time.Second)
+		_, out, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
+			"cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null"), 15*time.Second)
 		if err == nil && extractDSHWebURL(out) != "" {
 			break
 		}
@@ -413,16 +446,17 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, dshHom
 }
 
 // harnessInactiveDiag captures the unit's web.log tail + journal tail and
-// returns the failure error carrying both.
+// returns the failure error carrying both (quiet exec + URL redaction: the
+// excerpt may contain the tokenized launch line).
 func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, dshHome, unitName string) error {
 	var b strings.Builder
 	if dshHome != "" {
 		fmt.Fprintf(&b, "tail -40 %s 2>/dev/null || true\n", guest.POSIXSingleQuote(dshHome+"/web.log"))
 	}
 	fmt.Fprintf(&b, "journalctl -u %s --no-pager -n 40 -o cat 2>&1 || true", unitName)
-	_, diag, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-diag", b.String()), 30*time.Second)
+	_, diag, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-diag", b.String()), 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("harness unit %s is inactive (diagnostics unavailable: %v)", unitName, err)
 	}
-	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, diag)
+	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, redactDSHWebURLs(diag))
 }

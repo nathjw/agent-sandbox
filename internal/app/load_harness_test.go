@@ -27,6 +27,19 @@ func TestExtractDSHWebURL(t *testing.T) {
 	}
 }
 
+// redactDSHWebURLs blanks every `dsh web: <url>` occurrence — the diag
+// excerpt surface (web.log tail / journal) may carry the tokenized line.
+func TestRedactDSHWebURLs(t *testing.T) {
+	in := "boot ok\ndsh web: http://127.0.0.1:3080/?token=abc\ncrash\nanother dsh web: http://127.0.0.1:3080/?token=xyz tail text\nplain line\n"
+	want := "boot ok\ndsh web: [redacted]\ncrash\nanother dsh web: [redacted] tail text\nplain line\n"
+	if got := redactDSHWebURLs(in); got != want {
+		t.Errorf("redactDSHWebURLs = %q, want %q", got, want)
+	}
+	if got := redactDSHWebURLs("no url here"); got != "no url here" {
+		t.Errorf("redactDSHWebURLs without match = %q, want unchanged", got)
+	}
+}
+
 // rewriteURLHostPort: same port keeps the raw bytes (token query intact);
 // a different port rewrites only the host endpoint; malformed URLs error.
 func TestRewriteURLHostPort(t *testing.T) {
