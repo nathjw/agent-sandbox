@@ -89,7 +89,7 @@ func TestPlatformGuardMessages(t *testing.T) {
 	if got := PlatformError.Error(); got != "this command requires the Windows host tooling" {
 		t.Errorf("PlatformError = %q", got)
 	}
-	if got := NoBackendError.Error(); got != "no asb VM-runtime backend for this host (supported: windows, linux)" {
+	if got := NoBackendError.Error(); got != "no asb VM-runtime backend for this host; supported: windows, linux" {
 		t.Errorf("NoBackendError = %q", got)
 	}
 }

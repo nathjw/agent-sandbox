@@ -77,7 +77,7 @@ func SubstitutePubkey(rendered, pubkey string) string {
 	return strings.ReplaceAll(rendered, HostPubkeyToken, pubkey)
 }
 
-// SubstituteProvider replaces the provider token (P4 two-stage render:
+// SubstituteProvider replaces the provider token (two-stage render:
 // MUST run before Expand — the token selects include paths). An EMPTY
 // provider id leaves the token in place (the include then fails to resolve
 // and Render fails loudly — the same discipline as an empty pubkey).
@@ -106,7 +106,7 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	if strings.Contains(rendered, HostPubkeyToken) {
 		return "", fmt.Errorf("rendered template still contains %s", HostPubkeyToken)
 	}
-	// A surviving provider token (P4) means the Builder never substituted it
+	// A surviving provider token means the Builder never substituted it
 	// — same loud-failure discipline as an unresolved pubkey: the template
 	// cannot ship with a provider-agnostic guest agent.
 	if strings.Contains(rendered, ProviderToken) {

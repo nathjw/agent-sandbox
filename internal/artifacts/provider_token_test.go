@@ -6,7 +6,7 @@ import (
 	"testing/fstest"
 )
 
-// P4 drift guard: {{ASB_PROVIDER}} selects include PATHS, so it must be
+// Drift guard: {{ASB_PROVIDER}} selects include PATHS, so it must be
 // substituted BEFORE Expand (the two-stage render). An unresolved token must
 // fail LOUDLY — the same discipline as an unresolved include or pubkey
 // (never silently empty, never shipped unresolved).

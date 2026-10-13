@@ -29,7 +29,7 @@ var PlatformError = errors.New("this command requires the Windows host tooling")
 // VM-runtime backend at all (GuardPlatform's support matrix: the Windows
 // Hyper-V backend and the Linux KVM/libvirt backend). Callers append the
 // current host OS.
-var NoBackendError = errors.New("no asb VM-runtime backend for this host (supported: windows, linux)")
+var NoBackendError = errors.New("no asb VM-runtime backend for this host; supported: windows, linux")
 
 // SandboxIDRE is the id charset: [A-Za-z0-9._-]+, single segment.
 var SandboxIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

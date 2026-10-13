@@ -25,7 +25,7 @@ func TestIntegrationRenderBothTemplates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// P4 two-stage: the provider token is substituted BEFORE Render (the
+		// Two-stage render: the provider token is substituted BEFORE Render (the
 		// same sequence ExpandTemplate runs); hyperv is the pinned backend.
 		rendered, err := Render(SubstituteProvider(string(raw), "hyperv"), pubkey, root)
 		if err != nil {

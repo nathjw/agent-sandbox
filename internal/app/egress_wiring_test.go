@@ -8,7 +8,7 @@ import (
 	"asb/internal/vmfactory"
 )
 
-// T3b wiring: the gateway's EGRESS IP must ride GatewayEgressIP in BOTH
+// Wiring contract: the gateway's EGRESS IP must ride GatewayEgressIP in BOTH
 // call sites that build virt.EgressSpec (the libvirt backend pins
 // clean-traffic to it; Hyper-V ignores the field). The value is sourced
 // from the CIDR octet via network.EgressIP - the same constant the egress

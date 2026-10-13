@@ -1,4 +1,4 @@
-// Provider-selection resolution matrix (linux-kvm plan, T3a item 5) — PURE
+// Provider-selection resolution matrix - PURE
 // tests over ResolveProviderNameFor, runnable on ANY host so both OS
 // defaults and both rejection paths are covered from this tree. The
 // windows-probe/marker flows stay in env_test.go (windows-tagged: they drive

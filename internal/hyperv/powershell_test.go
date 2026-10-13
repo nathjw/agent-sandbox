@@ -68,7 +68,7 @@ func TestRunnerArgvShape(t *testing.T) {
 }
 
 // Positive test against REAL pwsh re-lex: a bareword containing $(whoami)
-// must arrive LITERAL (audit C3). Requires pwsh on PATH.
+// must arrive LITERAL. Requires pwsh on PATH.
 func TestRealPwshDollarExpansion(t *testing.T) {
 	r := NewRunner()
 	out, err := r.Run(context.Background(),
