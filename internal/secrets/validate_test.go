@@ -5,6 +5,7 @@
 package secrets
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,15 @@ func TestValidateLogicalName(t *testing.T) {
 // The store refuses traversal/reserved/device-name inputs on every operation
 // (Set/Get/List/Remove) BEFORE any filesystem effect.
 func TestStoreRejectsHostileScopeAndName(t *testing.T) {
-	s := NewStore(t.TempDir())
+	root := t.TempDir()
+	if runtime.GOOS == "linux" {
+		// firstrun does this in production; the store itself fails
+		// loudly without the keyfile.
+		if _, err := EnsureAgeKey(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewStore(root)
 	if err := s.Set(`..\..`, "x", NewSecret("v"), nil); err == nil {
 		t.Error("Set traversal scope accepted")
 	}
