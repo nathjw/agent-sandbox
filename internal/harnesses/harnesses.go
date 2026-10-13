@@ -84,7 +84,7 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("harness.json: port must be in 1..65535")
 	}
 	if m.URLPattern == "" {
-		return fmt.Errorf("harness.json: urlPattern is required (the launch-URL capture needs it)")
+		return fmt.Errorf("harness.json: urlPattern is required (the launch-URL capture needs it) — refresh the manifest (asb config pull) or add urlPattern to harness.json")
 	}
 	if m.LogFile != "" && m.Home == "" {
 		return fmt.Errorf("harness.json: logFile requires home")

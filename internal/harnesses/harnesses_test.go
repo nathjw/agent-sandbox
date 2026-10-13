@@ -236,6 +236,23 @@ func TestRenderUnitVariants(t *testing.T) {
 	if u := empty.RenderUnit("asb-e-web.service"); strings.Contains(u, "append:") {
 		t.Errorf("empty LogFile must omit the append lines:\n%s", u)
 	}
+	// home WITHOUT homeEnv: no home env line rides (the map holds only the
+	// manifest's env), and the append lines still render from home+logFile
+	noEnv := &Manifest{
+		Name: "ne", Serve: "svc --port {port}", Health: "h", Port: 1,
+		Home: "/data/h", LogFile: "run.log", URLPattern: "u",
+		Env: map[string]string{"ZEBRA": "z"},
+	}
+	u2 := noEnv.RenderUnit("asb-ne-web.service")
+	if got := strings.Count(u2, "Environment="); got != 1 {
+		t.Errorf("home without homeEnv must render exactly the manifest env, got %d Environment lines:\n%s", got, u2)
+	}
+	if !strings.Contains(u2, "Environment=ZEBRA=z") {
+		t.Errorf("manifest env line missing:\n%s", u2)
+	}
+	if !strings.Contains(u2, "StandardOutput=append:/data/h/run.log") {
+		t.Errorf("home without homeEnv must keep the append lines:\n%s", u2)
+	}
 	// ExecStart POSIX-single-quotes the rendered serve command: each
 	// embedded ' becomes '\'' (guest.POSIXSingleQuote semantics)
 	q := &Manifest{Name: "q", Serve: `awk '{print $1}' --port {port}`, Port: 3080}

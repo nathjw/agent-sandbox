@@ -80,7 +80,7 @@ func redactURLs(s string, re *regexp.Regexp) string {
 // execQuiet runs one captured exec WITHOUT the shared exec path's
 // stdout/stderr Logf lines (the redaction invariant: log and journal
 // excerpts carry the tokenized launch URL). Metadata-only logging — argv
-// bodies here are paths/greps, never values.
+// bodies here are paths/pipelines, never values.
 func execQuiet(ctx context.Context, sb *GuestAdapter, argv []string, timeout time.Duration) (int, string, string, error) {
 	start := time.Now()
 	c, err := sb.connect(ctx)
