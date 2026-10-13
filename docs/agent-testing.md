@@ -152,9 +152,9 @@ Then `asb sync demo push|pull`, `asb exec demo -- <cmd>`, and
 `asb mount`/`unmount` (SMB), `asb host diag`, `asb host natfix`; on Linux the
 workspace rides `sync` (mount is unsupported by design).
 
-### dsh global harness (load)
+### dsh global harness (the harness verb)
 
-`asb load dsh` starts a **global harness** — a sandbox-wide web service, not
+`asb harness dsh` starts a **global harness** — a sandbox-wide web service, not
 workspace-bound. dsh serves its UI on the guest loopback only; the verb opens
 a foreground SSH local forward to it and prints the tokenized launch URL once
 (stdout only — the token never lands in the invocation log). Ctrl-C closes
@@ -178,14 +178,14 @@ mkdir harnesses && touch harnesses/.gitkeep
 git add harnesses/.gitkeep && git commit -m "add harnesses dir" && git push
 ```
 
-The harness name is required (a bare `asb load` prints help); the sandbox id
+The harness name is required (a bare `asb harness` prints help); the sandbox id
 defaults to the cwd basename:
 
 ```
-asb load dsh [<id>]                        # install + seed + start + tunnel
-asb load dsh <id> --no-tunnel              # print the URL + ssh one-liner, exit
-asb load dsh <id> --force-harness-install  # re-run install even when stamped
-asb load dsh <id> --reseed                 # re-push the config seed + first-boot dance
+asb harness dsh [<id>]                        # install + seed + start + tunnel
+asb harness dsh <id> --no-tunnel              # print the URL + ssh one-liner, exit
+asb harness dsh <id> --force-harness-install  # re-run install even when stamped
+asb harness dsh <id> --reseed                 # re-push the config seed + first-boot dance
 ```
 
 One invocation, in order:
@@ -201,16 +201,21 @@ One invocation, in order:
    the **first-boot dance**: boot once → stop → re-push the pristine seed
    (dsh's first boot rewrites the seeded profile patch).
 4. `/etc/systemd/system/asb-harness-dsh.service` re-pushed + daemon-reload
-   (every load).
-5. `web.log` truncated + restart — a fresh token each load (prior browser
-   sessions are invalidated); health polls for ~60 s.
+   (every harness invocation).
+5. `web.log` truncated + restart — a fresh token each harness run (prior
+   browser sessions are invalidated); health polls for ~60 s.
 6. The `dsh web:` line is captured from web.log, its host:port rewritten to
    the picked host port (3080, else the next free), and the foreground
    tunnel holds.
 
+The flow itself is harness-generic: the manifest's `home`/`logFile`/
+`urlPattern` fields drive the config-seed gate, the log capture, and the
+URL extraction — no harness name is hardcoded in it (dsh's own values ride
+its `harness.json`).
+
 Recreate story: `/data` survives, so sessions, credentials and the seeded
 profile stay intact; the rootfs pieces (npm package, systemd unit) are
-redone on the next load.
+redone on the next harness run.
 
 Troubleshooting (the agent user has passwordless sudo):
 
@@ -219,22 +224,22 @@ Troubleshooting (the agent user has passwordless sudo):
 | harness not up | `asb exec <id> -- tail -40 /data/.config/harness/dsh/web.log` and `asb exec <id> -- sudo journalctl -u asb-harness-dsh --no-pager -n 40` |
 | install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
 | not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
-| token lost | `asb load dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
+| token lost | `asb harness dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
 | `InvalidURL: Invalid port ':1]'` (or `[::1]` appearing in `no_proxy`) | dsh itself: its `dsh-http-proxy` boot rewrites `process.env` `no_proxy`/`NO_PROXY`, always appending `localhost,127.0.0.1,::1,[::1]` (deliberate — undici's matcher needs the bracketed form). asb's provisioned env stays clean (`localhost,127.0.0.1`); a consumer that chokes on the bracketed entry is outside dsh's own stack — fix it there (strip brackets before parsing). Verified in-sandbox: a headless model round-trip runs clean through the proxy |
 | stop it | `asb exec <id> -- sudo systemctl stop asb-harness-dsh` |
 
 Verify on a fresh sandbox (once per template/manifest change):
 
-1. `asb load dsh` — the install pass runs; native addons (dsh-pty) build on
+1. `asb harness dsh` — the install pass runs; native addons (dsh-pty) build on
    Ubuntu 24.04 / Node 22.
 2. `asb exec <id> -- tail -5 /data/.config/harness/dsh/web.log` ends with a
    fresh `dsh web:` line (the systemd `append:` capture works).
-3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-load (wrap a
+3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-run (wrap a
    scripted run in `timeout 40` — the pre-tunnel prelude alone is ~14 s, so
-   a shorter budget kills a healthy load before the URL prints): the
+   a shorter budget kills a healthy harness run before the URL prints): the
    printed URL rewrites to 3081 with path + token kept.
 4. The web UI directory picker lists `/data/workspace/*`.
-5. `asb delete <id>` → `asb new …` → `asb load dsh <id>`: the dsh home
+5. `asb delete <id>` → `asb new …` → `asb harness dsh <id>`: the dsh home
    survives; install re-runs (stamp invalidated by the new VM name).
 6. dsh model/MCP traffic reaches the `litellm` host in the profile's
    `networkAllow`.

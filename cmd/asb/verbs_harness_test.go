@@ -1,4 +1,4 @@
-// load verb tests: usage/validation exits, flag→LoadOptions mapping, and
+// harness verb tests: usage/validation exits, flag→LoadOptions mapping, and
 // the root+shim wiring (no VM, no tunnel path).
 package main
 
@@ -28,21 +28,21 @@ func seedDSH(t *testing.T, e *app.Env) {
 	}
 }
 
-// A bare `asb load` shows help + the usage exit: args[0] is the harness
+// A bare `asb harness` shows help + the usage exit: args[0] is the harness
 // name (required), NOT the sandbox id.
-func TestVerbLoadMissingHarnessArgUsageExit(t *testing.T) {
+func TestVerbHarnessMissingHarnessArgUsageExit(t *testing.T) {
 	withEnv(t, testEnv(t))
-	c := newLoadCmd()
+	c := newHarnessCmd()
 	c.SetOut(io.Discard)
-	if got := verbLoad(c, nil); got != cli.ExitUsage {
-		t.Errorf("load with no args exit = %d, want %d (usage)", got, cli.ExitUsage)
+	if got := verbHarness(c, nil); got != cli.ExitUsage {
+		t.Errorf("harness with no args exit = %d, want %d (usage)", got, cli.ExitUsage)
 	}
 }
 
 // Positional arity: harness + optional id — a third positional is a cobra
 // usage error (exit 2 via mapExit).
-func TestVerbLoadPositionalArity(t *testing.T) {
-	c := newLoadCmd()
+func TestVerbHarnessPositionalArity(t *testing.T) {
+	c := newHarnessCmd()
 	if err := c.Args(c, []string{"dsh", "sbx", "extra"}); err == nil {
 		t.Errorf("Args accepted 3 positionals")
 	}
@@ -59,7 +59,7 @@ func TestVerbLoadPositionalArity(t *testing.T) {
 // error stream, so the capture swaps the CONSOLE's Err (NewConsole binds
 // os.Stderr at construction — a global os.Stderr swap after withEnv would
 // miss it).
-func TestVerbLoadUnknownHarnessListsAvailable(t *testing.T) {
+func TestVerbHarnessUnknownHarnessListsAvailable(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +68,9 @@ func TestVerbLoadUnknownHarnessListsAvailable(t *testing.T) {
 	seedDSH(t, e)
 	e.Console = &cli.Console{Out: io.Discard, Err: w}
 	withEnv(t, e)
-	c := newLoadCmd()
+	c := newHarnessCmd()
 	c.SetOut(io.Discard)
-	code := verbLoad(c, []string{"nope", "sbx"})
+	code := verbHarness(c, []string{"nope", "sbx"})
 	w.Close()
 	out, _ := io.ReadAll(r)
 	if code != cli.ExitFailure {
@@ -83,7 +83,7 @@ func TestVerbLoadUnknownHarnessListsAvailable(t *testing.T) {
 
 // The load flags map onto LoadOptions through a pure helper — the mapping
 // is pinned without a VM.
-func TestLoadOptionsFromFlags(t *testing.T) {
+func TestHarnessOptionsFromFlags(t *testing.T) {
 	for _, tc := range []struct {
 		force, reseed bool
 		want          app.LoadOptions
@@ -93,21 +93,21 @@ func TestLoadOptionsFromFlags(t *testing.T) {
 		{false, true, app.LoadOptions{Reseed: true}},
 		{true, true, app.LoadOptions{ForceInstall: true, Reseed: true}},
 	} {
-		if got := loadOptionsFrom(tc.force, tc.reseed); got != tc.want {
-			t.Errorf("loadOptionsFrom(%v,%v) = %+v, want %+v", tc.force, tc.reseed, got, tc.want)
+		if got := harnessOptionsFrom(tc.force, tc.reseed); got != tc.want {
+			t.Errorf("harnessOptionsFrom(%v,%v) = %+v, want %+v", tc.force, tc.reseed, got, tc.want)
 		}
 	}
 	// real flag parsing feeds the mapping
-	c := newLoadCmd()
+	c := newHarnessCmd()
 	if err := c.Flags().Parse([]string{"--force-harness-install", "--reseed"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadOptionsFrom(flagBoolOf(c, "force-harness-install"), flagBoolOf(c, "reseed")); !got.ForceInstall || !got.Reseed {
+	if got := harnessOptionsFrom(flagBoolOf(c, "force-harness-install"), flagBoolOf(c, "reseed")); !got.ForceInstall || !got.Reseed {
 		t.Errorf("parsed flags mapped to %+v, want ForceInstall+Reseed", got)
 	}
 	for _, name := range []string{"no-tunnel", "force-harness-install", "reseed"} {
 		if c.Flags().Lookup(name) == nil {
-			t.Errorf("load is missing --%s", name)
+			t.Errorf("harness is missing --%s", name)
 		}
 	}
 }
@@ -133,14 +133,14 @@ func TestSSHForwardOneLiner(t *testing.T) {
 	}
 }
 
-// load rides the root AND the hidden legacy vm shim (wireCommands calls
+// harness rides the root AND the hidden legacy vm shim (wireCommands calls
 // the same constructors fresh for both).
-func TestLoadWiredRootAndShim(t *testing.T) {
+func TestHarnessWiredRootAndShim(t *testing.T) {
 	root := newRoot()
-	if findChild(t, root, "load") == nil {
-		t.Errorf("root is missing the load verb")
+	if findChild(t, root, "harness") == nil {
+		t.Errorf("root is missing the harness verb")
 	}
-	if findChild(t, findChild(t, root, "vm"), "load") == nil {
-		t.Errorf("the vm shim is missing the load verb")
+	if findChild(t, findChild(t, root, "vm"), "harness") == nil {
+		t.Errorf("the vm shim is missing the harness verb")
 	}
 }

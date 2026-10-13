@@ -38,28 +38,47 @@ type LoadResult struct {
 	GuestPort int    // guest loopback port the service listens on
 }
 
-// dshWebURLRe captures the URL token of a `dsh web:` log line (pure \S+ —
-// no trimming; whatever the process printed after the label IS the URL).
-var dshWebURLRe = regexp.MustCompile(`dsh web:\s*(\S+)`)
-
-// extractDSHWebURL returns the LAST `dsh web: <url>` match in the captured
-// text (restarts append; the newest line is the live one), "" when absent.
-func extractDSHWebURL(log string) string {
-	matches := dshWebURLRe.FindAllStringSubmatch(log, -1)
+// extractHarnessURL returns the LAST match's URL in the captured text
+// (restarts append; the newest line is the live one): group 1 when the
+// pattern carries a capture group, else the whole match; "" when absent.
+func extractHarnessURL(text string, re *regexp.Regexp) string {
+	matches := re.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
 		return ""
 	}
-	return matches[len(matches)-1][1]
+	last := matches[len(matches)-1]
+	if len(last) > 1 {
+		return last[1]
+	}
+	return last[0]
 }
 
-// redactDSHWebURLs blanks every `dsh web: <url>` occurrence (diagnostic
-// excerpts of web.log/journald ride user-visible errors; the token must not).
-func redactDSHWebURLs(s string) string {
-	return dshWebURLRe.ReplaceAllString(s, "dsh web: [redacted]")
+// redactURLs blanks every match's URL span — group 1 when the pattern
+// captures, else the whole match — preserving the surrounding label text
+// (diagnostic excerpts of the log/journal ride user-visible errors; the
+// token must not).
+func redactURLs(s string, re *regexp.Regexp) string {
+	idx := re.FindAllStringSubmatchIndex(s, -1)
+	if len(idx) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		gs, ge := 0, 1
+		if len(m) > 2 && m[2] >= 0 { // the pattern's capture group
+			gs, ge = 2, 3
+		}
+		b.WriteString(s[last:m[gs]])
+		b.WriteString("[redacted]")
+		last = m[ge]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // execQuiet runs one captured exec WITHOUT the shared exec path's
-// stdout/stderr Logf lines (the redaction invariant: web.log and journal
+// stdout/stderr Logf lines (the redaction invariant: log and journal
 // excerpts carry the tokenized launch URL). Metadata-only logging — argv
 // bodies here are paths/greps, never values.
 func execQuiet(ctx context.Context, sb *GuestAdapter, argv []string, timeout time.Duration) (int, string, string, error) {
@@ -174,6 +193,12 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err != nil {
 		return LoadResult{}, err
 	}
+	// The launch-URL capture pattern is manifest data — compile it once for
+	// the first-boot poll, the post-start capture, and the inactive diag.
+	urlRe, err := regexp.Compile(manifest.URLPattern)
+	if err != nil {
+		return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
+	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	unitName := "asb-harness-" + harnessName + ".service"
 
@@ -197,13 +222,13 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 
 	// config seed: only harnesses that declare a home AND ship a seed tree
-	// (the dsh seed is manifest-only — its own profile defaults are fine).
-	dshHome := manifest.Env["DSH_HOME"]
+	// (a manifest-only harness's own defaults are fine).
+	home := manifest.Home
 	cfgDir := harnesses.ConfigDir(r.Env.StateRoot, harnessName)
 	hasCfg := harnesses.HasConfig(r.Env.StateRoot, harnessName)
 	freshSeeded := false
 	var seedFiles []string
-	if dshHome != "" && hasCfg {
+	if home != "" && hasCfg {
 		seedFiles, err = walkHostFiles(cfgDir)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("walk harness %q seed tree: %w", harnessName, err)
@@ -214,7 +239,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		// marker: the lexicographically-first seed file's presence decides
 		// whether the seed was ever pushed (fresh VM / wiped home re-seeds;
 		// --reseed forces the push + dance again).
-		marker := dshHome + "/" + seedFiles[0]
+		marker := home + "/" + seedFiles[0]
 		_, mOut, _, err := sb.execAgent(ctx,
 			fmt.Sprintf("[ -f %s ] && echo present || echo absent", guest.POSIXSingleQuote(marker)), 30*time.Second)
 		if err != nil {
@@ -223,7 +248,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		if strings.TrimSpace(mOut) != "present" || opts.Reseed {
 			r.stepTimed("harness", fmt.Sprintf("seeding config (%d files)", len(seedFiles)))
 			if err := r.SubStep("harness", "seed", "config seed push (staged pushes + one root chown/chmod pass)", func() error {
-				return r.pushHarnessSeed(ctx, sb, dshHome, cfgDir, seedFiles)
+				return r.pushHarnessSeed(ctx, sb, home, cfgDir, seedFiles)
 			}); err != nil {
 				return LoadResult{}, err
 			}
@@ -254,20 +279,20 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// may generate/normalize config under its home on first run), then
 	// stop + re-push the pristine seed. URL detection during the dance is
 	// best-effort — the authoritative capture happens after the real start.
-	if freshSeeded && dshHome != "" {
+	if freshSeeded && home != "" {
 		r.stepTimed("harness", "first-boot dance (boot → stop → re-seed)")
 		if err := r.SubStep("harness", "first-boot", "first-boot dance (boot → stop → re-seed)", func() error {
-			return r.harnessFirstBoot(ctx, sb, dshHome, unitName, cfgDir, seedFiles)
+			return r.harnessFirstBoot(ctx, sb, home, manifest.LogPath(), unitName, cfgDir, seedFiles, urlRe)
 		}); err != nil {
 			return LoadResult{}, err
 		}
 	}
 
-	// start for real (fresh web.log so the URL capture reads THIS boot).
+	// start for real (a fresh log file so the URL capture reads THIS boot).
 	r.stepTimed("harness", "starting "+unitName+" (health poll ≤60 s)")
 	startBody := "systemctl restart " + unitName
-	if dshHome != "" {
-		startBody = "rm -f " + guest.POSIXSingleQuote(dshHome+"/web.log") + "\n" + startBody
+	if lp := manifest.LogPath(); lp != "" {
+		startBody = "rm -f " + guest.POSIXSingleQuote(lp) + "\n" + startBody
 	}
 	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), 60*time.Second); err != nil || exit != 0 {
 		return LoadResult{}, fmt.Errorf("harness start failed (exit %d): %v %s", exit, err, stderr)
@@ -281,7 +306,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	var lastHealthErr string
 	for i := 0; i < 30; i++ {
 		if exit, out, _, err := sb.execAgent(ctx, "systemctl is-active "+unitName, 15*time.Second); err == nil && (exit != 0 || strings.TrimSpace(out) != "active") {
-			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, dshHome, unitName)
+			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, manifest.LogPath(), unitName, urlRe)
 		}
 		exitCode, _, _, err := sb.execAgent(ctx, manifest.RenderHealth(manifest.Port), 30*time.Second)
 		if err == nil && exitCode == 0 {
@@ -316,26 +341,29 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		return LoadResult{}, err
 	}
 
-	// URL capture: web.log for home-carrying harnesses, journald otherwise
-	// (quiet exec — the captured text carries the tokenized URL).
+	// URL capture: the manifest's log file when the harness declares one,
+	// journald otherwise (quiet exec — the captured text carries the
+	// tokenized URL).
+	urlSrc := "journalctl"
 	var raw string
-	if dshHome != "" {
+	if lp := manifest.LogPath(); lp != "" {
+		urlSrc = lp
 		_, uOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
-			"cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null"), 30*time.Second)
+			"cat "+guest.POSIXSingleQuote(lp)+" 2>/dev/null"), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
 		}
-		raw = extractDSHWebURL(uOut)
+		raw = extractHarnessURL(uOut, urlRe)
 	} else {
 		_, jOut, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-url",
-			"journalctl -u "+unitName+" --no-pager -o cat | grep -E 'dsh web:' | tail -1"), 30*time.Second)
+			"journalctl -u "+unitName+" --no-pager -o cat | tail -200"), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
 		}
-		raw = extractDSHWebURL(jOut)
+		raw = extractHarnessURL(jOut, urlRe)
 	}
 	if raw == "" {
-		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no 'dsh web:' line in web.log or journalctl output", harnessName)
+		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no urlPattern match in %s", harnessName, urlSrc)
 	}
 
 	hostPort, err := pickHostPort(manifest.Port)
@@ -359,8 +387,8 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 // start, and the unit is pushed/started LATER in the load flow — on a fresh
 // sandbox nothing listens yet, so a pre-start poll is a guaranteed failure.
 // The post-start health poll after `systemctl restart` is the authoritative
-// gate: a broken install surfaces there with the web.log/journalctl diag,
-// and the stamp is written only once that poll passes.
+// gate: a broken install surfaces there with the log/journal diag, and the
+// stamp is written only once that poll passes.
 func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *state.State, manifest *harnesses.Manifest) error {
 	if manifest.Install == "" {
 		return nil
@@ -383,8 +411,8 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 // makes the WHOLE harness home agent-owned — dirs AND files — and the agent
 // user can create files anywhere under it; .env rides 600 — credentials ride
 // there).
-func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome, cfgDir string, files []string) error {
-	homeBody := "mkdir -p " + guest.POSIXSingleQuote(dshHome) + " && chown agent:agent " + guest.POSIXSingleQuote(dshHome)
+func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, cfgDir string, files []string) error {
+	homeBody := "mkdir -p " + guest.POSIXSingleQuote(home) + " && chown agent:agent " + guest.POSIXSingleQuote(home)
 	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-seed-home", homeBody), 30*time.Second); err != nil || exit != 0 {
 		return fmt.Errorf("harness home mkdir failed (exit %d): %v %s", exit, err, stderr)
 	}
@@ -394,7 +422,7 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome
 		if err != nil {
 			return err
 		}
-		guestPath := dshHome + "/" + rel
+		guestPath := home + "/" + rel
 		mode := "0644"
 		if filepath.Base(rel) == ".env" {
 			mode = "0600"
@@ -417,10 +445,10 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome
 	// Everything under the harness home is agent domain — sessions,
 	// storages, logs, and every dir the staged push (root-owned) or the
 	// first-boot dance created: one recursive pass owns it all, so the
-	// agent user can create files anywhere in the tree (dsh's pnpm writes
-	// package.json.lock under profiles/web/). chown does not touch modes —
+	// agent user can create files anywhere in the tree (harness tooling
+	// writes lockfiles under its profile dirs). chown does not touch modes —
 	// the per-file chmods below still pin .env 600 / the rest 644.
-	fmt.Fprintf(&b, "chown -R agent:agent %s\n", guest.POSIXSingleQuote(dshHome))
+	fmt.Fprintf(&b, "chown -R agent:agent %s\n", guest.POSIXSingleQuote(home))
 	if len(envPaths) > 0 {
 		writeQuoted("chmod 600", envPaths)
 	}
@@ -433,18 +461,35 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome
 	return nil
 }
 
-// harnessFirstBoot boots the unit once against the fresh seed (its URL
-// line is awaited best-effort), stops it, and re-pushes the pristine seed.
-func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, dshHome, unitName, cfgDir string, files []string) error {
-	bootBody := "rm -f " + guest.POSIXSingleQuote(dshHome+"/web.log") + "\nsystemctl restart " + unitName
+// harnessFirstBoot boots the unit once against the fresh seed (its URL is
+// awaited best-effort), stops it, and re-pushes the pristine seed. The
+// poll reads the manifest's log file when the harness declares one,
+// journald otherwise — mirroring the post-start capture.
+func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, logPath, unitName, cfgDir string, files []string, urlRe *regexp.Regexp) error {
+	bootBody := "systemctl restart " + unitName
+	if logPath != "" {
+		bootBody = "rm -f " + guest.POSIXSingleQuote(logPath) + "\n" + bootBody
+	}
 	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-boot", bootBody), 60*time.Second); err != nil || exit != 0 {
 		return fmt.Errorf("harness first-boot restart failed (exit %d): %v %s", exit, err, stderr)
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		_, out, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
-			"cat "+guest.POSIXSingleQuote(dshHome+"/web.log")+" 2>/dev/null"), 15*time.Second)
-		if err == nil && extractDSHWebURL(out) != "" {
+		var out string
+		if logPath != "" {
+			_, cOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
+				"cat "+guest.POSIXSingleQuote(logPath)+" 2>/dev/null"), 15*time.Second)
+			if err == nil {
+				out = cOut
+			}
+		} else {
+			_, jOut, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-first-url",
+				"journalctl -u "+unitName+" --no-pager -o cat | tail -200"), 15*time.Second)
+			if err == nil {
+				out = jOut
+			}
+		}
+		if extractHarnessURL(out, urlRe) != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -459,21 +504,22 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, dshHom
 	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-stop", "systemctl stop "+unitName), 60*time.Second); err != nil || exit != 0 {
 		return fmt.Errorf("harness first-boot stop failed (exit %d): %v %s", exit, err, stderr)
 	}
-	return r.pushHarnessSeed(ctx, sb, dshHome, cfgDir, files)
+	return r.pushHarnessSeed(ctx, sb, home, cfgDir, files)
 }
 
-// harnessInactiveDiag captures the unit's web.log tail + journal tail and
+// harnessInactiveDiag captures the unit's log tail + journal tail and
 // returns the failure error carrying both (quiet exec + URL redaction: the
-// excerpt may contain the tokenized launch line).
-func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, dshHome, unitName string) error {
+// excerpt may contain the tokenized launch line). logPath is "" when the
+// harness declares no log file — the journal excerpt then rides alone.
+func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, logPath, unitName string, urlRe *regexp.Regexp) error {
 	var b strings.Builder
-	if dshHome != "" {
-		fmt.Fprintf(&b, "tail -40 %s 2>/dev/null || true\n", guest.POSIXSingleQuote(dshHome+"/web.log"))
+	if logPath != "" {
+		fmt.Fprintf(&b, "tail -40 %s 2>/dev/null || true\n", guest.POSIXSingleQuote(logPath))
 	}
 	fmt.Fprintf(&b, "journalctl -u %s --no-pager -n 40 -o cat 2>&1 || true", unitName)
 	_, diag, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-diag", b.String()), 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("harness unit %s is inactive (diagnostics unavailable: %v)", unitName, err)
 	}
-	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, redactDSHWebURLs(diag))
+	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, redactURLs(diag, urlRe))
 }

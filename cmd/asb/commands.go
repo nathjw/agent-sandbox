@@ -28,7 +28,7 @@ func verbCommands() []*cobra.Command {
 		newDeleteCmd(),
 		newStatusCmd(),
 		newRunCmd(),
-		newLoadCmd(),
+		newHarnessCmd(),
 		newWorkspaceCmd(),
 		newResizeCmd(),
 		newShellCmd(),
@@ -152,9 +152,9 @@ Everything after -- is forwarded verbatim to the agent, e.g.:
 	return c
 }
 
-func newLoadCmd() *cobra.Command {
+func newHarnessCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "load <harness> [<id>]",
+		Use:   "harness <harness> [<id>]",
 		Short: "install/start a global harness (web UI) and tunnel to it",
 		Long: `Install/start a global harness in the sandbox and open it on the host.
 
@@ -172,7 +172,7 @@ can hold the tunnel yourself.`,
 	f.Bool("no-tunnel", false, "print the URL + ssh one-liner and exit (tunnel yourself)")
 	f.Bool("force-harness-install", false, "re-run install+health even when stamped")
 	f.Bool("reseed", false, "re-push the config seed and re-run the first-boot dance")
-	c.RunE = runVerb(verbLoad)
+	c.RunE = runVerb(verbHarness)
 	return c
 }
 

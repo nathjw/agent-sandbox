@@ -2,41 +2,54 @@ package app
 
 import (
 	"net"
+	"regexp"
 	"testing"
 )
 
-// extractDSHWebURL takes the LAST `dsh web:` line (restarts append; the
-// newest is the live one) and captures pure \S+ — no trimming, whatever
-// the process printed after the label IS the URL.
-func TestExtractDSHWebURL(t *testing.T) {
+// extractHarnessURL takes the LAST match (restarts append; the newest is
+// the live one): group 1 when the pattern carries a capture group, else
+// the whole match.
+func TestExtractHarnessURL(t *testing.T) {
+	labeled := regexp.MustCompile(`dsh web:\s*(\S+)`)
+	bare := regexp.MustCompile(`https://\S+`)
 	cases := []struct {
 		name string
+		re   *regexp.Regexp
 		log  string
 		want string
 	}{
-		{"no match", "starting dsh...\nready on port\n", ""},
-		{"single", "boot log\ndsh web: http://127.0.0.1:3080/?token=abc123\n", "http://127.0.0.1:3080/?token=abc123"},
-		{"multiple takes last", "dsh web: http://127.0.0.1:3080/?token=old\ndsh web: http://127.0.0.1:3080/?token=new\n", "http://127.0.0.1:3080/?token=new"},
-		{"pure \\S+ capture, punctuation rides", "dsh web: http://127.0.0.1:3080/.", "http://127.0.0.1:3080/."},
-		{"whitespace before url", "dsh web:   http://127.0.0.1:3080/?token=t", "http://127.0.0.1:3080/?token=t"},
+		{"no match", labeled, "starting dsh...\nready on port\n", ""},
+		{"single", labeled, "boot log\ndsh web: http://127.0.0.1:3080/?token=abc123\n", "http://127.0.0.1:3080/?token=abc123"},
+		{"multiple takes last", labeled, "dsh web: http://127.0.0.1:3080/?token=old\ndsh web: http://127.0.0.1:3080/?token=new\n", "http://127.0.0.1:3080/?token=new"},
+		{"pure \\S+ capture, punctuation rides", labeled, "dsh web: http://127.0.0.1:3080/.", "http://127.0.0.1:3080/."},
+		{"whitespace before url", labeled, "dsh web:   http://127.0.0.1:3080/?token=t", "http://127.0.0.1:3080/?token=t"},
+		{"trailing junk after the last match", labeled, "dsh web: http://127.0.0.1:3080/?t=1\ncrash: panic\n", "http://127.0.0.1:3080/?t=1"},
+		{"no capture group takes the whole match", bare, "boot\nurl: https://h:1/p?token=x more\n", "https://h:1/p?token=x"},
+		{"no capture group, no match", bare, "nothing here\n", ""},
 	}
 	for _, tc := range cases {
-		if got := extractDSHWebURL(tc.log); got != tc.want {
-			t.Errorf("%s: extractDSHWebURL(%q) = %q, want %q", tc.name, tc.log, got, tc.want)
+		if got := extractHarnessURL(tc.log, tc.re); got != tc.want {
+			t.Errorf("%s: extractHarnessURL(%q) = %q, want %q", tc.name, tc.log, got, tc.want)
 		}
 	}
 }
 
-// redactDSHWebURLs blanks every `dsh web: <url>` occurrence — the diag
-// excerpt surface (web.log tail / journal) may carry the tokenized line.
-func TestRedactDSHWebURLs(t *testing.T) {
+// redactURLs blanks every match's URL span — the label text around it is
+// preserved (the diag excerpt surface may carry the tokenized line).
+func TestRedactURLs(t *testing.T) {
+	re := regexp.MustCompile(`dsh web:\s*(\S+)`)
 	in := "boot ok\ndsh web: http://127.0.0.1:3080/?token=abc\ncrash\nanother dsh web: http://127.0.0.1:3080/?token=xyz tail text\nplain line\n"
 	want := "boot ok\ndsh web: [redacted]\ncrash\nanother dsh web: [redacted] tail text\nplain line\n"
-	if got := redactDSHWebURLs(in); got != want {
-		t.Errorf("redactDSHWebURLs = %q, want %q", got, want)
+	if got := redactURLs(in, re); got != want {
+		t.Errorf("redactURLs = %q, want %q", got, want)
 	}
-	if got := redactDSHWebURLs("no url here"); got != "no url here" {
-		t.Errorf("redactDSHWebURLs without match = %q, want unchanged", got)
+	if got := redactURLs("no url here", re); got != "no url here" {
+		t.Errorf("redactURLs without match = %q, want unchanged", got)
+	}
+	// a groupless pattern blanks the whole match — the label IS the match
+	gless := regexp.MustCompile(`token=\S+`)
+	if got := redactURLs("leak token=abc here", gless); got != "leak [redacted] here" {
+		t.Errorf("groupless redact = %q, want %q", got, "leak [redacted] here")
 	}
 }
 

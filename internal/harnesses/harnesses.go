@@ -21,16 +21,23 @@ import (
 
 // Manifest is harness.json: idempotent install, the long-lived serve
 // command and its health check (both may carry {port}), the guest loopback
-// port the service listens on, plus optional extra env and working
-// directory rendered into the service unit.
+// port the service listens on, the home knobs (the harness's persistent
+// state dir, the optional env var name that points at it, the startup-log
+// file name under it), the regex that captures the launch URL from that
+// log, plus optional extra env and working directory rendered into the
+// service unit.
 type Manifest struct {
-	Name    string            `json:"name"`
-	Install string            `json:"install"`
-	Serve   string            `json:"serve"`
-	Health  string            `json:"health"`
-	Port    int               `json:"port"`
-	Env     map[string]string `json:"env,omitempty"`
-	Workdir string            `json:"workdir,omitempty"`
+	Name       string            `json:"name"`
+	Install    string            `json:"install"`
+	Serve      string            `json:"serve"`
+	Health     string            `json:"health"`
+	Port       int               `json:"port"`
+	Home       string            `json:"home"`
+	HomeEnv    string            `json:"homeEnv,omitempty"`
+	LogFile    string            `json:"logFile,omitempty"`
+	URLPattern string            `json:"urlPattern"`
+	Env        map[string]string `json:"env,omitempty"`
+	Workdir    string            `json:"workdir,omitempty"`
 }
 
 // Load reads + validates a harness definition from
@@ -62,9 +69,10 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 	return &m, dir, nil
 }
 
-// Validate enforces the harness.json contract: required serve/health and a
-// guest loopback port in 1..65535. Install is not enforced — a harness may
-// be pre-baked in the image.
+// Validate enforces the harness.json contract: required serve/health, a
+// guest loopback port in 1..65535, and the launch-URL capture pattern.
+// Install is not enforced — a harness may be pre-baked in the image. The
+// home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
 	if m.Serve == "" {
 		return fmt.Errorf("harness.json: serve is required")
@@ -74,6 +82,15 @@ func (m *Manifest) Validate() error {
 	}
 	if m.Port < 1 || m.Port > 65535 {
 		return fmt.Errorf("harness.json: port must be in 1..65535")
+	}
+	if m.URLPattern == "" {
+		return fmt.Errorf("harness.json: urlPattern is required (the launch-URL capture needs it)")
+	}
+	if m.LogFile != "" && m.Home == "" {
+		return fmt.Errorf("harness.json: logFile requires home")
+	}
+	if m.HomeEnv != "" && m.Home == "" {
+		return fmt.Errorf("harness.json: homeEnv requires home")
 	}
 	return nil
 }
@@ -91,16 +108,26 @@ func (m *Manifest) RenderHealth(port int) string {
 	return strings.ReplaceAll(m.Health, "{port}", strconv.Itoa(port))
 }
 
+// LogPath is the startup-log path in the guest: Home joined with LogFile
+// when both are set, "" otherwise (the unit then logs to journald only).
+func (m *Manifest) LogPath() string {
+	if m.Home == "" || m.LogFile == "" {
+		return ""
+	}
+	return m.Home + "/" + m.LogFile
+}
+
 // RenderUnit renders the systemd system unit for the harness. unitName
 // names the pushed unit file (asb-harness-<name>.service, caller-supplied);
 // the unit text itself never references its own name — the filename
 // carries it — so the parameter exists to keep the caller's target
 // explicit. The service runs
 // as the agent user under a login bash so user-added ~/.profile env still
-// applies; env entries render sorted by key so the output is byte-stable.
-// When the env carries a DSH_HOME value, stdout and stderr append to
-// <DSH_HOME>/web.log — the process log the caller greps for the `dsh web:`
-// URL line — otherwise the unit logs to journald. The serve command rides
+// applies; env entries render sorted by key so the output is byte-stable
+// (the HomeEnv→Home pair merges into that map). When the manifest declares
+// a log file under its home, stdout and stderr append to it — the process
+// log the caller scans for the launch-URL line — otherwise the unit logs
+// to journald. The serve command rides
 // POSIX-single-quoted inside bash -lc (guest.POSIXSingleQuote; guest
 // imports nothing internal, so the direct reference forms no cycle).
 func (m *Manifest) RenderUnit(unitName string) string {
@@ -110,22 +137,29 @@ func (m *Manifest) RenderUnit(unitName string) string {
 	b.WriteString("After=network.target\n")
 	b.WriteString("\n[Service]\n")
 	b.WriteString("User=agent\n")
-	keys := make([]string, 0, len(m.Env))
-	for k := range m.Env {
+	env := make(map[string]string, len(m.Env)+1)
+	for k, v := range m.Env {
+		env[k] = v
+	}
+	if m.HomeEnv != "" {
+		env[m.HomeEnv] = m.Home
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "Environment=%s=%s\n", k, m.Env[k])
+		fmt.Fprintf(&b, "Environment=%s=%s\n", k, env[k])
 	}
 	if m.Workdir != "" {
 		fmt.Fprintf(&b, "WorkingDirectory=%s\n", m.Workdir)
 	}
 	fmt.Fprintf(&b, "ExecStart=/bin/bash -lc %s\n", guest.POSIXSingleQuote(m.RenderServe(m.Port)))
 	b.WriteString("Restart=on-failure\n")
-	if dshHome := m.Env["DSH_HOME"]; dshHome != "" {
-		fmt.Fprintf(&b, "StandardOutput=append:%s/web.log\n", dshHome)
-		fmt.Fprintf(&b, "StandardError=append:%s/web.log\n", dshHome)
+	if lp := m.LogPath(); lp != "" {
+		fmt.Fprintf(&b, "StandardOutput=append:%s\n", lp)
+		fmt.Fprintf(&b, "StandardError=append:%s\n", lp)
 	}
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")
@@ -180,8 +214,11 @@ const SeededHarness = `{
   "serve": "dsh --profile web --no-open --port {port}",
   "health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",
   "port": 3080,
+  "home": "/data/.config/harness/dsh",
+  "homeEnv": "DSH_HOME",
+  "logFile": "web.log",
+  "urlPattern": "dsh web:\\s*(\\S+)",
   "env": {
-    "DSH_HOME": "/data/.config/harness/dsh",
     "DSH_TELEMETRY_DISABLED": "1"
   },
   "workdir": "/data/workspace"

@@ -1,6 +1,7 @@
 package harnesses
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -32,11 +33,20 @@ func TestLoadAndValidate(t *testing.T) {
 	if m.Port != 3080 {
 		t.Errorf("port = %d", m.Port)
 	}
-	if m.Env["DSH_HOME"] != "/data/.config/harness/dsh" || m.Env["DSH_TELEMETRY_DISABLED"] != "1" {
+	if m.Home != "/data/.config/harness/dsh" || m.HomeEnv != "DSH_HOME" || m.LogFile != "web.log" {
+		t.Errorf("home knobs: %+v", m)
+	}
+	if m.URLPattern != `dsh web:\s*(\S+)` {
+		t.Errorf("urlPattern = %q", m.URLPattern)
+	}
+	if m.Env["DSH_TELEMETRY_DISABLED"] != "1" || len(m.Env) != 1 {
 		t.Errorf("env = %v", m.Env)
 	}
 	if m.Workdir != "/data/workspace" {
 		t.Errorf("workdir = %q", m.Workdir)
+	}
+	if got := m.LogPath(); got != "/data/.config/harness/dsh/web.log" {
+		t.Errorf("LogPath = %q", got)
 	}
 	if !strings.HasSuffix(dir, filepath.Join("harnesses", "dsh")) {
 		t.Errorf("dir = %s", dir)
@@ -75,6 +85,9 @@ func TestValidateFailures(t *testing.T) {
 		{"port-zero", `{"name":"x","serve":"s","health":"h","port":0}`, "port must be in 1..65535"},
 		{"port-negative", `{"name":"x","serve":"s","health":"h","port":-1}`, "port must be in 1..65535"},
 		{"port-too-big", `{"name":"x","serve":"s","health":"h","port":70000}`, "port must be in 1..65535"},
+		{"no-urlPattern", `{"name":"x","serve":"s","health":"h","port":3080}`, "urlPattern is required"},
+		{"logFile-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","logFile":"l.log"}`, "logFile requires home"},
+		{"homeEnv-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","homeEnv":"H"}`, "homeEnv requires home"},
 	}
 	root := t.TempDir()
 	for _, c := range cases {
@@ -88,7 +101,7 @@ func TestValidateFailures(t *testing.T) {
 	}
 	// the valid port boundaries pass: the full 1..65535 range is accepted
 	for _, port := range []int{1, 65535} {
-		m := &Manifest{Name: "x", Serve: "s --port {port}", Health: "h", Port: port}
+		m := &Manifest{Name: "x", Serve: "s --port {port}", Health: "h", Port: port, URLPattern: "u"}
 		if err := m.Validate(); err != nil {
 			t.Errorf("boundary port %d must pass validation: %v", port, err)
 		}
@@ -137,9 +150,10 @@ func TestRenderPortTokens(t *testing.T) {
 }
 
 // dshUnitGolden pins the EXACT dsh unit output: User=agent, env lines
-// sorted by key, WorkingDirectory, the POSIX-single-quoted ExecStart, the
-// DSH_HOME append pair, and the [Install] section — byte-stable so the
-// pushed unit only changes when the renderer does.
+// sorted by key (the homeEnv/home pair merged into the manifest's env),
+// WorkingDirectory, the POSIX-single-quoted ExecStart, the home-anchored
+// append pair, and the [Install] section — byte-stable so the pushed unit
+// only changes when the renderer does.
 const dshUnitGolden = `[Unit]
 Description=asb harness: dsh web
 After=network.target
@@ -171,14 +185,15 @@ func TestRenderUnitDshGolden(t *testing.T) {
 }
 
 func TestRenderUnitVariants(t *testing.T) {
-	// env renders sorted by key (ALPHA < MID < ZEBRA); no DSH_HOME → no
+	// env renders sorted by key (ALPHA < MID < ZEBRA); no home → no
 	// append lines; empty Workdir → no WorkingDirectory line.
 	m := &Manifest{
-		Name:   "svc",
-		Serve:  "svc --port {port}",
-		Health: "curl 127.0.0.1:{port}",
-		Port:   8080,
-		Env:    map[string]string{"ZEBRA": "z", "ALPHA": "a", "MID": "m"},
+		Name:       "svc",
+		Serve:      "svc --port {port}",
+		Health:     "curl 127.0.0.1:{port}",
+		Port:       8080,
+		URLPattern: "u",
+		Env:        map[string]string{"ZEBRA": "z", "ALPHA": "a", "MID": "m"},
 	}
 	unit := m.RenderUnit("asb-svc-web.service")
 	for _, want := range []string{"User=agent", "Environment=ALPHA=a", "Environment=MID=m", "Environment=ZEBRA=z"} {
@@ -190,17 +205,36 @@ func TestRenderUnitVariants(t *testing.T) {
 		t.Errorf("empty Workdir must omit the line:\n%s", unit)
 	}
 	if strings.Contains(unit, "StandardOutput") || strings.Contains(unit, "StandardError") {
-		t.Errorf("no DSH_HOME must omit the append lines:\n%s", unit)
+		t.Errorf("no home must omit the append lines:\n%s", unit)
 	}
 	if i, j, k := strings.Index(unit, "Environment=ALPHA=a"),
 		strings.Index(unit, "Environment=MID=m"),
 		strings.Index(unit, "Environment=ZEBRA=z"); i > j || j > k {
 		t.Errorf("env lines not sorted:\n%s", unit)
 	}
-	// an empty DSH_HOME value is no capture path either
-	empty := &Manifest{Name: "e", Serve: "s", Health: "h", Port: 1, Env: map[string]string{"DSH_HOME": ""}}
+	// HomeEnv merges into the env map at its sorted position, and a
+	// home+logFile pair renders the append lines under the home
+	hm := &Manifest{
+		Name: "hm", Serve: "svc --port {port}", Health: "h", Port: 1,
+		Home: "/data/h", HomeEnv: "MY_HOME", LogFile: "run.log", URLPattern: "u",
+		Env: map[string]string{"ZEBRA": "z"},
+	}
+	u := hm.RenderUnit("asb-hm-web.service")
+	if !strings.Contains(u, "Environment=MY_HOME=/data/h") || !strings.Contains(u, "Environment=ZEBRA=z") {
+		t.Errorf("homeEnv merge missing:\n%s", u)
+	}
+	if i, j := strings.Index(u, "Environment=MY_HOME="), strings.Index(u, "Environment=ZEBRA="); i > j {
+		t.Errorf("merged env not sorted:\n%s", u)
+	}
+	if !strings.Contains(u, "StandardOutput=append:/data/h/run.log") ||
+		!strings.Contains(u, "StandardError=append:/data/h/run.log") {
+		t.Errorf("append lines missing:\n%s", u)
+	}
+	// an empty LogFile under a set home is no capture path either —
+	// LogPath needs both halves
+	empty := &Manifest{Name: "e", Serve: "s", Health: "h", Port: 1, Home: "/data/h", URLPattern: "u"}
 	if u := empty.RenderUnit("asb-e-web.service"); strings.Contains(u, "append:") {
-		t.Errorf("empty DSH_HOME must omit the append lines:\n%s", u)
+		t.Errorf("empty LogFile must omit the append lines:\n%s", u)
 	}
 	// ExecStart POSIX-single-quotes the rendered serve command: each
 	// embedded ' becomes '\'' (guest.POSIXSingleQuote semantics)
@@ -233,6 +267,13 @@ func TestSeededHarness(t *testing.T) {
 	if parsed.Name != "dsh" || parsed.Port != 3080 || parsed.Workdir != "/data/workspace" {
 		t.Errorf("seed fields: %+v", parsed)
 	}
+	if parsed.Home != "/data/.config/harness/dsh" || parsed.HomeEnv != "DSH_HOME" ||
+		parsed.LogFile != "web.log" || parsed.URLPattern != `dsh web:\s*(\S+)` {
+		t.Errorf("seed home knobs: %+v", parsed)
+	}
+	if len(parsed.Env) != 1 || parsed.Env["DSH_TELEMETRY_DISABLED"] != "1" {
+		t.Errorf("seed env: %+v", parsed.Env)
+	}
 	// pinned exact lines
 	if !strings.Contains(SeededHarness, `"install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh"`) {
 		t.Errorf("install line: %s", SeededHarness)
@@ -243,11 +284,54 @@ func TestSeededHarness(t *testing.T) {
 	if !strings.Contains(SeededHarness, `"health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'"`) {
 		t.Errorf("health line: %s", SeededHarness)
 	}
-	if !strings.Contains(SeededHarness, `"DSH_HOME": "/data/.config/harness/dsh"`) {
-		t.Errorf("DSH_HOME line: %s", SeededHarness)
+	if !strings.Contains(SeededHarness, `"home": "/data/.config/harness/dsh"`) {
+		t.Errorf("home line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"homeEnv": "DSH_HOME"`) {
+		t.Errorf("homeEnv line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"logFile": "web.log"`) {
+		t.Errorf("logFile line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"urlPattern": "dsh web:\\s*(\\S+)"`) {
+		t.Errorf("urlPattern line: %s", SeededHarness)
 	}
 	if _, ok := SeedHarness("nope"); ok {
 		t.Errorf("unknown harness seeded")
+	}
+}
+
+// TestLogPath pins the join rule: Home + "/" + LogFile when both are set,
+// "" when either half is missing (the unit then logs to journald only).
+func TestLogPath(t *testing.T) {
+	if got := (&Manifest{Home: "/data/h", LogFile: "run.log"}).LogPath(); got != "/data/h/run.log" {
+		t.Errorf("LogPath = %q, want /data/h/run.log", got)
+	}
+	if got := (&Manifest{Home: "/data/h"}).LogPath(); got != "" {
+		t.Errorf("LogPath without logFile = %q, want empty", got)
+	}
+	if got := (&Manifest{LogFile: "run.log"}).LogPath(); got != "" {
+		t.Errorf("LogPath without home = %q, want empty", got)
+	}
+}
+
+// TestSeededHarnessMatchesConfigRepo pins byte-equality between the
+// SeededHarness const and the config repo's checked-in harness.json — the
+// const seeds fresh state roots, the repo file mirrors into existing ones,
+// and the two must ship IDENTICAL bytes. Skipped when the sibling checkout
+// is absent (the pin lives in both repos).
+func TestSeededHarnessMatchesConfigRepo(t *testing.T) {
+	p := filepath.Join("..", "..", "..", "agent-sandbox-config", "harnesses", "dsh", "harness.json")
+	raw, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		t.Skipf("config repo checkout not found at %s", p)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != SeededHarness {
+		t.Errorf("seed drift vs %s (repo SHA-256 %x):\nconst:\n%s\nrepo:\n%s",
+			p, sha256.Sum256(raw), SeededHarness, raw)
 	}
 }
 

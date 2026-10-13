@@ -1,4 +1,4 @@
-// Verb: load — global harness install/start + foreground ssh tunnel.
+// Verb: harness — global harness install/start + foreground ssh tunnel.
 package main
 
 import (
@@ -15,15 +15,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb load ----
+// ---- asb harness ----
 
-// verbLoad loads a global harness (positional 1 = harness name, positional
-// 2 = sandbox id with the cwd-basename default): LoadHarness starts the VM
-// pair, installs/seeds/starts the service, and returns the tokenized launch
-// URL; the verb then holds a foreground ssh local forward to it.
-func verbLoad(cmd *cobra.Command, args []string) int {
+// verbHarness loads a global harness (positional 1 = harness name,
+// positional 2 = sandbox id with the cwd-basename default): LoadHarness
+// starts the VM pair, installs/seeds/starts the service, and returns the
+// tokenized launch URL; the verb then holds a foreground ssh local forward
+// to it.
+func verbHarness(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	// The harness name is REQUIRED — a bare `asb load` shows help + the
+	// The harness name is REQUIRED — a bare `asb harness` shows help + the
 	// usage exit (args[0] is NOT the sandbox id).
 	if len(args) == 0 {
 		_ = cmd.Help()
@@ -56,7 +57,7 @@ func verbLoad(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
-	res, err := flow.LoadHarness(ctxOf(), id, harness, loadOptionsFrom(
+	res, err := flow.LoadHarness(ctxOf(), id, harness, harnessOptionsFrom(
 		flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed")))
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
@@ -75,7 +76,7 @@ func verbLoad(cmd *cobra.Command, args []string) int {
 	}
 	// The tokenized URL rides RAW stdout only — console writes mirror into
 	// the per-invocation log, and the token must never land there.
-	fmt.Fprint(os.Stdout, loadResultText(res, id))
+	fmt.Fprint(os.Stdout, harnessResultText(res, id))
 	if flagBoolOf(cmd, "no-tunnel") {
 		fmt.Fprintf(os.Stdout, "\nTunnel yourself:\n\n  %s\n",
 			sshForwardOneLiner(res.HostPort, res.GuestPort, keyPathOf(env), target))
@@ -84,9 +85,9 @@ func verbLoad(cmd *cobra.Command, args []string) int {
 	return runSSHForward(res.HostPort, res.GuestPort, keyPathOf(env), target)
 }
 
-// loadOptionsFrom maps the load flags onto the flow's LoadOptions (pure —
-// the flag wiring is testable without a VM).
-func loadOptionsFrom(forceInstall, reseed bool) app.LoadOptions {
+// harnessOptionsFrom maps the harness flags onto the flow's LoadOptions
+// (pure — the flag wiring is testable without a VM).
+func harnessOptionsFrom(forceInstall, reseed bool) app.LoadOptions {
 	return app.LoadOptions{ForceInstall: forceInstall, Reseed: reseed}
 }
 
@@ -96,11 +97,11 @@ func flagBoolOf(cmd *cobra.Command, name string) bool {
 	return v
 }
 
-// loadResultText renders the stdout launch banner: the tokenized URL, the
-// tunnel note, and a copy-pasteable reopen hint (it names the RESOLVED id,
-// so it works from any directory).
-func loadResultText(res app.LoadResult, id string) string {
-	return fmt.Sprintf("%s is up. Open:\n\n  %s\n\nCtrl-C closes the tunnel — the harness keeps running in the sandbox.\nReopen later with: asb load %s %s\n",
+// harnessResultText renders the stdout launch banner: the tokenized URL,
+// the tunnel note, and a copy-pasteable reopen hint (it names the RESOLVED
+// id, so it works from any directory).
+func harnessResultText(res app.LoadResult, id string) string {
+	return fmt.Sprintf("%s is up. Open:\n\n  %s\n\nCtrl-C closes the tunnel — the harness keeps running in the sandbox.\nReopen later with: asb harness %s %s\n",
 		res.Harness, res.URL, res.Harness, id)
 }
 

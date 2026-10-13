@@ -50,7 +50,7 @@ func runConfig(h *e2e.Harness) {
 		`{"run":"claude --settings {agentHome}/settings.json {args}","health":"claude --version"}`)
 	write(filepath.Join(repo, "agents", "claude", "config", "settings.json"), `{"ok":true}`)
 	write(filepath.Join(repo, "profiles", "default", "ports.json"), `{"networkAllow":{"e2e":["cfg-e2e.test"]}}`)
-	write(filepath.Join(repo, "harnesses", "dsh", "harness.json"), `{"serve":"dsh web --port {port}","health":"true","port":3080}`)
+	write(filepath.Join(repo, "harnesses", "dsh", "harness.json"), `{"serve":"dsh web --port {port}","health":"true","port":3080,"urlPattern":"u"}`)
 	g(repo, "init", "-b", "main")
 	g(repo, "config", "user.email", "e2e@asb")
 	g(repo, "config", "user.name", "e2e")

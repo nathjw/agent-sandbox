@@ -130,7 +130,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
 | `asb run [-w ws] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; args after `--` pass through verbatim |
-| `asb load <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
+| `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |
 | `asb code` | Open the workspace in VS Code Remote-SSH |
 | `asb ssh [--write]` | Print (or upsert) the SSH config block for the sandbox VM |
@@ -159,7 +159,7 @@ Two independent, user-owned concepts — neither has defaults beyond the first-i
   seeds `claude`, `codex`, and `opencode` definitions.
 - **Harnesses** (`~/.asb/harnesses/<name>/`) are sandbox-global web services (e.g.
   `dsh`): a `harness.json` manifest plus an optional `config/` seed tree pushed into
-  the service's home on first `asb load`.
+  the service's home on first `asb harness`.
 
 To share config across machines, point `asb` at a git repo with `agents/`, `profiles/`,
 and `harnesses/` folders at its root — every command then re-checks it (cheap
