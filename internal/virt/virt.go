@@ -192,7 +192,7 @@ type Provider interface {
 	// StartVM starts + bounded-waits Running (300 s).
 	StartVM(ctx context.Context, name string) error
 	// StopVM stops gracefully, then force (-TurnOff) after the grace
-	// window (120 s). A VANISHED VM is a silent no-op — the
+	// window (110 s). A VANISHED VM is a silent no-op — the
 	// Hyper-V backend's shape (Get-VM -ErrorAction SilentlyContinue guards
 	// every leg) — because the stop --all sweep relies on it: a state
 	// record may outlive its deleted VMs, and the stop stays best-effort.
