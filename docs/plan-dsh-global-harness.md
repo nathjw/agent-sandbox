@@ -1,7 +1,8 @@
 # Plan — dsh (DeepSeek Harness) as asb's first GLOBAL harness
 
 *Written 2026-10-13. dsh is a developer preview that changes daily — facts below were
-verified against the npm registry and dsh docs on this date; re-check before implementation.*
+verified against the npm registry, dsh docs, and a working POC (`C:\Code\dsh-poc`,
+script + proven config seed) on this date; re-check before implementation.*
 
 ## TL;DR
 
@@ -11,11 +12,18 @@ model: instead of *workspace → agent*, dsh is *sandbox-global service → user
 workspaces*. The plan:
 
 1. A new **`harnesses/` registry** (peer of `agents/`) for global, service-shaped harnesses.
-2. A new **`asb load <harness> [<id>]` verb** that installs the harness (once, stamped),
-   starts it as a **systemd service** with state on **`/data`** (survives recreate),
-   opens an **SSH local forward** from the host, and prints dsh's **tokenized URL**.
-3. One egress addition: `api.deepseek.com` allow group.
-4. **No template changes, no pinned-hash churn, no per-workspace wiring.**
+2. A **portable config seed** (`harnesses/dsh/config/`) — the user's single dsh profile
+   (models, providers, presets) carried in the **`asb config` git repo** and seeded into
+   every sandbox's persistent dsh home on first `load`, with the POC-proven
+   **first-boot dance** protecting it from dsh's own init rewrites.
+3. A new **`asb load <harness> [<id>]` verb** that installs the harness (once, stamped),
+   seeds config, starts it as a **systemd service** with state on **`/data`** (survives
+   recreate), opens an **SSH local forward** from the host, and prints dsh's
+   **tokenized URL**.
+4. **No new egress at all**: no `api.deepseek.com`. dsh's LLM + MCP traffic rides the
+   user's **LiteLLM proxy** through the existing host-service path
+   (`host.agent-sbx.internal:<port>`), exactly like the claude agent already does.
+5. **No template changes, no pinned-hash churn, no per-workspace wiring.**
 
 ---
 
@@ -27,10 +35,11 @@ workspaces*. The plan:
 | License | BSD-3-Clause (per npm metadata) | fine to install in guests |
 | Runtime | Node.js `^22.19.0 \|\| >=24.0.0` | template already installs Node 22 (nodesource `setup_22.x`) ✅ |
 | Web server | `dsh web` → **`127.0.0.1:3080`**; `--port`, `--no-open`; **rejects `--host 0.0.0.0` at startup** | must be reached by SSH tunnel; dsh's own docs recommend exactly that |
-| Auth | startup prints `http://127.0.0.1:3080/?token=…`; the root **exchanges the token for a browser session cookie** and redirects to a clean URL | asb must capture this URL from the service log and hand it to the user; treat the token as a secret (never log it) |
+| Auth | startup **logs `dsh web: http://127.0.0.1:3080/?token=…`** (format confirmed in POC); the root **exchanges the token for a browser session cookie** | asb scrapes this line from the service log and hands the URL to the user; treat the token as a secret (never log it to the invocation log) |
 | Workspaces | chosen with a **directory picker inside the Web UI** (explicitly *not* a CLI flag) | asb does nothing per-workspace; the agent user already owns `/data/workspace/*` |
-| State home | `~/.dsh` by default, **`DSH_HOME` overrides** (sessions `sessions/`, profiles `profiles/web/`, credentials `.credentials.yaml` 0600, env `.env`, `settings.yaml`) | set `DSH_HOME=/data/harnesses/dsh` → everything lands on the persistent disk |
-| Credentials | priority: process env → `~/.dsh/.credentials.yaml` → cwd `.env` → `$DSH_HOME/.env`; `DEEPSEEK_API_KEY`; also pasteable in **Web UI → Settings → Models** | v1: user pastes the key in the UI; it persists on `/data` for free. No new asb plumbing |
+| State home | `~/.dsh` by default, **`DSH_HOME` overrides** (sessions `sessions/`, profiles `profiles/web/`, credentials `.credentials.yaml` 0600, env `.env`, `settings.yaml`) | set `DSH_HOME=/data/.config/harness/dsh` → everything lands on the persistent disk |
+| Credentials | priority: process env → `~/.dsh/.credentials.yaml` → cwd `.env` → **`$DSH_HOME/.env`**; `DEEPSEEK_API_KEY`/`LITELLM_API_KEY` etc.; also pasteable in **Web UI → Settings** | asb writes `$DSH_HOME/.env` from the secrets store (§5.3); the `.env` fallback is dsh's documented env layer |
+| Config | dsh profile = `profiles/<name>/` with `cordis.yml` (root, keep empty), `cordis.patch.yml` (the user's patch layer), `package.json` (`dsh.profile.bundles`), `pnpm-workspace.yaml` | this tree IS the user's portable config — see §4 |
 | Headless | `dsh --profile headless "task"` — run-and-exit, no ports | future `asb exec`-style one-offs; not needed for v1 |
 | Telemetry | `DSH_TELEMETRY_DISABLED=1` / `DSH_TELEMETRY_MODE=DISABLED` keeps everything local | set it in the service unit (sandbox hygiene) |
 | Permissions | `DSH_PERMISSION_MODE` defaults to `workspace-write` | good default already; leave alone |
@@ -39,7 +48,7 @@ Sources: [repo](https://github.com/deepseek-ai/deepseek-harness) ·
 [npm registry](https://registry.npmjs.org/@deepseek-ai/dsh) ·
 [dsh CLI docs](https://deepseekdocs.com/en/docs/user-guide/cli) ·
 [dsh quickstart](https://deepseekdocs.com/en/docs/getting-started/quickstart) ·
-[practitioner write-up w/ systemd unit](https://www.laserlloyd.com/projects/deepseek-harness-dsh-first-look/)
+[POC: C:\Code\dsh-poc (setup-dsh.ps1 + dsh-default-config)](file:///C:/Code/dsh-poc)
 
 ---
 
@@ -59,15 +68,17 @@ config-repo distribution, lazy install + stamp):
 <stateRoot>/
   agents/      → workspace-bound TUI agents (existing)
   harnesses/   → global service harnesses (NEW)
-     dsh/harness.json
+     dsh/harness.json        ← service contract
+     dsh/config/             ← OPTIONAL portable seed tree (pushed into $DSH_HOME; §4)
   profiles/    → egress policy + host services (existing; unchanged role)
 ```
 
 Separate directories make the type split physical: `--agent` validation can never
 offer a global harness for a workspace, and `asb load` can never take a TUI agent —
-no runtime checks needed. The manifest shape is deliberately generic so *similar
-global tools* (any sandbox-resident web UI: Jupyter, Open WebUI, a future harness)
-arrive as data, not code.
+no runtime checks needed. The `config/` subdir mirrors the existing
+`agents/<name>/config/` seed convention (`AgentDeps.SeedConfig`): an arbitrary tree
+pushed into the guest — but with **seed-once** semantics and a first-boot dance
+(§4), not sync-on-change, because dsh writes settings back into it.
 
 ### `harness.json` schema (`internal/harnesses`, new package mirroring `internal/agents`)
 
@@ -75,29 +86,56 @@ arrive as data, not code.
 {
   "name": "dsh",
   "install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh",
-  "serve":   "dsh web --no-open --port {port}",
+  "serve":   "dsh --profile web web --no-open --port {port}",
   "health":  "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",
   "port": 3080,
-  "env": { "DSH_HOME": "/data/harnesses/dsh", "DSH_TELEMETRY_DISABLED": "1" },
+  "env": { "DSH_HOME": "/data/.config/harness/dsh", "DSH_TELEMETRY_DISABLED": "1" },
+  "secrets": ["litellm"],
   "workdir": "/data/workspace"
 }
 ```
 
 - `install` runs **as the agent user** (`--prefix ~/.local`, mirroring the codex/opencode
-  seeds — the agent user must not need sudo). Idempotent + self-gating like the agent
-  manifests. Works today: `registry.npmjs.org` is already in the default profile's
-  `node-python` group, and `ProxyAwarePrefix` already exports `NODE_EXTRA_CA_CERTS`
-  for in-guest npm (that is how opencode installs).
+  seeds — the agent user must not need sudo). Idempotent + self-gating. Works today:
+  `registry.npmjs.org` is already in the default profile's `node-python` group, and
+  `ProxyAwarePrefix` already exports `NODE_EXTRA_CA_CERTS` for in-guest npm (that is
+  how opencode installs). The POC proved npx-based install through the same proxy too.
 - `health` accepts any HTTP answer — presence of a response proves the server is up
   (the root may 401/302 pre-auth).
 - `env` + `workdir` render into the systemd unit; `{port}` is token-substituted like
-  `RenderRun`.
+  `RenderRun`. `DSH_HOME` uses asb's `.config` convention
+  (`/data/.config/workspace/<name>/agent-home` is the per-workspace analog);
+  the POC used `/data/config/dsh` — same idea.
+- `secrets` lists logical names in the existing secrets store; `load` writes them
+  into `$DSH_HOME/.env` (0600, agent-owned) — dsh's documented env-fallback layer
+  (§5.3). The POC derived `LITELLM_API_KEY` by grepping claude's settings.json; the
+  manifest-declared secret is the asb-native version of that hack.
 
 **Unit file**: rendered in Go from the manifest and pushed with the existing
-`pushText` pattern (`User=agent`, `Environment=…`, `WorkingDirectory=…`,
-`ExecStart=/bin/bash -lc '<serve>'`, `Restart=on-failure`), unit name
-`asb-dsh-web.service`. Rendered-in-Go keeps `spec/artifacts` untouched (zero pinned
-hash churn); if it grows past ~30 lines, promote it to a pinned artifact + parity list.
+`pushText` pattern:
+
+```ini
+[Unit]
+Description=asb harness: dsh web
+After=network.target
+
+[Service]
+User=agent
+Environment=DSH_HOME=/data/.config/harness/dsh
+Environment=DSH_TELEMETRY_DISABLED=1
+WorkingDirectory=/data/workspace
+ExecStart=/bin/bash -lc 'dsh --profile web web --no-open --port 3080'
+StandardOutput=append:/data/.config/harness/dsh/web.log
+StandardError=append:/data/.config/harness/dsh/web.log
+Restart=on-failure
+```
+
+`bash -lc` is deliberate — it reads `~/.profile`, so any user-added env (the POC's
+mechanism) still applies; `StandardOutput=append:` (systemd ≥ 240; Ubuntu 24.04 has
+255) gives the **proven POC capture path**: grep `web.log` for the `dsh web:` line —
+no journald parsing. Unit name `asb-dsh-web.service`. Rendered-in-Go keeps
+`spec/artifacts` untouched (zero pinned hash churn); if it grows past ~30 lines,
+promote it to a pinned artifact + parity list.
 
 ---
 
@@ -113,8 +151,8 @@ hash churn); if it grows past ~30 lines, promote it to a pinned artifact + parit
   restrictive profile would fail an *eager* create-time install for a harness the user
   may never load. Lazy failure surfaces exactly when someone asked for dsh.
 - `--profile` is egress/host-services policy, not software installation — coupling
-  them muddies both. The **allowlist side** of dsh *does* belong in the profile
-  (below); the *install* does not.
+  them muddies both. The **host-service** dsh needs (LiteLLM) *does* belong in the
+  profile (§5.2); the *install* does not.
 - Version freshness: dsh moves daily; installing at load time from npm is always
   current, while a template bake pins the version to whenever the image was last
   rebuilt (and would re-derive both pinned template hashes).
@@ -129,15 +167,15 @@ create, for teams that want it pre-baked. v1 does not need it.
 
 ### 3.2 State on `/data` — survives recreate
 
-`DSH_HOME=/data/harnesses/dsh` puts sessions, plugins, profiles, credentials
-(`.credentials.yaml`, 0600), `.env`, and `settings.yaml` on the workspace disk, which
-delete→new preserves. Walk the recreate:
+`DSH_HOME=/data/.config/harness/dsh` puts sessions, plugins, the seeded profile,
+credentials (`.credentials.yaml`, 0600), `.env`, `settings.yaml`, and `web.log` on the
+workspace disk, which delete→new preserves. Walk the recreate:
 
 | dsh artifact | Lives | After recreate |
 |---|---|---|
 | npm package `dsh` | rootfs `~/.local` | **gone** → next `load` reinstalls (stamp invalid via new VM name) |
 | `asb-dsh-web.service` unit | rootfs `/etc/systemd/system` | **gone** → re-pushed idempotently on every `load` |
-| sessions, plugins, credentials, settings | `/data/harnesses/dsh` | **intact** ✅ |
+| sessions, seeded profile, credentials, `.env`, settings | `/data/.config/harness/dsh` | **intact** ✅ |
 | workspaces dsh opened | `/data/workspace/*` | **intact** ✅ |
 
 Result: **recreate loses no dsh data**; it only re-does cheap, idempotent rootfs work
@@ -147,7 +185,9 @@ agent user, so it can create it; `EnsureWorkspaceDir`-style prep is optional).
 
 ### 3.3 Web server on the sandbox, exposed via SSH tunnel
 
-No port-forwarding exists in asb today, but all the pieces do:
+**The POC proved this end to end from a Windows host** (`ssh -N -L 3080:127.0.0.1:3080`
+with the same option set asb uses; tokenized URL opened through the tunnel; browser
+session established). All the pieces exist in asb:
 
 - The host already reaches the guest **mgmt IP** directly (that is how SSH/SFTP work;
   `VMSSHTargetWith` / `resolveVMIP` are provider-neutral — both backends peer here).
@@ -166,78 +206,188 @@ bypass Windows Firewall, and no host-port listener outlives the CLI.
 - Host port: try 3080; if taken, pick the next free (3081…) and **rewrite only the
   host:port part of dsh's printed URL**, keeping the token query. If a rewritten
   origin upsets dsh's Host check, append `--trusted-host 127.0.0.1` to `serve` —
-  verify in the POC which is needed (likely none when host port == guest port, the
-  common case).
+  verify in the POC (§8) which is needed (likely none when host port == guest port,
+  the common case).
 - A `--no-tunnel` flag prints the URL + the ssh one-liner for users who prefer to
-  tunnel themselves via `asb ssh`.
+  tunnel themselves via `asb ssh` (the POC's `-NoTunnel` mode).
 
 ### 3.4 On start, dsh logs a tokenized URL — surface it to the user
 
-dsh prints `http://127.0.0.1:3080/?token=…` at startup; under a systemd unit that
-lands in journald. `load` flow:
+POC-verified format: the process log contains a **`dsh web: <url>`** line. `load` flow:
 
-1. Ensure VMs up (reuse `RunFlow.Start`) and warm refresh (hash-gated, gets the new
-   allowlist pushed).
+1. Ensure VMs up (reuse `RunFlow.Start`) and warm refresh (hash-gated, re-pushes
+   allowlist/host-services so the LiteLLM path is current).
 2. Ensure harness installed + health (one exec, 10-min budget, stamped) — skipped
    when `Harnesses[name]` matches the live VM name.
-3. Push the unit idempotently; `systemctl restart asb-dsh-web` (restart = **fresh,
-   deterministic token**; avoids stale-token journal scraping — see trade-off below).
-4. Poll health in-guest until it answers (~30 s cap).
-5. Capture: `journalctl -u asb-dsh-web --no-pager -o cat` → regex
-   `http://127\.0\.0\.1:\d+/\?token=[A-Za-z0-9._-]+` (last match). One isolated Go
-   function; if dsh changes its print format, only this changes.
-6. Rewrite host:port if needed; print a banner block: the full URL, sandbox id, and
+3. Seed config per §4 (seed-once + first-boot dance when fresh).
+4. Push the unit idempotently; truncate/rotate `web.log`; `systemctl restart
+   asb-dsh-web` (restart = **fresh, deterministic token** — the POC does exactly
+   this: "Restart the web UI so we get a fresh token"; avoids stale-token scraping).
+5. Poll health in-guest until it answers (~30 s cap; POC used 30 × 3 s).
+6. Capture: grep the unit's `web.log` (via one exec) for `dsh web:\s*(\S+)` — the
+   exact POC regex. One isolated Go function; if dsh changes its print format, only
+   this changes. (journald `journalctl -u asb-dsh-web -o cat` is the fallback if the
+   `append:` file ever misbehaves.)
+7. Rewrite host:port if needed; print a banner block: the full URL, sandbox id, and
    "Ctrl-C closes the tunnel — dsh keeps running; reopen with `asb load dsh`".
-7. Foreground `ssh -N -L …`; propagate exit code.
+8. Foreground `ssh -N -L …`; propagate exit code.
 
 **Token discipline**: the token *is* a credential (it authenticates the whole UI).
 It is written to the user's console only — never to the invocation log or any `Logf`
-(the existing redaction invariant). The journald copy lives inside the guest, which
-only the agent user / root can read — acceptable.
+(the existing redaction invariant). The log-file copy lives inside the guest on the
+persistent disk, readable only by the agent user — acceptable.
 
 *Trade-off (documented)*: restarting on every `load` invalidates prior browser
 session cookies (each open browser must re-open the URL). That is fine for v1 —
-deterministic beats clever. *P2 alternative:* if the unit is already `active`, skip
-the restart and take the most recent token from the journal.
+deterministic beats clever, and it is what the POC does. *P2 alternative:* if the
+unit is already `active`, skip the restart and take the most recent token from
+`web.log`.
 
 ---
 
-## 4. CLI
+## 4. The portable config seed — one configuration for every sandbox
+
+The POC's core idea, promoted into asb: the user's dsh profile lives **host-side next
+to the manifest** (`harnesses/dsh/config/`) and is distributed by the **`asb config`
+git repo**, so every sandbox gets the identical dsh configuration on first `load`.
+
+### 4.1 What the seed contains (from the POC, proven)
 
 ```
-asb load dsh [<id>]            # install-if-needed + start + tunnel + print URL
+harnesses/dsh/config/
+  profiles/web/
+    cordis.yml            # root file — stays an empty entry list; edit the patch
+    cordis.patch.yml      # THE user layer: providers, models, presets, MCP wiring
+    package.json          # { "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base",
+                          #    "@deepseek-ai/dsh-web-app"] } } }
+    pnpm-workspace.yaml   # packages: [.]; nodeLinker: hoisted; autoInstallPeers: false
+```
+
+The POC's `cordis.patch.yml` shows what a real one carries: a `litellm` provider
+(`apiKeyEnv: LITELLM_API_KEY`, `baseURL: http://…/v1`, model list), an
+`agent-default-model` override, a customized `standard` preset (swapping the built-in
+web tools for the LiteLLM MCP bridge), and UI preferences. This tree is the user's
+single source of truth — edit it in the config repo, every sandbox inherits it.
+
+### 4.2 Seed semantics — seed-once, never sync (POC-proven)
+
+dsh **writes back** into `cordis.patch.yml` (the `ui-settings-general` entry appears
+when the user changes settings in the UI), so the seed must be **write-if-absent** —
+the guest copy is authoritative after first seed, like `firstrun`'s never-overwrite
+rule and unlike the agent-config warm re-push (`AgentConfigHash`).
+
+- On `load`: if `$DSH_HOME/profiles/<profile>/cordis.patch.yml` exists → **leave it
+  alone**; if absent → push the `config/` tree (existing SFTP staged-push; a small
+  tar over the existing sftp channel for the tree, extracted in-guest).
+- `--reseed` flag: force re-apply (the POC's mental model: "seed replaces
+  $DSH_HOME/profiles").
+
+### 4.3 The first-boot dance (POC gotcha #1 — mandatory)
+
+> dsh's FIRST boot (no browser connected) can rewrite
+> `profiles/web/cordis.patch.yml` and drop the seeded entries (observed: truncated
+> to just the `ui-settings-general` entry).
+
+So on a **fresh** seed (config was absent), the flow is: push seed → boot once (let
+dsh finish first-run init: npx fetch, profile scaffolding) → stop → **re-apply the
+seed** → start for real. The POC implements exactly this (`$freshInstall` block);
+`load` replicates it as a `SeedOnceDance` step: only when the seed was freshly
+applied, and only on the *first* boot after that. After the dance, `web.log` is
+rotated and the real start happens — the user never sees the throwaway boot.
+
+### 4.4 Distribution via `asb config`
+
+`asb config set owner/repo` already git-syncs `agents/` + `profiles/` into every
+invocation (`autoSyncConfig`). Add `harnesses/` to the synced set:
+
+```
+my-asb-config/            (the user's git repo)
+  agents/claude/…         (existing)
+  profiles/default/…      (existing — includes the litellm HostService)
+  harnesses/dsh/          (NEW — manifest + config seed)
+```
+
+One commit now provisions dsh identically on every sandbox (and reinstalls it after
+every recreate). Local state-root copies of `harnesses/` follow the same
+content-addressed rules as agents (seed-if-absent, repo sync for distribution).
+
+**Credential caveat**: the POC's seed carries a *literal* MCP bearer token
+(`headers: Authorization: Bearer …`) — dsh's MCP client config takes a literal
+header. Two mitigations: (a) treat the config repo as secret-bearing (private repo —
+it already ships git credentials/agent config today), or (b) check whether the
+LiteLLM MCP endpoint can authenticate via a header the gateway already injects on
+the host-service path (open question, §10). The *LLM* key needs no literal: it rides
+`apiKeyEnv: LITELLM_API_KEY` + the `.env` push (§5.3).
+
+### 4.5 Config cloning between sandboxes (P2)
+
+The POC's `-CloneFrom <sandbox>` (clone another sandbox's live `/data` dsh config
+instead of the repo seed) maps to a future `asb load dsh <id> --clone-config-from
+<other-id>`. Useful for diverging one sandbox's config without a repo round-trip.
+
+---
+
+## 5. Wiring details
+
+### 5.1 Egress — **no new allowlist entries**
+
+**No `api.deepseek.com`.** dsh's model + MCP traffic goes to the user's **LiteLLM
+proxy**, not the DeepSeek API — the POC proves the pattern (provider
+`apiKeyEnv`/`baseURL` in `cordis.patch.yml`; MCP bridge to the same proxy).
+
+- If LiteLLM runs on the **asb host**: declare it as a profile **HostService**
+  (`asb secret`/profile `hostServices: [{name: "litellm", port: 4000}]`) — the guest
+  reaches `host.agent-sbx.internal:4000` through the gateway with no allowlist
+  changes; this is the same path claude's litellm key header already uses. The seed's
+  `baseURL`/MCP `url` point at `host.agent-sbx.internal:4000`.
+- If it runs **elsewhere on the LAN**: add its hostname (or IP) to the profile's
+  `networkAllow` — a normal profile edit riding the config repo like any other.
+- npm install egress is already covered (`node-python` group).
+
+### 5.2 `internal/firstrun` + config repo touch points
+
+- Seed `harnesses/dsh/harness.json` only (**not** a default `config/` — dsh's own
+  profile defaults are fine out of the box, and seeding a config would make every
+  fresh sandbox run the first-boot dance for a config the user didn't choose; the
+  dance belongs to user-provided seeds). The user's seed arrives via the config repo
+  or a manual edit in the state root.
+- Add `harnesses` to the skeleton dirs; add `harnesses/` to the config-repo synced
+  set (`internal/configrepo`, `cmd/asb/verbs_config.go`).
+- *Existing state roots:* seeds never overwrite — document that a pre-existing state
+  root gains `harnesses/dsh` via the config repo (or delete the seed dir to reseed).
+
+### 5.3 Secrets → `$DSH_HOME/.env`
+
+`harness.json` `secrets: ["litellm"]` names logical names in the existing store
+(`internal/secrets`; scopes + logical names, DPAPI/age encrypted at rest). `load`
+resolves each value host-side and pushes `$DSH_HOME/.env` (staged SFTP, 0600,
+agent-owned) as `NAME=value` lines — dsh's documented env-fallback layer, so the
+service unit needs no `EnvironmentFile`. This is a small new guest-env path (today
+secrets only flow as gateway-injected headers); it reuses the store, the push
+machinery, and the redaction invariant (values never logged). The POC's
+grep-the-key-out-of-claude-settings hack is the non-asb-native version of this.
+
+## 6. CLI
+
+```
+asb load dsh [<id>]            # install-if-needed + seed + start + tunnel + print URL
 asb load dsh <id> --no-tunnel  # just print the URL + ssh one-liner
 asb load dsh <id> --force-harness-install
+asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
 ```
 
-- `cmd/asb/commands.go`: one new verb (`load <harness> [<id>]`, hidden parent-free).
-  Positional 1 = harness name (`harnesses.Load` errors listing available), positional 2
-  = sandbox id with the usual cwd-basename default.
-- `cmd/asb/verbs_harness.go` (new) + `internal/app/load_harness.go` (new):
-  the flow in §3.4.
+- `cmd/asb/commands.go`: one new verb (`load <harness> [<id>]`). Positional 1 =
+  harness name (`harnesses.Load` errors listing available), positional 2 = sandbox id
+  with the usual cwd-basename default.
+- `cmd/asb/verbs_harness.go` (new) + `internal/app/load_harness.go` (new): the flow
+  in §3.4.
 - Exit codes: install fail 41 / health fail 42 (same convention as agents), tunnel
   ssh exit propagated.
-- *P2 niceties:* `asb harness list`; a harness line in `asb status`;
-  `asb load --stop dsh` (runs `systemctl stop` via root exec).
+- Stopping: `asb shell` + `sudo systemctl stop asb-dsh-web` for v1 (the POC's
+  pid-file/port-holder kill dance is unnecessary under systemd). *P2:* `asb load
+  --stop dsh`; a harness line in `asb status`; `asb harness list`.
 
-## 5. Egress + config-repo + seeding touch points
-
-1. `internal/firstrun/firstrun.go`:
-   - add `"deepseek": {"api.deepseek.com"}` to `seedAllowGroups` (runtime LLM calls
-     go guest→gateway→api.deepseek.com; npm is already covered by `node-python`).
-   - add `harnesses` to the skeleton dirs; seed `harnesses/dsh/harness.json`
-     (write-if-absent, like agents).
-   - *Existing state roots:* seeds never overwrite, so pre-existing `profiles/default`
-     won't grow the deepseek group automatically — document the one-line `ports.json`
-     edit (or config-repo update) for existing sandboxes.
-2. `internal/configrepo` + `cmd/asb/verbs_config.go`: include `harnesses/` in the
-   distributed set (one-line change; dsh then ships to a whole team via the config
-   repo, version pinned per commit).
-3. **No** `spec/artifacts` template/fragment changes → `TestExpandTemplatePinned*Hashes`
-   untouched. If the unit file is promoted to an artifact later: add to
-   `TestEmbeddedArtifactTree` parity list, LF endings.
-
-## 6. Security notes
+## 7. Security notes
 
 - Token never logged (console-only; the redaction invariant already enforced in `Logf`).
 - dsh stays loopback-bound (its own hard rule) — the tunnel is the only door, and it
@@ -247,71 +397,81 @@ asb load dsh <id> --force-harness-install
 - Telemetry disabled via `DSH_TELEMETRY_DISABLED=1`.
 - `DSH_PERMISSION_MODE` stays at dsh's `workspace-write` default; the guest is already
   the sandbox boundary.
+- The config seed may carry credentials (MCP header) — keep the config repo private;
+  prefer `apiKeyEnv` + `.env` for anything that supports env indirection.
 
-## 7. Testing
+## 8. POC checklist — what's proven vs what still needs a live check
 
-- **Unit** (hermetic): manifest load/validate/seed; token-URL regex (happy + dsh
-  format-drift cases); URL host:port rewrite; free-port pick; state stamp round-trip;
-  firstrun seed content. `go build ./...` + `GOOS=linux` + `go vet` + `go test` per
-  the five rules.
-- **Manual/POC** (needs a live sandbox — see checklist in §8).
-- **E2E** (optional, P1+): a tier-3 `load` suite that asserts the URL is printed and
-  the forward port answers HTTP (skip token assert to keep the sink hops out).
-- Contract tests unaffected — no new `virt.Provider` surface; the tunnel composes over
-  `GetVMIP` + ssh exactly like `launch` does on both stacks.
+**Proven by `C:\Code\dsh-poc`** (script + seed, run against a claude-sbx sandbox):
 
-## 8. POC checklist — verify in a live sandbox before writing app code
+- ✅ dsh installs and runs in this kind of guest (npx path; Node 22; through an egress
+  proxy) — asb uses the npm-global path, same registry/CA mechanics.
+- ✅ `DSH_HOME` on the persistent disk works; `DSH_HOME` + key env must land in BOTH
+  `~/.profile` and `~/.bashrc` (stock `~/.bashrc` early-returns for non-interactive
+  shells) — moot under systemd (`bash -lc` reads `~/.profile`), but the reason is
+  recorded here.
+- ✅ Tunnel from a Windows host with asb's exact ssh option set; tokenized URL opens
+  and exchanges for a session cookie.
+- ✅ URL scrape format: `dsh web:` line in the process log; regex `dsh web:\s*(\S+)`.
+- ✅ Fresh-restart-per-load → fresh token, deterministic.
+- ✅ First-boot rewrite gotcha + the boot-once/re-seed dance (§4.3).
+- ✅ The seed tree shape (`profiles/web/*`) and a real patch layer (litellm provider,
+  custom `standard` preset, MCP bridge).
 
-Bias for action: spin up one sandbox and hand-drive these; ~1 hour.
+**Still to verify live in an asb sandbox (short checklist, ~1 hour):**
 
-1. `npm install -g --prefix ~/.local @deepseek-ai/dsh` through the proxy env
-   (expect: works — opencode precedent; dsh has native addons (`dsh-pty`), confirm
-   they build on Ubuntu 24.04 / Node 22).
-2. `DSH_HOME=/data/dsh dsh web --no-open --port 3080` → confirm the tokenized URL is
-   printed, and *where* it lands (stdout vs stderr) for journal capture.
-3. Under a draft systemd unit: confirm the URL is retrievable via
-   `journalctl -u asb-dsh-web -o cat` and the regex matches the real format.
-4. From the host: `ssh -N -L 3080:127.0.0.1:3080 …` → open the tokenized URL →
-   token exchanges for a cookie session, redirect lands clean. Also test a rewritten
-   port (host 3081) and whether `--trusted-host 127.0.0.1` is needed.
-5. In the UI: directory picker can open `/data/workspace/default` (agent:agent ok) and
-   paste the API key (Settings → Models) → confirm it writes
-   `/data/dsh/.credentials.yaml` mode 0600.
-6. `systemctl restart` → confirm a *new* token prints and the old browser session is
-   invalidated (validates the always-restart trade-off).
-7. Delete + `asb new` the sandbox → confirm `/data/dsh` survived and `load` reinstalls
-   cleanly against it (the recreate story, end to end).
+1. `npm install -g --prefix ~/.local @deepseek-ai/dsh` via `ProxyAwarePrefix` env —
+   confirm native addons (`dsh-pty`) build on Ubuntu 24.04 / Node 22 (npx worked in
+   the POC; npm-global is the remaining variant).
+2. The systemd unit: does `StandardOutput=append:` land the `dsh web:` line as
+   expected (systemd 255), and does `bash -lc` ExecStart resolve `~/.local/bin/dsh`?
+3. Host-port rewrite (3081) + whether `--trusted-host 127.0.0.1` is needed at all.
+4. The directory picker can open `/data/workspace/*` (agent:agent) — POC picker
+   worked on its layout; confirm asb's paths.
+5. Delete + `asb new` → confirm `/data/.config/harness/dsh` survived and `load`
+   reinstalls/re-seeds cleanly (the recreate story, end to end).
+6. HostService path: dsh → `host.agent-sbx.internal:4000` for both `/v1` and `/mcp`.
 
-## 9. Implementation order (after POC)
+## 9. Implementation order (after the live checklist)
 
 1. `internal/harnesses` package (manifest + seeds + tests) — pure, no deps.
-2. `firstrun` seeding + `deepseek` allow group + config-repo dir.
+2. `firstrun` harness seeding; `harnesses/` in the config-repo synced set.
 3. `state.State.Harnesses` stamp field.
-4. `internal/app/load_harness.go` (install/health exec, unit render+push, restart,
-   token capture, port pick) + `verbs_harness.go` + `commands.go` wiring.
-5. Docs: `docs/agent-testing.md` manual section; README verb list.
-6. Commit as you go; each step keeps both builds green.
+4. `internal/app/load_harness.go`: install/health exec, config-seed push +
+   first-boot dance, `.env` secret push, unit render+push, restart, `dsh web:` URL
+   capture, port pick.
+5. `cmd/asb/verbs_harness.go` + `commands.go` wiring.
+6. Docs: `docs/agent-testing.md` manual section; README verb list.
+7. Commit as you go; each step keeps both builds green.
 
 ## 10. Open questions / risks
 
-- **dsh format drift**: it is a preview (0.2.0-rc.2); the token URL print format, flag
-  names, or journal behavior may change. Isolation: manifest data + one regex function.
-  When a release breaks `load`, the fix is usually data or one function.
-- **`--trusted-host` semantics**: unknown whether it accepts `host:port`; POC #4
-  resolves it. Default path (host 3080) likely needs nothing.
-- **Journal capture robustness**: if dsh ever stops printing the URL (e.g. a future
-  "session file" flow), fallback = run `dsh web` under `script`/pty and scrape stdout,
-  or `--dump-config` introspection. POC #2/#3 confirms current reality first.
+- **dsh format drift**: it is a preview (0.2.0-rc.2); the `dsh web:` log format,
+  flag names, or first-boot behavior may change. Isolation: manifest data + one
+  regex function + one dance step. When a release breaks `load`, the fix is usually
+  data or one function.
+- **`--trusted-host` semantics**: unknown whether it accepts `host:port`; live
+  check #3 resolves it. Default path (host 3080) likely needs nothing.
+- **`StandardOutput=append:` behavior under the agent user**: if the dir isn't
+  writable at unit start (first load creates it before the push — ordering handles
+  it), fall back to journald capture.
+- **MCP header env-indirection**: whether dsh's MCP client config can reference an
+  env var for `headers` (the provider `apiKeyEnv` pattern exists for LLM keys). If
+  not, the MCP token stays literal in the config seed → private repo requirement.
 - **npm global installs vs `~/.local` prefix**: dsh's launcher is a small bin that
-  resolves its deps from the prefix — same shape as codex/opencode, but POC #1
-  confirms native addons (`dsh-pty`) don't need extra build tools.
+  resolves its deps from the prefix — same shape as codex/opencode, but live check
+  #1 confirms native addons don't need extra build tools.
 - **Concurrent `load` on two terminals**: second restart re-tokens both (documented);
   P2 can switch to skip-restart-if-active.
 
 ## 11. What we are explicitly NOT doing in v1
 
+- **No `api.deepseek.com` egress group** — dsh rides the user's LiteLLM proxy via
+  host services; nothing new opens to the DeepSeek API.
 - No per-workspace dsh wiring anywhere (create pipeline untouched — no new step).
 - No template/cloud-init changes (no pinned-hash re-derivation).
-- No secret-store → guest-env plumbing for `DEEPSEEK_API_KEY` (the UI paste path is
-  native, persistent, and zero-code). Revisit if headless mode becomes a flow.
-- No background/detached tunnels, no `asb harness list`, no eager profile install.
+- No default `config/` seed shipped by firstrun — the user's seed rides the config
+  repo; out-of-the-box dsh uses its own profile defaults.
+- No secret-store → guest-env plumbing *beyond* the harness `.env` push (§5.3).
+- No background/detached tunnels, no `asb harness list`, no eager profile install,
+  no `--clone-config-from`.
