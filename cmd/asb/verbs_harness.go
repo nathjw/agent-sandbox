@@ -33,7 +33,7 @@ func verbLoad(cmd *cobra.Command, args []string) int {
 	// Early validation: an unknown/invalid harness fails BEFORE any VM
 	// work — the error already names the available set.
 	if _, _, err := harnesses.Load(env.StateRoot, harness); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
 	if err := env.EnsureHostKeyWired(); err != nil {

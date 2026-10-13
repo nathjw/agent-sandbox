@@ -55,22 +55,23 @@ func TestVerbLoadPositionalArity(t *testing.T) {
 }
 
 // An unknown harness fails BEFORE any VM work; the stderr error names the
-// available set (the seeded dsh must appear).
+// available set (the seeded dsh must appear). The error rides the console's
+// error stream, so the capture swaps the CONSOLE's Err (NewConsole binds
+// os.Stderr at construction — a global os.Stderr swap after withEnv would
+// miss it).
 func TestVerbLoadUnknownHarnessListsAvailable(t *testing.T) {
-	e := testEnv(t)
-	seedDSH(t, e)
-	withEnv(t, e)
-	c := newLoadCmd()
-	c.SetOut(io.Discard)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldErr := os.Stderr
-	os.Stderr = w
+	e := testEnv(t)
+	seedDSH(t, e)
+	e.Console = &cli.Console{Out: io.Discard, Err: w}
+	withEnv(t, e)
+	c := newLoadCmd()
+	c.SetOut(io.Discard)
 	code := verbLoad(c, []string{"nope", "sbx"})
 	w.Close()
-	os.Stderr = oldErr
 	out, _ := io.ReadAll(r)
 	if code != cli.ExitFailure {
 		t.Errorf("unknown harness exit = %d, want %d (failure)", code, cli.ExitFailure)
