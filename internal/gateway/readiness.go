@@ -129,6 +129,7 @@ ping -c1 -W2 1.1.1.1 2>&1 | tail -1
 echo "=== END DIAG ==="
 `
 }
+
 // ReadinessScript renders all checks as ONE bash script — a single SSH
 // round-trip instead of one per check. Output contract: one
 // "CHECK <name> <pass|fail> [detail]" line per check; the caller's predicate
@@ -148,7 +149,7 @@ code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http
 # verdict meaningless, and the npm-503-style downstream failure it produces is
 # opaque (the fix is host-side: 'asb host diag' / routing metric steering).
 if timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null; then echo "CHECK upstream-egress pass"; else echo "CHECK upstream-egress fail (no gateway->internet path: host NAT/routing — run 'asb host diag')"; fi
-# DNS gate (§gateway 2026-10-07): catch-all refuses a random name; a domain
+# DNS gate: catch-all refuses a random name; a domain
 # FROM THE LIVE INCLUDE forwards. The forward probe name is derived from the
 # pushed include itself (first server=/dom/) — the allowlist legitimately
 # varies per profile (the e2e edit-cycle narrows it to one domain), so a

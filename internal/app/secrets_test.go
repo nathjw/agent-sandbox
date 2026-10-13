@@ -104,7 +104,7 @@ func indexOfStr(s, sub string) int {
 // fakeConsoleI absorbs warns (ConsoleI surface, orchestrator.go).
 type fakeConsoleI struct{}
 
-func (fakeConsoleI) Step(string, string) {}
-func (fakeConsoleI) Info(string, ...any) {}
-func (fakeConsoleI) Warn(string, ...any) {}
+func (fakeConsoleI) Step(string, string)    {}
+func (fakeConsoleI) Info(string, ...any)    {}
+func (fakeConsoleI) Warn(string, ...any)    {}
 func (fakeConsoleI) Success(string, ...any) {}

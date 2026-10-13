@@ -280,7 +280,7 @@ func parseStatusLine(line string) (pct float64, text string, ok bool) {
 	}
 	if m := reQemuPercent.FindStringSubmatch(line); m != nil {
 		p, _ := strconv.ParseFloat(m[1], 64)
-		return p / 100, "converting qcow2 → vhdx (qemu-img)", true
+		return p / 100, "preparing base disk (from the verified qcow2)", true
 	}
 	return 0, "", false
 }

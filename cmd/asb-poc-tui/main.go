@@ -1,5 +1,5 @@
 // PoC: charmbracelet bubbletea/bubbles v2 components graduated into the asb
-// CLI (plan: docs/PLAN-charm-tui.md). Demos the real Console surfaces:
+// CLI. Demos the real Console surfaces:
 //  1. Console.Task — spinner + progress + status lines (uses the actual
 //     cli.Task machinery that backs `asb new`/`asb build`)
 //  2. Console.Banner — lipgloss panel (tty) / exact plain layout

@@ -152,7 +152,7 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 			// fails 67/53 instantly and deterministically - probing it twice
 			// is pure waste (audit: 2 name attempts + sleeps burned on a
 			// host with no provider DNS). One gate probe, skip on verdict.
-			if cand.kind == "name" && !nameResolvableFunc(f.VMName + f.DNSSuffix) {
+			if cand.kind == "name" && !nameResolvableFunc(f.VMName+f.DNSSuffix) {
 				f.statusf("skipping %s (host name does not resolve on this machine)", displayUNC(cand.unc))
 				break
 			}

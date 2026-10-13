@@ -56,8 +56,8 @@ func DirectAgentArgs(inner string) []string {
 	return []string{"bash", "-lc", inner}
 }
 
-// POSIXSingleQuote: ' + value with ' → '\” + ' (guest-shell strings;
-// distinct from the PowerShell-boundary escaper).
+// POSIXSingleQuote: ' + value with each embedded ' backslash-escaped
+// (guest-shell strings; distinct from the PowerShell-boundary escaper).
 func POSIXSingleQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }

@@ -13,17 +13,17 @@ import (
 
 // BannerData carries the create-completion banner fields.
 type BannerData struct {
-	ID        string
-	Profile   string
-	Agent     string
-	SandboxVM string
-	SandboxIP string
-	GatewayVM string
-	GatewayIP string
+	ID            string
+	Profile       string
+	Agent         string
+	SandboxVM     string
+	SandboxIP     string
+	GatewayVM     string
+	GatewayIP     string
 	WorkspacePath string // "/data/workspace/default"
-	HostPath  string // "-" when none
-	SSHLine   string
-	NextCmds  []string // e.g. "asb run <id>   (launch the workspace agent)"
+	HostPath      string // "-" when none
+	SSHLine       string
+	NextCmds      []string // e.g. "asb run <id>   (launch the workspace agent)"
 }
 
 // RenderBanner renders the create-completion banner. plain=true emits

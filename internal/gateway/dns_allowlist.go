@@ -114,7 +114,7 @@ func RenderDNSAllowlist(entries []string) (string, error) {
 
 	var sb strings.Builder
 	sb.WriteString("# asb DNS allowlist (generated; rendered + pushed by asb new/run)\n")
-	sb.WriteString("# Default-deny DNS gate (§gateway 2026-10-07): the sandbox resolver may\n")
+	sb.WriteString("# Default-deny DNS gate: the sandbox resolver may\n")
 	sb.WriteString("# forward ONLY the domains below — the SAME merged entry set that renders\n")
 	sb.WriteString("# /etc/squid/allowlist.conf, so HTTP and DNS policy cannot drift apart.\n")
 	sb.WriteString("# Everything else hits the address=/#/ catch-all: NXDOMAIN, fast.\n")

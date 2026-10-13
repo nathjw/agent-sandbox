@@ -103,7 +103,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 	// leave a half-written file at the real path (the next run would skip it).
 	// The backend owns convert + sparse flag; the promotion stays here.
 	tmpVhdx := vhdx + ".tmp"
-	status("converting qcow2 → vhdx (qemu-img convert -O vhdx -o subformat=dynamic)")
+	status("preparing base disk (from the verified qcow2)")
 	if err := b.Hyperv.PrepareBaseDisk(ctx, imgPath, tmpVhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)

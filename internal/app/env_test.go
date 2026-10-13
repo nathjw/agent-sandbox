@@ -21,8 +21,9 @@ import (
 
 func TestProviderResolutionOverrideAndUnsupported(t *testing.T) {
 	stateRoot := t.TempDir()
-	// DiskRoot is ALWAYS explicit: ResolveEnv declares it (== StateRoot
-	// on windows); the unconditional disk-root check below needs it too.
+	// DiskRoot is ALWAYS explicit: ResolveEnv declares it (default: the
+	// state root on windows, the libvirt dir pool on linux; ASB_DISK_ROOT
+	// overrides both); the unconditional disk-root check below needs it too.
 	env := &Env{StateRoot: stateRoot, DiskRoot: stateRoot}
 	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))
 	t.Cleanup(reset)

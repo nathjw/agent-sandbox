@@ -75,7 +75,7 @@ func TestTaskModelStageRollover(t *testing.T) {
 	}
 
 	// convert stage: fresh bar starts from a new model (no 100→0 animation)
-	send(taskMsg{pct: 0.5, text: "converting qcow2 → vhdx (qemu-img)"})
+	send(taskMsg{pct: 0.5, text: "preparing base disk (from the verified qcow2)"})
 	if !m.hasBar || m.bar.Percent() != 0.5 || m.pct != 0.5 {
 		t.Fatalf("new stage: hasBar=%v bar=%v label=%v", m.hasBar, m.bar.Percent(), m.pct)
 	}

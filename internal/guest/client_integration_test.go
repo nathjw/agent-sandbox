@@ -4,13 +4,13 @@ package guest
 
 import (
 	"context"
-	"io"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -297,9 +297,9 @@ func TestIntegrationPushRestrictedStagingSetattr(t *testing.T) {
 		SubsystemHandlers: map[string]ssh.SubsystemHandler{
 			"sftp": func(s ssh.Session) {
 				handlers := sftp.Handlers{
-					FileGet: &recFileGet{rec: rec},
-					FilePut: &recFilePut{rec: rec},
-					FileCmd: &recFileCmd{rec: rec},
+					FileGet:  &recFileGet{rec: rec},
+					FilePut:  &recFilePut{rec: rec},
+					FileCmd:  &recFileCmd{rec: rec},
 					FileList: &recFileList{rec: rec},
 				}
 				rs := sftp.NewRequestServer(s, handlers)
