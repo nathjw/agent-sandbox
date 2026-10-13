@@ -39,7 +39,7 @@ func TestLoadAndValidate(t *testing.T) {
 	if m.URLPattern != `dsh web:\s*(\S+)` {
 		t.Errorf("urlPattern = %q", m.URLPattern)
 	}
-	if m.Env["DSH_TELEMETRY_DISABLED"] != "1" || len(m.Env) != 1 {
+	if m.Env["DSH_PERMISSION_MODE"] != "danger-full-access" || m.Env["DSH_TELEMETRY_DISABLED"] != "1" || len(m.Env) != 2 {
 		t.Errorf("env = %v", m.Env)
 	}
 	if m.Workdir != "/data/workspace" {
@@ -161,6 +161,7 @@ After=network.target
 [Service]
 User=agent
 Environment=DSH_HOME=/data/.config/harness/dsh
+Environment=DSH_PERMISSION_MODE=danger-full-access
 Environment=DSH_TELEMETRY_DISABLED=1
 WorkingDirectory=/data/workspace
 ExecStart=/bin/bash -lc 'dsh --profile web --no-open --port 3080'
@@ -288,7 +289,7 @@ func TestSeededHarness(t *testing.T) {
 		parsed.LogFile != "web.log" || parsed.URLPattern != `dsh web:\s*(\S+)` {
 		t.Errorf("seed home knobs: %+v", parsed)
 	}
-	if len(parsed.Env) != 1 || parsed.Env["DSH_TELEMETRY_DISABLED"] != "1" {
+	if len(parsed.Env) != 2 || parsed.Env["DSH_PERMISSION_MODE"] != "danger-full-access" || parsed.Env["DSH_TELEMETRY_DISABLED"] != "1" {
 		t.Errorf("seed env: %+v", parsed.Env)
 	}
 	// pinned exact lines

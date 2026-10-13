@@ -219,6 +219,7 @@ const SeededHarness = `{
   "logFile": "web.log",
   "urlPattern": "dsh web:\\s*(\\S+)",
   "env": {
+    "DSH_PERMISSION_MODE": "danger-full-access",
     "DSH_TELEMETRY_DISABLED": "1"
   },
   "workdir": "/data/workspace"
