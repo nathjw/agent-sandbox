@@ -170,12 +170,25 @@ func Sync(stateRoot, url, lastCommit string, force bool) (pulled bool, commit st
 	if err := refreshCache(cache, url); err != nil {
 		return false, "", 0, err
 	}
-	// Shape contract: every synced folder at the repo root.
+	// Shape contract: every synced folder must exist at the repo root. A
+	// repo predating a new synced dir hits this on its first post-change
+	// sync — name EVERY missing dir and the exact repair, because the
+	// obvious fix has a trap: git won't track an empty dir, so a bare
+	// mkdir-and-push silently changes nothing.
+	var missing []string
 	for _, d := range syncedDirs {
-		info, err := os.Stat(filepath.Join(cache, d))
-		if err != nil || !info.IsDir() {
-			return false, "", 0, fmt.Errorf("config repo %s: missing %s/ folder at the repo root", url, d)
+		if info, err := os.Stat(filepath.Join(cache, d)); err != nil || !info.IsDir() {
+			missing = append(missing, d+"/")
 		}
+	}
+	if len(missing) > 0 {
+		folders := "folder"
+		if len(missing) > 1 {
+			folders = "folders"
+		}
+		return false, "", 0, fmt.Errorf(
+			"config repo %s: missing %s %s at the repo root — add each dir to the repo and push to main (git won't track an empty dir: keep a .gitkeep file inside)",
+			url, strings.Join(missing, ", "), folders)
 	}
 	for _, d := range syncedDirs {
 		n, err := mirrorTree(filepath.Join(cache, d), filepath.Join(stateRoot, d))

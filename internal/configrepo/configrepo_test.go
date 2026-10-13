@@ -210,22 +210,28 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 }
 
 // A missing synced folder at the repo root is a hard error — every
-// syncedDirs entry is required, agents/ and profiles/ alike.
+// syncedDirs entry is required, agents/ and profiles/ alike. The error
+// names EVERY missing dir (one push repairs, no fix-retry whack-a-mole)
+// plus the empty-dir repair hint, so a repo predating a synced dir can
+// self-serve from the message alone.
 func TestSyncRejectsMissingFolders(t *testing.T) {
 	cases := []struct {
-		wantMissing string
+		wantMissing []string
 		files       map[string]string
 	}{
-		{"agents/", map[string]string{
+		{[]string{"agents/"}, map[string]string{
 			"profiles/default/ports.json": "{}",
 			"harnesses/dsh/harness.json":  "{}",
 		}},
-		{"profiles/", map[string]string{
+		{[]string{"profiles/"}, map[string]string{
 			"agents/claude/agent.json":   "{}",
 			"harnesses/dsh/harness.json": "{}",
 		}},
-		{"harnesses/", map[string]string{
+		{[]string{"harnesses/"}, map[string]string{
 			"agents/claude/agent.json":    "{}",
+			"profiles/default/ports.json": "{}",
+		}},
+		{[]string{"agents/", "harnesses/"}, map[string]string{
 			"profiles/default/ports.json": "{}",
 		}},
 	}
@@ -233,8 +239,16 @@ func TestSyncRejectsMissingFolders(t *testing.T) {
 		repo := initRepo(t, tc.files)
 		remote := localRemote(t, repo)
 		_, _, _, err := Sync(t.TempDir(), remote, "", true)
-		if err == nil || !strings.Contains(err.Error(), tc.wantMissing) {
-			t.Fatalf("missing %s err = %v; want %s complaint", tc.wantMissing, err, tc.wantMissing)
+		if err == nil {
+			t.Fatalf("missing %v: Sync succeeded; want a shape error", tc.wantMissing)
+		}
+		for _, want := range tc.wantMissing {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("missing %v err = %v; want %s named", tc.wantMissing, err, want)
+			}
+		}
+		if !strings.Contains(err.Error(), ".gitkeep") {
+			t.Fatalf("missing %v err not actionable: %v; want the empty-dir repair hint", tc.wantMissing, err)
 		}
 	}
 }
