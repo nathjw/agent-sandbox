@@ -111,6 +111,27 @@ func TestLoadOptionsFromFlags(t *testing.T) {
 	}
 }
 
+// The --no-tunnel one-liner is copy-pasteable: the forward shape rides
+// -N -L <host>:127.0.0.1:<guest>, the key path rides DOUBLE-QUOTED
+// (PowerShell treats backslashes as literal; the SSHOneLiner convention),
+// the option set rides verbatim from app.SSHInteractiveOpts, and the dial
+// target lands last (agent@<target>) where ssh expects it.
+func TestSSHForwardOneLiner(t *testing.T) {
+	got := sshForwardOneLiner(3080, 3080, `C:\Users\n\.asb\ssh\id_ed25519`, "192.168.1.5")
+	want := `ssh -N -L 3080:127.0.0.1:3080 -i "C:\Users\n\.asb\ssh\id_ed25519" ` +
+		strings.Join(app.SSHInteractiveOpts(), " ") + " agent@192.168.1.5"
+	if got != want {
+		t.Errorf("one-liner =\n  %s\nwant\n  %s", got, want)
+	}
+	if !strings.Contains(got, `-i "C:\Users\n\.asb\ssh\id_ed25519"`) {
+		t.Errorf("key path not double-quoted: %s", got)
+	}
+	// a rewritten host port rides the forward's host side only
+	if rewritten := sshForwardOneLiner(3081, 3080, "k", "h"); !strings.Contains(rewritten, "-L 3081:127.0.0.1:3080") {
+		t.Errorf("host-port rewrite missing from: %s", rewritten)
+	}
+}
+
 // load rides the root AND the hidden legacy vm shim (wireCommands calls
 // the same constructors fresh for both).
 func TestLoadWiredRootAndShim(t *testing.T) {
