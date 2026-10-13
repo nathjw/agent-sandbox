@@ -57,8 +57,17 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
-	res, err := flow.LoadHarness(ctxOf(), id, harness, harnessOptionsFrom(
-		flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed")))
+	// The task TUI (same UX as `asb run`): spinner + live phase lines —
+	// the flow's [preflight]/[gateway]/[sandbox]/[harness] steps render
+	// inside the active task view (--debug / non-TTY degrade to plain
+	// lines via Task's own fallback).
+	var res app.LoadResult
+	err = env.Console.Task(fmt.Sprintf("Preparing harness '%s'", harness), func(t *cli.TaskHandle) error {
+		var taskErr error
+		res, taskErr = flow.LoadHarness(ctxOf(), id, harness, harnessOptionsFrom(
+			flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed")))
+		return taskErr
+	})
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
 			c.WriteError("%s", elev.Remediation)

@@ -67,7 +67,12 @@ func verbConfigSet(cmd *cobra.Command, args []string) int {
 		c.WriteError("cannot read %s (via git): %v", url, err)
 		return cli.ExitFailure
 	}
-	if _, _, _, err := configrepo.Sync(env.StateRoot, url, "", true); err != nil {
+	// clone + mirror can take real time (first clone especially) — the task
+	// TUI like every other long-running verb.
+	if err := c.Task(fmt.Sprintf("Pulling config repo '%s'", url), func(t *cli.TaskHandle) error {
+		_, _, _, err := configrepo.Sync(env.StateRoot, url, "", true)
+		return err
+	}); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -106,8 +111,14 @@ func verbConfigPull(cmd *cobra.Command, args []string) int {
 		c.WriteError("no config repo set ('asb config set owner/repo' first)")
 		return cli.ExitUsage
 	}
-	pulled, commit, files, err := configrepo.Sync(env.StateRoot, cfg.URL, "", true)
-	if err != nil {
+	var pulled bool
+	var commit string
+	var files int
+	if err := c.Task(fmt.Sprintf("Pulling config repo '%s'", cfg.URL), func(t *cli.TaskHandle) error {
+		var syncErr error
+		pulled, commit, files, syncErr = configrepo.Sync(env.StateRoot, cfg.URL, "", true)
+		return syncErr
+	}); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
