@@ -158,7 +158,7 @@ func autoSyncConfig(stateRoot string, c *cli.Console) error {
 		return fmt.Errorf("config repo sync: %w", err)
 	}
 	if pulled {
-		c.WriteWarning("config repo updated: %d files from %s (main @ %s)", files, cfg.URL, short(commit))
+		c.Info("config repo updated: %d files from %s (main @ %s)", files, cfg.URL, short(commit))
 	}
 	return nil
 }
