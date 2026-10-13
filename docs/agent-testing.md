@@ -152,6 +152,89 @@ Then `asb sync demo push|pull`, `asb exec demo -- <cmd>`, and
 `asb mount`/`unmount` (SMB), `asb host diag`, `asb host natfix`; on Linux the
 workspace rides `sync` (mount is unsupported by design).
 
+### dsh global harness (load)
+
+`asb load dsh` starts a **global harness** — a sandbox-wide web service, not
+workspace-bound. dsh serves its UI on the guest loopback only; the verb opens
+a foreground SSH local forward to it and prints the tokenized launch URL once
+(stdout only — the token never lands in the invocation log). Ctrl-C closes
+the tunnel; the harness keeps running in the sandbox.
+
+Prerequisites:
+
+- Node 22 in the guest — template-baked, nothing to do.
+- A config repo whose root carries `harnesses/` — required on every sync
+  (even harness-free repos). The dsh seed tree `harnesses/dsh/config/`
+  (`profiles/web/*` + `.env`) rides the same repo; without a seed dsh boots
+  with its own defaults. The `harnesses/dsh/harness.json` manifest is seeded
+  into the state root on first run either way.
+
+The `.gitkeep` trap: a repo predating the `harnesses/` synced dir fails its
+next sync naming the missing folder — and a bare `mkdir harnesses` + push
+fixes nothing (git won't track an empty dir). Add a file:
+
+```
+mkdir harnesses && touch harnesses/.gitkeep
+git add harnesses/.gitkeep && git commit -m "add harnesses dir" && git push
+```
+
+The harness name is required (a bare `asb load` prints help); the sandbox id
+defaults to the cwd basename:
+
+```
+asb load dsh [<id>]                        # install + seed + start + tunnel
+asb load dsh <id> --no-tunnel              # print the URL + ssh one-liner, exit
+asb load dsh <id> --force-harness-install  # re-run install+health even when stamped
+asb load dsh <id> --reseed                 # re-push the config seed + first-boot dance
+```
+
+One invocation, in order:
+
+1. Starts the VM pair + warm refresh (allowlist re-push).
+2. Install + health — skipped while the sandbox state stamps the harness
+   onto the live sandbox VM (a recreate mints a new VM name, so it re-runs).
+   ONE exec, 10-min budget; the failure error distinguishes the halves:
+   `exit 41` install / `exit 42` health.
+3. Config seed — pushed once, presence-checked in the dsh home
+   (`/data/.config/harness/dsh`); `--reseed` forces it. A fresh seed runs
+   the **first-boot dance**: boot once → stop → re-push the pristine seed
+   (dsh's first boot rewrites the seeded profile patch).
+4. `/etc/systemd/system/asb-harness-dsh.service` re-pushed + daemon-reload
+   (every load).
+5. `web.log` truncated + restart — a fresh token each load (prior browser
+   sessions are invalidated); health polls for ~60 s.
+6. The `dsh web:` line is captured from web.log, its host:port rewritten to
+   the picked host port (3080, else the next free), and the foreground
+   tunnel holds.
+
+Recreate story: `/data` survives, so sessions, credentials and the seeded
+profile stay intact; the rootfs pieces (npm package, systemd unit) are
+redone on the next load.
+
+Troubleshooting (the agent user has passwordless sudo):
+
+| Symptom | Look at |
+|---|---|
+| harness not up | `asb exec <id> -- tail -40 /data/.config/harness/dsh/web.log` and `asb exec <id> -- sudo journalctl -u asb-harness-dsh --no-pager -n 40` |
+| install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
+| health failed (`exit 42`) | the stderr/journal excerpt the error carries; confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
+| token lost | `asb load dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
+| stop it | `asb exec <id> -- sudo systemctl stop asb-harness-dsh` |
+
+Verify on a fresh sandbox (once per template/manifest change):
+
+1. `asb load dsh` — the install pass runs; native addons (dsh-pty) build on
+   Ubuntu 24.04 / Node 22.
+2. `asb exec <id> -- tail -5 /data/.config/harness/dsh/web.log` ends with a
+   fresh `dsh web:` line (the systemd `append:` capture works).
+3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-load: the
+   printed URL rewrites to 3081 with path + token kept.
+4. The web UI directory picker lists `/data/workspace/*`.
+5. `asb delete <id>` → `asb new …` → `asb load dsh <id>`: the dsh home
+   survives; install re-runs (stamp invalidated by the new VM name).
+6. dsh model/MCP traffic reaches the `litellm` host in the profile's
+   `networkAllow`.
+
 ## 6. Cross-OS testing via a VM (the dev-VM pattern)
 
 The proven setup: a **nested-KVM Ubuntu VM on the Windows host**, used as the
