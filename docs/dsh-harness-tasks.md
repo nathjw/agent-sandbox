@@ -1,9 +1,8 @@
 # dsh global harness — implementation task tracker
 
-*Working tracker for implementing `docs/plan-dsh-global-harness.md`. Tasks run
-implementer → validator/fixer; the final review pass closes the list. Gates per
-AGENTS.md rule 1 (build, GOOS=linux build, vet, full test suite) run before every
-commit.*
+*Working tracker for implementing `docs/plan-dsh-global-harness.md`. COMPLETE — all
+tasks implemented, validated, live-verified on the dev VM, and final-reviewed.
+Final HEAD at review time: `2b914f4` (2026-10-13).*
 
 ## Status legend
 
@@ -108,29 +107,42 @@ commit.*
       agent-testing.md troubleshooting table. Any real fix is upstream dsh.
 
 ### T5 — Docs, gates, e2e + live checks (devkvm-host)
-- [x] Dev VM prep — DONE 2026-10-13: reachable (172.20.89.65), nested KVM healthy,
-      go1.27.0, 40 G free, no leftover asb-* VMs. Access:
-      `.\scripts\devvm\vm.ps1 ip|health|sync|exec|ssh` (no .git in ~/asb-src).
-- [x] Template pre-build — DONE (~6m11s): both template disks + seed ISOs at
-      `/var/lib/libvirt/asb/sandboxes/.templates/` (Linux DiskRoot = the libvirt pool,
-      NOT ~/.asb); `~/.asb/.build-info.json` written; orphaned Oct-12 templates swept.
-- [x] E2E recon — invocation on Ubuntu: build `~/bin/asb` + `~/bin/asb-e2e`,
-      `ASB_STATE_ROOT=~/e2e-state-dsh` (fresh root — stale Oct-12 fixture in
-      ~/e2e-state), `ASB_DISK_ROOT=/var/lib/libvirt/asb/e2e` (must sit under the
-      AppArmor pool prefix), `E2E_TEMPLATE_CACHE=$HOME/cache` (skips template build).
-      Recommended regression set: `config` → `core` (→ `lifecycle` optional), ~6–10 min
-      vs ~20 min for -suite=all. Suites: core (fixture+probes+recreate), config
-      (mirrors harnesses/dsh/harness.json — most dsh-relevant), network, sync,
-      secrets, lifecycle (order-sensitive, last), mount (Windows-only, skipped).
-- [x] Linux test bugs — FIXED, commit `a65294c` (see T4.5).
-- [ ] Docs: `docs/agent-testing.md` manual dsh section; README verb list.
-- [ ] Full gates on Windows (build/GOOS/vet/test).
-- [ ] Dev VM: sync, gates in-VM (expect the 2 fixes to clear §1), selected e2e
-      suites, live dsh checklist (plan §8 items 1–6).
-- [ ] Final review + fix pass (fresh sub-agent, whole diff).
+- [x] Docs — commit `2f0dd48`: agent-testing.md §5 "dsh global harness (load)"
+      subsection (prereqs, usage, flow, recreate story, troubleshooting table,
+      fresh-sandbox verify checklist); README verb row + config-repo shape updated
+      to `agents/profiles/harnesses`. Follow-up `5fa3bc5`: no_proxy `[::1]`
+      troubleshooting row.
+- [x] Full gates on Windows — green at every commit; final review re-ran all.
+- [x] Dev VM gates + e2e regression — all green after the test fixes; e2e `config`
+      (~2.5 min) + `core` (~6.5 min) PASS at `2646fcd` on a fresh root; lifecycle
+      skipped (time guard). No leftover VMs; disk 40 G free.
+- [x] Live dsh checklist (plan §8) — see T5.6; all items pass.
+- [x] Final review + fix pass — commits `c336cca` (REAL catch: harness seed `.env`
+      was staged world-readable in guest /tmp AND content-logged via the pushed-
+      content line → now `restrictedPushPath`-protected, 3 test cases; plus a
+      trailing-period nit + comment reflow) and `2b914f4` (unknown-harness error
+      rides Console.WriteError like every sibling verb — was the only raw stderr
+      Fprintf in cmd/asb). All 7 checklist items PASS: rule 2/3/4 clean, unit name
+      + DSH_HOME + flags single-sourced, redaction airtight, no dead code, no
+      schema bump, spec/artifacts untouched. Flagged-not-fixed: `harnesses.Load`
+      dir return unused by production callers (parity with agents.Load precedent);
+      journald URL capture greps the `dsh web:` label (fine while dsh is the only
+      seed); pre-existing `gofmt` artifact in non-feature mpr_windows.go.
 
 ## Notes / decisions log
 
 - T1: seed ships manifest only — no default `config/` (the user's config repo
   `nathjw/agent-sandbox-config` carries it).
 - Concurrency: max 3 sub-agents; implementer→validator serialized per task.
+- Dev-VM learnings worth keeping: templates are PER-DISK-ROOT (a fresh root pays
+  ~12 min cold — image download + template build); the default 16 GiB sandbox
+  OOMs a 15 GiB host (`asb new --memory 4G`); `E2E_TEMPLATE_CACHE=$HOME/.asb`
+  (not ~/cache); e2e must launch from ~/asb-src (repoRoot walks up to go.mod);
+  `cd X && nohup … &` holds the ssh channel — background only the simple command.
+- dsh runtime facts learned live: dsh 0.2.0-rc.2 npm-global installs clean on
+  Ubuntu 24.04/Node 22 (node-pty ships linux-x64 prebuilds, no compile); dsh's
+  `dsh-http-proxy` rewrites its own process env `no_proxy`/`NO_PROXY` at boot,
+  always appending `localhost,127.0.0.1,::1,[::1]` (deliberate, undici) — asb's
+  provisioned env is clean and a headless model round-trip runs through the
+  proxy; `asb load` on the 4G sandbox: first load ~2m12s (install+dance), stamped
+  reload ~15 s, post-recreate load ~2 min.
