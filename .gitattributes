@@ -1,3 +1,4 @@
 *.sh text eol=lf
 *.yaml.template text eol=lf
 spec/artifacts/cloud-init/*.yaml text eol=lf
+spec/artifacts/shared/workspace-CLAUDE.md text eol=lf
