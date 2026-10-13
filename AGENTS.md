@@ -39,7 +39,7 @@ provisioning is shared.
 
 ## Testing at a glance
 
-- **Unit** (`go test ./... -count=1`): hermetic, no hypervisor needed, ~10 s.
+- **Unit** (`go test ./... -count=1`): hermetic, no hypervisor needed, ~45 s wall.
 - **Contract** (per-backend, env-gated `ASB_CONTRACT_TEST=1`): the
   `internal/virt/virttest` suite against a real hypervisor — see
   `docs/agent-testing.md` for the exact invocations on each stack.
