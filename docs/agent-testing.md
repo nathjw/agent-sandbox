@@ -1,0 +1,211 @@
+# Testing guide for agents working on `asb`
+
+Assumed agent environments (both are proven working setups for this repo):
+
+- **Windows host:** the agent runs **unelevated** but is a member of the local
+  **Hyper-V Administrators** group. `asb`'s elevation check accepts
+  Hyper-V-Admins membership, so every VM verb works unelevated. True
+  admin-token operations do **not** work: never trigger a UAC prompt
+  (unattended sessions hang), and first-ever host-network setup (`New-NetNat`,
+  firewall-rule creation, `Optimize-VHD`) needs a truly elevated shell — ask
+  the user.
+- **Ubuntu (22.04/24.04) host or VM:** the agent user has **passwordless
+  sudo** and is in the **`libvirt` + `kvm`** groups (the `kvm` group is
+  required — `/dev/kvm` is `root:kvm 660` and `libvirt` alone does not grant
+  it). No other elevation concept.
+
+Guests are Ubuntu 24.04 "Noble" cloud images on **both** stacks; guest-side
+provisioning (cloud-init, squid, dnsmasq, CA, netplan push) is shared.
+
+---
+
+## 1. Build
+
+```
+go build ./...            # host OS
+go vet ./...
+
+# the second build — ALWAYS, and always reset afterwards:
+$env:GOOS='linux'; go build ./...; $env:GOOS=''   # Windows (pwsh)
+GOOS=linux go build ./...                          # Linux
+go env GOOS    # verify the reset
+```
+
+`crosscompile_test.go` enforces the linux build inside `go test ./...`
+(CG0_ENABLED=0 pinned). `scripts/ci-crosscompile.ps1` runs both builds + vet.
+On Linux the native build IS the linux build; the cross direction is
+`GOOS=windows` (rarely needed — the Hyper-V backend compiles on linux too).
+
+## 2. Unit tests
+
+```
+go test ./... -count=1     # hermetic: no Hyper-V, no libvirt, ~10-15 s
+```
+
+- The `internal/virt/virttest` contract suites **skip silently** unless
+  `ASB_CONTRACT_TEST=1` — a green default run proves nothing about a live
+  hypervisor.
+- Known flake: `internal/state TestConcurrentWritersNoTornWrites`
+  (Windows `os.Rename` contention) — re-run that package in isolation.
+- Template pins: `TestExpandTemplatePinnedHyperVHashes` /
+  `TestExpandTemplatePinnedLibvirtHashes`. If these break, you changed
+  `spec/artifacts/**` or the render pipeline. `spec/artifacts/**` is pinned —
+  read AGENTS.md rule 3 before touching it.
+
+## 3. Contract tests (real hypervisor, env-gated)
+
+The `internal/virt/virttest` suite exercises ONE provider end-to-end
+(create/clone → lifecycle → disks → grow-only/guards → cleanup). Scratch
+resources use the `asb-ct-` prefix and are swept pre-run + cleaned on all
+paths — verify no `asb-ct-*` leftovers after (hard-killed runs bypass
+`t.Cleanup`; the pre-sweep recovers next run).
+
+**Windows / Hyper-V** (requires the base image `~/.asb/base/noble-server-cloudimg-amd64.vhdx`):
+
+```
+$env:ASB_CONTRACT_TEST='1'
+go test ./internal/hyperv/ -run TestProviderContractLive -v -count=1 -timeout 20m
+$env:ASB_CONTRACT_TEST=$null
+```
+
+**Ubuntu / libvirt** (pool paths are MANDATORY on stock 24.04 — home dirs are
+blocked by virt-aa-helper AND DAC):
+
+```
+export ASB_CONTRACT_TEST=1
+export ASB_CONTRACT_SOURCE_DISK=/var/lib/libvirt/asb/base/noble-server-cloudimg-amd64.img
+export ASB_CONTRACT_DISK_DIR=/var/lib/libvirt/asb/ct
+mkdir -p "$ASB_CONTRACT_DISK_DIR"
+go test ./internal/libvirt/ -run TestProviderContractLive -v -count=1 -timeout 20m
+unset ASB_CONTRACT_TEST ASB_CONTRACT_SOURCE_DISK ASB_CONTRACT_DISK_DIR
+```
+
+Always unset the env vars afterwards (they change what the default test run
+does). `-timeout 20m` matters: nested-virt boots are slow, and a binary-level
+kill bypasses cleanup.
+
+## 4. E2E (`cmd/asb-e2e`)
+
+The harness drives the REAL `asb` binary against a real hypervisor: one
+fixture + template cache shared across suites. Suite order:
+`core` first (builds the fixture), then `network`, `sync`, `mount`,
+`secrets`, `lifecycle`, `config` **last** (owns teardown). `mount` is a
+Windows-host-only surface (SMB/MPR) and prints **SKIP** elsewhere.
+
+### Windows
+
+```
+go build -o bin\asb-e2e.exe ./cmd/asb-e2e     # STABLE path — see below
+.\bin\asb-e2e.exe -suite=all                  # ~40-60 min warm
+```
+
+**Never `go run ./cmd/asb-e2e` on Windows.** The harness hosts an in-process
+HTTP sink (`net.Listen(":0")`) that guests dial through the gateway; a
+`go run` temp-path binary has no Windows-Firewall allow rule, the sink is
+unreachable, and the network+secrets suites fail with sink-hop timeouts. The
+repo-root `asb-e2e.exe` and `bin\asb-e2e.exe` paths are firewall-ruled
+(`bin\` is gitignored). A NEW binary path triggers an unanswerable UAC-style
+prompt in unattended sessions.
+
+Options: `-keep` (retain the fixture), `-vv` (stream asb output), `-asb
+<path>` (test a specific binary), `-suite=<name>` (suites other than `core`
+need the core fixture — run `-suite=all` or `core` first).
+
+Afterwards: `Get-VM | Where-Object Name -like 'asb-e2e-*'` → empty (the
+harness cleans; a killed run leaves strays for the next run's pre-sweep).
+
+### Ubuntu
+
+```
+export ASB_STATE_ROOT="$HOME/e2e-state"
+export ASB_DISK_ROOT=/var/lib/libvirt/asb/e2e   # MUST sit under the AppArmor-allowed pool prefix
+export E2E_TEMPLATE_CACHE="$HOME/cache"          # optional: skip the ~8 min template build
+go build -o ~/bin/asb ./cmd/asb
+go build -o ~/bin/asb-e2e ./cmd/asb-e2e
+~/bin/asb-e2e -suite=all                         # ~20 min warm / ~30+ cold
+```
+
+`mount` prints SKIP by design. The sink needs no firewall config on stock
+Ubuntu. Prerequisites come from `install.sh` (groups, pool, AppArmor rules,
+git-identity check). After a hard-killed run: `virsh list --all` +
+`virsh net-list --all` → no `asb-e2e-*`.
+
+## 5. Manual tests (quickstart per stack)
+
+```
+asb build                          # template pair (cold: ~8 min Ubuntu, longer Windows)
+asb new --profile default --agent claude --name demo
+asb status demo                    # both VMs Running + all [ok] readiness lines
+asb ssh demo                       # into the sandbox
+```
+
+In-guest probes (inside the sandbox via ssh) — the egress gate is the product:
+
+```
+curl -s -o /dev/null -w '%{http_code}' -x 10.42.<N>.2:3128 https://github.com   # 200 (bumped, allowlisted)
+curl -s -o /dev/null -w '%{http_code}' -x 10.42.<N>.2:3128 https://example.com  # 403 (deny)
+env -i curl -s https://github.com                                               # hangs/blocked (no direct egress)
+```
+
+Then `asb sync demo push|pull`, `asb exec demo -- <cmd>`, and
+`asb delete demo` (verify no hypervisor leftovers). Windows-only surfaces:
+`asb mount`/`unmount` (SMB), `asb host diag`, `asb host natfix`; on Linux the
+workspace rides `sync` (mount is unsupported by design).
+
+## 6. Cross-OS testing via a VM (the dev-VM pattern)
+
+The proven setup: a **nested-KVM Ubuntu VM on the Windows host**, used as the
+Linux test bench. `scripts/devvm/vm.ps1` manages it:
+
+```
+.\scripts\devvm\vm.ps1 ip        # current mgmt IP (KVP)
+.\scripts\devvm\vm.ps1 sync      # tar → scp → untar repo into ~/asb-src (minus .git/.e2e-*/bin)
+.\scripts\devvm\vm.ps1 exec "cd ~/asb-src && go build ./..."
+.\scripts\devvm\vm.ps1 ssh       # interactive; ssh -i .e2e-run\devvm\id_ed25519 asb@devkvm-host.mshome.net
+.\scripts\devvm\vm.ps1 health    # kvm-ok, virsh uri, nwfilter-list, pools
+```
+
+After ANY code change on Windows: `vm.ps1 sync` → rebuild in-VM → run there.
+Contract/e2e runs on the VM follow the Ubuntu sections above.
+
+**Creating a new dev VM from scratch** (the recipe that works):
+
+1. Copy `~/.asb/base/noble-server-cloudimg-amd64.vhdx` → 64 GB dynamic disk
+   (cloud-init `growpart` expands rootfs on first boot).
+2. Hyper-V: **Generation 2**, Secure Boot **off**, **8 vCPU**,
+   **16 GB fixed memory** (dynamic memory off),
+   **`Set-VMProcessor -ExposeVirtualizationExtensions $true`** (VM off),
+   **`Set-VMNetworkAdapter -MacAddressSpoofing On`** (required for nested
+   guest networking), static MACs, NIC on **Default Switch** (DHCP + internet).
+3. Seed ISO: NoCloud `user-data`/`meta-data` (+ network-config) built with
+   `go run ./cmd/mkisotool`; user with passwordless sudo + your pubkey,
+   packages per `install.sh`, `usermod -aG libvirt,kvm`.
+4. Boot, then **`sudo kvm-ok` MUST pass before investing more setup** — if
+   nested virt is unavailable, stop and use a real Ubuntu host instead.
+
+**Gotchas learned the hard way:**
+
+- Name dev VMs **without the `asb-` prefix** — the Windows-side `asb`
+  (Hyper-V backend) sweeps `asb-*` objects.
+- Do NOT give the dev VM an outer NIC on `192.168.64.0/24` — the inner
+  libvirt egress network uses that subnet (route conflict). Default Switch
+  only.
+- The dynamic VHDX grows ~5-7 GB per e2e run; watch host `C:` free space and
+  compact (`Optimize-VHD`, VM off) when needed.
+- `qemu64` CPU model spins cloud-init installers forever (no SSE4.2) — the
+  backend uses `<cpu mode='host-passthrough'/>`; don't "optimize" it away.
+- Clones DHCP on `eth0`; virtio NICs enumerate as `ensX` — the libvirt
+  cloud-init fragments bake `net.ifnames=0` at template build. If guest
+  networking breaks after fragment changes, REBUILD templates.
+
+## 7. Common failure signatures
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Windows e2e: `stdout missing "200"` / `sink received no request` | harness binary firewall-blocked (`go run` temp path) | build to `bin\asb-e2e.exe` |
+| libvirt: `Cannot access storage file` / `apparmor="DENIED" ... virt-aa-helper` | disk path outside the pool | use `/var/lib/libvirt/asb/**` (install.sh) |
+| libvirt create: `/dev/kvm ... permission denied` | `kvm` group missing (libvirt group is NOT enough) | `usermod -aG kvm $USER` + re-login |
+| cloud-init hangs 30 min at 100% CPU in-guest | CPU model lacking SSE4.2 (e.g. `qemu64`) | `<cpu mode='host-passthrough'/>` (default in the backend) |
+| clone gets no DHCP lease; netplan targets `eth0` | NIC named `ensX` (virtio naming) | libvirt fragments bake `net.ifnames=0` — rebuild templates |
+| `finalize: no artifact loader wired` | libvirt Service constructed without artifact FS | use the app's construction path (env.go wires it) |
+| sync push "destination has uncommitted changes" forever | no git identity on the host → silent hostGit failure | `git config --global user.name/email` (install.sh warns) |
