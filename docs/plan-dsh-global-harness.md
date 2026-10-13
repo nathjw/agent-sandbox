@@ -131,7 +131,7 @@ Restart=on-failure
 `bash -lc` is deliberate — it reads `~/.profile`, so any user-added env (the POC's
 mechanism) still applies; `StandardOutput=append:` (systemd ≥ 240; Ubuntu 24.04 has
 255) gives the **proven POC capture path**: grep `web.log` for the `dsh web:` line —
-no journald parsing. Unit name `asb-dsh-web.service`. Rendered-in-Go keeps
+no journald parsing. Unit name `asb-harness-<name>.service` (generic form — the shipped dsh renders `asb-harness-dsh.service`). Rendered-in-Go keeps
 `spec/artifacts` untouched (zero pinned hash churn); if it grows past ~30 lines,
 promote it to a pinned artifact + parity list.
 
@@ -172,7 +172,7 @@ workspace disk, which delete→new preserves. Walk the recreate:
 | dsh artifact | Lives | After recreate |
 |---|---|---|
 | npm package `dsh` | rootfs `~/.local` | **gone** → next `load` reinstalls (stamp invalid via new VM name) |
-| `asb-dsh-web.service` unit | rootfs `/etc/systemd/system` | **gone** → re-pushed idempotently on every `load` |
+| `asb-harness-<name>.service` unit | rootfs `/etc/systemd/system` | **gone** → re-pushed idempotently on every `load` |
 | sessions, seeded profile, credentials, `.env`, settings | `/data/.config/harness/dsh` | **intact** ✅ |
 | workspaces dsh opened | `/data/workspace/*` | **intact** ✅ |
 
@@ -202,10 +202,11 @@ the URL. Ctrl-C closes the tunnel; **dsh keeps running** in the guest. Loopback 
 bypass Windows Firewall, and no host-port listener outlives the CLI.
 
 - Host port: try 3080; if taken, pick the next free (3081…) and **rewrite only the
-  host:port part of dsh's printed URL**, keeping the token query. If a rewritten
-  origin upsets dsh's Host check, append `--trusted-host 127.0.0.1` to `serve` —
-  verify in the POC (§8) which is needed (likely none when host port == guest port,
-  the common case).
+  host:port part of dsh's printed URL**, keeping the token query (as implemented:
+  `pickHostPort` probes 127.0.0.1, preferred..+19). A `--trusted-host` fallback was
+  considered but is NOT implemented — the shipped manifest carries no such flag;
+  if a rewritten origin ever upsets dsh's Host check, that is the lever (verify
+  live first; likely unneeded when host port == guest port, the common case).
 - A `--no-tunnel` flag prints the URL + the ssh one-liner for users who prefer to
   tunnel themselves via `asb ssh` (the POC's `-NoTunnel` mode).
 
@@ -219,12 +220,12 @@ POC-verified format: the process log contains a **`dsh web: <url>`** line. `load
    when `Harnesses[name]` matches the live VM name.
 3. Seed config per §4 (seed-once + first-boot dance when fresh).
 4. Push the unit idempotently; truncate/rotate `web.log`; `systemctl restart
-   asb-dsh-web` (restart = **fresh, deterministic token** — the POC does exactly
+   asb-harness-dsh` (restart = **fresh, deterministic token** — the POC does exactly
    this: "Restart the web UI so we get a fresh token"; avoids stale-token scraping).
-5. Poll health in-guest until it answers (~30 s cap; POC used 30 × 3 s).
+5. Poll health in-guest until it answers (30 × 2 s ≈ 60 s, as implemented).
 6. Capture: grep the unit's `web.log` (via one exec) for `dsh web:\s*(\S+)` — the
    exact POC regex. One isolated Go function; if dsh changes its print format, only
-   this changes. (journald `journalctl -u asb-dsh-web -o cat` is the fallback if the
+   this changes. (journald `journalctl -u asb-harness-dsh -o cat` is the fallback if the
    `append:` file ever misbehaves.)
 7. Rewrite host:port if needed; print a banner block: the full URL, sandbox id, and
    "Ctrl-C closes the tunnel — dsh keeps running; reopen with `asb load dsh`".
@@ -388,9 +389,12 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
   with the usual cwd-basename default.
 - `cmd/asb/verbs_harness.go` (new) + `internal/app/load_harness.go` (new): the flow
   in §3.4.
-- Exit codes: install fail 41 / health fail 42 (same convention as agents), tunnel
-  ssh exit propagated.
-- Stopping: `asb shell` + `sudo systemctl stop asb-dsh-web` for v1 (the POC's
+- Exit codes: the CLI maps errors per the standard contract (usage 2, unknown
+  harness 1, elevation 5, ssh exit propagated). The 41/42 sentinels are the
+  in-guest install/health exec's internal exits — they surface *inside the error
+  message* ("harness 'dsh' install failed (exit 41)"), not as the CLI's process
+  exit code.
+- Stopping: `asb shell` + `sudo systemctl stop asb-harness-dsh` for v1 (the POC's
   pid-file/port-holder kill dance is unnecessary under systemd). *P2:* `asb load
   --stop dsh`; a harness line in `asb status`; `asb harness list`.
 
@@ -460,8 +464,10 @@ asb load dsh <id> --reseed     # re-apply the config seed over the guest copy
   flag names, or first-boot behavior may change. Isolation: manifest data + one
   regex function + one dance step. When a release breaks `load`, the fix is usually
   data or one function.
-- **`--trusted-host` semantics**: unknown whether it accepts `host:port`; live
-  check #3 resolves it. Default path (host 3080) likely needs nothing.
+- **`--trusted-host` semantics**: deferred — not implemented; the URL rewrite
+  (host port 3080 → next free) is the only port accommodation. If a rewritten
+  origin ever fails dsh's Host check, adding the flag to the seed's `serve` is the
+  escape hatch (data change, no code).
 - **`StandardOutput=append:` behavior under the agent user**: if the dir isn't
   writable at unit start (first load creates it before the push — ordering handles
   it), fall back to journald capture.
