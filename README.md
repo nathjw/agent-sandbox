@@ -1,19 +1,19 @@
 # asb — agent sandbox
 
-`asb` is a Windows CLI that runs TUI coding agents (Claude Code by default; any agent
-definable via an agent definition) inside **disposable Hyper-V VM pairs** with
+`asb` is a CLI that runs TUI coding agents (Claude Code by default; any agent
+definable via an agent definition) inside **disposable VM pairs** with
 **deny-by-default egress**. Your credentials never enter the VM, and the sandbox can only
 reach the network through an allowlisted proxy — enforced at the hypervisor, where root
 inside the guest can't touch it.
 
 ```
-┌───────────────────────────── Windows 11 host ─────────────────────────────┐
+┌────────────────────────── Windows / Linux host ───────────────────────────┐
 │                                                                            │
-│  ~/.asb/  state, secrets (DPAPI), profiles, agents, workspace VHDXs        │
+│  ~/.asb/  state, secrets (DPAPI/age), profiles, agents, disks (pool: Linux)│
 │                                                                            │
-│      ┌── private vSwitch ──────────────────────────────────────┐           │
+│      ┌── private network ──────────────────────────────────────┐           │
 │      │                                                          │           │
-│      │   ┌────────────────┐          ┌────────────────────┐    │  Hyper-V  │
+│      │   ┌────────────────┐          ┌────────────────────┐    │ provider  │
 │      │   │  sandbox VM    │  HTTP/S  │   gateway VM       │    │  ACLs     │
 │      │   │  agent + repo  ├─────────►│  Squid ssl_bump    ├────┼──► egress │
 │      │   │  (your agent)  │  + DNS   │  + dnsmasq         │    │  (NAT)    │
@@ -27,25 +27,38 @@ inside the guest can't touch it.
 
 Coding agents want broad network access and hold live credentials. `asb` inverts that:
 
-1. **Deny-by-default egress.** The sandbox's only route out is the gateway; Hyper-V
-   extended ACLs drop everything else. The rules live on the host, outside the guest's
+1. **Deny-by-default egress.** The sandbox's only route out is the gateway;
+   hypervisor-enforced ACLs (Hyper-V extended ACLs on Windows, libvirt nwfilter on
+   Linux) drop everything else. The rules live on the host, outside the guest's
    reach — even root in the VM cannot disable them.
 2. **Allowlist proxy.** The gateway runs Squid (ssl_bump) passing only allowlisted hosts;
    TLS is intercepted with a per-sandbox CA that the sandbox trusts. DNS is gated the same
    way (dnsmasq, default-deny), and DoH/DoT providers are never allowlistable.
-3. **Credential injection.** Secrets stay on the host, DPAPI-encrypted. The gateway injects
-   auth headers into matching proxied requests (scoped to the sandbox's source IP and the
-   bound host:port), so the sandbox only ever sees placeholder env values.
+3. **Credential injection.** Secrets stay on the host, encrypted at rest (DPAPI on Windows,
+   age on Linux). The gateway injects auth headers into matching proxied requests (scoped
+   to the sandbox's source IP and the bound host:port), so the sandbox only ever sees
+   placeholder env values.
 4. **Disposable by design.** Sandboxes are create → run → sync → delete. The workspace
-   disk is a separate VHDX that survives `delete` by default, so state is recoverable but
-   the compute is throwaway.
+   disk is a separate virtual disk (VHDX on Windows, qcow2 on Linux) that survives
+   `delete` by default, so state is recoverable but the compute is throwaway.
 
 ## Platform
 
-Windows 11 with Hyper-V enabled. Every VM-touching verb exits early on any other host.
-State lives under `~/.asb/` (override with `ASB_STATE_ROOT`).
+Dual-host: one provider per host OS, auto-detected (or forced with `ASB_PROVIDER=hyperv`
+or `ASB_PROVIDER=libvirt` — a provider that does not match the host OS is rejected):
+
+- **Windows** — Hyper-V enabled (the default on Windows hosts).
+- **Linux** — KVM + libvirt via `qemu:///system` (the default on Linux hosts; tested on
+  Ubuntu 22.04 / 24.04).
+
+Every VM-touching verb exits early (exit 3) on a host with no usable provider. State
+lives under `~/.asb/` (override with `ASB_STATE_ROOT`). On Linux, disk bytes (base
+image, template and clone disks, workspace disks) live in the `/var/lib/libvirt/asb`
+dir pool the installer creates — `~/.asb` keeps state, secrets, and the CA.
 
 ## Install
+
+### Windows (Hyper-V)
 
 ```powershell
 # Release build (no admin needed; installs to %LOCALAPPDATA%\asb\bin + user PATH)
@@ -58,13 +71,35 @@ git clone <repo> && cd asb
 
 `.\uninstall.ps1` removes the binary and PATH entry (host state under `~/.asb/` is kept).
 
+### Linux (KVM + libvirt; Ubuntu 22.04 / 24.04)
+
+```bash
+# From a repo checkout — build a linux/amd64 binary first, then install it:
+git clone <repo> && cd asb
+go build -o bin/asb ./cmd/asb        # on the Linux host; cross-compiling from Windows:
+#   GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb
+sudo ./install.sh bin/asb            # or any downloaded linux/amd64 binary path
+```
+
+`install.sh` is idempotent (safe to re-run). It apt-installs `qemu-kvm
+libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
+`kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates + defines + starts +
+autostarts the `/var/lib/libvirt/asb` dir pool (base/, sandboxes/.templates/,
+workspaces/), teaches the virt-aa-helper AppArmor profile the pool paths, and installs
+the binary to `~/.local/bin/asb`. It also warns when no global git identity is set —
+`asb new`/`asb sync` derive the sandbox's git identity from it.
+
+**Re-login after the first run**: new group memberships (and a just-created
+`~/.local/bin`) only apply to sessions started afterwards — `install.sh` says when that
+applies. Verify with `asb version`.
+
 ## Quick start
 
 ```powershell
 asb new                       # sandbox "myslice" (cwd basename) — requires a profile + agent:
 asb new --profile default --agent claude
 asb build                     # one-time: base image + VM templates (idempotent)
-asb secret add claude         # store ANTHROPIC_AUTH_TOKEN on the host (DPAPI)
+asb secret add claude         # store ANTHROPIC_AUTH_TOKEN on the host (DPAPI/age)
 asb run                       # boot the VM pair + launch Claude Code in the workspace
 asb sync push                 # push host repo state into the VM (git bundles)
 #   …agent works in the VM…  asb sync pull
@@ -96,7 +131,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb ssh [--write]` | Print (or upsert) the SSH config block for the sandbox VM |
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list` | Workspaces: one repo/dir + one agent per workspace, agent home per workspace |
-| `asb secret add\|list\|remove` | DPAPI credential store + gateway injection bindings (values never on argv, never printed) |
+| `asb secret add\|list\|remove` | DPAPI/age credential store + gateway injection bindings (values never on argv, never printed) |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |

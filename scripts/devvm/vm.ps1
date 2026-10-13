@@ -31,9 +31,12 @@ function Get-DevVmIP {
     if (-not (Get-VM -Name $VmName -ErrorAction SilentlyContinue)) {
         throw "VM '$VmName' does not exist (run .e2e-run\devvm\create-devvm.ps1 first)."
     }
-    $ips = (Get-VMNetworkAdapter -VMName $VmName).IPAddresses |
-        Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' }
-    if ($ips) { return [string]$ips[0] }
+    # @() forces an array: a single passing IP would otherwise assign a
+    # scalar String, and $ips[0] would index its first CHARACTER ("1"), not
+    # the address.
+    $ips = @((Get-VMNetworkAdapter -VMName $VmName).IPAddresses |
+        Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' })
+    if ($ips) { return $($ips[0]) }
     # Fallback: the Default Switch DNS proxy resolves <vm>.mshome.net even
     # when the guest KVP daemon is lagging (asb's own pre-KVP ssh-wait path).
     return "$VmName.mshome.net"

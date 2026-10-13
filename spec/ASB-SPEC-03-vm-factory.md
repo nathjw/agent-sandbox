@@ -58,9 +58,11 @@ Per template spec (sandbox, gateway):
       `/var/log/cloud-init-output.log` (`sudo tail -n 100`), then
       `Stop-VM -TurnOff`, delete the template VHDX + live VM, and raise
       `TemplateBuildFailed{role, liveName, exitCode, diagnostics}`. **[POC]**
-   f. **host-IP gate** — now that runcmd installed and started the running kernel's
+   f. **host-IP gate** — Hyper-V: now that runcmd installed and started the running kernel's
       `hv-kvp-daemon`, require a Default-Switch IPv4 from `Get-VMNetworkAdapter.IPAddresses`
       (bounded ~60 s). Failure message names KVP plus Default-Switch health. **[POC]**
+      libvirt: the IP comes from the `asb-mgmt` network's DHCP lease record (bridge-keyed
+      `<bridge>.status` on modern libvirt) — no KVP involved.
    g. **finalize** — upload and run `artifacts/scripts/guest/finalize-template.sh` as root.
       It removes cloud-init's template-MAC-pinned `50-cloud-init.yaml`, validates the baked
       name-based netplan with `netplan generate` (never applies it over SSH), asserts KVP active,

@@ -24,7 +24,9 @@ This spec set is **self-contained**: it is written to be built from directly.
 - **NOT in v1** (designs exist in this spec where noted; build later): `vm desktop` (§desktop),
   `vm disk list|rm|prune` (§workspace-disks). Updates are manual (install script); no TUI.
 
-**Platform**: Windows 11 + Hyper-V only. Every verb exits early (code 3) on other hosts.
+**Platform**: Windows 11 + Hyper-V, or Linux + KVM/libvirt (the per-host-OS default;
+`ASB_PROVIDER` overrides). Every verb exits early (code 3) on a host with no usable
+provider.
 
 **Environment**: single host; `~/.asb/` state root; per-VM SSH user `agent` (with
 passwordless sudo) on BOTH sandbox and gateway.
