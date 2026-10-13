@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"asb/internal/cli"
@@ -124,12 +125,60 @@ const SeededManifest = `{
 }
 `
 
+// opencodeStateLink is the bash helper the opencode run shape defines
+// before linking rootfs dirs into persistent agent-home state. For a
+// (path, target) pair: a real directory at the path is copied into an
+// empty target, or left on the persistent side alone when the target
+// already has content (no merge — and no silent clobber either way); the
+// original is then ALWAYS moved to a timestamped $ocst/rootfs-backup-*
+// dir, never removed — the copy runs silent under 2>/dev/null, so a
+// failed copy must leave the original recoverable, and ln cannot replace
+// a real directory. A symlink or absent path passes through untouched to
+// the trailing ln -sfnT (replace / create). $ocst must be set by the
+// caller; the run shape sets it first. A const so tests can source it
+// verbatim.
+const opencodeStateLink = `oclink() { p="$1"; t="$2"; if [ -d "$p" ] && [ ! -L "$p" ]; then if [ -z "$(ls -A "$t" 2>/dev/null)" ]; then cp -a "$p/." "$t/" 2>/dev/null; fi; mv "$p" "$ocst/rootfs-backup-$(date +%s)-$(basename "$t")" 2>/dev/null; fi; ln -sfnT "$t" "$p"; }`
+
+// opencodeRunShape is the opencode run line, composed from consts so the
+// helper stays testable on its own: persistent state dirs under the
+// workspace agent home, the oclink helper, the three links (config, data,
+// state — ~/.cache/opencode is deliberately left on the rootfs: caches are
+// regenerable and persisting them would bloat the workspace), then the
+// seed copies - which write through the fresh links into persistent
+// storage - and the exec. Single-line, like the other seeded run shapes.
+const opencodeRunShape = "ocst=\"{agentHome}/opencode-state\"; mkdir -p \"$ocst/config\" \"$ocst/data\" \"$ocst/state\" \"$HOME/.config\" \"$HOME/.local/share\" \"$HOME/.local/state\"; " + opencodeStateLink + "; oclink \"$HOME/.config/opencode\" \"$ocst/config\"; oclink \"$HOME/.local/share/opencode\" \"$ocst/data\"; oclink \"$HOME/.local/state/opencode\" \"$ocst/state\"; cp -f {agentHome}/opencode.json ~/.config/opencode/opencode.json 2>/dev/null; cp -f {agentHome}/cli.json ~/.config/opencode/cli.json 2>/dev/null; mkdir -p ~/.config/opencode/plugins; cp -rf {agentHome}/plugins/. ~/.config/opencode/plugins/ 2>/dev/null; opencode {args}"
+
+// opencodeManifest is the EXACT opencode agent.json content: the run shape
+// is composed from consts and quoted here — it carries shell double quotes
+// the raw JSON string must escape. The script is printable ASCII, so Go
+// quoting and JSON string quoting coincide.
+var opencodeManifest = `{
+  "name": "opencode",
+  "install": "opencode --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @opencode/cli",
+  "run": ` + strconv.Quote(opencodeRunShape) + `,
+  "health": "opencode --version"
+}
+`
+
 // SeededManifests is the full first-install agent seed set: the keys
 // name the agent dir, the values the EXACT agent.json content. TUI-first
-// agents need no {agentHome} token (their run shape rides the launch
-// wrapper's cwd); their installs land in ~/.local/bin via npm --prefix
-// (Ubuntu's system npm prefix /usr is root-owned — the sandbox agent user
-// must not need sudo to install its agents).
+// agents ride the launch wrapper's cwd; their installs land in ~/.local/bin
+// via npm --prefix (Ubuntu's system npm prefix /usr is root-owned — the
+// sandbox agent user must not need sudo to install its agents).
+//
+// opencode persists its state into {agentHome}/opencode-state on the
+// workspace disk: the run shape links ~/.config/opencode,
+// ~/.local/share/opencode, and ~/.local/state/opencode into it, so config,
+// data, and state survive sandbox recreation (the recreate merge in
+// agentHomeMigrationScript carries opencode-state/ across intact). The
+// seed-file copies run AFTER the links and so write into persistent
+// storage. ~/.cache/opencode is deliberately not linked: caches are
+// regenerable and persisting them would bloat the workspace. When a real
+// rootfs directory stands where a link must go, its contents are copied
+// into the persistent target and the original is moved to a timestamped
+// rootfs-backup-* dir — never removed, because the copy is silent under
+// 2>/dev/null and a failed copy must leave the original recoverable (see
+// opencodeStateLink).
 var SeededManifests = map[string]string{
 	"claude": SeededManifest,
 	"codex": `{
@@ -139,13 +188,7 @@ var SeededManifests = map[string]string{
   "health": "codex --version"
 }
 `,
-	"opencode": `{
-  "name": "opencode",
-  "install": "opencode --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @opencode/cli",
-  "run": "mkdir -p ~/.config/opencode && cp -f {agentHome}/opencode.json ~/.config/opencode/opencode.json 2>/dev/null; cp -f {agentHome}/cli.json ~/.config/opencode/cli.json 2>/dev/null; cp -rf {agentHome}/plugins/. ~/.config/opencode/plugins/ 2>/dev/null; opencode {args}",
-  "health": "opencode --version"
-}
-`,
+	"opencode": opencodeManifest,
 }
 
 // SeedAgent wires one seeded agent by name from the seed set.
