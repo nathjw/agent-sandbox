@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,6 +146,52 @@ func TestDeleteForgetDeleteDiskOrphanDerivedPath(t *testing.T) {
 	}
 	if err := DeleteSandbox(context.Background(), env, id, DeleteOptions{Forget: true, DeleteDisk: true}); err != nil {
 		t.Fatalf("repeat orphan delete must stay nil (nothing left to remove): %v", err)
+	}
+}
+
+// --force orphan cleanup with SPLIT roots (the linux pool layout): clone
+// disks discovered under SandboxDiskDir must be handed to the provider
+// joined against the DISK root. Joining the STATE root (the old bug) makes
+// the cleanup a silent no-op on linux, where DeleteCloneDisk tolerates the
+// nonexistent state-side path - a decoy at the state-side path pins it.
+type orphanCapture struct {
+	failingProvider
+	mu    sync.Mutex
+	paths []string
+}
+
+func (o *orphanCapture) ListVMs(context.Context, string) ([]string, error) { return nil, nil }
+
+func (o *orphanCapture) DeleteCloneDisk(_ context.Context, clonePath, _ string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.paths = append(o.paths, clonePath)
+	return nil
+}
+
+func TestDeleteForceOrphanClonesUseDiskRoot(t *testing.T) {
+	root, diskRoot := t.TempDir(), t.TempDir()
+	id := "orphan2"
+	clone := filepath.Join(diskRoot, "sandboxes", id, "sandbox.vhdx")
+	decoy := filepath.Join(root, "sandboxes", id, "sandbox.vhdx")
+	for _, p := range []string{clone, decoy} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := &Env{StateRoot: root, DiskRoot: diskRoot, Console: cli.NewConsole(), testProvider: &orphanCapture{}}
+	if err := DeleteSandbox(context.Background(), env, id, DeleteOptions{Force: true}); err != nil {
+		t.Fatalf("force orphan delete: %v", err)
+	}
+	fake := env.testProvider.(*orphanCapture)
+	if len(fake.paths) != 1 || fake.paths[0] != clone {
+		t.Errorf("DeleteCloneDisk got %v, want exactly the disk-root clone %s", fake.paths, clone)
+	}
+	if _, err := os.Stat(decoy); err != nil {
+		t.Errorf("the state-side decoy must never reach the provider: %v", err)
 	}
 }
 

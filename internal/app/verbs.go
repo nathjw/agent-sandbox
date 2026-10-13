@@ -89,7 +89,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			if !strings.EqualFold(filepath.Ext(e.Name()), ".vhdx") {
 				continue
 			}
-			p := filepath.Join(env.SandboxDir(id), e.Name())
+			p := filepath.Join(env.SandboxDiskDir(id), e.Name())
 			if err := f.DeleteCloneVhdx(ctx, p); err != nil && !opts.Force {
 				return fmt.Errorf("orphan %s: %w", e.Name(), err)
 			}

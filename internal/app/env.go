@@ -37,6 +37,9 @@ type Env struct {
 	DiskRoot string
 	Debug    bool
 	Console  *cli.Console
+	// testProvider overrides VMRuntime() when set (app-package tests
+	// injecting fakes; production code never sets it).
+	testProvider virt.Provider
 }
 
 // ResolveEnv applies the debug surface: ASB_STATE_ROOT override,
@@ -258,6 +261,11 @@ func (e *Env) VMRuntimeMarkerPath() string {
 // error so the gate-free verbs (list/status) degrade to Unknown states
 // instead of panicking on a nil provider.
 func (e *Env) VMRuntime() virt.Provider {
+	// testProvider, when set (app-package tests only; production never
+	// sets it), overrides resolution so fakes can ride the real verb paths.
+	if e.testProvider != nil {
+		return e.testProvider
+	}
 	name, err := resolveProviderName()
 	if err != nil {
 		return failingProvider{err}
