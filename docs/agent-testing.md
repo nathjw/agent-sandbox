@@ -220,6 +220,7 @@ Troubleshooting (the agent user has passwordless sudo):
 | install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
 | not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
 | token lost | `asb load dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
+| `InvalidURL: Invalid port ':1]'` (or `[::1]` appearing in `no_proxy`) | dsh itself: its `dsh-http-proxy` boot rewrites `process.env` `no_proxy`/`NO_PROXY`, always appending `localhost,127.0.0.1,::1,[::1]` (deliberate — undici's matcher needs the bracketed form). asb's provisioned env stays clean (`localhost,127.0.0.1`); a consumer that chokes on the bracketed entry is outside dsh's own stack — fix it there (strip brackets before parsing). Verified in-sandbox: a headless model round-trip runs clean through the proxy |
 | stop it | `asb exec <id> -- sudo systemctl stop asb-harness-dsh` |
 
 Verify on a fresh sandbox (once per template/manifest change):

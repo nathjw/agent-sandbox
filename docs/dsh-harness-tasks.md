@@ -74,10 +74,38 @@ commit.*
       secrets TestStoreRejectsHostileScopeAndName gets `EnsureAgeKey` on Linux
       (mirrors secrets_test.go:77-83). Test-only; containedIn/store untouched.
       CONFIRMED PASSING on the Linux e2e run.
-- [ ] Pair 2 (found by the Linux e2e run — test-side Windows-only assumptions):
-      `cmd/asb TestHostOSVerbMarking` (asymmetric GOOS flip — on linux `other` stays
-      `linux`) and `internal/app TestDialTarget` (pins ASB_PROVIDER=hyperv +
-      `.mshome.net`; hyperv unconstructable on linux). Fix agent launched.
+- [x] Pair 2 — commit `1d319ab`: TestHostOSVerbMarking true two-way GOOS swap;
+      TestDialTarget provider-aware gate (windows→hyperv/.mshome.net,
+      linux→libvirt/bare-name, mirroring launch_test.go); stale asb-dsh-web
+      comment in harnesses.RenderUnit fixed. All 27 packages green on Windows.
+
+### T5.6 — Live-check findings (dev VM @ 4687f3a, fresh root ~/dsh-live-state)
+- [x] Checklist ran: install ✅ (dsh 0.2.0-rc.2, node-pty ships prebuilds/linux-x64 —
+      no addon compile); load ✅ after a workaround; stamp/skip ✅ (2nd load 14 s);
+      tunnel ✅ (pinned argv, LISTEN verified, dies on timeout); UI via tunnel ✅
+      (401 = token gate); litellm reach ✅ (401/200 through the proxy — warm refresh
+      picked up the ports.json edit); recreate ✅ (/data survived, install re-ran,
+      NO re-seed, no dance, 122 s). Setup notes: templates are PER-DISK-ROOT (fresh
+      root paid ~12 min cold); sandbox default 16 GiB > host RAM → create with
+      --memory 4G on the 15 G dev VM.
+- [x] BLOCKER found + fixed — commit `f6f4213`: the pre-start install+health exec ran
+      the manifest's PORT health probe before the unit existed → fresh-sandbox first
+      load always failed exit 42 (+ misdiagnosed as networkAllow). Fix: install-only
+      pre-start exec; stamp+save moved AFTER the post-start health poll.
+- [x] Bug A (user report) EACCES on package.json.lock — FIXED, commit `74e15fa`:
+      own-pass now `chown -R agent:agent <dshHome>` (dirs AND files; modes 600/644
+      kept). LIVE-VERIFIED: agent creates files in profiles/web/; .env stays 0600.
+      Fresh-load fix re-verified in the same run: load w/o workaround 2m12s (install
+      re-ran, dance, healthy, URL), stamp == new VM name, 2nd load 15.3 s skip.
+- [x] Bug B (user report) no_proxy `[::1]` → InvalidURL — PINNED, no asb change:
+      asb's env is clean (profile.d + /etc/environment = `localhost,127.0.0.1` only);
+      the LIVE dsh process env is clean; the brackets come from dsh's own
+      `dsh-http-proxy` (`LOOPBACK_NO_PROXY` + `withLoopback()` ALWAYS appends and
+      rewrites process.env — deliberate, undici needs brackets). In asb's sandbox a
+      headless model round-trip ran clean twice (litellm/glm-5.3-flash, the user's
+      fixed seed). No httpx2/InvalidURL string anywhere in the installed tree → the
+      user's error came from a consumer outside this dsh install. Documented in the
+      agent-testing.md troubleshooting table. Any real fix is upstream dsh.
 
 ### T5 — Docs, gates, e2e + live checks (devkvm-host)
 - [x] Dev VM prep — DONE 2026-10-13: reachable (172.20.89.65), nested KVM healthy,
