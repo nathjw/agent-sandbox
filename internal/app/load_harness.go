@@ -374,9 +374,11 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 }
 
 // pushHarnessSeed pushes every host seed file into the guest harness home,
-// then fixes ownership/modes in ONE root pass (pushText stages as root;
-// the explicit chown makes the tree agent-owned regardless of the staged
-// finalize's owner, and .env rides 600 — credentials ride there).
+// then fixes ownership/modes in ONE root pass (pushText stages as root and
+// its staged finalize mkdir -p's the parent dirs, so the recursive chown
+// makes the WHOLE harness home agent-owned — dirs AND files — and the agent
+// user can create files anywhere under it; .env rides 600 — credentials ride
+// there).
 func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome, cfgDir string, files []string) error {
 	homeBody := "mkdir -p " + guest.POSIXSingleQuote(dshHome) + " && chown agent:agent " + guest.POSIXSingleQuote(dshHome)
 	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-seed-home", homeBody), 30*time.Second); err != nil || exit != 0 {
@@ -408,7 +410,13 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, dshHome
 		}
 		fmt.Fprintf(&b, "%s %s\n", cmd, strings.Join(q, " "))
 	}
-	writeQuoted("chown agent:agent", append(append([]string{}, envPaths...), restPaths...))
+	// Everything under the harness home is agent domain — sessions,
+	// storages, logs, and every dir the staged push (root-owned) or the
+	// first-boot dance created: one recursive pass owns it all, so the
+	// agent user can create files anywhere in the tree (dsh's pnpm writes
+	// package.json.lock under profiles/web/). chown does not touch modes —
+	// the per-file chmods below still pin .env 600 / the rest 644.
+	fmt.Fprintf(&b, "chown -R agent:agent %s\n", guest.POSIXSingleQuote(dshHome))
 	if len(envPaths) > 0 {
 		writeQuoted("chmod 600", envPaths)
 	}
