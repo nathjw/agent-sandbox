@@ -98,7 +98,10 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("create failed: %v", err)
 		return cli.ExitFailure
 	}
-	printBanner(c, st, profileName, agentName, keyPathOf(env))
+	// IP-first banner: resolve the dial host through the (fresh) provider
+	// snapshot - the VM is running, so the mgmt IP resolves; a miss renders
+	// the DNS-name fallback instead of failing the just-finished create.
+	printBanner(c, st, profileName, agentName, keyPathOf(env), app.SSHDialHost(env, st.VMS.Sandbox.Name))
 	return cli.ExitOK
 }
 
@@ -238,8 +241,9 @@ func loadKey(env *app.Env) []byte {
 }
 
 // printBanner renders the create completion banner (exact layout on
-// plain output; lipgloss panel on a color tty).
-func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string) {
+// plain output; lipgloss panel on a color tty). dialHost is the
+// pre-resolved ssh dial target (mgmt IP; name fallback) for the SSHLine.
+func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath, dialHost string) {
 	if st == nil || st.VMS == nil {
 		return
 	}
@@ -263,7 +267,7 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string
 		GatewayIP:     st.VMS.Gateway.IP,
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      hostLine,
-		SSHLine:       guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name, env.DNSDomain()),
+		SSHLine:       guest.SSHOneLiner(dialHost, keyPath),
 		NextCmds:      next,
 	})
 }

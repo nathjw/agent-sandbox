@@ -7,15 +7,19 @@ import (
 )
 
 // RenderSSHBlock pins the security-relevant options: known-hosts
-// checking off (seedless clones keep a template hostname), the agent user,
-// and the identity file.
+// checking off + the null known-hosts file (dial hosts are IPs reused
+// across recreates with fresh host keys), the agent user, and the
+// identity file.
 func TestRenderSSHBlockSecurityPins(t *testing.T) {
-	block := RenderSSHBlock("mysbx", "asb-sbx-mysbx-abc123", `C:\asb\ssh\id_ed25519`, ".mshome.net")
+	block := RenderSSHBlock("mysbx", "192.0.2.15", `C:\asb\ssh\id_ed25519`)
 	for _, want := range []string{
 		"Host mysbx",
-		"asb-sbx-mysbx-abc123",
+		"HostName 192.0.2.15",
 		"StrictHostKeyChecking no",
 		"UserKnownHostsFile " + nullDeviceFor(runtime.GOOS),
+		"IdentitiesOnly yes",
+		"ServerAliveInterval 30",
+		"ServerAliveCountMax 6",
 		"User agent",
 		"IdentityFile",
 	} {
@@ -59,12 +63,12 @@ func TestRandHex(t *testing.T) {
 // replaceBlockForAlias: marker-delimited blocks are replaced by alias and
 // neighbors survive; an absent alias appends the new block.
 func TestReplaceBlockForAlias(t *testing.T) {
-	oldBlock := RenderSSHBlock("b", "vm-b-old", "k", ".mshome.net")
-	newBlock := RenderSSHBlock("b", "vm-b-new", "k", ".mshome.net")
+	oldBlock := RenderSSHBlock("b", "192.0.2.1", "k")
+	newBlock := RenderSSHBlock("b", "192.0.2.2", "k")
 	content := "keep-a\n" + oldBlock + "\nkeep-c\n"
 
 	got := replaceBlockForAlias(content, "b", newBlock)
-	if !strings.Contains(got, "vm-b-new") || strings.Contains(got, "vm-b-old") {
+	if !strings.Contains(got, "192.0.2.2") || strings.Contains(got, "192.0.2.1") {
 		t.Errorf("replace failed:\n%s", got)
 	}
 	if !strings.Contains(got, "keep-a") || !strings.Contains(got, "keep-c") {
@@ -75,15 +79,32 @@ func TestReplaceBlockForAlias(t *testing.T) {
 	// path; replaceBlockForAlias with an absent marker appends too, but the
 	// caller contract is marker-based)
 	got2 := replaceBlockForAlias(content, "absent", newBlock)
-	if !strings.Contains(got2, "vm-b-old") {
+	if !strings.Contains(got2, "192.0.2.1") {
 		t.Errorf("absent alias append lost the old block:\n%s", got2)
 	}
 }
 
 // hostAliasOf extracts the alias from a rendered block.
 func TestHostAliasOf(t *testing.T) {
-	block := RenderSSHBlock("alias-x", "vm-x", "k", ".mshome.net")
+	block := RenderSSHBlock("alias-x", "192.0.2.3", "k")
 	if got := hostAliasOf(block); got != "alias-x" {
 		t.Errorf("hostAliasOf = %q, want alias-x", got)
+	}
+}
+
+// IP-first: the caller's dial host lands VERBATIM in HostName / agent@ -
+// no suffix is appended to a resolved mgmt IP (the Default-Switch DNS
+// proxy is unreliable; libvirt registers no name at all).
+func TestSSHRenderCarriesIPDialHostVerbatim(t *testing.T) {
+	block := RenderSSHBlock("asb-sbx-demo", "172.28.144.7", `C:\asb\ssh\id_ed25519`)
+	if !strings.Contains(block, "    HostName 172.28.144.7\n") {
+		t.Errorf("block HostName not the verbatim IP:\n%s", block)
+	}
+	if strings.Contains(block, "mshome") {
+		t.Errorf("block leaked a DNS suffix into the dial host:\n%s", block)
+	}
+	one := SSHOneLiner("172.28.144.7", `C:\asb\ssh\id_ed25519`)
+	if !strings.HasSuffix(one, "agent@172.28.144.7") {
+		t.Errorf("one-liner dial host not the verbatim IP: %s", one)
 	}
 }

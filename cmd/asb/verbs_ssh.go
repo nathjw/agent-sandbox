@@ -67,7 +67,12 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 	alias := "asb-" + st.VMS.Sandbox.Name
 	switch verb {
 	case "ssh":
-		block := guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath, env.DNSDomain())
+		// IP-first: the block/one-liner carry the resolved mgmt IP (the
+		// Default-Switch DNS name is unreliable; libvirt registers no
+		// name). A resolution miss renders the DNS-name fallback - never
+		// fails the verb.
+		dialHost := app.SSHDialHost(env, st.VMS.Sandbox.Name)
+		block := guest.RenderSSHBlock(alias, dialHost, keyPath)
 		if write, _ := cmd.Flags().GetBool("write"); write {
 			cfgPath := sshConfigPath()
 			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
@@ -78,11 +83,12 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 			return cli.ExitOK
 		}
 		fmt.Fprintln(c.Out, block)
-		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name, env.DNSDomain()))
+		fmt.Fprintln(c.Out, guest.SSHOneLiner(dialHost, keyPath))
 		return cli.ExitOK
 	case "code":
 		// ensure ssh block → launch code --remote ssh-remote+<alias>
-		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath, env.DNSDomain())); err != nil {
+		// (IP-first dial host: VS Code's Remote-SSH rides the same block)
+		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, app.SSHDialHost(env, st.VMS.Sandbox.Name), keyPath)); err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}

@@ -215,6 +215,34 @@ func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	return VMSSHTargetWith(snap, env, vmName, stateIP)
 }
 
+// SSHDialHost resolves the dial host for the RENDERING paths (vm ssh
+// block/one-liner, vm code's config upsert, the create banner, gateway
+// ssh): the provider-reported mgmt IPv4 - the DNS-suffix name the block
+// used to carry is unreliable (the Hyper-V Default-Switch DNS proxy misses
+// resolutions, and libvirt registers no name at all). UNLIKE the dial
+// path (VMSSHTarget errors - a fallback would silently hang on the
+// unroutable privnet address), rendering must NEVER fail the verb: a
+// resolution miss returns <vmName><DNSDomain()> (today's behavior) and
+// rides the invocation log + --debug console.
+func SSHDialHost(env *Env, vmName string) string {
+	return sshDialHost(appSnapshot(env, vmName), vmName, vmName+env.DNSDomain())
+}
+
+// sshDialHost resolves through the snapshot (cache hit = zero spawns) and
+// returns the given name fallback when the provider reports no mgmt IP.
+// Split from SSHDialHost so the snapshot + fallback are injectable in tests.
+func sshDialHost(snap *VMSnapshot, vmName, fallback string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ip, err := snap.IP(ctx, vmName)
+	if err == nil && ip != "" {
+		return ip
+	}
+	Logf("ssh dial host for %s unresolved (%v); rendering the name fallback %q", vmName, err, fallback)
+	debugConsolef("ssh dial host for %s unresolved; falling back to %q", vmName, fallback)
+	return fallback
+}
+
 // appSnapshot builds a one-VM snapshot (hot-path entry; spawn budget).
 func appSnapshot(env *Env, vmName string) *VMSnapshot {
 	return NewVMSnapshot(context.Background(), env.VMRuntime(), vmName)

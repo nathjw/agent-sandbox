@@ -220,10 +220,20 @@ func runCore(h *e2e.Harness) {
 	// --- vm ssh: block print + --write idempotent ---
 	sr := h.Run("core-ssh-print", "", "ssh", h.FixtureID)
 	h.ExpectExit(sr, 0, "vm ssh print")
-	// the one-liner dials the sandbox VM as agent (provider-neutral: the
-	// management DNS SUFFIX is provider-owned — .mshome.net on Hyper-V, ""
-	// on libvirt — so the VM-name prefix is the pinned part)
-	h.ExpectOut(sr, "agent@asb-sbx-", "vm ssh one-liner")
+	// the block/one-liner dial the RESOLVED mgmt IP (the Default-Switch DNS
+	// proxy is unreliable and libvirt registers no name at all). Assert the
+	// alias + user lines (provider-neutral block shape) and the one-liner
+	// against the IP the harness resolves through the same provider-snapshot
+	// contract; the name fallback only renders when no IP is reported yet.
+	h.ExpectOut(sr, "Host asb-asb-sbx-", "vm ssh block alias")
+	h.ExpectOut(sr, "User agent", "vm ssh block user")
+	if ip := h.SandboxMgmtIP(); ip != "" {
+		h.ExpectOut(sr, "    HostName "+ip, "vm ssh block HostName")
+		h.ExpectOut(sr, "agent@"+ip, "vm ssh one-liner")
+	} else {
+		h.ExpectOut(sr, "    HostName asb-sbx-", "vm ssh block HostName (name fallback)")
+		h.ExpectOut(sr, "agent@asb-sbx-", "vm ssh one-liner (name fallback)")
+	}
 	h.Run("core-ssh-write", "", "ssh", h.FixtureID, "--write")
 	before := sshConfigCount()
 	h.Run("core-ssh-write-2", "", "ssh", h.FixtureID, "--write")

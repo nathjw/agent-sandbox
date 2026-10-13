@@ -71,12 +71,10 @@ func verbGatewaySSH(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	target, err := app.VMSSHTarget(env, st.VMS.Gateway.Name, st.VMS.Gateway.IP)
-	if err != nil {
-		c.WriteError("%v", err)
-		return cli.ExitFailure
-	}
-	fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPathOf(env), target, env.DNSDomain()))
+	// IP-first one-liner (the mgmt IP is the reliable dial target); a
+	// resolution miss renders the DNS-name fallback instead of failing.
+	dialHost := app.SSHDialHost(env, st.VMS.Gateway.Name)
+	fmt.Fprintln(c.Out, guest.SSHOneLiner(dialHost, keyPathOf(env)))
 	return cli.ExitOK
 }
 

@@ -22,7 +22,7 @@ func shellQuote(s string) string {
 }
 
 // SSH config block (marker-delimited; StrictHostKeyChecking no +
-// UserKnownHostsFile <null device> because provider DNS names are reused
+// UserKnownHostsFile <null device> because dial hosts are IPs reused
 // across recreates with fresh host keys). The null device is per host OS
 // (PATH ssh, /dev/null on unix — a literal "NUL" file on
 // unix would accumulate and poison cross-run entries).
@@ -40,16 +40,19 @@ func nullDeviceFor(goos string) string {
 }
 
 // RenderSSHBlock renders the per-sandbox block (exact text).
-// dnsSuffix is the provider's management DNS suffix (passed by the
-// caller; HostName is <vmName><dnsSuffix>). ServerAliveInterval 30 keeps
+// dialHost is the exact ssh dial target the caller resolved: the
+// management IPv4 (authoritative - KVP on Hyper-V, the network lease on
+// libvirt), with the DNS-suffix name only as the fallback when resolution
+// fails (the Hyper-V Default-Switch DNS proxy is unreliable, and libvirt
+// registers no name at all). ServerAliveInterval 30 keeps
 // traffic flowing through the mgmt NIC's stateful ACL (IdleSessionTimeout
 // 3600: an idle flow state entry expires after 1h and packets are then
 // silently dropped - an idle session would freeze); CountMax 6 (~3 min of
 // dead air) detects a dead VM promptly.
-func RenderSSHBlock(alias, vmName, keyPath, dnsSuffix string) string {
+func RenderSSHBlock(alias, dialHost, keyPath string) string {
 	return fmt.Sprintf(`%s
 Host %s
-    HostName %s%s
+    HostName %s
     User agent
     IdentityFile %s
     IdentitiesOnly yes
@@ -57,15 +60,16 @@ Host %s
     UserKnownHostsFile %s
     ServerAliveInterval 30
     ServerAliveCountMax 6
-%s`, sshBlockStart, alias, vmName, dnsSuffix, keyPath, nullDeviceFor(runtime.GOOS), sshBlockEnd)
+%s`, sshBlockStart, alias, dialHost, keyPath, nullDeviceFor(runtime.GOOS), sshBlockEnd)
 }
 
 // SSHOneLiner is the connection one-liner printed by vm ssh/banner.
-// dnsSuffix is the provider's management DNS suffix. Keepalives match
-// RenderSSHBlock (stateful ACL idle timeout).
-func SSHOneLiner(keyPath, vmName, dnsSuffix string) string {
-	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=%s -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@%s%s`,
-		keyPath, nullDeviceFor(runtime.GOOS), vmName, dnsSuffix)
+// dialHost is the exact dial target the caller resolved (mgmt IP
+// preferred; the DNS-suffix name only as the resolution fallback).
+// Keepalives match RenderSSHBlock (stateful ACL idle timeout).
+func SSHOneLiner(dialHost, keyPath string) string {
+	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=%s -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@%s`,
+		keyPath, nullDeviceFor(runtime.GOOS), dialHost)
 }
 
 // UpsertSSHBlock idempotently writes the marker block into ~/.ssh/config:
