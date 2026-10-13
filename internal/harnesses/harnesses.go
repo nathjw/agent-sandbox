@@ -92,7 +92,8 @@ func (m *Manifest) RenderHealth(port int) string {
 }
 
 // RenderUnit renders the systemd system unit for the harness. unitName
-// names the pushed unit file (asb-dsh-web.service for dsh); the unit text
+// names the pushed unit file (asb-harness-<name>.service, caller-supplied);
+// the unit text
 // itself never references its own name — the filename carries it — so the
 // parameter exists to keep the caller's target explicit. The service runs
 // as the agent user under a login bash so user-added ~/.profile env still

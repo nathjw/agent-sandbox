@@ -2,6 +2,7 @@ package app
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -9,19 +10,31 @@ import (
 )
 
 // The dial target must be the RESOLVED host — the
-// resolver hit → the KVP mgmt IP (seedless clones never register
-// .mshome.net, and the template clone shares the baked host key, so dialing
-// the DNS name there handshakes the WRONG VM); resolver nil/miss/error → the
-// .mshome.net DNS name (template builds, where the hostname IS the VM name).
+// resolver hit → the provider-reported mgmt IP (seedless clones never
+// register the provider DNS name, and the template clone shares the baked
+// host key, so dialing the DNS name there handshakes the WRONG VM);
+// resolver nil/miss/error → the provider DNS name (template builds, where
+// the hostname IS the VM name).
 func TestDialTarget(t *testing.T) {
 	// The suffix comes from the process-cached dnsSuffix() (the provider's
-	// DNSDomain) — pin the override so the expectation is deterministic
-	// regardless of the ambient ASB_PROVIDER.
-	t.Setenv("ASB_PROVIDER", "hyperv")
-	// resolver nil → DNS name
+	// DNSDomain) — pin the override to THIS host's backend so the
+	// expectation is deterministic regardless of the ambient ASB_PROVIDER
+	// (the other provider is unconstructable here and dnsSuffix would
+	// return ""). The suffix is a provider fact: Hyper-V dials the
+	// .mshome.net name; libvirt has NO management suffix (IP-only) and
+	// dials the bare VM name.
+	wantSuffix := ""
+	if runtime.GOOS == "windows" {
+		t.Setenv("ASB_PROVIDER", "hyperv")
+		wantSuffix = ".mshome.net"
+	} else {
+		t.Setenv("ASB_PROVIDER", "libvirt")
+	}
+	// resolver nil → provider DNS name (bare VM name when the provider
+	// carries no suffix)
 	g := &GuestAdapter{VMName: "asb-sbx-x"}
 	host, addr := g.dialTarget("asb-sbx-x")
-	if host != "asb-sbx-x.mshome.net" || addr != "asb-sbx-x.mshome.net:22" {
+	if host != "asb-sbx-x"+wantSuffix || addr != "asb-sbx-x"+wantSuffix+":22" {
 		t.Errorf("resolver nil: host=%q addr=%q", host, addr)
 	}
 	// resolver hit → the IP
@@ -30,16 +43,16 @@ func TestDialTarget(t *testing.T) {
 	if host != "10.42.3.7" || addr != "10.42.3.7:22" {
 		t.Errorf("resolver hit: host=%q addr=%q, want the IP", host, addr)
 	}
-	// resolver miss (empty IP) → DNS name
+	// resolver miss (empty IP) → provider DNS name
 	ge := &GuestAdapter{ResolveIP: func(string) (string, error) { return "", nil }}
 	host, _ = ge.dialTarget("asb-sbx-x")
-	if host != "asb-sbx-x.mshome.net" {
+	if host != "asb-sbx-x"+wantSuffix {
 		t.Errorf("resolver empty: host=%q, want the DNS name", host)
 	}
-	// resolver error → DNS name
+	// resolver error → provider DNS name
 	gerr := &GuestAdapter{ResolveIP: func(string) (string, error) { return "", errDialTargetFake }}
 	host, _ = gerr.dialTarget("asb-sbx-x")
-	if host != "asb-sbx-x.mshome.net" {
+	if host != "asb-sbx-x"+wantSuffix {
 		t.Errorf("resolver error: host=%q, want the DNS name", host)
 	}
 }

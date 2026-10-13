@@ -180,9 +180,11 @@ func TestHostOSVerbMarking(t *testing.T) {
 		}
 	}
 
-	other := runtime.GOOS
-	if other == "windows" {
-		other = "linux"
+	// A true two-way swap: "other" must differ from THIS host on BOTH
+	// platforms (the asymmetric flip left "other" == GOOS on linux).
+	other := "linux"
+	if runtime.GOOS == "linux" {
+		other = "windows"
 	}
 	leafOther := &cobra.Command{Use: "diag", Annotations: map[string]string{"hostos": other}}
 	if !hostOSUnsupported(leafOther) {
