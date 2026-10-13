@@ -46,7 +46,8 @@ func main() {
 		GatewayIP:     "10.42.0.1",
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      "C:\\Code\\demo",
-		SSHLine:       "ssh -i C:\\Users\\x\\.asb\\ssh\\id_ed25519 -o StrictHostKeyChecking=no agent@10.42.0.10",
+		SSHUserHost:   "agent@10.42.0.10",
+		SSHKeyPath:    `C:\Users\x\.asb\ssh\id_ed25519`,
 		NextCmds: []string{
 			"asb run demo-01            (launch the workspace agent)",
 			"asb run demo-01 -- -c      (forward args to the agent)",

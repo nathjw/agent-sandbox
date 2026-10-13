@@ -242,7 +242,7 @@ func loadKey(env *app.Env) []byte {
 
 // printBanner renders the create completion banner (exact layout on
 // plain output; lipgloss panel on a color tty). dialHost is the
-// pre-resolved ssh dial target (mgmt IP; name fallback) for the SSHLine.
+// pre-resolved ssh dial target (mgmt IP; name fallback) for the ssh row.
 func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath, dialHost string) {
 	if st == nil || st.VMS == nil {
 		return
@@ -267,7 +267,8 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath, dialH
 		GatewayIP:     st.VMS.Gateway.IP,
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      hostLine,
-		SSHLine:       guest.SSHOneLiner(dialHost, keyPath),
+		SSHUserHost:   "agent@" + dialHost,
+		SSHKeyPath:    keyPath,
 		NextCmds:      next,
 	})
 }

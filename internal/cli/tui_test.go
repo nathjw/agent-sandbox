@@ -147,7 +147,8 @@ func TestRenderBannerPlain(t *testing.T) {
 		GatewayIP:     "10.42.0.1",
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      "C:\\Code\\demo",
-		SSHLine:       "ssh -i key agent@asb-sbx-demo.mshome.net",
+		SSHUserHost:   "agent@asb-sbx-demo.mshome.net",
+		SSHKeyPath:    "C:\\Users\\n\\.asb\\ssh\\id_ed25519",
 		NextCmds:      []string{"asb run demo", "asb code demo"},
 	}, true)
 	for _, want := range []string{
@@ -157,7 +158,9 @@ func TestRenderBannerPlain(t *testing.T) {
 		"  profile      default",
 		"  workspace    default → /data/workspace/default  (agent: claude)",
 		"               host: C:\\Code\\demo",
-		"  ssh          ssh -i key agent@asb-sbx-demo.mshome.net",
+		"  ssh          agent@asb-sbx-demo.mshome.net",
+		"               key: C:\\Users\\n\\.asb\\ssh\\id_ed25519",
+		"               full command: asb ssh demo  (config block + one-liner)",
 		"  next         asb run demo",
 		"               asb code demo",
 	} {

@@ -22,8 +22,13 @@ type BannerData struct {
 	GatewayIP     string
 	WorkspacePath string // "/data/workspace/default"
 	HostPath      string // "-" when none
-	SSHLine       string
-	NextCmds      []string // e.g. "asb run <id>   (launch the workspace agent)"
+	// SSHUserHost/SSHKeyPath are the banner-visible essentials
+	// ("agent@<dial-host>" + the CLI-managed key). The full one-liner is
+	// ~150 chars — it wraps small consoles into unreadability — so the
+	// banner points at `asb ssh <id>` (config block + one-liner) instead.
+	SSHUserHost string
+	SSHKeyPath  string
+	NextCmds    []string // e.g. "asb run <id>   (launch the workspace agent)"
 }
 
 // RenderBanner renders the create-completion banner. plain=true emits
@@ -37,7 +42,9 @@ func RenderBanner(d BannerData, plain bool) string {
 		fmt.Fprintf(&b, "  profile      %s\n", d.Profile)
 		fmt.Fprintf(&b, "  workspace    default → %s  (agent: %s)\n", d.WorkspacePath, d.Agent)
 		fmt.Fprintf(&b, "               host: %s\n", d.HostPath)
-		fmt.Fprintf(&b, "  ssh          %s\n", d.SSHLine)
+		fmt.Fprintf(&b, "  ssh          %s\n", d.SSHUserHost)
+		fmt.Fprintf(&b, "               key: %s\n", d.SSHKeyPath)
+		fmt.Fprintf(&b, "               full command: asb ssh %s  (config block + one-liner)\n", d.ID)
 		for i, cmd := range d.NextCmds {
 			if i == 0 {
 				fmt.Fprintf(&b, "  next         %s\n", cmd)
@@ -65,7 +72,9 @@ func RenderBanner(d BannerData, plain bool) string {
 		row("gateway vm", fmt.Sprintf("%s  %s  Running", d.GatewayVM, d.GatewayIP)),
 		row("workspace", fmt.Sprintf("default → %s  (agent: %s)", d.WorkspacePath, d.Agent)),
 		row("", "host: "+d.HostPath),
-		row("ssh", d.SSHLine),
+		row("ssh", d.SSHUserHost),
+		row("", "key: "+d.SSHKeyPath),
+		row("", fmt.Sprintf("full command: asb ssh %s  (config block + one-liner)", d.ID)),
 	}
 	for i, cmd := range d.NextCmds {
 		if i == 0 {
