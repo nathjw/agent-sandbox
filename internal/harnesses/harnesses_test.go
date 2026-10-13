@@ -79,8 +79,18 @@ func TestValidateFailures(t *testing.T) {
 	root := t.TempDir()
 	for _, c := range cases {
 		writeHarness(t, root, c.name, c.manifest)
-		if _, _, err := Load(root, c.name); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v", c.name, err)
+		_, _, err := Load(root, c.name)
+		if err == nil {
+			t.Errorf("%s: expected error containing %q", c.name, c.want)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	// the valid port boundaries pass: the full 1..65535 range is accepted
+	for _, port := range []int{1, 65535} {
+		m := &Manifest{Name: "x", Serve: "s --port {port}", Health: "h", Port: port}
+		if err := m.Validate(); err != nil {
+			t.Errorf("boundary port %d must pass validation: %v", port, err)
 		}
 	}
 }
@@ -106,6 +116,23 @@ func TestRenderPortTokens(t *testing.T) {
 	m = &Manifest{Serve: "run {port} --log {port}.log --state {port}.state"}
 	if got := m.RenderServe(42); got != "run 42 --log 42.log --state 42.state" {
 		t.Errorf("RenderServe multiple: %q", got)
+	}
+	// any integer port substitutes verbatim — 0 and the 1..65535 bounds
+	// included (Validate rejects out-of-range ports; the renderer is
+	// value-agnostic), and a token followed by alphanumerics is not
+	// partially replaced
+	m = &Manifest{Serve: "svc --port {port}", Health: "curl 127.0.0.1:{port}/x{port}"}
+	if got := m.RenderServe(0); got != "svc --port 0" {
+		t.Errorf("RenderServe port 0: %q", got)
+	}
+	if got := m.RenderHealth(0); got != "curl 127.0.0.1:0/x0" {
+		t.Errorf("RenderHealth port 0: %q", got)
+	}
+	if got := m.RenderServe(65535); got != "svc --port 65535" {
+		t.Errorf("RenderServe port 65535: %q", got)
+	}
+	if got := m.RenderHealth(65535); got != "curl 127.0.0.1:65535/x65535" {
+		t.Errorf("RenderHealth port 65535: %q", got)
 	}
 }
 
