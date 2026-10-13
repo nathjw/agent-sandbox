@@ -31,7 +31,10 @@ type DeleteOptions struct {
 // DeleteSandbox implements vm delete: teardown-sandbox.ps1 (both VMs +
 // private vSwitch) + CLI-side clone VHDX deletion (template-parent guard);
 // PRESERVE state.json/CA/secrets/workspace VHDX by default; --forget deletes
-// state.json + CA + sandbox secrets; prune the ssh config block.
+// state.json + CA + sandbox secrets — and honors --delete-disk with the same
+// live-attached refusal + removal as the default path (the workspace disk
+// must not survive an explicit --delete-disk just because --forget was also
+// set); prune the ssh config block.
 func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions) error {
 	// Defensive last-line guard: an empty id makes EVERY path
 	// below resolve to the state root itself — SandboxDir/CADir/secrets/<id>
@@ -96,6 +99,49 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		vmfactory.SweepAfterDelete(ctx, f)
 	}
 	if opts.Forget {
+		// --delete-disk is honored here too: it used to be skipped (this
+		// branch returned before the delete-disk block below), so an explicit
+		// --delete-disk silently left the workspace disk behind. Same
+		// semantics as the default path, and BOTH steps run BEFORE the state
+		// removals: a live-attached refusal or a disk-remove failure must
+		// leave the sandbox fully intact — validating after the RemoveAlls
+		// would half-forget the sandbox (state gone, disk still attached).
+		// The check sits after the teardown block for the same reason the
+		// default path's does: pre-teardown the VM is always live, so an
+		// earlier check would refuse every normal delete. The workspace disk
+		// never rides SandboxDir on any layout (it lives in
+		// DiskRoot/workspaces/<id>.vhdx on both platforms — only the CLONE
+		// disks ride sandboxes/<id>, sharing the dir with state.json on
+		// Windows where DiskRoot == StateRoot), so the RemoveAlls below can
+		// never preempt this check.
+		if opts.DeleteDisk {
+			if st != nil && st.VMS != nil {
+				// refuses if attached to a live VM; orphan check by name —
+				// identical to the default path (after a --force-swallowed
+				// teardown failure the VM may still exist). Fails the WHOLE
+				// verb: nothing is forgotten while the disk is attached.
+				if ok, _ := svc.VMExists(ctx, st.VMS.Sandbox.Name); ok {
+					return fmt.Errorf("workspace disk is attached to a live VM; stop the sandbox first")
+				}
+			}
+			// st == nil is the ordinary --forget-orphan case: there is no
+			// recorded path, but the disk has exactly one possible location
+			// per resolved env — DiskRoot/workspaces/<id>.vhdx, the path
+			// create writes and records (WorkspaceVHDX under the resolved
+			// DiskRoot: explicit ASB_DISK_ROOT, else the platform default).
+			// The derived path matches whenever delete resolves the disk
+			// root the same way create did; a changed ASB_DISK_ROOT in
+			// between is unrecoverable for an orphan (nothing recorded) and
+			// degrades to the IsNotExist-tolerant no-op. With state present
+			// the RECORDED path is authoritative, as on the default path.
+			wsPath := env.WorkspaceVHDX(id)
+			if st != nil && st.WorkspaceDisk != nil {
+				wsPath = st.WorkspaceDisk.Path
+			}
+			if err := os.Remove(wsPath); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 		// delete state.json + CA + sandbox secrets. RemoveAll failures
 		// must not be silent (the operator must learn when files remain on disk).
 		for _, dir := range []string{env.SandboxDir(id), env.CADir(id), filepath.Join(env.StateRoot, "secrets", id)} {
