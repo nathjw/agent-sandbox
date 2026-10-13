@@ -1,5 +1,5 @@
-// T3a network tests (plan §3 topology + the §4 EnsureNetwork/
-// ReconcileHostNetwork/GetVMIP/GetNicMAC rows). The XML is authored by the
+// Network tests (the three-plane topology + the EnsureNetwork/
+// ReconcileHostNetwork/GetVMIP/GetNicMAC contracts). The XML is authored by the
 // pure builders and asserted by UNMARSHALLING through libvirtxml (the
 // create_test.go discipline — no string matching on markup). The ensure
 // idempotency matrix, GetVMIP and GetNicMAC run against the stub virsh
@@ -19,7 +19,7 @@ import (
 	"libvirt.org/go/libvirtxml"
 )
 
-// testPlan is the create pipeline's plan (§3 addressing: priv 10.42.N.0/24
+// testPlan is the create pipeline's plan (the topology: priv 10.42.N.0/24
 // never enters the network definitions — it rides the netplan push; egress
 // 192.168.64.0/24 with the host at .1).
 func testPlan() virt.NetworkPlan {
@@ -65,7 +65,7 @@ const (
 </network>
 `
 
-	// A hand-defined gateway (§4 GetNicMAC row: XML wins over the
+	// A hand-defined gateway (GetNicMAC's XML precedence: XML wins over the
 	// derivation for pre-existing domains) — the mgmt/priv/egress NICs with
 	// MACs that are NOT our deterministic forms.
 	gwDumpXML = `<domain type='kvm'>
@@ -118,10 +118,10 @@ func mustEgressXML(t *testing.T, plan virt.NetworkPlan) string {
 	return xml
 }
 
-// ---- XML authors (§3 golden shapes) ----
+// ---- XML authors (golden shapes) ----
 
-// The private network is the §3 ISOLATED plane: NO <forward>, NO <ip>, NO
-// dhcp — the host has no presence on the sandbox private net (I2).
+// The private network is the ISOLATED plane: NO <forward>, NO <ip>, NO
+// dhcp — the host has no presence on the sandbox private net.
 func TestPrivNetworkXMLIsolated(t *testing.T) {
 	n := unmarshalNet(t, mustPrivXML(t, "asb-priv-7"))
 	if n.Name != "asb-priv-7" {
@@ -138,7 +138,7 @@ func TestPrivNetworkXMLIsolated(t *testing.T) {
 	}
 }
 
-// The mgmt network is the §3 NAT+DHCP plane: forward nat, host .1 via the
+// The mgmt network is the NAT+DHCP plane: forward nat, host .1 via the
 // definition, DHCP .128–.254 — and deliberately NO <domain> (DNSDomain()
 // is "" on libvirt: an IP-only contract, no name-fallback channel).
 func TestMgmtNetworkXML(t *testing.T) {
@@ -477,7 +477,7 @@ func TestParseNetInfo(t *testing.T) {
 
 // networkPolicyChanged: uuid/bridge/mac are housekeeping, not policy;
 // forward/ip/dhcp changes (incl. a hand-added forward on the isolated net —
-// an I2 break) ARE drift.
+// an isolation break) ARE drift.
 func TestNetworkPolicyChanged(t *testing.T) {
 	want := unmarshalNet(t, mustMgmtNetworkXML())
 	if networkPolicyChanged(want, unmarshalNet(t, mgmtDumpXML)) {
@@ -642,7 +642,7 @@ func TestReconcileHostNetworkRepairsDrift(t *testing.T) {
 	}
 }
 
-// ---- GetVMIP (§4 row: lease file, domifaddr fallback) ----
+// ---- GetVMIP (lease file, domifaddr fallback) ----
 
 func writeLeaseFile(t *testing.T, entries ...string) {
 	t.Helper()
@@ -659,7 +659,7 @@ func writeLeaseFile(t *testing.T, entries ...string) {
 
 // Lease hit: the lease leg is ONE net-dumpxml (the bridge-keyed .status
 // lookup; the stub serves no body, so the LEGACY <net>.leases fixture
-// resolves) — exactly domstate + net-dumpxml, never domifaddr (the §4
+// resolves) — exactly domstate + net-dumpxml, never domifaddr (the
 // hot-path discipline).
 func TestGetVMIPLeaseHit(t *testing.T) {
 	s := stubService(t)
@@ -838,7 +838,7 @@ func TestDomifAddrIPParsing(t *testing.T) {
 	}
 }
 
-// ---- GetNicMAC (§4 row: deterministic assignment, XML precedence) ----
+// ---- GetNicMAC (deterministic assignment, XML precedence) ----
 
 func TestRoleForNetwork(t *testing.T) {
 	cases := map[string]int{

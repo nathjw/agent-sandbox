@@ -1,7 +1,7 @@
-// VM creation (§4 CreateVM row): the qcow2 overlay + the domain XML + the
-// define/start/wait sequence. This is the T1 load-bearing surface — the
+// VM creation: the qcow2 overlay + the domain XML + the
+// define/start/wait sequence. This is the load-bearing surface — the
 // deterministic MACs authored here are what SnapshotVMs, the netplan push
-// (§04 MAC-matched) and clean-traffic anti-spoof (§3) all key off.
+// (MAC-matched) and clean-traffic anti-spoof all key off.
 package libvirt
 
 import (
@@ -17,7 +17,7 @@ import (
 	"libvirt.org/go/libvirtxml"
 )
 
-// CreateVM materialises ONE VM per spec (§4 CreateVM row):
+// CreateVM materialises ONE VM per spec:
 //
 //  1. grow-only guard: `qemu-img info --output=json` the SourceDisk and
 //     refuse spec.SourceDiskSize < the parent's virtual size (create-vm.ps1's
@@ -25,13 +25,13 @@ import (
 //     here there is no script, so the guard IS this function);
 //  2. `qemu-img create -f qcow2 -b <SourceDisk> -F qcow2 <DiskPath> <size>`
 //     — the ms-scale clone overlay; the backing path is recorded in the
-//     qcow2, so the parent must stay read-only + path-stable (§9.6);
+//     qcow2, so the parent must stay read-only + path-stable;
 //  3. author the domain XML (buildDomainXML) → `virsh define <file>` →
 //     `virsh start` → poll domstate running within spec.StartTimeout
-//     (0 → the 300 s §constants budget).
+//     (0 → the 300 s default budget).
 //
-// Called ONCE per VM — deliberately NO existence guard (§vm-factory
-// contract, create-vm.ps1 note): a name collision means the caller's state
+// Called ONCE per VM — deliberately NO existence guard
+// (create-vm.ps1 parity): a name collision means the caller's state
 // is wrong, and `virsh define` fails loudly on the duplicate name; that
 // error propagates verbatim.
 //
@@ -93,8 +93,8 @@ type qemuImgInfoVM struct {
 }
 
 // guardGrowOnly refuses a clone smaller than its parent's virtual size —
-// create-vm.ps1's text and semantics ("Disks are grow-only", the P1 review
-// fix keeps the guard in the backend). A qemu-img failure here is loud:
+// create-vm.ps1's text and semantics ("Disks are grow-only", the guard stays
+// in the backend). A qemu-img failure here is loud:
 // an unreadable parent must never produce a silently-wrong overlay.
 func (s *Service) guardGrowOnly(ctx context.Context, spec virt.VMSpec) error {
 	out, err := s.qemuImg(ctx, "info", "--output=json", spec.SourceDisk)
@@ -137,10 +137,10 @@ func (s *Service) define(ctx context.Context, name, xml string) error {
 	return nil
 }
 
-// buildDomainXML authors the §4 CreateVM domain with go/libvirtxml:
+// buildDomainXML authors the CreateVM domain with go/libvirtxml:
 //
-//   - type kvm, q35 machine, BIOS/SeaBIOS boot (no <loader>/<nvram> — §2
-//     boot-firmware row: cloud images boot fine, no Secure Boot to disable);
+//   - type kvm, q35 machine, BIOS/SeaBIOS boot (no <loader>/<nvram> —
+//     cloud images boot fine, no Secure Boot to disable);
 //   - FIXED memory (spec.MemoryBytes bytes, unit=b) + vcpus — "what you set
 //     is what the VM gets" (dynamic memory off is the libvirt default);
 //   - <cpu mode='host-passthrough'/>: libvirt's default model is qemu64 — a
@@ -148,10 +148,10 @@ func (s *Service) define(ctx context.Context, name, xml string) error {
 //     static binaries (bun/claude installer) BUSY-SPIN. The Hyper-V backend
 //     exposes host CPU features by construction; host-passthrough is the
 //     libvirt parity (local VMs — no live-migration portability concern);
-//   - <on_reboot>restart</on_reboot> (§4 row);
+//   - <on_reboot>restart</on_reboot>;
 //   - the system disk = spec.DiskPath on virtio (target vda);
 //   - the seed ISO as a SATA cdrom (target sda) iff spec.SeedISO != ""
-//     (template build vs seedless clone dispatch, §vm-factory);
+//     (template build vs seedless clone dispatch);
 //   - NICs from spec.NICs IN ORDER with deterministic MACs (role index =
 //     slice index) and the virtio model — plus the ethN GUEST naming scheme
 //     via the cloud-init libvirt fragments (net.ifnames=0 baked into grub at
@@ -163,7 +163,7 @@ func (s *Service) define(ctx context.Context, name, xml string) error {
 //     agent has nothing to open and the finalize-template assertion
 //     (GuestAgentPackage) fails with systemctl's exit 3 (inactive);
 //   - NOTHING else: no spice graphics, no USB controller/redirection, no
-//     tablet — §9.7 (unused devices are QEMU CVE surface) and the §4 row.
+//     tablet — unused devices are QEMU CVE surface.
 func buildDomainXML(spec virt.VMSpec) (string, error) {
 	disks := []libvirtxml.DomainDisk{{
 		Device: "disk",
@@ -234,15 +234,15 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 	return xml, nil
 }
 
-// deterministicMAC derives the load-bearing stable MAC (§4 GetNicMAC row:
-// "we assign MACs at clone time (deterministic 52:54:00:<hash>)"): three
+// deterministicMAC derives the load-bearing stable MAC:
+// three
 // bytes of FNV-1a over (VM name, 0x00 separator, NIC role index as
 // big-endian u16), rendered 52:54:00:xx:xx:xx. The same name+role ALWAYS
 // yields the same MAC, which is why:
 //
 //   - SnapshotVMs is spawn-free: name → MAC → asb-mgmt lease line;
-//   - the netplan push (§04) MAC-matches the NICs it configures;
-//   - clean-traffic anti-spoof can pin the MAC in domain XML (§3).
+//   - the netplan push MAC-matches the NICs it configures;
+//   - clean-traffic anti-spoof can pin the MAC in domain XML.
 //
 // The 52:54:00 prefix is QEMU's conventional unicast + locally-administered
 // OUI (0x52: I/G bit clear, U/L bit set). Role index = index in spec.NICs

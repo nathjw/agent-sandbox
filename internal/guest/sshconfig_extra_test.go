@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// RenderSSHBlock pins the security-relevant options (§04): known-hosts
+// RenderSSHBlock pins the security-relevant options: known-hosts
 // checking off (seedless clones keep a template hostname), the agent user,
 // and the identity file.
 func TestRenderSSHBlockSecurityPins(t *testing.T) {

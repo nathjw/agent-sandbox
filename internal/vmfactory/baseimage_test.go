@@ -25,10 +25,10 @@ func TestParseSHA256Sums(t *testing.T) {
 	}
 }
 
-// TestDownloadCompletePartPromoted pins the 2026-10-05 download loop: a part
+// TestDownloadCompletePartPromoted pins the download loop: a part
 // whose size already equals the remote must be detected via the 416 + HEAD
-// arbitration and PROMOTED — never deleted or re-downloaded (the first cut
-// deleted the finished 596 MiB part and restarted the fetch forever).
+// arbitration and PROMOTED — never deleted or re-downloaded (deleting the
+// finished 596 MiB part and restarting would loop forever).
 func TestDownloadCompletePartPromoted(t *testing.T) {
 	body := []byte("0123456789abcdef")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,4 @@
-// Package guest: the SSH/SFTP guest channel (ASB-SPEC §09). In-process
+// Package guest: the SSH/SFTP guest channel. In-process
 // x/crypto/ssh + pkg/sftp for captured execs and transfers; the four
 // invocation shapes as pure builders; POSIX single-quote; staged push/pull.
 package guest
@@ -57,12 +57,12 @@ func DirectAgentArgs(inner string) []string {
 }
 
 // POSIXSingleQuote: ' + value with ' → '\” + ' (guest-shell strings;
-// distinct from the PowerShell-boundary escaper in §cli).
+// distinct from the PowerShell-boundary escaper).
 func POSIXSingleQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }
 
-// ProxyAwarePrefix composes the proxy-aware exec wrapper env prefix (§09):
+// ProxyAwarePrefix composes the proxy-aware exec wrapper env prefix:
 // proxy at the gateway in BOTH env cases (curl honors `http_proxy` only in
 // lowercase — uppercase HTTP_PROXY is ignored for http:// URLs, a CGI-security
 // measure; other tools read one case or the other), fixed NO_PROXY both cases,
@@ -79,7 +79,7 @@ func ProxyAwareAgentCommand(gatewayIP, inner string) []string {
 	return DirectAgentArgs(ProxyAwarePrefix(gatewayIP) + " " + inner)
 }
 
-// GuestCommandTimeoutError is the typed timeout (§09: named VM + duration;
+// GuestCommandTimeoutError is the typed timeout (named VM + duration;
 // never a raw cancel).
 type GuestCommandTimeoutError struct {
 	VM       string
@@ -91,7 +91,7 @@ func (e *GuestCommandTimeoutError) Error() string {
 }
 
 // HashPayload is a stable content fingerprint for push dedup/logging
-// (fingerprint-only logging, §host-layout).
+// (fingerprint-only logging).
 func HashPayload(b []byte) string {
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("len=%d sha256_8=%x", len(b), sum[:8])

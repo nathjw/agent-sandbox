@@ -13,7 +13,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// writeFileAtomic: target rewritten, no tmp leftover (§host-layout — the
+// writeFileAtomic: target rewritten, no tmp leftover (the
 // host private key / ssh config are the only copies; a truncate-then-write
 // crash would destroy them).
 func TestWriteFileAtomic(t *testing.T) {
@@ -89,7 +89,7 @@ func TestMigrateToOpenSSHFormat(t *testing.T) {
 	}
 }
 
-// Upsert/Prune rewrite ~/.ssh/config atomically (§09): neighbors survive,
+// Upsert/Prune rewrite ~/.ssh/config atomically: neighbors survive,
 // no tmp file is left behind.
 func TestUpsertPruneSSHBlockAtomic(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config")

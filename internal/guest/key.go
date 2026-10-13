@@ -15,7 +15,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// HostKeyPaths is the CLI-managed key pair (§constants: ~/.asb/ssh/id_ed25519,
+// HostKeyPaths is the CLI-managed key pair (~/.asb/ssh/id_ed25519,
 // ed25519 ONLY for the template token; pre-existing ~/.ssh keys may be used
 // for connections but NEVER for the template token).
 type HostKeyPaths struct {
@@ -107,7 +107,7 @@ func migrateToOpenSSHFormat(privPath string) error {
 	if err != nil {
 		return err
 	}
-	// atomic rewrite (§host-layout): the host private key is the ONLY copy —
+	// atomic rewrite: the host private key is the ONLY copy —
 	// a truncate-then-write crash mid-write would destroy it and make every
 	// existing VM pair unreachable. tmp (0600) + rename instead.
 	return writeFileAtomic(privPath, pemEncode(block), 0o600)
@@ -196,7 +196,7 @@ func LoadHostPrivateKey(paths HostKeyPaths) ([]byte, error) {
 }
 
 // ReadHostPublicKey returns the .pub body (one line, no comment) for the
-// template substitution token (§06).
+// template substitution token.
 func ReadHostPublicKey(paths HostKeyPaths) (string, error) {
 	raw, err := os.ReadFile(paths.PublicKey)
 	if err != nil {

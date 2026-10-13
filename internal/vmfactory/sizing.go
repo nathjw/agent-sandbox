@@ -1,5 +1,5 @@
 // Package vmfactory: base image acquisition, template build, clone creation,
-// sizing (ASB-SPEC §vm-factory).
+// and sizing.
 package vmfactory
 
 import (
@@ -8,14 +8,14 @@ import (
 	"strings"
 )
 
-// Template baselines (§constants VM defaults).
+// Template baselines (VM defaults).
 const (
 	TemplateSandboxDiskBytes = 15 << 30 // 15 GiB grow-only baseline
 	TemplateGatewayDiskBytes = 8 << 30
 	TemplateMemoryBytes      = 2 << 30
 	TemplateCPUs             = 2
 
-	// Gateway clone sizing (§10 clone step): the gateway needs more than the
+	// Gateway clone sizing: the gateway needs more than the
 	// template-build baseline — ssl_bump minting under parallel restores and
 	// the readiness window both starve on 2 vCPU / 2 GiB.
 	TemplateGatewayMemoryBytes = 4 << 30
@@ -27,7 +27,7 @@ const (
 	DefaultSandboxDiskBytes       = 50 << 30
 )
 
-// ParseSize implements the §constants size-string grammar: trailing
+// ParseSize implements the size-string grammar: trailing
 // K/M/G/T (case-insensitive) → IEC binary; bare integer = bytes; numeric ≤ 0
 // or non-integer → invalid.
 func ParseSize(s string) (int64, error) {
@@ -85,7 +85,7 @@ func ParseSize(s string) (int64, error) {
 }
 
 // ResolveSizing resolves the create sizing from flags + persisted state
-// (§create-pipeline preflight 7 + §21: absent flags → persisted values;
+// (absent flags → persisted values;
 // explicit flags override; grow-only vs the 15G template baseline).
 func ResolveSizing(cpusFlag int64, memFlag, diskFlag string, persisted *Sizing) (Sizing, error) {
 	out := Sizing{
@@ -133,7 +133,7 @@ func ResolveSizing(cpusFlag int64, memFlag, diskFlag string, persisted *Sizing) 
 }
 
 // ResolveWorkspaceDiskSize resolves --workspace-disk; unparseable falls back
-// to the 50 GiB default and never blocks create (§constants grammar note).
+// to the 50 GiB default and never blocks create.
 func ResolveWorkspaceDiskSize(flag string) int64 {
 	if flag == "" {
 		return DefaultWorkspaceDiskSizeBytes

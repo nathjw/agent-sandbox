@@ -1,4 +1,4 @@
-// Template-artefact lifecycle (§vm-factory template build + §15 delete):
+// Template-artefact lifecycle (template build + delete):
 // one reusable sweep so rebuilds and sandbox deletions leave no orphans.
 package vmfactory
 
@@ -21,7 +21,7 @@ import (
 // practice and such a clone has no template lineage at all.
 //
 // Implementation rides ONE provider query over ALL sandboxes (spawn
-// cost dominates; §warm-run batching — hyperv.DiskInfo batches every
+// cost dominates; batching — hyperv.DiskInfo batches every
 // Get-VHD into one pwsh spawn). Per-item failures are silenced: a
 // missing/detached clone VHDX is absent from the result and must not fail
 // the whole batch.
@@ -62,7 +62,7 @@ func referencedTemplateVhdxs(ctx context.Context, b *Builder) (map[string]bool, 
 	return refs, nil
 }
 
-// SweepTemplates is the reusable template-artefact cleanup (§vm-factory):
+// SweepTemplates is the reusable template-artefact cleanup:
 // called after a NEW template build and after every sandbox delete so both
 // paths converge on one rule —
 //
@@ -74,19 +74,15 @@ func referencedTemplateVhdxs(ctx context.Context, b *Builder) (map[string]bool, 
 // bi is the CALLER's build-info view — the authority for "current". This
 // matters mid-build: Build mutates its in-memory bi per template but only
 // SAVES at the end, so a sweep that re-loads from disk mid-build sees the
-// STALE names and deletes the just-built templates as "orphans" (the
-// 2026-10-09 field failure: `asb build --force` left build-info pointing at
-// a fresh pair the mid-build sweep had already removed). Build passes its
-// in-memory bi; callers without one pass nil → load from disk.
+// STALE names and deletes the just-built templates as "orphans". Build
+// passes its in-memory bi; callers without one pass nil → load from disk.
 //
-// This replaces the build-time pointer-only delete (a single point of
-// failure: build-info loss orphaned the old pair forever) and leaves existing
-// sandboxes intact — a superseded template whose clones still exist is kept
-// until the last referencing sandbox is deleted.
+// The sweep keeps existing sandboxes intact — a superseded template whose
+// clones still exist is kept until the last referencing sandbox is deleted.
 //
 // Fail-safe direction: if the clone-parent scan cannot run (Hyper-V down,
 // pwsh spawn failed), the sweep aborts WITHOUT deleting anything rather than
-// risk removing a parent in use (§22 fail-safe over fail-fast for cleanup).
+// risk removing a parent in use (fail-safe over fail-fast for cleanup).
 func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error {
 	if bi == nil {
 		var err error
@@ -171,7 +167,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 			}
 		} else {
 			// seed ISO follows its VM: keep only for a CURRENT template
-			// (§03 3i debug aid); a superseded-but-protected template's ISO
+			// (a debug aid); a superseded-but-protected template's ISO
 			// goes too — the VM/VHDX pair is what must survive, the ISO has
 			// no runtime role after provisioning.
 			liveName := strings.TrimSuffix(name, "-seed.iso")
@@ -184,7 +180,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 	return nil
 }
 
-// SweepAfterDelete re-runs the sweep after a sandbox delete (§15): the
+// SweepAfterDelete re-runs the sweep after a sandbox delete: the
 // deleted sandbox may have been the LAST referencer of a superseded template;
 // the stale pair is now removable. Best-effort by design: a cleanup failure
 // must never fail the delete (the next build/start sweep re-attempts).

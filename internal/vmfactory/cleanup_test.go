@@ -328,10 +328,10 @@ func TestSweepAfterDeleteNeverFailsTheDelete(t *testing.T) {
 }
 
 func TestSweepWithStaleBuildInfoKeepsFreshTemplates(t *testing.T) {
-	// REGRESSION (2026-10-09 field failure): the sweep used to re-load
-	// build-info FROM DISK mid-build — but Build saves build-info only at
-	// the END, so a mid-build sweep saw the OLD names as "current" and
-	// deleted the JUST-BUILT pair as orphans. The caller's in-memory bi
+	// REGRESSION GUARD: a mid-build sweep that re-loads build-info FROM DISK
+	// — but Build saves build-info only at
+	// the END, so a mid-build sweep would see the OLD names as "current" and
+	// delete the JUST-BUILT pair as orphans. The caller's in-memory bi
 	// (passed here as the post-build view) must be the authority: the fresh
 	// pair survives; the superseded pair goes only when no clone references it.
 	f := newSweepFixture(t) // no sandboxes: nothing holds the old pair

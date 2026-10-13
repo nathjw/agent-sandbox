@@ -1,4 +1,4 @@
-// T2 disk/sizing tests (service_test.go stub-runner pattern): scripted
+// Disk/sizing tests (service_test.go stub-runner pattern): scripted
 // qemu-img info JSON fixtures (relative + absolute backing, malformed),
 // argv assertions for EVERY spawn via LIBVIRT_TEST_LOG, idempotency paths
 // for EnsureWorkspaceDisk (missing file creates; already-attached no-ops;
@@ -51,7 +51,7 @@ func existingFile(t *testing.T, path string) {
 	}
 }
 
-// TestPrepareBaseDiskCopiesVerifiedBytes pins the §5 "no conversion" shape:
+// TestPrepareBaseDiskCopiesVerifiedBytes pins the "no conversion" shape:
 // a plain copy (verified bytes hash-stable), the read-only mark, and NO
 // spawn at all — the log stays empty because the stub would have logged.
 func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
@@ -143,7 +143,7 @@ func TestPrepareBaseDiskMissingSource(t *testing.T) {
 
 // TestEnsureWorkspaceDiskCreatesAndAttaches: missing file → qemu-img create
 // → dumpxml → attach-disk with the next free letter (vdb — vda is the
-// system disk create.go authors) and the exact §4 option set.
+// system disk create.go authors) and the exact option set.
 func TestEnsureWorkspaceDiskCreatesAndAttaches(t *testing.T) {
 	s := stubService(t)
 	dir := t.TempDir()
@@ -226,7 +226,7 @@ func runningDomainFixture(t *testing.T, withCdrom bool, disks ...diskPair) strin
 }
 
 // TestEnsureWorkspaceDiskHotAttachWhenRunning: a RUNNING domain gets the
-// --live leg appended to the persistent --config attach (T5: the create
+// --live leg appended to the persistent --config attach (the create
 // pipeline attaches the workspace disk to an already-started sandbox and
 // the in-guest prep runs in the SAME pipeline - a config-only attach would
 // leave the guest blind to its own data disk until reboot).
@@ -254,7 +254,7 @@ func TestEnsureWorkspaceDiskHotAttachWhenRunning(t *testing.T) {
 
 // TestEnsureWorkspaceDiskIdempotentNoOpWhenRunning: the already-attached
 // no-op holds for an ACTIVE domain too - a rerun against the running VM
-// must not re-attach (the T5 hot-attach leg never bypasses idempotency).
+// must not re-attach (the hot-attach leg never bypasses idempotency).
 func TestEnsureWorkspaceDiskIdempotentNoOpWhenRunning(t *testing.T) {
 	s := stubService(t)
 	dir := t.TempDir()
@@ -571,7 +571,7 @@ func TestDeleteCloneDiskGuard(t *testing.T) {
 	})
 }
 
-// TestApplySizingSequence pins the §4 ApplySizing shape end-to-end: the two
+// TestApplySizingSequence pins the ApplySizing shape end-to-end: the two
 // vCPU legs (maximum FIRST — the boot-count leg is refused above the
 // configured maximum, and --maximum alone would leave the boot count
 // UNTOUCHED, Bugzilla 847198), setmem with the exact bytes→KiB conversion

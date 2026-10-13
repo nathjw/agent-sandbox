@@ -1,5 +1,4 @@
-// Networks (plan §3 topology + the §4 EnsureNetwork/ReconcileHostNetwork/
-// GetVMIP/GetNicMAC rows): the three-plane stack authored as libvirt network
+// Networks (the three-plane stack): authored as libvirt network
 // XML (go/libvirtxml) and applied idempotently through virsh.
 //
 //	plane   name (source)                type
@@ -7,12 +6,11 @@
 //	mgmt    asb-mgmt (package constant)  NAT + DHCP — the IP-discovery channel
 //	egress  plan.EgressNetwork           NAT, no DHCP — the host's IP ON the
 //	                                     bridge comes from the network
-//	                                     DEFINITION (plan §4: "no NetNat
-//	                                     repair needed" — libvirt owns it)
+//	                                     DEFINITION (libvirt owns it — "no
+//	                                     NetNat repair needed")
 //	priv    plan.PrivateNetwork          ISOLATED — no <forward>, no <ip>,
 //	                                     no dhcp: the host has no presence on
-//	                                     the sandbox private net (§3,
-//	                                     reinforces I2)
+//	                                     the sandbox private net
 //
 // Drift policy: a definition that no longer matches our XML is REDEFINED —
 // with the object's UUID carried in the define XML (redefineNetwork).
@@ -27,7 +25,7 @@
 // leaves the object's autostart flag alone (it lives on the object, not the
 // def). Drift repair never destroys a live network.
 //
-// Scope (§9.10): only the plan's names + the mgmt constant are ever touched
+// Scope: only the plan's names + the mgmt constant are ever touched
 // — no unfiltered net-list, no networks outside the plan.
 package libvirt
 
@@ -42,8 +40,7 @@ import (
 	"libvirt.org/go/libvirtxml"
 )
 
-// The pinned management plane. Plan §3 gives "libvirt-managed subnet, e.g.
-// 192.168.65.0/24" — pinned here as a documented constant: host .1 rides the
+// The pinned management plane: host .1 rides the
 // network definition, DHCP .128–.254 (the lower half is left to static use).
 // The mgmt network NAME is mgmtNetworkName (service.go).
 const (
@@ -53,12 +50,11 @@ const (
 	mgmtDHCPEnd   = "192.168.65.254"
 )
 
-// privNetworkPrefix is the per-sandbox private-network name prefix (§3:
-// asb-priv-<id>) — what the GetNicMAC role mapping recognises as role 1.
+// privNetworkPrefix is the per-sandbox private-network name prefix
+// (asb-priv-<id>) — what the GetNicMAC role mapping recognises as role 1.
 const privNetworkPrefix = "asb-priv-"
 
-// EnsureNetwork creates-if-absent (and repairs) the plan's network stack
-// (§4 EnsureNetwork row):
+// EnsureNetwork creates-if-absent (and repairs) the plan's network stack:
 //
 //   - plan.PrivateNetwork — ISOLATED network: defined + STARTED for the VMs
 //     about to attach, deliberately NOT autostarted (a per-sandbox net has
@@ -68,7 +64,7 @@ const privNetworkPrefix = "asb-priv-"
 //   - plan.EgressNetwork — the NAT egress plane: defined + started +
 //     autostart ON. The host IP on the bridge (plan.HostIP) comes from the
 //     network DEFINITION itself — there is no host vNIC to carve out and no
-//     NetNat analog to repair (plan §4).
+//     NetNat analog to repair.
 //
 // Idempotency matrix per network: absent → define (+autostart) + start;
 // defined-inactive → start; defined-active → no-op; drifted (or transient)
@@ -228,7 +224,7 @@ type netInfoState struct {
 }
 
 // netStatus probes one network: nil,nil = absent (isNotFound), otherwise the
-// parsed state or a real failure. One name-scoped spawn (§9.10).
+// parsed state or a real failure. One name-scoped spawn.
 func (s *Service) netStatus(ctx context.Context, name string) (*netInfoState, error) {
 	out, err := s.runner.Run(ctx, "net-info", name)
 	if err != nil {
@@ -241,7 +237,7 @@ func (s *Service) netStatus(ctx context.Context, name string) (*netInfoState, er
 	return &st, nil
 }
 
-// parseNetInfo reads the net-info label/value pairs. Defensive (§9.8): the
+// parseNetInfo reads the net-info label/value pairs. Defensive: the
 // colon after the label is optional (wording has drifted across virsh
 // releases), unknown labels and malformed lines are skipped, yes/no is
 // case-insensitive. Missing lines simply leave the flags false.
@@ -399,7 +395,7 @@ func sameNetworkDHCP(a, b *libvirtxml.NetworkDHCP) bool {
 
 // --- XML authors (pure, golden-asserted in network_test.go) ---
 
-// buildPrivNetworkXML authors the per-sandbox ISOLATED network (§3): a bare
+// buildPrivNetworkXML authors the per-sandbox ISOLATED network: a bare
 // <network><name>…</name></network> — NO <forward>, NO <ip>, NO dhcp. The
 // host gets no presence on the sandbox private net (the Hyper-V Internal
 // vSwitch analog; the guest-side statics ride the netplan push). IPv4-only
@@ -408,11 +404,12 @@ func buildPrivNetworkXML(name string) (string, error) {
 	return marshalNetwork(&libvirtxml.Network{Name: name}, name)
 }
 
-// buildMgmtNetworkXML authors the shared NAT+DHCP management plane (§3, the
+// buildMgmtNetworkXML authors the shared NAT+DHCP management plane (the
 // Default Switch analog): forward nat, host .1 (192.168.65.1) via the
 // definition, DHCP .128–.254. Deliberately NO <domain> element: DNSDomain()
 // is "" on libvirt (IP-only per contract) and a dns domain would imply a
-// name-fallback channel that does not exist. family=ipv4 pins I11.
+// name-fallback channel that does not exist. family=ipv4 keeps the
+// definition IPv4-only.
 func buildMgmtNetworkXML() (string, error) {
 	prefix, err := cidrPrefixLen(mgmtSubnet)
 	if err != nil {
@@ -443,7 +440,7 @@ func mustMgmtNetworkXML() string {
 	return xml
 }
 
-// buildEgressNetworkXML authors the shared egress NAT plane (§3): forward
+// buildEgressNetworkXML authors the shared egress NAT plane: forward
 // nat, NO dhcp (gateway egress IPs are static via the netplan push), and the
 // host IP ON the bridge (plan.HostIP, 192.168.64.1) authored into the
 // definition — the libvirt-owned replacement for the hyperv host vNIC +
@@ -492,14 +489,14 @@ func cidrPrefixLen(cidr string) (uint, error) {
 	return uint(ones), nil
 }
 
-// --- IP + MAC resolution (§4 GetVMIP / GetNicMAC rows) ---
+// --- IP + MAC resolution (GetVMIP / GetNicMAC) ---
 
 // GetVMIP returns the management-network IPv4 (virt.Provider contract): the
 // mgmt network's DHCP lease records keyed by the DETERMINISTIC mgmt MAC
 // (deterministicMAC(name, 0) — one net-dumpxml + the lease file, the
 // spawn-free hot path; leasesForNetwork), falling back to one `virsh
-// domifaddr <name> --source lease` (§4 GetVMIP row; §9.8
-// parse-defensively). CONTRACT: a VM that exists but has no lease yet
+// domifaddr <name> --source lease` (parse
+// defensively). CONTRACT: a VM that exists but has no lease yet
 // returns ("", nil) — callers decide (VMSnapshot negative-caches an empty
 // result); a MISSING VM errors, matching GetVMState's absent ≠ unknown
 // discipline.
@@ -522,8 +519,8 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 // lease` output. The table is "Name / MAC address / Protocol / Address"
 // (libvirt's cmdDomIfAddr), where the Address column carries a CIDR suffix —
 // the source prints the address as "%s/%d" ("192.168.65.7/24", since libvirt
-// 4.6) and the Protocol column is "ipv4"/"ipv6". The parse is defensive
-// (§9.8): a row is any line whose SECOND field is a colon-carrying MAC; the
+// 4.6) and the Protocol column is "ipv4"/"ipv6". The parse is defensive:
+// a row is any line whose SECOND field is a colon-carrying MAC; the
 // address is the first following field whose PREFIX-STRIPPED form parses as
 // IPv4 (headers, dashed separators, the protocol column and junk lines never
 // match). Rows matching wantMAC (our deterministic mgmt MAC) win; otherwise
@@ -563,7 +560,7 @@ func domifAddrIP(out, wantMAC string) string {
 }
 
 // GetNicMAC returns the MAC of vm's NIC on `network` (virt.Provider
-// contract — the netplan push's match set, §04). The PRIMARY source is the
+// contract — the netplan push's match set). The PRIMARY source is the
 // deterministic assignment (deterministicMAC keyed by the network's NIC
 // ROLE: mgmt → 0, private → 1, egress → 2; the role indices are the
 // spec.NICs order create.go authors), which is also what a pre-clone caller
@@ -573,8 +570,8 @@ func domifAddrIP(out, wantMAC string) string {
 // honest (their MACs are not ours to derive). A dumpxml failure other than
 // not-found is loud (a wedged daemon must not silently produce a derived
 // MAC for a domain we could not inspect); an absent VM falls back to the
-// derivation (absence is an answer, not an error — the §4 row: "return from
-// spec/state; query XML only as fallback").
+// derivation (absence is an answer, not an error — derive from spec/state;
+// query XML only as fallback).
 func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, error) {
 	role := roleForNetwork(network)
 	out, err := s.runner.Run(ctx, "dumpxml", vm)
@@ -595,7 +592,7 @@ func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, er
 // virt.VMSpec.NICs, which deterministicMAC hashes): the mgmt constant → 0,
 // a private net (asb-priv-<id>) → 1, anything else → 2 (the egress plane is
 // the only remaining NIC role). Dumpxml precedence in GetNicMAC covers any
-// name that does not follow the §3 vocabulary.
+// name that does not follow the vocabulary.
 func roleForNetwork(network string) int {
 	switch {
 	case network == mgmtNetworkName:
@@ -608,7 +605,7 @@ func roleForNetwork(network string) int {
 }
 
 // macFromDomainXML extracts the MAC of the interface sourced on `network`
-// from a `virsh dumpxml <vm>` document. Defensive (§9.8): interfaces without
+// from a `virsh dumpxml <vm>` document. Defensive: interfaces without
 // a network source or a MAC are skipped; the first matching interface wins.
 func macFromDomainXML(doc, network string) (string, bool) {
 	var dom libvirtxml.Domain

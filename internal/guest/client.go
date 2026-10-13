@@ -15,7 +15,8 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// Client is one SSH/SFTP connection to a guest VM (§09 transports): captured
+// Client is one SSH/SFTP connection to a guest VM (the guest transports):
+// captured
 // execs, file push/pull, streaming tails. Host-key verification is
 // InsecureIgnoreHostKey scoped to CLI-managed connections (the provider DNS
 // name is reused across recreates with fresh host keys).
@@ -35,7 +36,7 @@ func Dial(ctx context.Context, host string, port int, user string, privKey []byt
 	cfg := &gossh.ClientConfig{
 		User:            user,
 		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // §09: CLI-managed; name reused across recreates
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // CLI-managed; name reused across recreates
 		Timeout:         15 * time.Second,
 	}
 	d := net.Dialer{Timeout: cfg.Timeout}
@@ -45,8 +46,8 @@ func Dial(ctx context.Context, host string, port int, user string, privKey []byt
 	}
 	tcpConn := conn.(*net.TCPConn)
 	_ = tcpConn.SetKeepAlive(true)
-	// 30s TCP keepalive: refreshes the stateful ACL flow entry (§05
-	// IdleSessionTimeout 3600) even when the session is idle (gateway logs
+	// 30s TCP keepalive: refreshes the stateful ACL flow entry (idle-session
+	// timeout 3600) even when the session is idle (gateway logs
 	// tail), so long-lived in-process sessions never idle out of the mgmt path.
 	_ = tcpConn.SetKeepAlivePeriod(30 * time.Second)
 	c, chans, reqs, err := gossh.NewClientConn(conn, net.JoinHostPort(host, fmt.Sprintf("%d", port)), cfg)
@@ -65,7 +66,7 @@ func (c *Client) Close() error {
 	return nil
 }
 
-// RunResult is the captured exec contract (§09):
+// RunResult is the captured exec contract:
 // RunCaptured(vm, argv|commandString, timeout?) → (exitCode, stdout, stderr).
 type RunResult struct {
 	ExitCode int
@@ -75,7 +76,7 @@ type RunResult struct {
 
 // RunCaptured executes argv on the guest, capturing stdout/stderr. timeout
 // elapses → typed GuestCommandTimeout (named VM + duration). Default
-// unbounded (per-call opt-in, §09).
+// unbounded (per-call opt-in).
 func (c *Client) RunCaptured(ctx context.Context, argv []string, timeout time.Duration) (RunResult, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -129,7 +130,7 @@ func (c *Client) RunCaptured(ctx context.Context, argv []string, timeout time.Du
 }
 
 // RunStreaming executes cmd, invoking onLine per stdout line (in-process log
-// tails, §09). Returns when the command exits.
+// tails). Returns when the command exits.
 func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(line string)) (int, error) {
 	sess, err := c.conn.NewSession()
 	if err != nil {
@@ -199,7 +200,7 @@ type stringsB struct{ b []byte }
 func (w *stringsB) Write(p []byte) (int, error) { w.b = append(w.b, p...); return len(p), nil }
 func (w *stringsB) String() string              { return string(w.b) }
 
-// ---- Staged push/pull (§09 staged-finalize contract) ----
+// ---- Staged push/pull (staged-finalize contract) ----
 
 // PushOpt tunes PushFile/PushText.
 type PushOpt struct {
@@ -218,7 +219,7 @@ func (c *Client) PushText(ctx context.Context, content []byte, finalPath string,
 // PushFile is the same staged contract (content or hostPath bytes). The
 // staging file /tmp/asb-push-<hex> may hold SECRET bytes (restricted pushes)
 // — every failure path best-effort `rm -f`s it, so it is never left behind in
-// the guest (§09 staged-finalize + §host-layout redaction).
+// the guest (staged-finalize + redaction).
 func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string, opt PushOpt) error {
 	staging := "/tmp/asb-push-" + randHex(8)
 	// best-effort cleanup on a FRESH context: the failure may be the caller's
@@ -233,9 +234,9 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 		return fmt.Errorf("sftp on %s: %w", c.addr, err)
 	}
 	defer sftpC.Close()
-	// §09: restricted staging — the staging FILE mode is set BEFORE bytes
-	// land (F-8: the flag was never consumed; secret include bytes sat
-	// world-readable in /tmp for the whole upload). 0600 via sftp Chmod on
+	// Restricted staging: the staging FILE mode is set BEFORE bytes
+	// land (the flag ensures secret include bytes never sit
+	// world-readable in /tmp during the upload). 0600 via sftp Chmod on
 	// the fresh handle; umask cannot shrink it, only widen.
 	remote, err := sftpC.Create(staging)
 	if err != nil {
@@ -295,7 +296,7 @@ func guestDirOf(p string) string {
 	return p[:i]
 }
 
-// Pull downloads guestPath → hostPath with size-verify (§09: the check is
+// Pull downloads guestPath → hostPath with size-verify (the check is
 // bytes, not exit code — stat guest size before, compare after).
 func (c *Client) Pull(ctx context.Context, guestPath, hostPath string) error {
 	sftpC, err := sftp.NewClient(c.conn)
@@ -331,7 +332,7 @@ func (c *Client) Pull(ctx context.Context, guestPath, hostPath string) error {
 	return nil
 }
 
-// Reachable reports whether the TCP+SSH channel is live (probe, §12).
+// Reachable reports whether the TCP+SSH channel is live (probe).
 func (c *Client) Reachable(ctx context.Context) error {
 	res, err := c.RunCaptured(ctx, DirectAgentArgs("true"), 10*time.Second)
 	if err != nil {

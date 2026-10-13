@@ -1,12 +1,11 @@
 package vmfactory
 
-// P4 drift guard (hypervisor-abstraction plan): the per-provider cloud-init
+// Provider drift guard: the per-provider cloud-init
 // fragments must keep the provider stories apart — the Hyper-V render bakes
 // the KVP daemon (and NOTHING of the libvirt agent), the libvirt render bakes
 // qemu-guest-agent (and NOTHING Hyper-V-specific) — and the Hyper-V render
-// must stay BYTE-IDENTICAL to the pre-fragment-split output (pinned hashes,
-// plan P4 acceptance: "rendered user-data for Hyper-V must be byte-identical
-// pre/post").
+// must stay BYTE-IDENTICAL to the pre-fragment-split output (pinned hashes:
+// rendered user-data for Hyper-V must be byte-identical pre/post).
 
 import (
 	"strings"
@@ -74,7 +73,7 @@ func TestProviderFragmentDriftGuard(t *testing.T) {
 }
 
 // TestExpandTemplatePinnedHyperVHashes pins the Hyper-V renders' content
-// hashes (plan P4 acceptance: byte-identical pre/post fragment split — the
+// hashes (byte-identical pre/post fragment split — the
 // hash test is the permanent form of that proof). If one of these fails
 // after a DELIBERATE template change, re-derive the hash with the same
 // dummy key and update it consciously: the Hyper-V behaviour changed.
@@ -109,7 +108,7 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 }
 
 // TestExpandTemplatePinnedLibvirtHashes pins the libvirt renders' content
-// hashes (the T5 mirror of the Hyper-V pin: the linux-kvm backend's
+// hashes (the mirror of the Hyper-V pin: the libvirt backend's
 // rendered user-data — including the net.ifnames=0 grub drop-in and the
 // update-grub runcmd — must not drift silently). If one of these fails
 // after a DELIBERATE template change, re-derive the hash with the same
@@ -130,7 +129,8 @@ func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	}
 }
 
-// TestLibvirtFragmentNICNaming asserts the T5 NIC-naming story end to end:
+// TestLibvirtFragmentNICNaming asserts the libvirt NIC-naming story end to
+// end:
 // the libvirt render bakes the net.ifnames=0 grub drop-in (write_files) AND
 // the update-grub regeneration (runcmd) — the pair that pins ethN guest
 // naming so the clone-stable netplan (matched by name "eth0") applies —

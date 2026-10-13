@@ -1,13 +1,13 @@
-// Disk operations (§4 rows owned by T2): the base-disk copy, the workspace
+// Disk operations: the base-disk copy, the workspace
 // disk, the qemu-img info/resize/delete plumbing and the offline ApplySizing.
 // The semantic reference is internal/hyperv/disks.go — the guards here are
 // ports of the Hyper-V counterparts (create-vm.ps1 / DeleteCloneVhdx /
-// ResizeDisk texts move with the contract, §15).
+// ResizeDisk texts move with the contract).
 //
 // Spawn shapes on this backend (the ONE invocation contract is runner.go):
 // qemu-img is a separate binary path with no URI (s.qemuImg); every virsh
 // call rides the runner's pinned -c qemu:///system. PrepareBaseDisk spawns
-// NOTHING — it is a plain Go copy (§5 "no conversion"), which keeps it
+// NOTHING — it is a plain Go copy (no conversion), which keeps it
 // portable, hermetically testable and hash-stable for the verified bytes.
 package libvirt
 
@@ -28,19 +28,19 @@ import (
 
 // PrepareBaseDisk materialises the backend's base disk at dst (virt.Provider
 // contract: conversion ONLY — download + SHA256 verify of the source stay
-// with the caller, plan §3.2).
+// with the caller).
 //
-// On libvirt the base IS the verified qcow2 (plan §5 "no conversion": keep
+// On libvirt the base IS the verified qcow2 (keep
 // noble-server-cloudimg-amd64.img directly), so this is a PLAIN COPY —
 // io.Copy of the verified bytes preserves them hash-stable, and os.Chmod
 // 0444 marks the result read-only (backing files must stay read-only +
-// path-stable, §9.6; on the libvirt host the dir pool's DAC is managed by
-// libvirt per plan §4's storage note). No exec: stdlib only.
+// path-stable; on the libvirt host the dir pool's DAC is managed by
+// libvirt's storage layer). No exec: stdlib only.
 //
 // An existing dst is REFUSED (error, never a silent overwrite) — the caller
 // owns the .tmp→rename promotion discipline, same as the Hyper-V backend.
 // dst's parent dir must exist (the virt.VMSpec.DiskPath convention): the
-// caller owns the layout (§host-layout), the provider stays side-effect-free.
+// caller owns the layout, the provider stays side-effect-free.
 func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("refusing to overwrite existing base disk %s (delete it first — the verified bytes must not be clobbered)", dst)
@@ -72,8 +72,8 @@ func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 }
 
 // EnsureWorkspaceDisk ensures the workspace disk exists at the given size
-// and is COLD-attached to the VM (virt.Provider contract; §vm-factory
-// idempotency). Implementation (§4 EnsureWorkspaceDisk row):
+// and is COLD-attached to the VM (virt.Provider contract, idempotent).
+// Implementation:
 //
 //  1. a missing file is `qemu-img create -f qcow2 <path> <sizeBytes>` — the
 //     NotExist check must be exact because `qemu-img create` silently
@@ -88,9 +88,9 @@ func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 //     started sandbox and the in-guest prep (prepare-disks.sh growpart on
 //     vdb) runs in the SAME pipeline — a config-only attach on an active
 //     domain would leave the guest blind to its own data disk until reboot.
-//     --subdriver qcow2 --targetbus virtio — virtio-blk per plan §4 (the
-//     virt.Provider comment says "SCSI-attached", which is the Hyper-V
-//     flavour; the §4 map's virtio-blk is what libvirt realises), target =
+//     --subdriver qcow2 --targetbus virtio — virtio-blk is what libvirt
+//     realises for the "SCSI-attached" workspace-disk contract (the
+//     Hyper-V flavour), target =
 //     the next free vdX letter from the XML (nextVirtioTarget).
 func (s *Service) EnsureWorkspaceDisk(ctx context.Context, vm, path string, sizeBytes int64) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
@@ -198,11 +198,11 @@ type qemuImgInfoJSON struct {
 //
 // DEVIATION from the interface comment's "all paths in ONE query": qemu-img
 // takes exactly ONE image per invocation — no batching flag exists — so
-// plan §4's DiskInfo row sanctions ONE INVOCATION PER PATH, which is this
-// loop (libvirt has no spawn cost, §4 SnapshotVMs note).
+// this loop pays ONE INVOCATION PER PATH
+// (libvirt has no spawn cost).
 //
 // The stat comes FIRST to keep the two failure modes apart: a missing/
-// unresolvable path is silently ABSENT (the §15 sweep queries clones that
+// unresolvable path is silently ABSENT (the sweep queries clones that
 // may be gone — it must not fail the batch), while a qemu-img FAILURE (or
 // unparseable output) on an EXISTING path is a loud error — a silently-
 // wrong empty map would defeat the DeleteCloneDisk/ResizeDisk guards.
@@ -244,14 +244,14 @@ func resolveBackingPath(imagePath, backing string) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(imagePath), backing))
 }
 
-// ResizeDisk grows one disk to sizeBytes (§15/§03: grow-only). CONTRACT
+// ResizeDisk grows one disk to sizeBytes (grow-only). CONTRACT
 // (virt.Provider): a shrink must error, never silently shrink — the guard
-// mirrors hyperv's ResizeDisk (P1 review: Resize-VHD WOULD shrink, and
+// mirrors hyperv's ResizeDisk (Resize-VHD WOULD shrink, and
 // qemu-img resize behaves the same WITHOUT --shrink, so the explicit
 // DiskInfo-based guard is enforced here too — one extra spawn on this rare
 // interactive verb is the price of the contract). The resize argv is the
 // ABSOLUTE size, not +N: idempotent and matching Resize-VHD -SizeBytes
-// semantics (§4's "+N" sketch is realised as the absolute form).
+// semantics.
 //
 // A path DiskInfo cannot resolve (missing file, info failure) falls through
 // to qemu-img resize's own loud failure — hyperv parity ("a size Get-VHD
@@ -267,12 +267,12 @@ func (s *Service) ResizeDisk(ctx context.Context, path string, sizeBytes int64) 
 	return err
 }
 
-// DeleteCloneDisk removes a clone disk under the PARENT GUARD (§vm-factory,
-// §4 DeleteCloneDisk row: "parent must be a template qcow2 under templateDir
-// — guard identical to DeleteCloneVhdx"): the clone's RESOLVED backing path
-// must name a LIVE template disk under templateDir before os.Remove. Port of
-// the hyperv DeleteCloneVhdx body (the throw texts are part of the §15
-// contract and move with it); the prefix test is containedIn's CLEANED,
+// DeleteCloneDisk removes a clone disk under the PARENT GUARD (parent must
+// be a template qcow2 under templateDir
+// — guard identical to DeleteCloneVhdx): the clone's RESOLVED backing path
+// must name a LIVE template disk under templateDir before os.Remove (the
+// throw texts are part of the contract); the prefix test is containedIn's
+// CLEANED,
 // separator-aware match so "…/templates" can never admit "…/templates-evil".
 //
 // A missing clone is a benign no-op (teardown-sandbox.ps1's `if (-not $vhd)
@@ -327,11 +327,10 @@ func containedIn(path, dir string) bool {
 	return strings.HasPrefix(path, dir)
 }
 
-// ApplySizing applies cpu/memory sizing + one disk grow (§03 sizing;
-// Stopped-only is enforced at the CLI layer). Offline domain edit per §4:
+// ApplySizing applies cpu/memory sizing + one disk grow (sizing;
+// Stopped-only is enforced at the CLI layer). Offline domain edit:
 // `virsh setvcpus <vm> <n> --config --maximum` + `virsh setmem <vm> <KiB>
-// --config`, then the disk leg via the SAME grow-only guard as ResizeDisk
-// (§15/§03).
+// --config`, then the disk leg via the SAME grow-only guard as ResizeDisk.
 //
 // Units: virsh setmem takes KIBIBYTES (manpage: the unsuffixed size
 // argument "defaults to kibibytes (blocks of 1024 bytes)"; `setmem` (not
@@ -353,7 +352,7 @@ func containedIn(path, dir string) bool {
 //
 // A REFUSED maximum leg (a shrink below the current count) is retried
 // after the boot-count leg, which makes the shrink admissible — cpus may
-// move up OR DOWN (§15/§03, 2026-10-10 contract change).
+// move up OR DOWN.
 //
 // Failure semantics (hyperv parity): cpu/mem are applied FIRST and the disk
 // leg runs AFTER, so a refused shrink (or any disk-leg error) leaves the
@@ -364,7 +363,7 @@ func containedIn(path, dir string) bool {
 func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes int64, diskPath string, diskBytes int64) error {
 	// KiB-alignment gate BEFORE any spawn (see Units above): a non-multiple
 	// of 1024 has no exact KiB form, so applying it would be a silent wrong
-	// answer (I6: fail-closed everywhere).
+	// answer (fail-closed everywhere).
 	if memoryBytes%1024 != 0 {
 		return fmt.Errorf("memory %d bytes is not a multiple of 1024 (libvirt setmem takes kibibytes): round the size to a whole KiB and retry", memoryBytes)
 	}

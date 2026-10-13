@@ -1,4 +1,4 @@
-// T1 unit tests (hyperv service_test.go pattern): the stub binary is a Go
+// Unit tests (hyperv service_test.go pattern): the stub binary is a Go
 // program built ONCE per test-binary run — virsh mode iff argv[0] == "-c"
 // (the runner always prepends `-c qemu:///system`), qemu-img mode
 // otherwise. Canned stdout per subcommand comes from env-var-named files,
@@ -269,8 +269,8 @@ func overrideLeaseDir(t *testing.T, dir string) {
 	t.Cleanup(func() { leaseDir = old })
 }
 
-// TestServiceIdentity pins the static provider facts (no spawn): the §3.4
-// id, the §5 guest agent, and the plan §3 "" DNS domain (IP-only — callers
+// TestServiceIdentity pins the static provider facts (no spawn): the
+// provider id, the guest agent package, and the "" DNS domain (IP-only — callers
 // treat "" as "no name fallback", never append an empty suffix).
 func TestServiceIdentity(t *testing.T) {
 	s := NewService(NewRunner())
@@ -283,7 +283,7 @@ func TestServiceIdentity(t *testing.T) {
 	if got := s.DNSDomain(); got != "" {
 		t.Errorf("DNSDomain() = %q, want \"\" (IP-only, plan §3)", got)
 	}
-	// T5b: the naming facts are provider-owned - the mgmt attach target and
+	// The naming facts are provider-owned - the mgmt attach target and
 	// the private-network prefix (shared with roleForNetwork's bucketing).
 	if got := s.MgmtNetworkName(); got != mgmtNetworkName {
 		t.Errorf("MgmtNetworkName() = %q, want %q", got, mgmtNetworkName)
@@ -347,7 +347,7 @@ func TestVMExists(t *testing.T) {
 	}
 }
 
-// A GENUINE host-side failure must never classify as benign (§4): a missing
+// A GENUINE host-side failure must never classify as benign: a missing
 // virsh binary yields exec `executable file not found in $PATH` — text that
 // WOULD satisfy isNotFound's keywords if the exec error were part of the
 // classification surface. It must surface, never masquerade as an absent VM
@@ -474,7 +474,7 @@ func TestParseListAll(t *testing.T) {
 	}
 }
 
-// parseLeases (§9.8 defensive): mac→ip from "<expiry> <mac> <ip> <hostname>
+// parseLeases (defensive parse): mac→ip from "<expiry> <mac> <ip> <hostname>
 // <clientid>"; short lines, colon-less MACs, non-IPs and IPv6 skipped;
 // MACs lowercased; a missing file is an empty map, never an error.
 func TestParseLeases(t *testing.T) {
@@ -503,8 +503,8 @@ func TestParseLeases(t *testing.T) {
 // parseStatusLeases: mac→ip from the MODERN bridge-keyed <bridge>.status
 // JSON array (leaseshelper.c/virLeaseNew's exact shape, pinned against
 // libvirt v10.0.0 AND observed live on Ubuntu 24.04). IPv4 rows resolve,
-// IPv6/junk rows and malformed documents are skipped to an empty map
-// (§9.8), MACs are lowercased, and expired entries (expiry-time in the
+// IPv6/junk rows and malformed documents are skipped to an empty map,
+// MACs are lowercased, and expired entries (expiry-time in the
 // past, bridges get recycled) never resolve.
 func TestParseStatusLeases(t *testing.T) {
 	// The REAL helper output shape: a JSON array; ipv4 lease + an ipv6
@@ -556,7 +556,7 @@ func TestParseStatusLeases(t *testing.T) {
 }
 
 // SnapshotVMs: TWO virsh spawns per batch (list --all + ONE net-dumpxml for
-// the mgmt network's lease records) — never a spawn per VM (the §15
+// the mgmt network's lease records) — never a spawn per VM (the
 // hot-path contract). States come from the table, the IP from
 // name→deterministic-MAC→lease, absent VMs report Found=false (never an
 // error), malformed lease lines are ignored. The stub serves no net-dumpxml
@@ -745,7 +745,7 @@ func TestDestroyVM(t *testing.T) {
 		t.Errorf("vanished VM must be a clean no-op: %v", err)
 	}
 
-	// a REAL failure surfaces (caller decides, §15)
+	// a REAL failure surfaces (the caller decides)
 	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: storage pool is broken")
 	if err := s.DestroyVM(context.Background(), "asb-x"); err == nil || !strings.Contains(err.Error(), "storage pool is broken") {
 		t.Errorf("real undefine failure must surface: got %v", err)
@@ -821,7 +821,7 @@ func TestTeardownSandboxAlreadyOff(t *testing.T) {
 	}
 }
 
-// TeardownSandbox idempotency on ABSENT resources (§15): vanished VMs are
+// TeardownSandbox idempotency on ABSENT resources: vanished VMs are
 // per-VM no-ops (no shutdown/destroy/undefine spawns) and an absent private
 // network makes the net-destroy leg benign while net-undefine still runs —
 // the whole call is a clean no-op, never an error.
@@ -871,7 +871,7 @@ func TestTeardownSandboxAbsentResources(t *testing.T) {
 	})
 }
 
-// Probe failure modes (§4 Probe row): every failure is actionable — it
+// Probe failure modes: every failure is actionable — it
 // names qemu:///system (or /dev/kvm) + the check that failed.
 func TestProbe(t *testing.T) {
 	t.Run("all green", func(t *testing.T) {

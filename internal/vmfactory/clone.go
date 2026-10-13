@@ -32,12 +32,12 @@ type CreateVMOptions struct {
 }
 
 // Clone creates ONE VM via the provider's seedless-clone contract
-// (create-vm.ps1 under the Hyper-V backend, 10-arg shape, §vm-factory):
+// (create-vm.ps1 under the Hyper-V backend, 10-arg shape):
 // differencing VHDX (size ≥ parent max enforced by the script), Gen-2 VM,
 // fixed memory, cpus, Secure Boot Off, cold NICs, Time Sync on, Start-VM +
 // bounded wait. Called ONCE per VM — a name collision fails loudly.
 func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOptions) error {
-	// NIC order is positional (§vm-factory): [mgmt, private, extras…].
+	// NIC order is positional: [mgmt, private, extras…].
 	nics := make([]virt.NICSpec, 0, 2+len(spec.ExtraSwitch))
 	nics = append(nics, virt.NICSpec{Network: opts.DefaultSwitch}, virt.NICSpec{Network: spec.PrivateSw})
 	for _, sw := range spec.ExtraSwitch {
@@ -65,7 +65,7 @@ func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOption
 }
 
 // TemplateVhdxFor resolves the live template VHDX path from build-info
-// (§host-layout: clone steps read templateVmName from this file, never from
+// (clone steps read templateVmName from this file, never from
 // the base constant). diskRoot is the DISK root (the composition is
 // identical on both backends — only the root differs).
 func TemplateVhdxFor(diskRoot string, bi *state.BuildInfo, key string) (string, error) {
@@ -76,15 +76,15 @@ func TemplateVhdxFor(diskRoot string, bi *state.BuildInfo, key string) (string, 
 	return filepath.Join(TemplateDir(diskRoot), info.TemplateVmName+".vhdx"), nil
 }
 
-// DeleteCloneVhdx removes a clone VHDX with the template-parent guard
-// (§vm-factory): thin wrapper over the provider's DeleteCloneDisk — the
-// guard body lives in the backend (the throw texts are part of the §15
+// DeleteCloneVhdx removes a clone VHDX with the template-parent guard:
+// thin wrapper over the provider's DeleteCloneDisk — the
+// guard body lives in the backend (the throw texts are part of the
 // contract and move with it).
 func (b *Builder) DeleteCloneVhdx(ctx context.Context, cloneVhdx string) error {
 	return b.Hyperv.DeleteCloneDisk(ctx, cloneVhdx, TemplateDir(b.DiskRoot))
 }
 
-// BaseImagePaths are the base image locations (§constants configuration).
+// BaseImagePaths are the base image locations.
 // root is the DISK root (the state root on the Hyper-V wiring, the libvirt
 // pool on the libvirt wiring — ResolveEnv declares it).
 func BaseImagePaths(diskRoot string) (vhdx, shaFile string) {
@@ -111,5 +111,5 @@ func ArtifactNames(root fs.FS) ([]string, error) {
 	return out, nil
 }
 
-// CloneDeadlines (§constants timeouts): clone (New-VHD + New-VM) 300 s.
+// CloneDeadlines (timeouts): clone (New-VHD + New-VM) 300 s.
 const CloneTimeout = 300 * time.Second

@@ -1,8 +1,8 @@
 // Package hyperv: the Hyper-V backend — virt.Provider over the pwsh runner
-// (ASB-SPEC §vm-factory lifecycle + §network-model host scripts). Every
-// script invocation is one contract: artifacts.Script + Run with §constants
-// values. As of the P1 phase of the hypervisor-abstraction plan this package
-// is the ONLY place outside spec/artifacts that touches Hyper-V PowerShell.
+// (vm-factory lifecycle + host network scripts). Every
+// script invocation is one contract: artifacts.Script + Run with constant
+// budgets. This package is the ONLY place outside internal/artifacts that
+// touches Hyper-V PowerShell.
 package hyperv
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 // Service is the Hyper-V implementation of virt.Provider. All methods
-// require elevation at the CLI layer (§cli); this layer trusts the caller.
+// require elevation at the CLI layer; this layer trusts the caller.
 type Service struct {
 	runner *Runner
 
@@ -28,43 +28,42 @@ type Service struct {
 	Status func(string)
 }
 
-// NewService wires the runner (pwsh, §cli).
+// NewService wires the runner (pwsh).
 func NewService(r *Runner) *Service { return &Service{runner: r} }
 
 // The service implements the provider contract (compile-time assertion).
 var _ virt.Provider = (*Service)(nil)
 
-// natNetworkName is the provider-owned NAT network name (§constants
-// "asb-egress-nat"): it was a constant at EVERY call site (create pipeline
-// stepNetwork + the natfix verb), so the P1 contract folds it into the
-// backend instead of threading it through NetworkPlan.
+// natNetworkName is the provider-owned NAT network name: the backend owns it
+// instead of threading it through NetworkPlan (create pipeline + the natfix
+// verb).
 const natNetworkName = "asb-egress-nat"
 
 // DNSDomain is the management-network DNS suffix (virt.Provider contract):
 // VM names resolve as "<name>.mshome.net" through the Default Switch's host
 // DNS proxy. The single source of truth — no other package hardcodes the
-// suffix (plan §P2/C7). Leading dot: callers compose name + suffix.
+// suffix. Leading dot: callers compose name + suffix.
 func (s *Service) DNSDomain() string { return ".mshome.net" }
 
 // ID is the provider identifier (virt.Provider contract): the value
-// substituted for {{ASB_PROVIDER}} before template include expansion (P4)
-// and the §3.4 provider name. Static — no spawn.
+// substituted for {{ASB_PROVIDER}} before template include expansion and
+// the provider name recorded in state. Static — no spawn.
 func (s *Service) ID() string { return "hyperv" }
 
 // GuestAgentPackage is the guest agent the finalize assertion requires
 // (virt.Provider contract): the Hyper-V KVP daemon - the generic noble image
 // ships the hv_kvp driver but no userspace daemon, so without it the CLI
-// cannot discover guest IPs host-side (§06).
+// cannot discover guest IPs host-side.
 func (s *Service) GuestAgentPackage() string { return "hv-kvp-daemon" }
 
 // MgmtNetworkName is the clone's NIC[0] attach target (virt.Provider
 // contract): the host's Default Switch - the pre-existing host-reachable
-// plane (§3). The single source of truth - no other package hardcodes it.
+// plane. The single source of truth - no other package hardcodes it.
 func (s *Service) MgmtNetworkName() string { return "Default Switch" }
 
 // PrivateNetworkName renders the per-sandbox private-network name
 // (virt.Provider contract): the Internal vSwitch per sandbox is
-// asb-net-<id> (§3). The single source of truth for the prefix.
+// asb-net-<id>. The single source of truth for the prefix.
 func (s *Service) PrivateNetworkName(id string) string { return "asb-net-" + id }
 
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
@@ -83,7 +82,7 @@ func mapVMState(raw string) virt.VMState {
 	}
 }
 
-// GetVMState returns the live VM state (30 s probe budget, §constants). A
+// GetVMState returns the live VM state (30 s probe budget). A
 // missing VM errors — it never maps to virt.StateUnknown (callers
 // distinguish "absent" from "unknown").
 func (s *Service) GetVMState(ctx context.Context, name string) (virt.VMState, error) {
@@ -99,7 +98,7 @@ func (s *Service) GetVMState(ctx context.Context, name string) (virt.VMState, er
 	return mapVMState(raw), nil
 }
 
-// VMExists reports VM presence (availability probe shape, §vm-factory).
+// VMExists reports VM presence (availability probe shape).
 func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 	script := fmt.Sprintf("if (Get-VM -Name %s -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }", psSingleQuote(name))
 	out, err := s.runner.Run(ctx, script)
@@ -110,20 +109,20 @@ func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 }
 
 // SnapshotVMs returns state + mgmt IPv4 for the named VMs in ONE pwsh spawn
-// (hot-path §15: every SSH dial used to re-resolve the IP through its own
-// Get-VMNetworkAdapter spawn ≈ 3 s and state checks were separate spawns;
-// one snapshot per verb entry collapses 2N spawns to 1). Output lines are
+// (spawn-budget rationale: each pwsh spawn costs ≈ 3 s, so one snapshot per
+// verb entry collapses N state + IP lookups into a single spawn). Output
+// lines are
 // "name|state|ip" (ip may be empty; a VM that does not exist reports
-// NotFound and Found=false). Hyper-V module cmdlets on purpose — the same
-// IP source the per-dial resolver used (KVP-reported adapter addresses).
+// NotFound and Found=false). Hyper-V module cmdlets on purpose — the
+// KVP-reported adapter addresses are the IP source.
 //
-// The IP is taken ONLY from the adapter on the Default Switch (2026-10-09
-// stop/start incident, §04): the mgmt NIC is the only host-reachable path;
+// The IP is taken ONLY from the adapter on the Default Switch: the mgmt NIC
+// is the only host-reachable path;
 // the privnet NIC reports 10.42.N.x which the host cannot route. Adapter
 // enumeration order is not stable across a stop/start cycle and a dead guest
 // KVP daemon empties the mgmt adapter first — an unfiltered first-IPv4 grab
-// then silently yields the UNREACHABLE privnet IP (the run-11 e2e lesson:
-// internal/e2e SandboxMgmtIP filters the same way).
+// then silently yields the UNREACHABLE privnet IP (internal/e2e
+// SandboxMgmtIP filters the same way).
 func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]virt.VMInfo, error) {
 	quoted := make([]string, 0, len(names))
 	for _, n := range names {
@@ -159,7 +158,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]v
 	return res, nil
 }
 
-// Probe is the availability probe (§vm-factory): Get-VM presence on a probe
+// Probe is the availability probe: Get-VM presence on a probe
 // query; a failed probe → exit 4 at the CLI layer.
 func (s *Service) Probe(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -171,7 +170,7 @@ func (s *Service) Probe(ctx context.Context) error {
 	return nil
 }
 
-// StartVM waits Running (300 s, §constants).
+// StartVM waits Running (300 s).
 func (s *Service) StartVM(ctx context.Context, name string) error {
 	script := fmt.Sprintf("Start-VM -Name %s; $deadline = (Get-Date).AddSeconds(300); while ((Get-VM -Name %s).State -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Running') { throw 'VM did not reach Running within 300 s' }",
 		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
@@ -179,7 +178,7 @@ func (s *Service) StartVM(ctx context.Context, name string) error {
 	return err
 }
 
-// StopVM stops gracefully then force (120 s, §vm-factory).
+// StopVM stops gracefully then force (120 s).
 func (s *Service) StopVM(ctx context.Context, name string) error {
 	script := fmt.Sprintf("$vm = Get-VM -Name %s -ErrorAction SilentlyContinue; if ($vm -and $vm.State -ne 'Off') { Stop-VM -Name %s -ErrorAction SilentlyContinue; $deadline = (Get-Date).AddSeconds(110); while ((Get-VM -Name %s).State -ne 'Off' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Off') { Stop-VM -Name %s -TurnOff -Force } }",
 		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
@@ -194,10 +193,10 @@ func psSingleQuote(s string) string {
 }
 
 // GetVMIP returns the first IPv4 from the Default-Switch adapter's
-// IPAddresses (KVP). SwitchName filter per SnapshotVMs (2026-10-09 incident):
+// IPAddresses (KVP). SwitchName filter per SnapshotVMs:
 // the privnet adapter's 10.42.N.x IP is host-UNREACHABLE — the sandbox has
 // two NICs and enumeration order is not stable, so an unfiltered first IPv4
-// can silently yield the privnet address (run-11 e2e lesson).
+// can silently yield the privnet address.
 func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 	script := fmt.Sprintf("$ip = (Get-VMNetworkAdapter -VMName %s | Where-Object SwitchName -eq 'Default Switch' | ForEach-Object { $_.IPAddresses } | Where-Object { $_ -match '\\d+\\.\\d+\\.\\d+\\.\\d+' } | Select-Object -First 1); if ($ip) { $ip } else { '' }", psSingleQuote(name))
 	out, err := s.runner.Run(ctx, script)
@@ -211,12 +210,11 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 	return ip, nil
 }
 
-// ---- host-side network scripts (§network-model table) ----
+// ---- host-side network scripts ----
 
 // EnsureNetwork runs ensure-network.ps1 (5 positional args): the private
 // vSwitch (create-if-absent), the shared egress vSwitch, the host vNIC IP,
-// the NAT prefix — and the provider-owned NAT name (natNetworkName; the
-// argument was a constant at every call site, so it left the P1 contract).
+// the NAT prefix — and the provider-owned NAT name (natNetworkName).
 func (s *Service) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	script, err := artifacts.Script("scripts/hyperv/ensure-network.ps1")
 	if err != nil {
@@ -237,8 +235,8 @@ func (s *Service) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPla
 	return err
 }
 
-// ApplyEgressPolicy runs apply-firewall.ps1 (8 args, §hyperv-firewall): the
-// four rule sections of the egress contract (abstraction plan §3.3) rendered
+// ApplyEgressPolicy runs apply-firewall.ps1 (8 args): the
+// four rule sections of the egress contract rendered
 // as extended port ACLs. The policy is contract; this rendering is Hyper-V's.
 func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
 	script, err := artifacts.Script("scripts/hyperv/apply-firewall.ps1")
@@ -291,9 +289,9 @@ func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, er
 	return strings.TrimSpace(out), nil
 }
 
-// ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing;
+// ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (sizing;
 // Stopped-only enforced at the CLI layer). The disk leg rides the SAME
-// grow-only guard as ResizeDisk (P1 review follow-up: Resize-VHD itself
+// grow-only guard as ResizeDisk (Resize-VHD itself
 // WOULD shrink, so the DiskInfo-based guard is enforced here too — one
 // extra spawn on this rare interactive verb is the price of the contract).
 // Callers keep their state-level gates (vmfactory.ResolveSizing floors the
@@ -315,11 +313,11 @@ func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes 
 	return s.ResizeDisk(ctx, vhdxPath, diskBytes)
 }
 
-// ResizeDisk grows one disk to sizeBytes (§15/§03: grow-only). CONTRACT
+// ResizeDisk grows one disk to sizeBytes (grow-only). CONTRACT
 // (virt.Provider): a shrink must error, never silently shrink — Resize-VHD
 // itself WOULD shrink a VHDX (it only refuses below Get-VHD's MinimumSize),
 // so the guard is enforced here via DiskInfo: one extra Get-VHD spawn on
-// this rare interactive verb (§15 resize) is the price of the contract.
+// this rare interactive verb is the price of the contract.
 // Callers keep their state-level rule too (vmfactory.ResolveSizing floors
 // the disk baseline; app's resizeGrowOnly gates the verb). A path Get-VHD
 // cannot resolve falls through to Resize-VHD's native loud failure.

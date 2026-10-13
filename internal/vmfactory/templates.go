@@ -19,7 +19,7 @@ import (
 	"asb/internal/virt"
 )
 
-// Template names + paths (§constants, §host-layout).
+// Template names + paths.
 const (
 	TemplateSandboxBaseName = "asb-sbx-template"
 	TemplateGatewayBaseName = "asb-gw-template"
@@ -27,19 +27,19 @@ const (
 	BaseImageName = "noble-server-cloudimg-amd64.vhdx"
 )
 
-// Builder performs the template build sequence (§vm-factory build):
+// Builder performs the template build sequence:
 // hash → skip-if-fresh → render ISO → build-template.ps1 → ssh-wait →
 // cloud-init wait → host-IP gate → finalize → graceful stop → build-info.
 type Builder struct {
 	// Hyperv is the backend provider (virt.Provider — wired from
-	// env.VMRuntime() since P2; vmfactory never touches PowerShell — no
+	// env.VMRuntime(); vmfactory never touches PowerShell — no
 	// Runner(), no inline scripts).
 	Hyperv    virt.Provider
 	StateRoot string
 	// DiskRoot is where DISK artefacts live (base image, template disks,
-	// seed ISOs, and the clone-parent guard root): ALWAYS explicit (T5b —
-	// no ""-default). The libvirt dir-pool root on Linux (libvirt.PoolRoot —
-	// plan §4 storage note); the STATE root on Windows/Hyper-V (ResolveEnv
+	// seed ISOs, and the clone-parent guard root): ALWAYS explicit (no
+	// ""-default). The libvirt dir-pool root on Linux (libvirt.PoolRoot —
+	// the storage root); the STATE root on Windows/Hyper-V (ResolveEnv
 	// declares DiskRoot=StateRoot there, keeping the legacy ~/.asb layout
 	// byte-identical). build-info and every state metadata ALWAYS stay in
 	// StateRoot either way.
@@ -47,14 +47,14 @@ type Builder struct {
 	ArtifactsFS  fs.FS
 	Version      string
 	SSHKey       GuestDeps // guest channel dependency surface (below)
-	HostPubkey   string    // CLI-managed ed25519 pubkey body (§06 token)
+	HostPubkey   string    // CLI-managed ed25519 pubkey body (template token)
 	BaseVhdxPath string    // ~/.asb/base/noble-...vhdx
 	// Status (optional) receives one progress line per base-image step
 	// (download %, convert, verify). Nil = silent.
 	Status func(string)
 }
 
-// ProviderID resolves the backend identifier for the P4 two-stage render
+// ProviderID resolves the backend identifier for the two-stage render
 // ({{ASB_PROVIDER}} → virt.Provider.ID()). "" when no provider is wired —
 // the token then survives and Render fails loudly (same discipline as an
 // empty pubkey), never silently rendering provider-neutral agent config.
@@ -80,17 +80,17 @@ func (b *Builder) GuestAgentPackage() string {
 type GuestDeps interface {
 	// WaitSSH polls until the guest accepts SSH (template liveName; ~300 s).
 	WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error
-	// WaitCloudInit waits cloud-init terminal state (§03 3e): exit 0 = clean;
+	// WaitCloudInit waits cloud-init terminal state: exit 0 = clean;
 	// exit 2 = degraded-done → warn + continue; else failure with diagnostics.
 	WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (clean bool, degraded bool, diagnostics string, err error)
-	// FinalizeTemplate uploads+runs finalize-template.sh as root (§03 3g).
+	// FinalizeTemplate uploads+runs finalize-template.sh as root.
 	// guestAgentPackage is the provider's virt.Provider.GuestAgentPackage()
 	// — passed as the script's argv[1]; "" skips the guest-agent assertion
-	// (P4: the assertion is provider-specific, the builder owns the provider).
+	// (the assertion is provider-specific, the builder owns the provider).
 	FinalizeTemplate(ctx context.Context, vmName string, guestAgentPackage string) error
 }
 
-// suffixRandN is the 6-char [a-z0-9] suffix generator contract (§constants).
+// suffixRandN is the 6-char [a-z0-9] suffix generator contract.
 var suffixRandN func() string // injected for tests; random default via cryptoRead
 
 func cryptoRead(b []byte) (int, error) { return rand.Read(b) }
@@ -109,7 +109,7 @@ func NewSuffix() string {
 	return string(b)
 }
 
-// TemplatePaths are the on-disk template locations (§host-layout).
+// TemplatePaths are the on-disk template locations.
 type TemplatePaths struct {
 	Vhdx string
 	Iso  string
@@ -121,7 +121,7 @@ func TemplateDir(diskRoot string) string {
 	return filepath.Join(diskRoot, "sandboxes", ".templates")
 }
 
-// ExpandTemplate renders the template (§06 render sequence + P4 two-stage):
+// ExpandTemplate renders the template (the render sequence, two-stage):
 // load embedded → substitute {{ASB_PROVIDER}} (BEFORE expansion — the token
 // selects include paths; the provider id comes from virt.Provider.ID()) →
 // expand includes → substitute pubkey → hash. An empty providerID leaves the
@@ -139,7 +139,7 @@ func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, provi
 	return rendered, hash, nil
 }
 
-// WriteSeedISO writes the cidata ISO (§vm-factory 3a): user-data + meta-data,
+// WriteSeedISO writes the cidata ISO: user-data + meta-data,
 // Rock Ridge names (plain 8.3 exposes user_dat — NoCloud cannot read it).
 // iso9660.File reads from host paths, so the payloads stage to temp files.
 func WriteSeedISO(isoPath, liveName, userData string) error {

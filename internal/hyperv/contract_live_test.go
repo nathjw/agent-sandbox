@@ -1,6 +1,6 @@
 //go:build windows
 
-// The LIVE provider-contract wiring (hypervisor-abstraction plan §3.6/P5):
+// The LIVE provider-contract wiring:
 // the real Hyper-V Service over the pinned pwsh runner, driven through the
 // backend-agnostic virttest contract suite against THIS host's hypervisor.
 //
@@ -45,7 +45,7 @@ import (
 	"asb/internal/virt/virttest"
 )
 
-// contractBaseImageName is the standard converted cloud image (§vm-factory)
+// contractBaseImageName is the standard converted cloud image
 // under ~/.asb/base/ — mirrors vmfactory's layout without importing it
 // (vmfactory's tests import this package; the constant is one string).
 const contractBaseImageName = "noble-server-cloudimg-amd64.vhdx"

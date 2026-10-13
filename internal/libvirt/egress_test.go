@@ -1,4 +1,4 @@
-// T3b egress tests: golden filter XML per role (rule order, direction,
+// Egress tests: golden filter XML per role (rule order, direction,
 // state attributes, priority ordering, IP-parameterisation), the
 // define-before-update sequencing, --live gating on domstate, temp-file
 // cleanup on failure, idempotent re-apply (UUID carry), and the pure
@@ -52,7 +52,7 @@ func egressSpec() virt.EgressSpec {
 
 // goldenPrivSandbox is S1 verbatim (buildPrivSandboxFilterXML): clean-traffic
 // chained, the two stateful outbound allows + their ESTABLISHED reply legs,
-// the deny-all foundation last, IPv6 dropped (I11).
+// the deny-all foundation last, IPv6 dropped.
 const goldenPrivSandbox = `<filter name="asb-priv-sandbox" chain="root">
   <filterref filter="clean-traffic"></filterref>
   <rule action="accept" direction="out" priority="100">
@@ -124,7 +124,7 @@ const goldenEgressBase = `<filter name="asb-egress-gw" chain="root">
 </filter>`
 
 // goldenEgressHS is S4 WITH the host-service carve-out - which MUST be
-// evaluated before the /24 deny (priority 100 < 500, plan explicit).
+// evaluated before the /24 deny (priority 100 < 500).
 const goldenEgressHS = `<filter name="asb-egress-gw-hs" chain="root">
   <filterref filter="clean-traffic"></filterref>
   <rule action="accept" direction="out" priority="100">
@@ -239,7 +239,7 @@ func hasEstablishedRule(t *testing.T, xml, direction string) bool {
 
 // TestEgressFilterRuleOrder asserts the ORDERING CONTRACTS structurally:
 // allow rules precede their drops (lower priority = evaluated first), the
-// S4 carve-out precedes the /24 deny (plan explicit), and the state
+// S4 carve-out precedes the /24 deny, and the state
 // attributes sit exactly where the ps1's -Stateful semantics imply.
 func TestEgressFilterRuleOrder(t *testing.T) {
 	cases := map[string]struct {
@@ -282,8 +282,7 @@ func TestEgressFilterRuleOrder(t *testing.T) {
 }
 
 // TestGoldenNicDeviceXML pins the update-device payload: full interface with
-// the source network, MAC, virtio model, and the parameterised filterref
-// (the plan §3 sketch shape).
+// the source network, MAC, virtio model, and the parameterised filterref.
 func TestGoldenNicDeviceXML(t *testing.T) {
 	xml, err := buildNicDeviceXML("asb-priv-7", "52:54:00:aa:bb:cc", filterPrivSandbox,
 		[]libvirtxml.DomainInterfaceFilterParam{
@@ -452,7 +451,7 @@ func logCounts(t *testing.T, lines []string) (defines, updates, probes, states, 
 // filter defines precede ANY update-device (an unknown filterref fails the
 // device update), five NICs updated (the ps1's four sections + the gateway
 // priv anti-spoof), --config --live for running domains, and NEVER an
-// iptables/ebtables invocation (§9.4).
+// iptables/ebtables invocation (nwfilter only).
 func TestApplyEgressPolicySequence(t *testing.T) {
 	s := stubService(t)
 	logPath := stubEgressEnv(t, "running")
@@ -527,7 +526,7 @@ func TestApplyEgressPolicyLiveGating(t *testing.T) {
 
 // TestApplyEgressPolicyDefineFailureAbortsBeforeVMs: a filter DEFINE failure
 // (or an unclassifiable probe failure) aborts BEFORE any VM is probed or
-// touched — no domstate, no dumpxml, no update-device (fail-closed §C: the
+// touched — no domstate, no dumpxml, no update-device (fail-closed: the
 // define loop returns before the per-VM probes; a daemon wedged hard enough
 // to fail the probes must never leave a half-applied policy behind).
 func TestApplyEgressPolicyDefineFailureAbortsBeforeVMs(t *testing.T) {
@@ -554,7 +553,7 @@ func TestApplyEgressPolicyDefineFailureAbortsBeforeVMs(t *testing.T) {
 }
 
 // TestApplyEgressPolicyValidationFailClosed: a malformed spec errors BEFORE
-// any spawn - no half-applied policy, no global mutation (§9.4).
+// any spawn - no half-applied policy, no global mutation.
 func TestApplyEgressPolicyValidationFailClosed(t *testing.T) {
 	s := stubService(t)
 	logPath := stubLog(t)

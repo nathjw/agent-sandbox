@@ -1,7 +1,7 @@
-// VM creation + force-removal + listing (P1 of the hypervisor-abstraction
-// plan): the inline-PowerShell sites vmfactory (build-template, create-vm,
-// sweep VM listing) and app (orphan teardown) used to own moved here so no
-// production code outside internal/hyperv touches PowerShell.
+// VM creation + force-removal + listing: the PowerShell sites for vmfactory
+// (build-template, create-vm, sweep VM listing) and app (orphan teardown)
+// live here so no production code outside internal/hyperv touches Hyper-V
+// PowerShell.
 package hyperv
 
 import (
@@ -14,10 +14,10 @@ import (
 	"asb/internal/virt"
 )
 
-// CreateVM materialises ONE VM per spec (§vm-factory): differencing disk
+// CreateVM materialises ONE VM per spec: differencing disk
 // from spec.SourceDisk + Gen-2 VM + fixed memory/cpus + Secure Boot off +
 // cold NICs [+ seed ISO] + start. Dispatch (the two scripts stay separate —
-// chosen by SeedISO, plan §P1):
+// chosen by SeedISO):
 //
 //   - spec.SeedISO != "" → build-template.ps1 (7-arg contract, template
 //     build): starts the VM but does NOT wait — the Go caller owns the
@@ -31,8 +31,7 @@ import (
 // comma-joined — the gateway's egress NIC). The build-template contract
 // pins its single mgmt NIC to the Default Switch inside the script itself,
 // so spec.NICs are not passed there. spec.StartTimeout is the caller-side
-// budget; the scripts' internal waits keep their §constants values
-// (byte-identical P1).
+// budget; the scripts own their internal waits.
 //
 // Called ONCE per VM — the scripts deliberately carry NO existence guard
 // (a name collision means the caller's state is wrong; fail loudly).
@@ -43,7 +42,7 @@ func (s *Service) CreateVM(ctx context.Context, spec virt.VMSpec) error {
 	return s.createCloneVM(ctx, spec)
 }
 
-// createTemplateVM runs build-template.ps1 (§vm-factory 3a-c): differencing
+// createTemplateVM runs build-template.ps1: differencing
 // VHDX from the base image, Gen-2 VM, seed ISO attached, STARTED.
 func (s *Service) createTemplateVM(ctx context.Context, spec virt.VMSpec) error {
 	script, err := artifacts.Script("scripts/hyperv/build-template.ps1")
@@ -75,7 +74,7 @@ func (s *Service) createCloneVM(ctx context.Context, spec virt.VMSpec) error {
 	}
 	_, err = s.runner.Run(ctx, script,
 		spec.Name,
-		"true", // Differencing: always (the full-copy fallback is dead, §vm-factory)
+		"true", // Differencing: always (no full-copy fallback)
 		spec.SourceDisk,
 		spec.DiskPath,
 		strconv.FormatInt(spec.SourceDiskSize, 10),
@@ -97,9 +96,7 @@ func networksCSV(nics []virt.NICSpec) string {
 	return strings.Join(names, ",")
 }
 
-// DestroyVM force-stops and removes a VM. This exact script body was shared
-// by vmfactory.failTemplate, vmfactory.deleteTemplateVM and (per-VM) the §15
-// orphan cleanup — moved verbatim. Errors: the body is
+// DestroyVM force-stops and removes a VM. The body is
 // SilentlyContinue-everywhere, so a vanished VM is a clean no-op; a runner
 // failure is returned and the caller decides (failTemplate ignores it, the
 // sweep logs and continues).
@@ -110,10 +107,10 @@ func (s *Service) DestroyVM(ctx context.Context, name string) error {
 	return err
 }
 
-// ListVMs returns the VM names matching a name PREFIX (§15 sweeps/orphans).
+// ListVMs returns the VM names matching a name PREFIX (sweep/orphan scans).
 // prefix "" lists every VM (the template sweep's exact script — one spawn);
-// otherwise Get-VM's wildcard pattern '<prefix>*' is queried (the §15
-// --force orphan scan's shape). Blank lines are skipped.
+// otherwise Get-VM's wildcard pattern '<prefix>*' is queried (the
+// orphan scan's shape). Blank lines are skipped.
 func (s *Service) ListVMs(ctx context.Context, prefix string) ([]string, error) {
 	query := "Get-VM"
 	if prefix != "" {

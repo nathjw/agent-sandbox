@@ -1,5 +1,5 @@
-// Package virttest is the provider contract suite (hypervisor-abstraction
-// plan §3.6 — the drift guard): a backend-agnostic interface-conformance
+// Package virttest is the provider contract suite (the drift guard): a
+// backend-agnostic interface-conformance
 // harness that every virt.Provider implementation runs against a LIVE
 // hypervisor. Both the Hyper-V backend today and any future backend
 // (libvirt) must pass the same scenario; it is what keeps the two backends
@@ -181,7 +181,7 @@ func run(tb testing.TB, p virt.Provider, cfg Config) {
 	ctx := context.Background()
 
 	// Static contracts first: a backend without an identity cannot drive
-	// template fragment selection (plan §3.4).
+	// template fragment selection.
 	if id := strings.TrimSpace(p.ID()); id == "" {
 		tb.Fatalf("Provider.ID() = %q: every backend needs a stable identifier", id)
 	}

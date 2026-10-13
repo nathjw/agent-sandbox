@@ -1,8 +1,8 @@
-// Package hyperv hosts the ONE Hyper-V invocation contract (ASB-SPEC §cli):
+// Package hyperv hosts the ONE Hyper-V invocation contract:
 // a pwsh runner with the pinned argv shape and a source-level argument
 // escaper. Embedded scripts (artifacts/scripts/hyperv/*.ps1) load through
-// the general artifact accessor internal/artifacts (P0 of the hypervisor
-// abstraction: the loader is provider-neutral and no longer lives here).
+// the general artifact accessor internal/artifacts (the loader is
+// provider-neutral).
 //
 // pwsh joins every remaining argv element after -Command into ONE string and
 // re-lexes it as PowerShell source (verified on pwsh 7.6.6). The runner shape
@@ -24,20 +24,19 @@ import (
 	"time"
 )
 
-// Runner timeout: Hyper-V host operations are bounded per §constants (probe
+// Runner timeout: Hyper-V host operations are bounded (probe
 // 30 s … clone 300 s); the runner cap is the outer bound for one invocation.
 const defaultRunTimeout = 5 * time.Minute
 
-// PwshBinary is the runner binary. pwsh is a build prerequisite (user
-// decision 2026-10-01: always present; no probe/fallback — supersedes §cli's
-// probe-then-powershell.exe wording).
+// PwshBinary is the runner binary. pwsh is a build prerequisite (always
+// present; no probe/fallback).
 const PwshBinary = "pwsh"
 
 // Runner executes embedded PowerShell scripts with positional arguments.
 type Runner struct {
 	binary string
-	// DebugLog (optional) receives one redacted line per invocation (§23
-	// debug surface: PowerShell argv logged with values redacted). Nil = off.
+	// DebugLog (optional) receives one redacted line per invocation (debug
+	// surface: PowerShell argv logged with values redacted). Nil = off.
 	DebugLog func(line string)
 }
 
@@ -70,7 +69,7 @@ func SetRunnerBinaryForTests(b string) (reset func()) {
 //
 // A token is bare only when it cannot possibly be re-lexed as anything but a
 // string literal: the charset [A-Za-z0-9._\-\\/:] is a strict subset of the
-// §cli trigger list (whitespace/$/'"/`,/;) and additionally excludes every
+// PowerShell trigger list (whitespace/$/'"/`,/;) and additionally excludes every
 // other operator/keyword character (# | & ( ) { } [ ] < > = + * ? ! % ^ ~ @).
 func Escape(arg string) string {
 	if arg == "" {
@@ -94,7 +93,7 @@ func isBareToken(arg string) bool {
 	return true
 }
 
-// Run executes scriptBody with args. argv shape (pinned, §cli):
+// Run executes scriptBody with args. argv shape (pinned):
 //
 //	-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& { script }" -- <escapedArg>…
 //

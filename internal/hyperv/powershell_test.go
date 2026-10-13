@@ -12,10 +12,11 @@ import (
 	"asb/internal/virt"
 )
 
-// THE escaper table (§22 tier 1): empty→”; bare passes; each of
+// THE escaper table (tier 1): empty→”; bare passes; each of
 // whitespace/$/'"/`,/; triggers quoting; embedded ' → ”; argv shape exact.
-// The bareword charset is a strict subset of the §cli trigger set, so a token
-// surviving isBareToken can never be re-lexed as anything but a string.
+// The bareword charset is a strict subset of the PowerShell trigger set, so
+// a token surviving isBareToken can never be re-lexed as anything but a
+// string.
 func TestEscapeTable(t *testing.T) {
 	cases := []struct {
 		in, want string
@@ -48,7 +49,7 @@ func TestEscapeTable(t *testing.T) {
 
 func TestRunnerArgvShape(t *testing.T) {
 	// exec.Command argv inspection without launching pwsh: build the argv
-	// through the same path Run uses. Shape must be exact (§cli):
+	// through the same path Run uses. Shape must be exact:
 	// [... "-Command", "& { script }", "--", escaped…]
 	script := "Write-Output ok"
 	argv := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -94,12 +95,11 @@ func TestRealPwshSpacesAndQuotes(t *testing.T) {
 	}
 }
 
-// P0: the hyperv service loads its scripts through the general artifacts
+// The hyperv service loads its scripts through the general artifacts
 // accessor (internal/artifacts.Script). With no artifact FS wired — the
 // state of this test binary; nothing calls artifacts.SetFS here — service
 // methods must fail LOUDLY naming the script, never run an empty body.
-// (Stronger than the old TestLoadScriptMissing: the exact loader error is
-// pinned, not just "some loud failure".)
+// (The exact loader error is pinned, not just "some loud failure".)
 func TestServiceLoudWithoutArtifactFS(t *testing.T) {
 	artifacts.SetFS(nil) // order-independent: undo any test that wired a tree
 	s := NewService(NewRunner())
@@ -118,7 +118,7 @@ func TestServiceLoudWithoutArtifactFS(t *testing.T) {
 	}
 }
 
-// §22 2a PowerShell-runner integration: the REAL runner drives the REAL
+// PowerShell-runner integration: the REAL runner drives the REAL
 // embedded hyperv scripts through a fake-VM-free path — get-default-switch-
 // host-ip.ps1 reads the Default Switch's host vNIC IP (read-only; guarded by
 // skip-if-no-HyperV via a Get-Command probe), reconciles nothing.
@@ -148,7 +148,7 @@ func TestIntegrationRunnerEmbeddedGetDefaultSwitchHostIP(t *testing.T) {
 	}
 }
 
-// §22 2a: the REAL runner argv path end-to-end — the escape/argv contract
+// The REAL runner argv path end-to-end — the escape/argv contract
 // verified through an actual pwsh process (not just the re-lex probes): a
 // multi-positional script receives the args in order, special characters
 // intact.

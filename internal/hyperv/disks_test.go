@@ -1,4 +1,4 @@
-// P1 focused tests for the disk mechanics moved out of vmfactory: the
+// Focused tests for the hyperv disk mechanics: the
 // batched Get-VHD parse (DiskInfo) and the template-parent guard body
 // (DeleteCloneDisk) — argument construction asserted against the stub
 // runner binary (service_test.go pattern).
@@ -176,7 +176,7 @@ func TestResizeDiskUnresolvableFallsThrough(t *testing.T) {
 	}
 }
 
-// TestApplySizingGrowReachesResizeVHD: the P1-review guard applies to the
+// TestApplySizingGrowReachesResizeVHD: the grow-only guard applies to the
 // ApplySizing disk leg too — a grow passes and the final spawn is the
 // Resize-VHD leg (the stub overwrites HYPERV_TEST_BODY per invocation).
 func TestApplySizingGrowReachesResizeVHD(t *testing.T) {

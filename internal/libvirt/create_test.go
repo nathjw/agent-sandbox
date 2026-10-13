@@ -1,9 +1,9 @@
-// T1 create-side tests: the grow-only guard, the CreateVM spawn sequence,
+// Create-side tests: the grow-only guard, the CreateVM spawn sequence,
 // and the domain XML shape — the XML is authored by buildDomainXML (a pure
 // function) and asserted by UNMARSHALLING it back through libvirtxml (no
 // string matching on markup). The deterministic MACs get their own
 // stability/uniqueness/shape tests: they are load-bearing for
-// SnapshotVMs (§4 GetNicMAC row) and the netplan push (§04).
+// SnapshotVMs and the netplan push.
 package libvirt
 
 import (
@@ -38,8 +38,8 @@ func testSpec() virt.VMSpec {
 }
 
 // TestDeterministicMACStability: same (name, role) ALWAYS → same MAC;
-// different name or role → different MAC. This is the §4 GetNicMAC
-// contract ("we assign MACs at clone time (deterministic 52:54:00:<hash>)").
+// different name or role → different MAC. This is the GetNicMAC
+// contract (MACs are assigned deterministically at clone time).
 func TestDeterministicMACStability(t *testing.T) {
 	a := deterministicMAC("asb-sbx-x-abc123", 0)
 	if a != deterministicMAC("asb-sbx-x-abc123", 0) {
@@ -104,7 +104,7 @@ func TestDeterministicMACUniqueness(t *testing.T) {
 // load-bearing elements — kvm/q35/BIOS (no loader, no nvram device), fixed
 // memory+vcpus, on_reboot restart, virtio disk with the overlay path, NICs
 // in spec order with deterministic MACs, serial+console pty, and NOTHING
-// else (no spice, no USB, no tablet — §9.7).
+// else (no spice, no USB, no tablet — unused devices are QEMU CVE surface).
 func TestBuildDomainXML(t *testing.T) {
 	spec := testSpec()
 	var dom libvirtxml.Domain
@@ -185,7 +185,7 @@ func TestBuildDomainXML(t *testing.T) {
 		t.Errorf("console wrong: %+v", dom.Devices.Consoles)
 	}
 
-	// host-passthrough CPU (T5: libvirt's default qemu64 model lacks the
+	// host-passthrough CPU (libvirt's default qemu64 model lacks the
 	// feature set modern static binaries need; Hyper-V exposes host features
 	// by construction - this is the parity element) and the qemu guest-agent
 	// virtio channel (the device the packaged qemu-guest-agent unit binds to
@@ -199,7 +199,7 @@ func TestBuildDomainXML(t *testing.T) {
 		t.Errorf("guest-agent channel wrong: %+v", dom.Devices.Channels)
 	}
 
-	// §9.7: no spice graphics, no USB redirection, no tablet, no nvram device
+	// no spice graphics, no USB redirection, no tablet, no nvram device
 	if len(dom.Devices.Graphics) != 0 {
 		t.Errorf("graphics must be absent (§9.7), got %+v", dom.Devices.Graphics)
 	}
@@ -255,7 +255,7 @@ func TestBuildDomainXMLSeedISO(t *testing.T) {
 }
 
 // TestCreateVMSequence pins the whole happy-path spawn sequence (the
-// §4 CreateVM row): qemu-img info (the grow-only guard) → qemu-img create
+// CreateVM contract): qemu-img info (the grow-only guard) → qemu-img create
 // with the exact -b/-F overlay argv → virsh define → start → domstate
 // polls. The absence of any existence-guard call before define is the
 // fail-loud contract.
@@ -373,7 +373,7 @@ func templateSpec() virt.VMSpec {
 }
 
 // TestCreateVMTemplateBuildAddsMgmtNIC pins the SeedISO-and-no-NICs auto-NIC
-// (T5 template-build parity): the mgmt NETWORK is ensured (net-info absent
+// (template-build parity): the mgmt NETWORK is ensured (net-info absent
 // leg: net-define + net-autostart + net-start) BEFORE the define - a domain
 // referencing an undefined network fails at define time - and the defined
 // domain carries exactly ONE interface, on asb-mgmt, with the role-0

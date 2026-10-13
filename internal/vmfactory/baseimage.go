@@ -1,6 +1,6 @@
 package vmfactory
 
-// Base image acquisition (§vm-factory "Base image"): download
+// Base image acquisition: download
 // noble-server-cloudimg-amd64.img (qcow2 despite the suffix), verify it
 // against the published SHA256SUMS, convert ONCE to the backend's base disk
 // format (provider PrepareBaseDisk — qcow2 → dynamic VHDX via qemu-img under
@@ -41,13 +41,13 @@ var baseHTTPClient = &http.Client{
 	},
 }
 
-// EnsureBaseImage makes sure the converted base VHDX exists (§vm-factory).
+// EnsureBaseImage makes sure the converted base VHDX exists.
 // b.Status (nullable) receives progress lines. Returns true when the image
 // was acquired by this call. The base is NEVER replaced when present —
 // templates and clones are differencing disks whose parents must stay
 // byte-identical. To re-acquire: delete the VHDX, then run 'asb build'.
 //
-// Provider split (P1): download + SHA256 verify stay HERE (network is
+// Provider split: download + SHA256 verify stay HERE (network is
 // provider-neutral); the qcow2 → VHDX conversion + sparse flag are the
 // backend's PrepareBaseDisk. The builder method shape exists so the base
 // image path can ride the provider the Builder is wired to.
@@ -67,7 +67,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 	imgPath := filepath.Join(baseDir, baseImageSourceName)
 
 	// fail fast BEFORE the long download: the converter is a one-time host
-	// prerequisite (§vm-factory) and there is no point fetching 600 MB for a
+	// prerequisite and there is no point fetching 600 MB for a
 	// conversion that cannot run.
 	if _, err := exec.LookPath("qemu-img"); err != nil {
 		return false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite (§vm-factory)")
@@ -81,7 +81,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 	}
 
 	// download (or reuse a previous partial/complete download); the .part
-	// survives network failures for the next run to resume (§03: Range resume)
+	// survives network failures for the next run to resume (Range resume)
 	if !fileExists(imgPath) {
 		if err := downloadResumable(ctx, BaseImageSourceURL, imgPath, status); err != nil {
 			return false, fmt.Errorf("download: %w", err)
@@ -94,7 +94,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if !strings.EqualFold(got, want) {
-		_ = os.Remove(imgPath) // §vm-factory: delete the source on checksum failure
+		_ = os.Remove(imgPath) // delete the source on checksum failure
 		return false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)",
 			baseImageSourceName, got, want)
 	}
@@ -123,7 +123,7 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
 }
 
 // fetchImageSHA256 downloads SHA256SUMS and returns the listed hash for the
-// cloud image (§vm-factory: verify against the published list).
+// cloud image (verified against the published list).
 func fetchImageSHA256(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseImageSumsURL, nil)
 	if err != nil {

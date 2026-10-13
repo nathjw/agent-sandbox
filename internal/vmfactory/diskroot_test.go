@@ -8,7 +8,7 @@ import (
 	"asb/internal/state"
 )
 
-// TestDiskRootSplit pins the T5 disk-root contract (linux-kvm plan §4): with
+// TestDiskRootSplit pins the disk-root contract: with
 // a SPLIT layout (DiskRoot != StateRoot — the libvirt backend), DISK
 // artefacts (template paths, base image) resolve under DiskRoot while
 // build-info (STATE) stays in StateRoot.
@@ -66,7 +66,7 @@ func TestDiskRootSplit(t *testing.T) {
 	}
 }
 
-// TestDiskRootIsAlwaysExplicit pins the T5b contract: DiskRoot is a PLAIN
+// TestDiskRootIsAlwaysExplicit pins the contract: DiskRoot is a PLAIN
 // field — there is no ""-means-StateRoot resolver. The Hyper-V/Windows
 // wiring declares DiskRoot == StateRoot, and every path then composes
 // BYTE-IDENTICALLY to the pre-split ~/.asb layout (the regression guard for
@@ -81,7 +81,7 @@ func TestDiskRootIsAlwaysExplicit(t *testing.T) {
 		t.Fatalf("TemplatePathFor: %v", err)
 	}
 	// the collapsed layout: the template lives under the STATE root's
-	// sandboxes/.templates — exactly the pre-T5 Hyper-V location.
+	// sandboxes/.templates — the Hyper-V location.
 	want := filepath.Join(stateRoot, "sandboxes", ".templates", "asb-sbx-test-abc123.vhdx")
 	if tplPath != want {
 		t.Fatalf("TemplatePathFor = %q, want %q (DiskRoot == StateRoot collapse)", tplPath, want)

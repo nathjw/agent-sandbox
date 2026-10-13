@@ -11,19 +11,19 @@ import (
 	"asb/internal/virt"
 )
 
-// Image spec table (§06): two templates.
+// Image spec table: two templates.
 var imageTemplates = map[string]string{
 	state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
 	state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 }
 
-// imageBaseNames maps image key → VM base name (§constants).
+// imageBaseNames maps image key → VM base name.
 var imageBaseNames = map[string]string{
 	state.ImageKeySandbox: TemplateSandboxBaseName,
 	state.ImageKeyGateway: TemplateGatewayBaseName,
 }
 
-// imageSizing maps image key → template sizing (§constants).
+// imageSizing maps image key → template sizing.
 func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
 	if key == state.ImageKeySandbox {
 		return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
@@ -37,7 +37,7 @@ type BuildOptions struct {
 	Images []string // keys; nil = both
 }
 
-// Build runs the template build sequence per selected image (§vm-factory).
+// Build runs the template build sequence per selected image.
 // Persisted entries for unselected keys are preserved (selective rebuild).
 // The base image is ensured FIRST (first run downloads + converts; later
 // runs no-op when the VHDX exists).
@@ -56,7 +56,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if err != nil {
 		return nil, err
 	}
-	// recovery sweep FIRST (§vm-factory): a previous build killed mid-flight
+	// recovery sweep FIRST: a previous build killed mid-flight
 	// (CLI killed, power loss) left a half-built VM + VHDX + seed ISO that no
 	// pointer references — the fresh-suffix naming means this build would
 	// never look at it again. One sweep before building removes those; it is
@@ -95,19 +95,20 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		return nil, err
 	}
 	// ONE post-build sweep, run AFTER Save: the sweep's "current" set must be
-	// the FINAL build-info. Sweeping per buildOne (the previous design)
-	// consulted the STALE on-disk build-info — Save happens once, here — so
-	// the just-built templates were not "current" in that view and the sweep
-	// deleted them as orphans (2026-10-09 field failure: `asb build --force`
-	// produced build-info pointing at template names whose VM+VHDX the
-	// mid-build sweep had already removed; the next `asb new` then failed at
-	// clone with Get-VHD "not an existing virtual hard disk file").
+	// the FINAL build-info — Save happens once, here — because the sweep
+	// keeps exactly the templates the current build-info points at. Sweeping
+	// per buildOne would consult the STALE on-disk build-info, so the
+	// just-built templates were not "current" in that view and the sweep
+	// would delete them as orphans (build-info pointing at template names
+	// whose VM+VHDX the mid-build sweep had already removed; the next
+	// `asb new` then failed at clone with Get-VHD "not an existing virtual
+	// hard disk file").
 	_ = b.SweepTemplates(ctx, bi)
 	return hashes, nil
 }
 
 // templateVhdxExists reports whether the template VHDX a build-info entry
-// points at is actually on disk (§vm-factory self-heal: a pointer to a
+// points at is actually on disk (self-heal: a pointer to a
 // missing file must trigger a rebuild, never a skip).
 func (b *Builder) templateVhdxExists(liveName string) bool {
 	if liveName == "" {
@@ -117,7 +118,7 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 	return err == nil
 }
 
-// buildOne builds ONE template (§vm-factory 3 render→…→stop + build-info).
+// buildOne builds ONE template (render → … → stop + build-info).
 func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *state.BuildInfo) error {
 	liveName := imageBaseNames[key] + "-" + NewSuffix()
 	tplDir := TemplateDir(b.DiskRoot)
@@ -143,30 +144,30 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	if err := b.Hyperv.CreateVM(ctx, spec); err != nil {
 		return fmt.Errorf("build-template %s: %w", key, err)
 	}
-	// ssh-wait (§03 3d: InsecureIgnoreHostKey scoped to this connection;
+	// ssh-wait (InsecureIgnoreHostKey scoped to this connection;
 	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet)
 	if err := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w", err))
 	}
-	// cloud-init wait (§03 3e)
+	// cloud-init wait
 	clean, degraded, diag, err := b.SSHKey.WaitCloudInit(ctx, liveName, 1800*time.Second)
 	if err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("cloud-init: %w\n%s", err, diag))
 	}
 	if degraded {
-		_ = diag // warn at console layer; continue per §03 3e
+		_ = diag // warn at console layer; continue on degraded cloud-init
 	}
 	_ = clean
-	// host-IP gate (§03 3f): KVP-reported Default-Switch IPv4, bounded 60 s
+	// host-IP gate: KVP-reported Default-Switch IPv4, bounded 60 s
 	if err := b.waitVMIP(ctx, liveName, 60*time.Second); err != nil {
 		return b.failTemplate(key, liveName, err)
 	}
-	// finalize (§03 3g): the guest-agent assertion is provider-specific —
-	// the builder owns the provider and passes its package ("" = skip, P4)
+	// finalize: the guest-agent assertion is provider-specific —
+	// the builder owns the provider and passes its package ("" = skip)
 	if err := b.SSHKey.FinalizeTemplate(ctx, liveName, b.GuestAgentPackage()); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("finalize: %w", err))
 	}
-	// stop (§03 3h: graceful; template VMs always left Stopped)
+	// stop (graceful; template VMs always left Stopped)
 	if err := b.Hyperv.StopVM(ctx, liveName); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("stop: %w", err))
 	}
@@ -184,7 +185,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	return nil
 }
 
-// failTemplate raises TemplateBuildFailed after best-effort cleanup (§03 3e:
+// failTemplate raises TemplateBuildFailed after best-effort cleanup:
 // Stop-VM -TurnOff + delete VHDX + VM — provider DestroyVM, errors ignored).
 func (b *Builder) failTemplate(key, liveName string, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
@@ -194,7 +195,7 @@ func (b *Builder) failTemplate(key, liveName string, cause error) error {
 	return &TemplateBuildFailed{Role: key, LiveName: liveName, Cause: cause}
 }
 
-// TemplateBuildFailed is the typed per-VM build error (§10 error envelope).
+// TemplateBuildFailed is the typed per-VM build error.
 type TemplateBuildFailed struct {
 	Role     string
 	LiveName string
@@ -216,7 +217,7 @@ func (b *Builder) deleteTemplateVM(ctx context.Context, liveName string) error {
 	return RemoveFile(TemplateDir(b.DiskRoot), liveName+".vhdx")
 }
 
-// waitVMIP polls the provider's management-IP source for an IPv4 (§03 3f:
+// waitVMIP polls the provider's management-IP source for an IPv4 (the
 // KVP-reported Default-Switch IPv4 on Hyper-V, the lease file on libvirt).
 func (b *Builder) waitVMIP(ctx context.Context, liveName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)

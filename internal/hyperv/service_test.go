@@ -37,7 +37,7 @@ func TestMapVMState(t *testing.T) {
 // test-binary run: cmd batch cannot carry the multi-line -Command argv and a
 // sh stub is not a Win32 executable on Windows.
 //
-// Capture surface (P1 argument-construction tests): HYPERV_TEST_ARGS gets
+// Capture surface (argument-construction tests): HYPERV_TEST_ARGS gets
 // the post-"--" argv (the ESCAPED script args, one per line) and
 // HYPERV_TEST_BODY gets the full joined argv (script body + args) — both
 // only when the env var is set, so the existing canned-output tests are
@@ -219,7 +219,7 @@ func TestGetVMStateParsing(t *testing.T) {
 }
 
 // DNSDomain: the provider is the single source of truth for the management
-// DNS suffix (C7) - hyperv composes "<vm>.mshome.net" (leading dot).
+// DNS suffix - hyperv composes "<vm>.mshome.net" (leading dot).
 func TestDNSDomainIsMshomeSuffix(t *testing.T) {
 	s := NewService(NewRunner())
 	if got, want := s.DNSDomain(), ".mshome.net"; got != want {
@@ -227,9 +227,9 @@ func TestDNSDomainIsMshomeSuffix(t *testing.T) {
 	}
 }
 
-// The naming facts are provider-owned (T5b): the mgmt NIC attaches to the
+// The naming facts are provider-owned: the mgmt NIC attaches to the
 // host's Default Switch and the per-sandbox Internal vSwitch keeps the
-// asb-net-<id> shape (§3 topology) - app holds no per-provider vocabulary.
+// asb-net-<id> shape - app holds no per-provider vocabulary.
 func TestProviderOwnedNames(t *testing.T) {
 	s := NewService(NewRunner())
 	if got, want := s.MgmtNetworkName(), "Default Switch"; got != want {

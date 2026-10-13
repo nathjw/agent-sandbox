@@ -36,7 +36,7 @@ func x509MarshalPKCS8(k interface{}) ([]byte, error) { return x509.MarshalPKCS8P
 
 func x509ParsePKCS8(der []byte) (interface{}, error) { return x509.ParsePKCS8PrivateKey(der) }
 
-// §22 tier 2a: drive the REAL guest client against an in-process SSH server
+// Tier 2a: drive the REAL guest client against an in-process SSH server
 // (gliderlabs/ssh) with an in-memory authorized key.
 func startTestServer(t *testing.T, pubKey gossh.PublicKey, handler ssh.Handler) string {
 	t.Helper()
@@ -111,7 +111,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// Captured exec: echo payload, exit code, stderr (§22).
+// Captured exec: echo payload, exit code, stderr.
 func TestIntegrationRunCaptured(t *testing.T) {
 	addr := startTestServer(t, testPub, func(s ssh.Session) {
 		cmd := s.Command()
@@ -162,7 +162,7 @@ func mustPriv(t *testing.T) ed25519.PrivateKey {
 	return k.(ed25519.PrivateKey)
 }
 
-// Timeout → typed GuestCommandTimeout (§09).
+// Timeout → typed GuestCommandTimeout.
 func TestIntegrationGuestCommandTimeout(t *testing.T) {
 	addr := startTestServer(t, testPub, func(s ssh.Session) {
 		time.Sleep(2 * time.Second)
@@ -191,7 +191,7 @@ func asType(err error, target **GuestCommandTimeoutError) bool {
 	return false
 }
 
-// Streaming onLine callback (§22).
+// Streaming onLine callback.
 func TestIntegrationStreaming(t *testing.T) {
 	addr := startTestServer(t, testPub, func(s ssh.Session) {
 		for i := 1; i <= 3; i++ {
@@ -236,7 +236,7 @@ func TestIntegrationShapesArrive(t *testing.T) {
 	}
 }
 
-// base64 shield payload round-trips through the server (§09 shape 3).
+// base64 shield payload round-trips through the server (shape 3).
 func TestIntegrationBase64Shield(t *testing.T) {
 	addr := startTestServer(t, testPub, func(s ssh.Session) {
 		cmd := s.Command()
@@ -272,9 +272,9 @@ func TestIntegrationBase64Shield(t *testing.T) {
 	}
 }
 
-// F-8: restricted staging — with RestrictedHostTmp the staging file must be
-// chmod'd 0600 BEFORE the bytes land (the flag used to be dead; secret
-// include bytes sat world-readable in /tmp during the whole upload). The
+// Restricted staging: with RestrictedHostTmp the staging file must be
+// chmod'd 0600 BEFORE the bytes land (otherwise secret
+// include bytes sit world-readable in /tmp during the whole upload). The
 // real client runs against an in-process SFTP server built on the
 // request-server API: the handlers RECORD the operation sequence, and the
 // assert is (a) a Setstat(0600) on the staging path arrives, (b) BEFORE the

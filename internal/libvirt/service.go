@@ -1,24 +1,24 @@
 // Package libvirt is the Linux (KVM) backend: virt.Provider over virsh +
-// qemu-img shell-outs (plan §2 "Go integration" row — no cgo; the pure-Go
+// qemu-img shell-outs ("Go integration" — no cgo; the pure-Go
 // libvirt.org/go/libvirtxml only authors XML strings). Every virsh call
-// carries -c qemu:///system (§9.1: nwfilter and managed networks live only
+// carries -c qemu:///system (nwfilter and managed networks live only
 // in the system daemon — Probe fails loudly without it, and the runner
 // prepends the URI so no call site can forget it). NICs get DETERMINISTIC
 // MACs (52:54:00:<hash(name, NIC role)> — create.go) assigned at define
-// time (§4 GetNicMAC row): the stable name→MAC mapping is what lets
+// time: the stable name→MAC mapping is what lets
 // SnapshotVMs resolve management IPs spawn-free — one `virsh list --all`
-// plus the asb-mgmt dnsmasq lease file (§9.8 defensive parse, missing file
+// plus the asb-mgmt dnsmasq lease file (defensive parse, missing file
 // tolerated) — instead of a query per VM.
 //
-// This file set covers the §4 map by milestone: lifecycle + CreateVM rows
-// (service.go/create.go), disk + sizing rows (disks.go, T2), the
-// network/IP/MAC rows (network.go, T3a), and the egress enforcement
-// (egress.go, T3b) - nwfilter IS the egress mechanism there: the role
+// This file set covers the whole provider map: lifecycle + CreateVM
+// (service.go/create.go), disk + sizing (disks.go), the
+// network/IP/MAC rows (network.go), and the egress enforcement
+// (egress.go) - nwfilter IS the egress mechanism there: the role
 // filters are defined through virtnwfilterd and instantiated in the host
 // kernel at VM start, with libvirt owning its own chains (no global
-// iptables mutation, §9.4). Every method exists, so the virt.Provider
+// iptables mutation). Every method exists, so the virt.Provider
 // assertion holds (service-level: the Service is the compile-time proof the
-// §4 map is fully covered).
+// map is fully covered).
 package libvirt
 
 import (
@@ -35,7 +35,7 @@ import (
 	"libvirt.org/go/libvirtxml"
 )
 
-// Budgets (§constants + hyperv script parity): StartVM waits Running within
+// Budgets (hyperv script parity): StartVM waits Running within
 // 300 s; StopVM's graceful leg gets 110 s before the forced destroy.
 const (
 	defaultStartBudget = 300 * time.Second
@@ -43,25 +43,25 @@ const (
 	defaultPollEvery   = 500 * time.Millisecond
 )
 
-// mgmtNetworkName is the management NAT network with DHCP (plan §3 - the
+// mgmtNetworkName is the management NAT network with DHCP (the
 // Default Switch analog; it is the IP-discovery channel). It reaches the
-// clone wiring through virt.Provider.MgmtNetworkName() (T5b: the interface
+// clone wiring through virt.Provider.MgmtNetworkName() (the interface
 // carries the fact, app holds no per-provider vocabulary).
 const mgmtNetworkName = "asb-mgmt"
 
 // PoolRoot is the libvirt DIR-POOL ROOT hosting asb's disk artefacts on
-// Linux (plan §4 storage note). The pool simply carries asb's existing
+// Linux (the storage root). The pool simply carries asb's existing
 // substructure — base/ (the verified cloud image), sandboxes/.templates/
 // (template disks + seed ISOs), sandboxes/<id>/ (clone disks) and
 // workspaces/ (workspace disks) — i.e. the SAME layout the Hyper-V backend
 // keeps under the state root, redirected here to dodge the classic
 // virt-aa-helper AppArmor "Cannot access storage file" failure for home-dir
-// paths (§9.2). ~/.asb remains the state/secrets/CA root; build-info and
+// paths. ~/.asb remains the state/secrets/CA root; build-info and
 // every state record stay there — only DISK bytes live in the pool.
 //
-// DISK CONTENT NOTE (plan §5): disks keep their .vhdx NAMES on this backend
-// while their content is qcow2 — "qcow2 despite the suffix" is blessed by
-// the plan: content-driven tools (qemu-img, virsh) read the image header,
+// DISK CONTENT NOTE: disks keep their .vhdx NAMES on this backend
+// while their content is qcow2 — content-driven tools (qemu-img, virsh)
+// read the image header,
 // not the extension, and keeping the names leaves SweepTemplates /
 // referencedTemplateVhdxs / the build-info vocabulary byte-identical across
 // backends.
@@ -72,8 +72,8 @@ const PoolRoot = "/var/lib/libvirt/asb"
 // host and the daemon stubs cannot fake an open(2).
 var kvmDevice = "/dev/kvm"
 
-// leaseDir is where libvirt's dnsmasq records DHCP leases (§4 GetVMIP
-// row). TWO on-disk formats exist, keyed differently:
+// leaseDir is where libvirt's dnsmasq records DHCP leases. TWO on-disk
+// formats exist, keyed differently:
 //
 //   - MODERN libvirt (the leasehelper model — every release since ~1.3,
 //     incl. Ubuntu 22.04's 8.0 and 24.04's 10.0): dnsmasq runs with
@@ -99,10 +99,10 @@ const (
 	stateSaved   = "saved"
 )
 
-// Service is the libvirt implementation of the virt.Provider surface (the
-// M1 rows; T2/T3 complete it). Methods shell out via the runner; nothing
-// here requires elevation at this layer (the libvirt group membership is
-// the access model, §6 elevation_linux.go comes with T3).
+// Service is the libvirt implementation of the virt.Provider surface.
+// Methods shell out via the runner; nothing
+// here requires elevation at this layer (libvirt group membership is
+// the access model).
 type Service struct {
 	runner *Runner
 
@@ -115,7 +115,7 @@ type Service struct {
 	pollInterval time.Duration
 }
 
-// NewService wires the runner (virsh, §2 control-plane row).
+// NewService wires the runner (virsh).
 func NewService(r *Runner) *Service {
 	return &Service{
 		runner:       r,
@@ -126,42 +126,42 @@ func NewService(r *Runner) *Service {
 }
 
 // ID is the provider identifier (virt.Provider contract): the value
-// substituted for {{ASB_PROVIDER}} before template include expansion (P4)
-// and the §3.4 provider name. Static — no spawn.
+// substituted for {{ASB_PROVIDER}} before template include expansion and
+// the provider name recorded in state. Static — no spawn.
 func (s *Service) ID() string { return "libvirt" }
 
 // GuestAgentPackage is the guest agent the finalize assertion requires
-// (virt.Provider contract): plan §5 — the libvirt fragments install
+// (virt.Provider contract): the libvirt cloud-init fragments install
 // qemu-guest-agent; the existing SSH/SFTP channel is the real transport.
 func (s *Service) GuestAgentPackage() string { return "qemu-guest-agent" }
 
 // DNSDomain is the management-network DNS suffix (virt.Provider contract):
-// plan §3/§4 - libvirt is IP-ONLY (no .mshome.net equivalent; dial by IP,
+// libvirt is IP-ONLY (no .mshome.net equivalent; dial by IP,
 // which is the primary path anyway). "" is the CONTRACT for "no name
 // fallback": callers must treat it as such, never append an empty suffix.
 func (s *Service) DNSDomain() string { return "" }
 
 // MgmtNetworkName is the clone's NIC[0] attach target (virt.Provider
-// contract): the asb-mgmt NAT network (§3 - the Default Switch analog).
+// contract): the asb-mgmt NAT network (the Default Switch analog).
 func (s *Service) MgmtNetworkName() string { return mgmtNetworkName }
 
 // PrivateNetworkName renders the per-sandbox private-network name
-// (virt.Provider contract): libvirt isolated networks are asb-priv-<id>
-// (§3) - the same privNetworkPrefix roleForNetwork buckets as the priv NIC
+// (virt.Provider contract): libvirt isolated networks are asb-priv-<id> -
+// the same privNetworkPrefix roleForNetwork buckets as the priv NIC
 // role. One constant, two uses: the prefix cannot drift from the bucketing.
 func (s *Service) PrivateNetworkName(id string) string { return privNetworkPrefix + id }
 
-// Probe is the availability probe (§4 Probe row / §vm-factory: a failed
+// Probe is the availability probe (a failed
 // probe → exit 4 at the CLI layer). THREE checks, each failing loudly with
 // an actionable message naming qemu:///system + the failed check:
 //
 //  1. the system daemon answers (`virsh uri` through the pinned URI) —
-//     a session URI is also rejected (§9.1: guard against the
+//     a session URI is also rejected (guard against the
 //     auto-spawning session daemon confusing diagnostics);
 //  2. /dev/kvm is accessible read/write (QEMU opens it O_RDWR — a
 //     readable-only device would pass a read-only check and fail later,
 //     mid-create);
-//  3. virtnwfilterd is responsive (`virsh nwfilter-list`) — plan §9.3: on
+//  3. virtnwfilterd is responsive (`virsh nwfilter-list`) — on
 //     Ubuntu 24.04 the modular daemons are socket-activated, so a missing
 //     virtnwfilterd must fail HERE, not mid-create.
 func (s *Service) Probe(ctx context.Context) error {
@@ -210,8 +210,8 @@ func mapVMState(raw string) virt.VMState {
 	}
 }
 
-// VMExists reports VM presence via domstate (one name-scoped spawn, plan
-// §9.10: never a broad unfiltered query). A vanished VM is `false, nil` —
+// VMExists reports VM presence via domstate (one name-scoped spawn:
+// never a broad unfiltered query). A vanished VM is `false, nil` —
 // absence is an ANSWER here, not an error.
 func (s *Service) VMExists(ctx context.Context, name string) (bool, error) {
 	if _, err := s.runner.Run(ctx, "domstate", name); err != nil {
@@ -237,7 +237,7 @@ func (s *Service) GetVMState(ctx context.Context, name string) (virt.VMState, er
 	return mapVMState(out), nil
 }
 
-// ListVMs returns the VM names matching a name PREFIX (§15 sweeps/orphans;
+// ListVMs returns the VM names matching a name PREFIX (sweep/orphan scans;
 // "" = all names). One spawn: `virsh list --all --name` (name-per-line,
 // inactive domains included), blank lines skipped, filtering in Go —
 // virsh has no server-side name filter for list.
@@ -291,7 +291,7 @@ func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]v
 
 // parseListAll parses `virsh list --all` (Id/Name/State table): the header
 // and dashed separator rows are skipped, the state may be two words
-// ("shut off"), malformed lines are dropped (§9.8 discipline). The Id
+// ("shut off"), malformed lines are dropped (defensive parse). The Id
 // column is "-" for inactive domains — ignored, only name+state matter.
 func parseListAll(out string) map[string]virt.VMState {
 	res := map[string]virt.VMState{}
@@ -317,7 +317,7 @@ func leasePath(network string) string {
 }
 
 // statusPath is the MODERN bridge-keyed JSON lease file libvirt_leaseshelper
-// maintains for a NAT network with DHCP (§4 GetVMIP row): the helper is
+// maintains for a NAT network with DHCP: the helper is
 // invoked by dnsmasq with VIR_BRIDGE_NAME=<bridge> and appends the lease to
 // /var/lib/libvirt/dnsmasq/<bridge>.status (leaseshelper.c). The bridge, not
 // the network name, is the key — bridges are libvirt-allocated (virbrN) and
@@ -327,13 +327,13 @@ func statusPath(bridge string) string {
 }
 
 // leasesForNetwork resolves a network's DHCP leases to mac→ip (the
-// SnapshotVMs/GetVMIP hot path, §4 GetVMIP row). Modern libvirt keeps them
+// SnapshotVMs/GetVMIP hot path). Modern libvirt keeps them
 // in the bridge-keyed <bridge>.status JSON (statusPath), which costs ONE
-// net-dumpxml spawn per CALL — per NETWORK, never per VM (the §15 batch
-// discipline). Every resolution failure (unknown network, no bridge in the
+// net-dumpxml spawn per CALL — per NETWORK, never per VM (batching).
+// Every resolution failure (unknown network, no bridge in the
 // definition, missing/unreadable status file) falls back to the LEGACY
 // <net>.leases reader, which itself tolerates a missing file — IP
-// resolution is best-effort and never an error (§9.8).
+// resolution is best-effort and never an error.
 func (s *Service) leasesForNetwork(ctx context.Context, network string) map[string]string {
 	if bridge, ok := s.networkBridgeName(ctx, network); ok {
 		if data, err := os.ReadFile(statusPath(bridge)); err == nil {
@@ -362,8 +362,8 @@ func (s *Service) networkBridgeName(ctx context.Context, network string) (string
 }
 
 // loadLeases reads the LEGACY per-network dnsmasq lease file. A
-// missing/unreadable file yields an empty map, never an error (§9.8:
-// tolerate; IP resolution is best-effort on the hot path — an empty result
+// missing/unreadable file yields an empty map, never an error (tolerated:
+// IP resolution is best-effort on the hot path — an empty result
 // is a display concern).
 func loadLeases(network string) map[string]string {
 	data, err := os.ReadFile(leasePath(network))
@@ -374,7 +374,7 @@ func loadLeases(network string) map[string]string {
 }
 
 // parseLeases extracts mac→ip from dnsmasq leasefile lines
-// "<expiry> <mac> <ip> <hostname> <clientid>". Defensive (§9.8): lines with
+// "<expiry> <mac> <ip> <hostname> <clientid>". Defensive: lines with
 // fewer than 3 fields, non-colon MACs, or non-IPv4 addresses are skipped;
 // the MAC is lowercased (lease files are lowercase, but do not trust it).
 func parseLeases(data []byte) map[string]string {
@@ -409,7 +409,7 @@ type leaseStatusEntry struct {
 // parseStatusLeases extracts mac→ip from the libvirt_leaseshelper JSON
 // format: an ARRAY of objects {"ip-address":…, "mac-address":…,
 // "expiry-time":…, …} (virLeaseNew's exact keys, libvirt v10.0.0).
-// Defensive (§9.8): a malformed/empty document yields an empty map, never
+// Defensive: a malformed/empty document yields an empty map, never
 // an error; entries without a colon-carrying MAC or an IPv4 ip-address are
 // skipped (IPv6 leases ride the same file — they have no usable To4());
 // expired entries are skipped (expiry-time > 0 only — a missing expiry is
@@ -435,7 +435,7 @@ func parseStatusLeases(data []byte) map[string]string {
 	return res
 }
 
-// StartVM starts + bounded-waits Running (300 s, §constants). A start
+// StartVM starts + bounded-waits Running (300 s). A start
 // failure on a MISSING domain fails fast (no budget burn); any other start
 // failure (already active, transient) falls through to the wait, which
 // either observes running or reports the last observed state — the hyperv
@@ -475,7 +475,7 @@ func (s *Service) waitVMRunning(ctx context.Context, name string, budget time.Du
 	}
 }
 
-// StopVM stops gracefully then force (§vm-factory, 110 s grace — the
+// StopVM stops gracefully then force (110 s grace — the
 // hyperv script's value): `virsh shutdown` (ACPI/agent) → poll domstate
 // within the grace → `virsh destroy`. An already-shut-off VM is a no-op; a
 // failed shutdown is NOT fatal (the grace + destroy legs still run — the
@@ -526,8 +526,8 @@ func (s *Service) waitShutOff(ctx context.Context, name string, budget time.Dura
 }
 
 // DestroyVM force-stops and removes a VM (template-failure cleanup, sweep
-// removals, §15 orphan cleanup): destroy + undefine --nvram (§4 DestroyVM
-// row). Best-effort semantics live at the caller: an ALREADY-inactive or
+// removals, orphan cleanup): destroy + undefine --nvram. Best-effort
+// semantics live at the caller: an ALREADY-inactive or
 // vanished VM is a clean no-op (hyperv's SilentlyContinue-everywhere shape)
 // while a real failure (permissions, storage) is returned for the caller to
 // decide on.
@@ -542,11 +542,11 @@ func (s *Service) DestroyVM(ctx context.Context, name string) error {
 }
 
 // TeardownSandbox tears down the sandbox pair + the per-sandbox private
-// network (§15, §4 TeardownSandbox row). Per VM this is teardown-sandbox.ps1's
+// network. Per VM this is teardown-sandbox.ps1's
 // Remove-VmStrict ported: an absent VM is a no-op; a running one gets a
 // graceful shutdown within graceSeconds, then a forced destroy, then
 // undefine --nvram. Only privateNetwork is net-destroyed + net-undefined —
-// the shared networks stay (§15: never touch asb-mgmt/asb-egress here).
+// the shared networks stay (never touch asb-mgmt/asb-egress here).
 func (s *Service) TeardownSandbox(ctx context.Context, sandboxVM, gatewayVM, privateNetwork string, graceSeconds int) error {
 	for _, vm := range []string{sandboxVM, gatewayVM} {
 		if err := s.removeWithGrace(ctx, vm, time.Duration(graceSeconds)*time.Second); err != nil {
@@ -587,9 +587,9 @@ func (s *Service) removeWithGrace(ctx context.Context, name string, grace time.D
 	return nil
 }
 
-// virt.Provider completeness: every §4 row now has a libvirt implementation
-// (T1 lifecycle/create in service.go+create.go, T2 disks/sizing in
-// disks.go, T3a networks/IP/MAC in network.go, T3b egress in egress.go).
+// virt.Provider completeness: every provider-map row has a libvirt
+// implementation (lifecycle/create in service.go+create.go, disks/sizing in
+// disks.go, networks/IP/MAC in network.go, egress in egress.go).
 // Compile-time proof - a missing or mis-named method breaks the build, not
 // a caller.
 var _ virt.Provider = (*Service)(nil)

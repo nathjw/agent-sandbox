@@ -4,10 +4,10 @@
 //	virsh -c qemu:///system <args…>
 //
 // with uriSystem prepended HERE, in the runner — a call site cannot forget
-// it, and it is load-bearing (plan §9.1: nwfilter and managed networks
+// it, and it is load-bearing (nwfilter and managed networks
 // exist only in the system daemon; a session URI silently degrades the
 // product). qemu-img is a separate binary path with no URI. There are no
-// embedded shell scripts on this backend (plan §2: "Go + args") — every
+// embedded shell scripts on this backend ("Go + args") — every
 // call is a direct argv and the Go side owns parsing.
 //
 // Tests point both binaries at stub executables via SetRunnerBinaryForTests
@@ -29,7 +29,7 @@ import (
 )
 
 // defaultRunTimeout is the outer bound for ONE invocation (hyperv parity:
-// host operations are bounded per §constants, probe 30 s … clone 300 s).
+// host operations are bounded, probe 30 s … clone 300 s).
 const defaultRunTimeout = 5 * time.Minute
 
 // VirshBinary / QemuImgBinary are the production runners (PATH lookups).
@@ -38,8 +38,8 @@ const (
 	QemuImgBinary = "qemu-img"
 )
 
-// uriSystem is THE connection URI (plan §3 control-plane row). Constant on
-// purpose: every call site shares it (§9.1).
+// uriSystem is THE connection URI (the control plane). Constant on
+// purpose: every call site shares it.
 const uriSystem = "qemu:///system"
 
 // Runner executes virsh with the pinned argv shape.
@@ -47,7 +47,7 @@ type Runner struct {
 	binary string
 
 	// DebugLog (optional) receives one redacted line per invocation —
-	// subcommand + arg COUNT, never values (§13: secrets never logged;
+	// subcommand + arg COUNT, never values (secrets never logged;
 	// domain names/paths are not secrets but the shape matches hyperv).
 	// Nil = off.
 	DebugLog func(line string)

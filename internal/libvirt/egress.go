@@ -1,5 +1,4 @@
-// Egress enforcement (plan §3 "Egress enforcement" + the §4 ApplyEgressPolicy
-// row, task T3b): the four §3.3 rule sections rendered as libvirt nwfilter
+// Egress enforcement: the four rule sections rendered as libvirt nwfilter
 // XML, one filter per NIC ROLE, attached per NIC through `virsh
 // update-device`. The EFFECTIVE-POLICY source of truth is
 // spec/artifacts/scripts/hyperv/apply-firewall.ps1 - this file renders the
@@ -27,7 +26,7 @@
 // "filter 'x' already exists with uuid .") and re-attaching the same
 // filterref is an idempotent device update.
 //
-// §9.4: this backend NEVER shells out to iptables/ebtables. All rules live
+// This backend NEVER shells out to iptables/ebtables. All rules live
 // inside libvirt-managed chains - virtnwfilterd instantiates them in the
 // host kernel at VM start (unreachable from the guest), leaving docker/ufw
 // and every global chain alone.
@@ -46,8 +45,8 @@ import (
 	"libvirt.org/go/libvirtxml"
 )
 
-// nwfilter names (plan §3: namespaced asb-* objects coexist with unrelated
-// user filters on a shared daemon, §9.10). clean-traffic and allow-arp are
+// nwfilter names (namespaced asb-* objects coexist with unrelated
+// user filters on a shared daemon). clean-traffic and allow-arp are
 // libvirt stock filters (auto-installed by every libvirt ≥ 0.8.1).
 const (
 	filterPrivSandbox = "asb-priv-sandbox" // S1 - sandbox priv NIC
@@ -68,7 +67,7 @@ const (
 // list) so hostServices changes re-attach without touching other sandboxes'
 // effective policy; only the rule's PRESENCE is per-name.
 
-// The §3.3 ports (§01 constants, ps1 parity).
+// The egress-contract ports (constant, ps1 parity).
 const (
 	proxyPort     = 3128
 	dnsPort       = 53
@@ -79,8 +78,8 @@ const (
 // Rule priorities: LOWER = evaluated first (libvirt instantiates rules in
 // priority order; iptables/ebtables are first-match-wins). The ps1's weights
 // map onto ordering constraints only - contract tests assert the effective
-// policy, not intermediate weights (§3 notes). The one explicit plan
-// requirement: the S4 host-service carve-outs (100+) precede the /24 deny
+// policy, not intermediate weights. One explicit requirement: the S4
+// host-service carve-outs (100+) precede the /24 deny
 // (500) - "evaluated BEFORE the /24 deny".
 const (
 	prioSandboxProxyOut   = 100
@@ -134,14 +133,15 @@ func ref(filter string) libvirtxml.NWFilterEntry {
 
 // --- filter authors (pure; golden-asserted in egress_test.go) ---
 
-// buildPrivSandboxFilterXML authors S1 (sandbox priv NIC, ps1 §1): deny-all
+// buildPrivSandboxFilterXML authors S1 (sandbox priv NIC, ps1 section 1):
+// deny-all
 // foundation + stateful proxy/DNS allows TO THE GATEWAY ONLY, plus the
 // reply-traffic allows the ps1's -Stateful flags imply. GATEWAY_IP and the
 // NIC's own IP (clean-traffic anti-spoof) ride filterref parameters - one
 // shared definition, per-sandbox values at attach time (the nwfilter
 // equivalent of the ps1's $4 GatewayIp positional).
 //
-//	ps1 §1 (effective)              → this filter
+//	ps1 section 1 (effective)      → this filter
 //	Deny In/Out (w=1)               → final drop all + drop all-ipv6
 //	Allow Out TCP gw:3128 Stateful  → accept out tcp dst $GATEWAY_IP:3128
 //	Allow Out UDP gw:53 Stateful    → accept out udp dst $GATEWAY_IP:53
@@ -149,7 +149,7 @@ func ref(filter string) libvirtxml.NWFilterEntry {
 //
 // clean-traffic is chained (not referenced from the domain) so the IP
 // parameter propagates to its no-ip-spoofing/no-arp-spoofing building
-// blocks; I11's IPv6 drop is explicit.
+// blocks; the IPv6 drop is explicit.
 func buildPrivSandboxFilterXML() (string, error) {
 	f := &libvirtxml.NWFilter{
 		Name:  filterPrivSandbox,
@@ -159,7 +159,7 @@ func buildPrivSandboxFilterXML() (string, error) {
 			// guest → gateway proxy (NEW + ESTABLISHED out; the stateful
 			// mirror libvirt generates for this rule also admits the
 			// replies, but the explicit inbound rules below carry the
-			// policy on their own and are the plan §3 sketch verbatim)
+			// policy on their own and mirror the ps1 sketch verbatim)
 			rule("accept", "out", prioSandboxProxyOut, &libvirtxml.NWFilterRule{
 				TCP: &libvirtxml.NWFilterRuleTCP{
 					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("GATEWAY_IP")},
@@ -172,7 +172,7 @@ func buildPrivSandboxFilterXML() (string, error) {
 					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(dnsPort)},
 				},
 			}),
-			// replies (ps1 §1 -Stateful implies): only flows the guest
+			// replies (ps1 section 1 -Stateful implies): only flows the guest
 			// initiated can be ESTABLISHED - the gateway cannot push
 			// unsolicited traffic in through these
 			rule("accept", "in", prioSandboxProxyIn, &libvirtxml.NWFilterRule{
@@ -187,7 +187,7 @@ func buildPrivSandboxFilterXML() (string, error) {
 					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: uint16Field(dnsPort)},
 				},
 			}),
-			// the deny-all foundation, last (§3 sketch: "drop all inout")
+			// the deny-all foundation, last ("drop all inout")
 			rule("drop", "inout", prioDropAll, &libvirtxml.NWFilterRule{All: &libvirtxml.NWFilterRuleAll{}}),
 			rule("drop", "inout", prioDropIPv6, &libvirtxml.NWFilterRule{AllIPv6: &libvirtxml.NWFilterRuleAllIPv6{}}),
 		},
@@ -199,10 +199,11 @@ func buildPrivSandboxFilterXML() (string, error) {
 	return xml, nil
 }
 
-// buildMgmtFilterXML authors S2/S3 (BOTH mgmt NICs - the ps1's §2 and §3 are
-// rule-identical, so one filter serves both, plan §3):
+// buildMgmtFilterXML authors S2/S3 (BOTH mgmt NICs - the ps1's sections 2
+// and 3 are
+// rule-identical, so one filter serves both):
 //
-//	ps1 §2/§3 (effective)               → this filter
+//	ps1 sections 2/3 (effective)        → this filter
 //	Allow Inbound all (w=100)           → accept in  all
 //	Allow Inbound TCP/UDP Stateful      → accept out tcp/udp ESTABLISHED
 //	                                     (the reply leg of stateful-in)
@@ -211,11 +212,11 @@ func buildPrivSandboxFilterXML() (string, error) {
 //
 // The L2 accepts are explicit: clean-traffic is NOT chained here (no static
 // IP to pin - mgmt is DHCP; attaching it without an IP would silently
-// activate libvirt's 'any' learning mode, plan §9.5) so the filter carries
+// activate libvirt's 'any' learning mode) so the filter carries
 // the same `<mac protocolid='ipv4'/>` frame accepts clean-traffic would
 // have provided, plus allow-arp (Hyper-V ACLs match IP only - ARP passes
-// untouched there; the same here). Residual risk (documented in the T3b
-// report): without no-arp-spoofing the guest can ARP-spoof within its own
+// untouched there; the same here). Residual risk (documented): without
+// no-arp-spoofing the guest can ARP-spoof within its own
 // mgmt segment - a two-guest + host-dnsmasq blast radius with no egress
 // channel (drop out all).
 func buildMgmtFilterXML() (string, error) {
@@ -240,7 +241,7 @@ func buildMgmtFilterXML() (string, error) {
 					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(dhcpPort)},
 				},
 			}),
-			// the reply legs of host-initiated connections (ps1 §2/§3
+			// the reply legs of host-initiated connections (ps1 sections 2/3
 			// "Allow Inbound TCP/UDP Stateful"): only flows an inbound
 			// packet created can be ESTABLISHED out - the guest cannot open
 			// outbound connections through these (a guest SYN is NEW)
@@ -268,10 +269,11 @@ func buildMgmtFilterXML() (string, error) {
 	return xml, nil
 }
 
-// buildEgressGWFilterXML authors S4 (gateway egress NIC, ps1 §4): internet
+// buildEgressGWFilterXML authors S4 (gateway egress NIC, ps1 section 4):
+// internet
 // default-allow, the egress plane isolated except the host-service
 // carve-outs (which MUST be evaluated before the /24 deny - lower nwfilter
-// priority is evaluated first, plan explicit; ps1 weights 121+ > 120 > 110
+// priority is evaluated first; ps1 weights 121+ > 120 > 110
 // > 1). hs=true authors the carve-out rule ($HOST_IP + $HOST_PORTS list
 // parameter - one rule instantiates per port, ps1's per-port loop); its
 // ABSENCE is exactly the base variant. clean=true chains clean-traffic (the
@@ -305,8 +307,9 @@ func buildEgressGWFilterXML(hs, clean bool) (string, error) {
 		}))
 	}
 	entries = append(entries,
-		// the egress plane isolated (ps1 §4 Deny Out → $6 EgressPrefix,
-		// weight 120): everything else in the /24 - other sandboxes'
+		// the egress plane isolated (ps1 section 4 Deny Out → $6
+		// EgressPrefix, weight 120): everything else in the /24 - other
+		// sandboxes'
 		// egress IPs, the bridge's non-carve-out ports - is denied.
 		// NOTE: NWFilterRuleIP carries its IP fields directly (no
 		// NWFilterRuleCommonIP embedding).
@@ -316,12 +319,12 @@ func buildEgressGWFilterXML(hs, clean bool) (string, error) {
 				DstIPMask: ipVar("EGRESS_MASK"),
 			},
 		}),
-		// gateway egress is default-allow (ps1 §4 Allow Outbound w=110):
-		// the internet leg; replies ride accept-in-all (the ps1's inbound
-		// allow is stateless too)
+		// gateway egress is default-allow (ps1 section 4 Allow Outbound
+		// w=110): the internet leg; replies ride accept-in-all (the ps1's
+		// inbound allow is stateless too)
 		rule("accept", "out", prioEgressInternetOut, &libvirtxml.NWFilterRule{All: &libvirtxml.NWFilterRuleAll{}}),
 		rule("accept", "in", prioEgressAllowIn, &libvirtxml.NWFilterRule{All: &libvirtxml.NWFilterRuleAll{}}),
-		// I11: IPv6 cannot reopen the channel
+		// IPv6 cannot reopen the channel
 		rule("drop", "out", prioDropAll, &libvirtxml.NWFilterRule{AllIPv6: &libvirtxml.NWFilterRuleAllIPv6{}}),
 		rule("drop", "in", prioDropIPv6, &libvirtxml.NWFilterRule{AllIPv6: &libvirtxml.NWFilterRuleAllIPv6{}}),
 	)
@@ -519,7 +522,7 @@ func (s *Service) applyNic(ctx context.Context, vm, deviceXML string, live bool)
 	return nil
 }
 
-// ApplyEgressPolicy enforces the §3.3 egress contract (the four ps1
+// ApplyEgressPolicy enforces the egress contract (the four ps1
 // sections) on the libvirt backend:
 //
 //  1. fail-closed validation (no mutation on a malformed spec);
@@ -585,7 +588,7 @@ func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) e
 	}
 
 	// --- 3. the five NICs (the ps1's four sections + the priv NICs'
-	// anti-spoof; §3's "new explicit requirement"), best-effort sequenced ---
+	// anti-spoof), best-effort sequenced ---
 	updates := planNicUpdates(spec, sandboxPrivIP, egressNet, egressMask, map[string]string{
 		spec.SandboxVM: vms[spec.SandboxVM].doc,
 		spec.GatewayVM: vms[spec.GatewayVM].doc,
@@ -609,7 +612,7 @@ func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) e
 
 // planNicUpdates is the pure core of ApplyEgressPolicy: the ordered list of
 // per-NIC filterref attachments. The ps1's four sections map onto five
-// NICs (§3's anti-spoof requirement adds clean-traffic to the gateway priv
+// NICs (the anti-spoof requirement adds clean-traffic to the gateway priv
 // NIC, which the ps1 leaves unfiltered) - order matters only for reporting.
 //
 // The MAC per (VM, NIC role): the domain XML WINS when it shows a NIC on
@@ -641,7 +644,7 @@ func planNicUpdates(spec virt.EgressSpec, sandboxPrivIP, egressNet, egressMask s
 	if len(spec.HostServicePorts) > 0 {
 		// the carve-out variant: $HOST_IP + the $HOST_PORTS LIST (repeated
 		// NAME parameters - one element instantiates one carve-out rule,
-		// ps1 §4's per-port loop)
+		// ps1 section 4's per-port loop)
 		egressFilter = filterEgressGWHS
 		egressParams = append(egressParams, param("HOST_IP", strings.TrimSpace(spec.HostIP)))
 		for _, p := range spec.HostServicePorts {
@@ -670,7 +673,7 @@ func planNicUpdates(spec virt.EgressSpec, sandboxPrivIP, egressNet, egressMask s
 		{
 			// the gateway priv NIC carries NO policy (the ps1 leaves it
 			// unfiltered - it is the proxy's own leg) but DOES get the
-			// statically-known-IP anti-spoof (plan §3, new requirement)
+			// statically-known-IP anti-spoof
 			vm: spec.GatewayVM, network: spec.PrivateNetwork, filter: filterCleanTraffic,
 			params: []libvirtxml.DomainInterfaceFilterParam{
 				param("IP", strings.TrimSpace(spec.GatewayPrivIP)),

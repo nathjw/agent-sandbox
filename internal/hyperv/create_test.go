@@ -1,4 +1,4 @@
-// P1 focused tests for the moved vmfactory/app mechanics: CreateVM's two
+// Focused tests for CreateVM's two
 // dispatch contracts (build-template / create-vm arg shapes), DestroyVM's
 // script body, and ListVMs' query shapes — argument construction asserted
 // against the stub runner binary (service_test.go pattern). The artifact
@@ -39,7 +39,7 @@ func capturePath(t *testing.T, name string) string {
 // TestCreateVMCloneArgumentShape pins the 10-arg create-vm.ps1 contract:
 // name, differencing=true, parent, disk path, size, memory, cpus,
 // NICs[0]=mgmt, NICs[1]=private, NICs[2:] comma-joined ("" when none) —
-// exactly the arg order vmfactory.Clone used to emit.
+// exactly the arg order vmfactory.Clone emits.
 func TestCreateVMCloneArgumentShape(t *testing.T) {
 	reset := SetRunnerBinaryForTests(stubBinary(t))
 	t.Cleanup(reset)
@@ -137,7 +137,7 @@ func TestCreateVMRejectsTooFewNICs(t *testing.T) {
 }
 
 // TestDestroyVMScriptBody pins the exact force-stop + remove body the
-// template-failure and sweep paths shared (moved verbatim).
+// template-failure and sweep paths share.
 func TestDestroyVMScriptBody(t *testing.T) {
 	reset := SetRunnerBinaryForTests(stubBinary(t))
 	t.Cleanup(reset)
@@ -160,7 +160,7 @@ func TestDestroyVMScriptBody(t *testing.T) {
 }
 
 // TestListVMsAllAndPrefix pins both query shapes: "" = the sweep's exact
-// all-VMs script (byte-identical move); a prefix = the §15 orphan scan's
+// all-VMs script; a prefix = the orphan scan's
 // wildcard shape.
 func TestListVMsAllAndPrefix(t *testing.T) {
 	reset := SetRunnerBinaryForTests(stubBinary(t))

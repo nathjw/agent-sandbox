@@ -1,6 +1,5 @@
-// Disk operations (P1): the per-clone Get-VHD reads, the template-parent
-// guard, and the qemu-img base-disk conversion that used to live as inline
-// PowerShell / host exec in vmfactory.
+// Disk operations: the per-clone Get-VHD reads, the template-parent
+// guard, and the qemu-img base-disk conversion.
 package hyperv
 
 import (
@@ -19,7 +18,7 @@ import (
 // disk format at dst (Hyper-V: qcow2 → dynamic VHDX via qemu-img convert
 // -O vhdx -o subformat=dynamic, then the fsutil sparse flag). CONTRACT:
 // conversion ONLY — the download + SHA256 verify of the source stays with
-// the caller (network is provider-neutral, plan §3.2); the caller also owns
+// the caller (network is provider-neutral); the caller also owns
 // promoting dst into place (the .tmp→rename discipline).
 //
 // Progress lines (throttled qemu-img percent frames + the sparse-flag
@@ -40,7 +39,7 @@ func (s *Service) statusSink() func(string) {
 	return s.Status
 }
 
-// convertQcow2ToVhdx runs qemu-img convert (§vm-factory): qcow2 → dynamic
+// convertQcow2ToVhdx runs qemu-img convert: qcow2 → dynamic
 // VHDX. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
 // status as throttled percent lines; stderr errors keep the last frame.
 func convertQcow2ToVhdx(ctx context.Context, src, dst string, status func(string)) error {
@@ -138,7 +137,7 @@ func setSparseFlag(path string, status func(string)) {
 }
 
 // DiskInfo returns VirtualSize + Parent for each queried path in ONE pwsh
-// spawn (§warm-run batching: the sweep's per-clone parent scan is one
+// spawn (batching: the sweep's per-clone parent scan is one
 // batched query, never N spawns). Paths Get-VHD cannot resolve are ABSENT
 // from the map (a missing/detached clone VHDX must not fail the whole
 // batch); a non-differencing disk reports Parent "". Junk lines are skipped.
@@ -180,12 +179,11 @@ func (s *Service) DiskInfo(ctx context.Context, paths ...string) (map[string]vir
 	return res, nil
 }
 
-// DeleteCloneDisk removes a clone VHDX with the template-parent guard
-// (§vm-factory): Get-VHD <clone>.ParentPath must reference a LIVE template
+// DeleteCloneDisk removes a clone VHDX with the template-parent guard:
+// Get-VHD <clone>.ParentPath must reference a LIVE template
 // VHDX under templateDir before Remove-Item (guards against deleting a
-// template/base/workspace disk). Body moved verbatim from
-// vmfactory.DeleteCloneVhdx — the throw texts are part of the contract
-// (§15 delete surfaces them).
+// template/base/workspace disk). The throw texts are part of the contract
+// (the CLI surfaces them).
 func (s *Service) DeleteCloneDisk(ctx context.Context, clonePath, templateDir string) error {
 	script := fmt.Sprintf(`
 $vhd = Get-VHD -Path %s -ErrorAction SilentlyContinue

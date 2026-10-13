@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Size-string grammar (§22): K/M/G/T/bare/≤0/invalid.
+// Size-string grammar: K/M/G/T/bare/≤0/invalid.
 func TestParseSize(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -23,7 +23,7 @@ func TestParseSize(t *testing.T) {
 		{"0", 0, false},
 		{"-5G", 0, false},
 		{"abc", 0, false},
-		{"1.5G", 0, false}, // non-integer invalid (§constants)
+		{"1.5G", 0, false}, // non-integer invalid
 		{"", 0, false},
 		{"G", 0, false},
 		// overflow must be rejected in BOTH wrap directions: the digit parse
@@ -45,7 +45,7 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
-// Shrink detection vs the 15G template baseline (§constants/§03).
+// Shrink detection vs the 15G template baseline (grow-only).
 func TestResolveSizingShrinkRefused(t *testing.T) {
 	_, err := ResolveSizing(0, "", "10G", nil)
 	if err == nil || !strings.Contains(err.Error(), "grow-only") {
@@ -94,7 +94,7 @@ func TestResolveWorkspaceDiskFallback(t *testing.T) {
 	if got := ResolveWorkspaceDiskSize("30G"); got != 30<<30 {
 		t.Errorf("30G: %d", got)
 	}
-	// unparseable falls back to 50G, never blocks create (§constants)
+	// unparseable falls back to 50G, never blocks create
 	if got := ResolveWorkspaceDiskSize("garbage"); got != DefaultWorkspaceDiskSizeBytes {
 		t.Errorf("garbage: %d", got)
 	}

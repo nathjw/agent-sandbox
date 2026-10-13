@@ -1,7 +1,6 @@
 //go:build linux
 
-// The LIVE provider-contract wiring (linux-kvm-stack plan §4, the M1/M2
-// gate "contract suite green against local libvirt"): the real libvirt
+// The LIVE provider-contract wiring: the real libvirt
 // Service over virsh + qemu-img, driven through the backend-agnostic
 // virttest contract suite against THIS host's hypervisor.
 //
@@ -9,23 +8,23 @@
 //   - ASB_CONTRACT_TEST=1  — arms the suite (the default hermetic
 //     `go test ./...` never touches libvirt);
 //   - the base image — ASB_CONTRACT_SOURCE_DISK overrides the standard
-//     ~/.asb/base/noble-server-cloudimg-amd64.img (plan §5: the libvirt
+//     ~/.asb/base/noble-server-cloudimg-amd64.img (the libvirt
 //     base is the .img QCOW2 used AS-IS — NOT the .vhdx); when absent the
 //     test SKIPS (a host without the image is not a contract failure);
 //   - a passing Probe — a host without a usable qemu:///system daemon,
 //     /dev/kvm, or virtnwfilterd is an environment gap, not a contract
 //     violation: the wiring SKIPS with the probe's actionable message
-//     (plan §9.9: CI runners without KVM are the normal case) BEFORE
+//     (CI runners without KVM are the normal case) BEFORE
 //     virttest.Run would Fatal on the same probe.
 //
 // NETWORKS ARE THE WIRING'S JOB (virttest.Config.Networks): the provider
 // contract has no "create scratch network" verb — EnsureNetwork builds the
-// whole production NAT stack (§3: asb-mgmt + asb-egress + per-sandbox
+// whole production NAT stack (asb-mgmt + asb-egress + per-sandbox
 // priv), far more than a conformance run wants — so both roles ride
 // SCRATCH libvirt networks defined + started here via the Service's own
 // netDefine machinery and removed in t.Cleanup on every path:
 //   - mgmt (Networks[0]): asb-ct-<6rand>-nat — NAT + DHCP (the Default
-//     Switch analog, plan §3), pinned to 192.168.66.0/24 (host .1, DHCP
+//     Switch analog), pinned to 192.168.66.0/24 (host .1, DHCP
 //     .128–.254): distinct from the production planes (asb-mgmt
 //     192.168.65.0/24, asb-egress 192.168.64.0/24) and from libvirt's
 //     stock default network (192.168.122.0/24), so a conformance run can
@@ -44,7 +43,7 @@
 // (Verified live on the dev VM: bare noble + no seed → no DHCP on enp1s0,
 // systemd-networkd-wait-online hangs, no lease in the net's .status.)
 //
-// APPARMOR CAVEAT (plan §9.2): virt-aa-helper denies disk paths outside
+// APPARMOR CAVEAT: virt-aa-helper denies disk paths outside
 // libvirt-managed dirs at VM start — the classic "Cannot access storage
 // file" failure hits BOTH the clone (written under the work dir) and the
 // source backing file (read from ~/.asb/base). ASB_CONTRACT_DISK_DIR
@@ -52,11 +51,11 @@
 // point it at the dir pool — ASB_CONTRACT_DISK_DIR=/var/lib/libvirt/asb/ct
 // — and the source at
 // ASB_CONTRACT_SOURCE_DISK=/var/lib/libvirt/asb/base/noble-server-cloudimg-amd64.img
-// (install.sh's pool layout, plan §4). Debug pattern: `dmesg | grep
+// (install.sh's pool layout). Debug pattern: `dmesg | grep
 // DENIED`.
 //
 // NO ARTIFACT FS: unlike the Hyper-V wiring, artifacts.SetFS is NOT
-// needed — the libvirt backend is "Go + args" (plan §2: no embedded
+// needed — the libvirt backend is "Go + args" (no embedded
 // scripts; every call is a direct argv) and virttest never opens a guest
 // channel, so nothing here reads the embedded FS.
 //
@@ -64,7 +63,7 @@
 // and stale asb-ct-* networks net-destroyed + net-undefined BEFORE the
 // run — the two litter classes a HARD-killed run leaves behind (the
 // prefix is reserved for this suite; production names are asb-sbx-/
-// asb-gw-/asb-priv-/asb-mgmt/asb-egress, §9.10). The network cleanup is
+// asb-gw-/asb-priv-/asb-mgmt/asb-egress). The network cleanup is
 // registered BEFORE anything exists (Go runs t.Cleanup on every exit path
 // INCLUDING t.Fatal, and net-destroy/net-undefine on missing names are
 // no-ops), and Go's LIFO order makes the SUITE's own sweep destroy the
@@ -92,7 +91,7 @@ import (
 )
 
 const (
-	// contractBaseImageName is the standard cloud image (§5): the QCOW2
+	// contractBaseImageName is the standard cloud image: the QCOW2
 	// .img rides as-is on libvirt (no conversion).
 	contractBaseImageName = "noble-server-cloudimg-amd64.img"
 
