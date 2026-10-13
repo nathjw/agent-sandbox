@@ -1,4 +1,4 @@
-// Package network: netplan renderers (byte-exact shapes §04), MAC
+// Package network: netplan renderers (byte-exact shapes), MAC
 // normalisation, CIDR-octet allocator, detached-apply command form.
 package network
 
@@ -8,7 +8,7 @@ import (
 )
 
 // NormalizeMAC converts Hyper-V's 12 unseparated hex chars to
-// colon-lowercase (§04) for netplan match and guest scripts.
+// colon-lowercase for netplan match and guest scripts.
 func NormalizeMAC(mac string) (string, error) {
 	mac = strings.ReplaceAll(mac, ":", "")
 	mac = strings.ReplaceAll(mac, "-", "")
@@ -32,7 +32,7 @@ func NormalizeMAC(mac string) (string, error) {
 	return b.String(), nil
 }
 
-// PrivnetNetplan renders the byte-exact privnet shape (§04) for the sandbox
+// PrivnetNetplan renders the byte-exact privnet shape for the sandbox
 // (route + DNS via gateway) or the gateway (no route, no DNS).
 func PrivnetNetplan(mac, ip, gatewayIP string, isSandbox bool) (string, error) {
 	m, err := NormalizeMAC(mac)
@@ -55,7 +55,7 @@ func PrivnetNetplan(mac, ip, gatewayIP string, isSandbox bool) (string, error) {
 	return b.String(), nil
 }
 
-// EgressNetplan renders the gateway egress shape (§04): static 192.168.64.N/24,
+// EgressNetplan renders the gateway egress shape: static 192.168.64.N/24,
 // metric-50 default via the host, MTU 1360, MAP-form nameservers
 // (netplan's schema requires the map form).
 func EgressNetplan(mac string, octet int) (string, error) {
@@ -78,15 +78,15 @@ func EgressNetplan(mac string, octet int) (string, error) {
 	return b.String(), nil
 }
 
-// DetachedApplyCommand is the ONE detached netplan apply form (§04):
+// DetachedApplyCommand is the ONE detached netplan apply form:
 // a synchronous apply restarts networkd and tears down the control channel
 // NIC mid-exec — never run synchronously.
 func DetachedApplyCommand() string {
 	return "sudo systemd-run --collect --quiet --no-block --unit=asb-netplan-apply netplan apply"
 }
 
-// SubnetFor renders the per-sandbox subnet string from the octet (§constants:
-// 10.42.<N>.0/24, N in [2..254]).
+// SubnetFor renders the per-sandbox subnet string from the octet
+// (10.42.<N>.0/24, N in [2..254]).
 func SubnetFor(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet) }
 
 // SandboxIP / GatewayIP / EgressIP map the octet to the pinned addresses.

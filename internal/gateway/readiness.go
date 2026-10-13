@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// ReadinessCheck is one named gateway readiness probe (§gateway, ordered):
+// ReadinessCheck is one named gateway readiness probe (ordered):
 // 1 squid active; 2 :3128 LISTEN; 3 squid -k parse; 4 bumped-HTTPS deny → 403
-// (trusting the per-sandbox CA — hardware-validated, PoC P10).
+// (trusting the per-sandbox CA).
 func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 	return []ReadinessCheck{
 		{
@@ -19,8 +19,8 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 		{
 			Name: "proxy-listen",
 			Cmd:  `sudo ss -ltn 'sport = :3128'`,
-			// §gateway: stdout CONTAINS :3128 (squid binds *:3128 — no
-			// word-boundary discipline, the LISTEN line is enough)
+			// stdout CONTAINS :3128 is enough (squid binds *:3128 — no
+			// word-boundary discipline; the LISTEN line suffices)
 			Pass: func(exit int, out string) bool { return exit == 0 && strings.Contains(out, ":3128") },
 			Desc: "proxy LISTEN on :3128",
 		},
@@ -38,18 +38,18 @@ func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 			Desc: "bumped HTTPS deny returns 403 (policy live end-to-end)",
 		},
 		{
-			// upstream egress (2026-10-08 cross-host finding): the gateway's
-			// own internet path. WinNAT follows the HOST routing table —
-			// multiple physical NICs on the same L2 (or a VPN) can steer NAT'd
-			// packets out the wrong interface where they die. Must precede the
-			// DNS checks: dead egress voids every forward verdict.
+			// upstream egress: the gateway's own internet path. WinNAT follows
+			// the HOST routing table — multiple physical NICs on the same L2
+			// (or a VPN) can steer NAT'd packets out the wrong interface where
+			// they die. Must precede the DNS checks: dead egress voids every
+			// forward verdict.
 			Name: "upstream-egress",
 			Cmd:  "timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null && echo pass || echo fail",
 			Pass: func(exit int, out string) bool { return exit == 0 && strings.TrimSpace(out) == "pass" },
 			Desc: "gateway -> internet (host NAT/routing; multi-NIC hosts)",
 		},
 		{
-			// DNS gate (§gateway 2026-10-07): dnsmasq must REFUSE a
+			// DNS gate: dnsmasq must REFUSE a
 			// non-allowlisted name (the default-deny include is live). Fast-fail
 			// NXDOMAIN/REFUSED — never a timeout. Header-only match
 			// (+noall +comments) so the predicate is answer-shape agnostic.
@@ -85,8 +85,8 @@ type ReadinessCheck struct {
 	Desc string
 }
 
-// ReadinessDiagScript is the diagnostic bundle executed ON READINESS FAILURE
-// (2026-10-08): everything needed to see WHY a check failed, in one exec —
+// ReadinessDiagScript is the diagnostic bundle executed ON READINESS
+// FAILURE: everything needed to see WHY a check failed, in one exec —
 // include contents, dnsmasq config test, resolver state, live journal tail,
 // and the dig probes with full output. Logged to the invocation log (never
 // the console); contains no secret material (allowlist domains + journal
@@ -129,8 +129,8 @@ ping -c1 -W2 1.1.1.1 2>&1 | tail -1
 echo "=== END DIAG ==="
 `
 }
-// performance): all four checks in a single bash script — one SSH round-trip
-// instead of four (~3s saved on every warm vm run). Output contract: one
+// ReadinessScript renders all checks as ONE bash script — a single SSH
+// round-trip instead of one per check. Output contract: one
 // "CHECK <name> <pass|fail> [detail]" line per check; the caller's predicate
 // walks the lines in order.
 func ReadinessScript(gatewayIP string) string {
@@ -169,7 +169,7 @@ exit 0
 }
 
 // ReadinessVerdictFromScript parses the combined-script output: the FIRST
-// failing check line short-circuits (ordered, §gateway); nil = all pass.
+// failing check line short-circuits (ordered); nil = all pass.
 // Unknown/missing lines → a synthetic config-parse failure (never silently
 // pass: an empty output means the exec itself failed).
 func ReadinessVerdictFromScript(out string) error {
@@ -193,7 +193,7 @@ func ReadinessVerdictFromScript(out string) error {
 	return nil
 }
 
-// ReadinessVerdict is the outcome for one check (unit-level result struct, §22).
+// ReadinessVerdict is the outcome for one check (unit-level result struct).
 type ReadinessVerdict struct {
 	Name   string
 	Pass   bool
@@ -201,8 +201,8 @@ type ReadinessVerdict struct {
 	Err    error
 }
 
-// ShortCircuitVerdict returns the first failing verdict (§gateway:
-// first-failure short-circuit) or nil when all pass.
+// ShortCircuitVerdict returns the first failing verdict (first-failure
+// short-circuit) or nil when all pass.
 func ShortCircuitVerdict(verdicts []ReadinessVerdict) *ReadinessVerdict {
 	for i := range verdicts {
 		if !verdicts[i].Pass {
@@ -212,7 +212,7 @@ func ShortCircuitVerdict(verdicts []ReadinessVerdict) *ReadinessVerdict {
 	return nil
 }
 
-// DiskHealth is the gateway rootfs health verdict (§gateway): ≥85% full →
+// DiskHealth is the gateway rootfs health verdict: ≥85% full →
 // warning text naming the Squid abort-on-full behavior.
 func DiskHealth(dfOut string) (ok bool, warning string) {
 	// parse "Use%" column of `df -BM /` output

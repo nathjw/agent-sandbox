@@ -1,5 +1,5 @@
 // Package gateway: Squid allowlist render, secret include render, per-sandbox
-// CA, readiness checks, disk health (ASB-SPEC §gateway).
+// CA, readiness checks, disk health.
 package gateway
 
 import (
@@ -11,10 +11,10 @@ import (
 	"asb/internal/config"
 )
 
-// HostServicesHostname is the constant host-services name (§constants).
+// HostServicesHostname is the constant host-services name.
 const HostServicesHostname = "host.agent-sbx.internal"
 
-// RenderAllowlist renders the deterministic allowlist include (§gateway).
+// RenderAllowlist renders the deterministic allowlist include.
 // Byte-identical output for identical input = the warm-run hash input.
 //
 // Merged entries → trim → distinct (ordinal) → sort (ordinal). Bare entry →
@@ -24,7 +24,7 @@ const HostServicesHostname = "host.agent-sbx.internal"
 // apex-exclusion suppressed when the apex is listed exactly; UNQUOTED
 // dstdomain args (quoted tokens match literally — silently deny everything).
 func RenderAllowlist(entries []string) (string, error) {
-	// DoH/DoT guard (§gateway DNS gate): a DoH provider on the HTTP allowlist
+	// DoH/DoT guard (the DNS gate): a DoH provider on the HTTP allowlist
 	// would hand the arbitrary-resolution channel back over TLS. Checked here
 	// AND in RenderDNSAllowlist (both consume the same merged set; the guard
 	// is cheap and failing loudly at render beats a silent policy hole).
@@ -51,8 +51,8 @@ func RenderAllowlist(entries []string) (string, error) {
 		}
 		parsed = append(parsed, a)
 	}
-	// Cross-group wildcard/exact resolution BEFORE the port split (§gateway:
-	// Squid's dstdomain tree is global — a `.d.com` wildcard in one port
+	// Cross-group wildcard/exact resolution BEFORE the port split (Squid's
+	// dstdomain tree is global — a `.d.com` wildcard in one port
 	// group and a covered apex/subdomain exact in another is a parse FATAL,
 	// which validate-before-swap turns into a permanent VALIDATE_FAILED).
 	if err := checkCrossGroupOverlap(parsed); err != nil {
@@ -92,7 +92,8 @@ func RenderAllowlist(entries []string) (string, error) {
 	return sb.String(), nil
 }
 
-// wildcardApex returns the apex host for a wildcard entry (".h.com" shape).
+// squidDomain renders the Squid dstdomain form (".h.com" for a wildcard
+// entry, "h.com" otherwise).
 func squidDomain(host string, wild bool) string {
 	if wild {
 		return "." + host
@@ -100,7 +101,7 @@ func squidDomain(host string, wild bool) string {
 	return host
 }
 
-// DomainOverlapError: a dstdomain overlap spanning port groups (§gateway).
+// DomainOverlapError: a dstdomain overlap spanning port groups.
 // Squid's dstdomain tree is GLOBAL across the config — rendering a wildcard
 // and a covered exact/subdomain in DIFFERENT port groups is a `squid -k
 // parse` FATAL ("'X' is a subdomain of 'Y'"), which validate-before-swap
@@ -146,7 +147,7 @@ func allowEntryLabel(a config.AllowEntry) string {
 }
 
 // checkCrossGroupOverlap resolves the wildcard/exact relation over the WHOLE
-// entry set BEFORE the port split (§gateway): an overlap ACROSS port groups
+// entry set BEFORE the port split: an overlap ACROSS port groups
 // is a Squid-FATAL include, and the per-group dedup below cannot see it.
 // Same-group overlaps are left to renderGroup's dedup — policy-preserving
 // because the port scope is identical.
@@ -288,7 +289,7 @@ func renderGroup(name, portsName, wildExclName string, entries []config.AllowEnt
 		exactHosts = append(exactHosts, e.squid)
 	}
 
-	// declare ACLs even when empty (§gateway)
+	// declare ACLs even when empty
 	sb.WriteString(fmt.Sprintf("# port group %s\n", portList))
 	sb.WriteString(fmt.Sprintf("acl %s dstdomain %s\n", name, strings.Join(wildHosts, " ")))
 	if len(excl) > 0 {

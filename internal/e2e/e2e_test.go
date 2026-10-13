@@ -254,7 +254,7 @@ func seedFakeCache(t *testing.T, stateDir, diskDir string) string {
 	return stateDir
 }
 
-// TestWireTemplateCacheTwoRoots pins the T6b two-root split: state-ish
+// TestWireTemplateCacheTwoRoots pins the two-root split: state-ish
 // payloads (.build-info.json, ssh keys) land in the STATE root; disk-ish
 // payloads (base/, sandboxes/.templates/) land in the DISK root — sourced
 // from the cache's own two sides. Neither side leaks into the other root.

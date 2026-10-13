@@ -27,7 +27,7 @@ func writeProfile(t *testing.T, root, name, portsJSON, manifestJSON string) {
 	}
 }
 
-// Single-profile loading, no merge (§22): parse + validation + missing listing.
+// Single-profile loading, no merge: parse + validation + missing listing.
 func TestLoadProfile(t *testing.T) {
 	root := t.TempDir()
 	writeProfile(t, root, "default", `{"hostServices":[{"name":"litellm","port":4000}],"networkAllow":{"team":["api.example.com","api.example.com:8443"]}}`, `{"injectGitCredentials":true}`)
@@ -83,7 +83,8 @@ func TestServicesSortedByPort(t *testing.T) {
 	}
 }
 
-// injectGitCredentials filter drops github-token (§13/§22).
+// injectGitCredentials=false drops github-token (the filter itself lives in
+// internal/secrets; here assert the flag load).
 func TestInjectGitCredentialsFilter(t *testing.T) {
 	root := t.TempDir()
 	writeProfile(t, root, "nogit", `{}`, `{"injectGitCredentials":false}`)
@@ -98,8 +99,8 @@ func TestInjectGitCredentialsFilter(t *testing.T) {
 }
 
 func TestDefaultAllowlistExact(t *testing.T) {
-	// §13 moved into the §23 seed — assert via a seeded profile end-to-end
-	// (EffectiveAllowlist no longer unions a baked list).
+	// The default allowlist is the seeded profile's — assert via a seeded
+	// profile end-to-end (EffectiveAllowlist has no baked union).
 	must := []string{"api.anthropic.com", "github.com", "codeload.github.com",
 		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com"}
 	dir := filepath.Join(t.TempDir(), "profiles", "default")
@@ -143,7 +144,7 @@ func TestEffectiveAllowlistUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	// pooled across label keys, host-service entry present, sorted
-	// (api.anthropic.com no longer baked — profile-only unions now)
+	// (profile-only union — nothing is baked)
 	joined := strings.Join(eff, "\n")
 	for _, want := range []string{"api.example.com", "api.example.com:8443", "host.agent-sbx.internal:4000"} {
 		if !strings.Contains(joined, want+"\n") && !strings.HasSuffix(joined, want) {
@@ -158,7 +159,7 @@ func TestEffectiveAllowlistUnion(t *testing.T) {
 	}
 }
 
-// Allowlist entry parse — every rejection case (§22) with exact-ish errors.
+// Allowlist entry parse — every rejection case with exact-ish errors.
 func TestParseAllowEntryRejections(t *testing.T) {
 	cases := []struct{ in, wantSub string }{
 		{"https://x.com", "URL-shaped"},

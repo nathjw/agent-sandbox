@@ -1,4 +1,4 @@
-// Package asb pins the go:embed of the spec artifact tree (ASB-SPEC §overview):
+// Package asb pins the go:embed of the spec artifact tree:
 // templates/, scripts/guest/*, scripts/hyperv/*, scripts/windows/*, shared/* —
 // rooted at spec/artifacts. Template include resolution reads the same tree.
 package asb

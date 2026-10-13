@@ -1,4 +1,4 @@
-// Package smbmount: SMB drive mapping via Win32 MPR (ASB-SPEC §16).
+// Package smbmount: SMB drive mapping via Win32 MPR.
 // WNetUseConnectionW / WNetCancelConnection2W from mpr.dll — NOT
 // New-SmbMapping (CIM-managed; Explorer doesn't enumerate it) and not a
 // `net use` subprocess. Non-persistent; Explorer picks it up via MPR.
@@ -26,7 +26,7 @@ type netresource struct {
 
 const (
 	resourcetypeDisk = 1
-	// CONNECT_UPDATE_PROFILE is intentionally NOT set (non-persistent, §16).
+	// CONNECT_UPDATE_PROFILE is intentionally NOT set (non-persistent).
 	connectInteractive = 0
 )
 
@@ -82,9 +82,9 @@ func Map(unc, drive, user, password string) (string, error) {
 	)
 	if ret != 0 {
 		// WNetUseConnectionW can mis-handle explicit credentials on some
-		// Windows builds (observed: 1326/86 with valid credentials that
+		// Windows builds (1326/86 with valid credentials that
 		// `net use` and WNetAddConnection2W accept). Fall back to
-		// WNetAddConnection2W before reporting failure (§16 host side).
+		// WNetAddConnection2W before reporting failure.
 		if ret == errLogonFailure || ret == errInvalidPass {
 			ret2, _, _ := procWNetAddConnection2W.Call(
 				uintptr(unsafe.Pointer(&nr)),
@@ -99,7 +99,7 @@ func Map(unc, drive, user, password string) (string, error) {
 		}
 		// A stale mapping on the target letter (e.g. a disconnected prior
 		// mount) surfaces as ERROR_ALREADY_ASSIGNED (85). Disconnect the
-		// letter and retry once so `mount` is self-healing (§16).
+		// letter and retry once so `mount` is self-healing.
 		if ret == errAlreadyAssignD && drive != "" {
 			if Unmap(drive) == nil {
 				ret, _, _ = procWNetUseConnectionW.Call(
@@ -179,9 +179,9 @@ func MappedOK(drive string) bool {
 	return true
 }
 
-// Unmap disconnects a drive letter (fForce=true, §16).
+// Unmap disconnects a drive letter (fForce=true).
 //
-// Windows MPR caveat (observed live): when the underlying transport is dead
+// Windows MPR caveat: when the underlying transport is dead
 // (smbd stopped, VM off), WNetCancelConnection2W on the letter can return
 // success while the letter stays allocated and Explorer keeps showing the
 // ghosted mapping. So: cancel by letter AND by the remote name (deviceless
@@ -228,7 +228,7 @@ func UnmapFor(remote, drive string) error {
 	return nil
 }
 
-// MPR error codes of interest (§16: 1219 → credential-conflict message).
+// MPR error codes of interest (1219 → credential-conflict message).
 const (
 	errBadNetName     = 2250 // ERROR_NO_NET_OR_BAD_PATH
 	errCredConflict   = 1219 // ERROR_SESSION_CREDENTIAL_CONFLICT
@@ -244,7 +244,7 @@ func mprError(code int, target string) error {
 	case errCredConflict:
 		msg = fmt.Sprintf("credentials conflict for %s - disconnect with 'net use \\\\%s /delete' and retry", target, hostOf(uncOf(target)))
 	case errBadNetName, 53, 67, 121, 1231:
-		// netpath/name-resolution family - transient candidates (§16 retry)
+		// netpath/name-resolution family - transient candidates (retry)
 		msg = fmt.Sprintf("network path not found: %s (MPR error %d; is the sandbox running with smbd enabled?)", target, code)
 	case errLogonFailure, errInvalidPass:
 		msg = fmt.Sprintf("SMB authentication rejected for %s (MPR error %d) - mount re-applies the guest smbpasswd; delete stale credentials with 'net use \\\\%s /delete' and retry", target, code, hostOf(uncOf(target)))

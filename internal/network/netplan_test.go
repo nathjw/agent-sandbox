@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Byte-exact YAML for the post-clone shapes (§22 template-string assertions).
+// Byte-exact YAML for the post-clone shapes (template-string assertions).
 func TestPrivnetNetplanSandboxByteExact(t *testing.T) {
 	got, err := PrivnetNetplan("00155D012345", "10.42.5.10", "10.42.5.2", true)
 	if err != nil {

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// §22: PEM parse round-trip, subject/validity/extensions, fingerprint
+// PEM parse round-trip, subject/validity/extensions, fingerprint
 // stability, key stored unencrypted PKCS#1.
 func TestCAGeneration(t *testing.T) {
 	ca, err := GenerateCA("my-sandbox")

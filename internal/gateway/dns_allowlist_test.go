@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestRenderDNSAllowlistShape pins the default-deny dnsmasq render (§gateway
+// TestRenderDNSAllowlistShape pins the default-deny dnsmasq render (the
 // DNS gate): catch-all NXDOMAIN first, per-domain forwards, no bare server=,
 // log-queries on.
 func TestRenderDNSAllowlistShape(t *testing.T) {

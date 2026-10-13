@@ -10,7 +10,7 @@ import (
 	"asb/internal/state"
 )
 
-// Preset builders (§22): claude = 1 binding; gh = 3 bindings with exact
+// Preset builders: claude = 1 binding; gh = 3 bindings with exact
 // hosts/schemes/username.
 func TestPresets(t *testing.T) {
 	logical, bindings := PresetClaude()
@@ -36,7 +36,7 @@ func TestPresets(t *testing.T) {
 	}
 }
 
-// Merge (sandbox-over-global per triple) + profile filter hard-block (§22).
+// Merge (sandbox-over-global per triple) + profile filter hard-block.
 func TestMergeAndFilter(t *testing.T) {
 	g := []state.BindingRecord{
 		{LogicalName: "github-token", HeaderName: "Authorization", TargetHostPattern: "api.github.com", Scheme: "token"},
@@ -69,13 +69,13 @@ func TestMergeAndFilter(t *testing.T) {
 	}
 }
 
-// DPAPI store (§22 tier 2a Windows) / age store (§6 Linux): set/get
+// DPAPI store (Windows) / age store (Linux): set/get
 // round-trip; file not plaintext.
 func TestStoreRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	s := NewStore(root)
 	if runtime.GOOS == "linux" {
-		// firstrun does this in production (§6); the store itself fails
+		// firstrun does this in production; the store itself fails
 		// loudly without the keyfile.
 		if _, err := EnsureAgeKey(root); err != nil {
 			t.Fatal(err)
@@ -93,7 +93,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	if got.Reveal() != val {
 		t.Errorf("round-trip mismatch")
 	}
-	// file on disk is NOT plaintext (§22)
+	// file on disk is NOT plaintext
 	raw, _ := os.ReadFile(filepath.Join(root, "secrets", "_global", "github-token.bin"))
 	if len(raw) == 0 || strings.Contains(string(raw), val) {
 		t.Errorf("value stored in plaintext (len=%d)", len(raw))
@@ -129,7 +129,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
-// Missing secret = nil, no error (renderers skip, §gateway).
+// Missing secret = nil, no error (renderers skip).
 func TestStoreMissingIsNil(t *testing.T) {
 	s := NewStore(t.TempDir())
 	got, err := s.Get(GlobalScope, "nope")
@@ -139,7 +139,7 @@ func TestStoreMissingIsNil(t *testing.T) {
 }
 
 // Empty values ride through the store as empty (ValidateSecretValue accepts
-// them): Set must NOT panic — the DPAPI DataBlob path used to on &plain[0] —
+// them): Set must NOT panic on the empty DataBlob path —
 // and Get must round-trip "". Skips where the platform has no at-rest crypto.
 func TestStoreEmptyValue(t *testing.T) {
 	root := t.TempDir()

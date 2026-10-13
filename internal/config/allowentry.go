@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-// AllowEntry is one parsed allowlist entry (§gateway render input).
+// AllowEntry is one parsed allowlist entry (gateway render input).
 type AllowEntry struct {
 	Host string // bare host, possibly leading *. for wildcard
 	Wild bool   // host began with *.
 	Port int    // 0 = bare entry (ports 80+443); else explicit port
 }
 
-// ParseAllowEntry parses `host` / `*.host` / `host:port` (§gateway):
+// ParseAllowEntry parses `host` / `*.host` / `host:port` (gateway grammar):
 // reject URLs, bare *, mid-pattern *, spaces, >1 colon, port range 1-65535 —
 // loud errors naming the entry.
 func ParseAllowEntry(entry string) (AllowEntry, error) {
@@ -78,8 +78,8 @@ func ParseAllowEntry(entry string) (AllowEntry, error) {
 
 // ValidHostname reports whether host is a bare hostname — the charset the
 // allowlist parser enforces after the wildcard-prefix and port split. Used
-// as the render-time guard for secret binding target hosts (§gateway: they
-// ride UNQUOTED into dstdomain, so a hostile stored pattern must never be
+// as the render-time guard for secret binding target hosts (they ride
+// UNQUOTED into dstdomain, so a hostile stored pattern must never be
 // emitted).
 func ValidHostname(host string) bool {
 	if host == "" {

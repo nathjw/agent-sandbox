@@ -72,8 +72,7 @@ func TestRenderSecretIncludePortScoped(t *testing.T) {
 		t.Errorf("port ACL missing:\n%s", out)
 	}
 	// dstdomain must carry the BARE host — a host:port value never matches a
-	// parsed Host/URI (Squid dstdomain is hostname-only; e2e-verified
-	// 2026-10-07: the port-scoped injection silently never fired). Port
+	// parsed Host/URI (Squid dstdomain is hostname-only). Port
 	// scoping rides the separate port ACL.
 	if strings.Contains(out, "dstdomain host.agent-sbx.internal:4000") {
 		t.Errorf("dstdomain must NOT embed the port:\n%s", out)
@@ -127,7 +126,7 @@ func TestRenderHeaderValueErrors(t *testing.T) {
 	}
 }
 
-// §gateway: the value rides INSIDE a double-quoted Squid token — backslash/
+// The value rides INSIDE a double-quoted Squid token — backslash/
 // quote escaped (never the scheme prefix), control characters rejected (an
 // embedded newline would start a NEW config line: an injection that still
 // PASSES `squid -k parse`, so validate-before-swap cannot catch it).
@@ -268,7 +267,7 @@ func TestDiskHealth(t *testing.T) {
 
 func TestReadinessChecklistOrder(t *testing.T) {
 	checks := ReadinessChecklist("10.42.5.2")
-	// 4 base + upstream-egress + 2 DNS-gate checks (§gateway 2026-10-07/08)
+	// 4 base + upstream-egress + 2 DNS-gate checks
 	if len(checks) != 7 {
 		t.Fatalf("want 7 checks, got %d", len(checks))
 	}
@@ -277,7 +276,7 @@ func TestReadinessChecklistOrder(t *testing.T) {
 		checks[5].Name != "dns-gate-refuses" || checks[6].Name != "dns-gate-forwards" {
 		t.Errorf("check order: %v", checks)
 	}
-	// deny-fires trusts the CA (hardware-validated)
+	// deny-fires trusts the per-sandbox CA
 	if !strings.Contains(checks[3].Cmd, "--cacert /etc/squid/ssl_cert/asb-ca.pem") {
 		t.Errorf("deny probe must trust the CA: %s", checks[3].Cmd)
 	}
@@ -310,13 +309,12 @@ func TestReadinessChecklistOrder(t *testing.T) {
 	}
 }
 
+// b64 encodes s with the standard base64 alphabet (test helper).
 func b64(s string) string {
 	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	// small base64 helper without importing encoding/base64 twice
 	return stdBase64(s)
 }
 
 func stdBase64(s string) string {
-	// use encoding/base64 directly
 	return base64.StdEncoding.EncodeToString([]byte(s))
 }

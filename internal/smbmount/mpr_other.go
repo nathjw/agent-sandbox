@@ -1,8 +1,8 @@
 //go:build !windows
 
 // Non-Windows counterparts for the Win32 MPR surface in mpr_windows.go.
-// The SMB drive mount is a Windows host-OS feature (C10); these stubs exist
-// so mount.go (the §16 flow) COMPILES on every GOOS and every call refuses
+// The SMB drive mount is a Windows host-OS feature; these stubs exist
+// so mount.go (the mount flow) COMPILES on every GOOS and every call refuses
 // with a clear error. MPRError/errBadNetName are mirrored so the
 // errors.As/Is-based classification in mount.go (isTransientSMBError) keeps
 // working unchanged.
@@ -18,7 +18,7 @@ var errMountUnsupported = errors.New("SMB mount requires a Windows host (Win32 M
 
 // MPRError carries the raw MPR/Win32 code (mirrors mpr_windows.go so the
 // type assertion in mount.go compiles everywhere). Never produced off
-// Windows today — the stubs return errMountUnsupported instead.
+// Windows — the stubs return errMountUnsupported instead.
 type MPRError struct {
 	Code    int
 	Target  string
@@ -48,7 +48,7 @@ func Map(unc, drive, user, password string) (string, error) {
 	return "", errMountUnsupported
 }
 
-// Unmap disconnects a drive letter (fForce=true, §16). Not supported off
+// Unmap disconnects a drive letter (fForce=true). Not supported off
 // Windows.
 func Unmap(drive string) error {
 	return UnmapFor("", drive)

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Image keys (§host-layout): one template each.
+// Image keys: one template each.
 const (
 	ImageKeySandbox = "sandbox"
 	ImageKeyGateway = "gateway"
@@ -30,7 +30,7 @@ type BuildInfo struct {
 }
 
 // BuildInfoStore persists .build-info.json at the state root (same atomic
-// write; no lock contention expected, §host-layout).
+// write; no lock contention expected).
 type BuildInfoStore struct {
 	path string
 }
@@ -59,7 +59,7 @@ func (s *BuildInfoStore) Load() (*BuildInfo, error) {
 	return &bi, nil
 }
 
-// Save writes build-info atomically (tmp→replace, no .bak needed, §host-layout).
+// Save writes build-info atomically (tmp→replace, no .bak needed).
 func (s *BuildInfoStore) Save(bi *BuildInfo) error {
 	raw, err := json.MarshalIndent(bi, "", "  ")
 	if err != nil {
@@ -87,7 +87,7 @@ func (bi *BuildInfo) Set(key string, info *TemplateBuildInfo) {
 // Get returns the entry or nil.
 func (bi *BuildInfo) Get(key string) *TemplateBuildInfo { return bi.Images[key] }
 
-// ContentHashInput is the EXACT hash input (§host-layout):
+// ContentHashInput is the EXACT hash input:
 // "imageKey=<key>\n" + <expanded template>. CPUs/memory/disk/CLI version are
 // NOT inputs (a CLI upgrade must not force a rebuild).
 func ContentHashInput(imageKey, expandedTemplate string) []byte {

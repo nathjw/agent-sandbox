@@ -1,7 +1,6 @@
-// Provider plumbing for the e2e harness. The RESOLUTION MATRIX is
-// internal/app's (app.ResolveProviderNameFor — the exported single source
-// since T5b; the harness used to replicate it byte-for-byte, error strings
-// and all): the harness's hypervisor-facing helpers (orphan sweep, mgmt-IP
+// Provider plumbing for the e2e harness. Provider RESOLUTION rides
+// internal/app's matrix (app.ResolveProviderNameFor — the exported single
+// source): the harness's hypervisor-facing helpers (orphan sweep, mgmt-IP
 // resolution) route through the SAME backend the asb binary under test
 // resolves — the ASB_PROVIDER override when set, else the host-OS default
 // (windows → hyperv, linux → libvirt). Only the backend CONSTRUCTION stays
@@ -59,12 +58,11 @@ func asbBinaryNameFor(goos string) string {
 
 // SuiteSkipReason reports why a suite cannot run on this host, or "" when it
 // can. Only HOST-OS-bound suites are gated — every suite body's assertions
-// are provider-neutral (plan §8: only the harness plumbing is portable).
-// Today that is exactly mount: its host-side mapping is the Windows SMB/MPR
-// client (plan §6 keeps `asb mount` unsupported on Linux by design), so it
-// runs only under the Hyper-V backend on windows. cmd/asb-e2e prints the
-// reason as a SKIP (never a failure) for both -suite=mount and the
-// -suite=all sweep.
+// are provider-neutral (only the harness plumbing is portable). The only
+// one is mount: its host-side mapping is the Windows SMB/MPR client
+// (`asb mount` is unsupported on Linux by design), so it runs only under
+// the Hyper-V backend on windows. cmd/asb-e2e prints the reason as a SKIP
+// (never a failure) for both -suite=mount and the -suite=all sweep.
 func SuiteSkipReason(suite string) string {
 	name, err := resolveProviderName()
 	if err != nil {

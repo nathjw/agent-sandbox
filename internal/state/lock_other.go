@@ -22,12 +22,13 @@ func acquireLock(path string) (release func(), err error) {
 			// Release = close + UNLINK. Unlike flock, here the O_EXCL file IS
 			// the lock: without the unlink the next acquire spins EEXIST into
 			// a guaranteed 30 s timeout and the store is bricked after one
-			// operation. The unlink is safe (no F-1 window on POSIX): a
+			// operation. The unlink is safe (no delete-pending window like
+			// the Windows side): a
 			// waiter's create fails cleanly with EEXIST while the file
 			// exists and succeeds the moment it doesn't — no fatal error and
 			// no two-holder race, because O_EXCL lets exactly one creator
 			// win. Known limit: a killed holder leaves the file behind and
-			// every waiter times out (pre-P3 behavior; real self-healing is
+			// every waiter times out (self-healing is
 			// the flock platforms' job).
 			return func() {
 				_ = f.Close()

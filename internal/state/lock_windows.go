@@ -10,7 +10,7 @@ import (
 )
 
 // acquireLock: <path>.lock opened with GENERIC_READ|WRITE and NO sharing
-// (exclusive, §host-layout); poll 100 ms; timeout 30 s.
+// (exclusive); poll 100 ms; timeout 30 s.
 func acquireLock(path string) (release func(), err error) {
 	deadline := time.Now().Add(LockTimeout)
 	_ = os.MkdirAll(filepathDir(path), 0o755)
@@ -25,9 +25,9 @@ func acquireLock(path string) (release func(), err error) {
 			0,
 		)
 		if e == nil {
-			// NEVER delete the lock file on release (F-1: a waiter opening the
+			// NEVER delete the lock file on release: a waiter opening the
 			// lock during the delete-pending window gets ERROR_ACCESS_DENIED,
-			// which this loop treats as fatal — spurious "open state lock:
+			// which this loop treats as fatal (spurious "open state lock:
 			// Access is denied"). The empty lock file stays; CreateFile opens
 			// it for the next waiter.
 			return func() {

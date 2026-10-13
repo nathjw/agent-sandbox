@@ -270,10 +270,10 @@ func hexEncode(sum [32]byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// F-1: the rotate must never leave state.json ABSENT. The old rename-based
-// rotate moved the primary out before the final rename — a failed final
+// The rotate must never leave state.json ABSENT. A rename-based
+// rotate would move the primary out before the final rename — a failed final
 // rename (concurrent lock-free Load holding the file across the window =
-// Windows sharing violation) destroyed the primary. With copy→bak the
+// Windows sharing violation) would destroy the primary. With copy→bak the
 // primary is in place at every instant; assert .bak exists AND matches the
 // previous generation after a save, and that Load never fails mid-save.
 func TestRotateKeepsPrimaryIntact(t *testing.T) {

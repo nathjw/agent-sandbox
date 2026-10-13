@@ -1,7 +1,7 @@
-// Package firstrun also owns the per-invocation file log (§02 logging):
+// Package firstrun also owns the per-invocation file log:
 // ~/.asb/logs/<yyyyMMdd-HHmmss>-<verb>.log — structured key=value lines.
 // Every invocation appends a summary (verb, argv counts, duration, exit);
-// the debug surface (§23: --debug / ASB_DEBUG=1) adds PowerShell + SSH argv
+// the debug surface (--debug / ASB_DEBUG=1) adds PowerShell + SSH argv
 // logging with secret values REDACTED (callers pass already-redacted
 // fingerprints; this layer never sees revealed values).
 package firstrun

@@ -76,7 +76,7 @@ func TestRenderRunTokens(t *testing.T) {
 }
 
 func TestSeededManifestExact(t *testing.T) {
-	// §23 EXACT content — every seeded agent's manifest must parse as an
+	// Pins the EXACT content — every seeded agent's manifest must parse as an
 	// agent.json and carry the pinned shapes.
 	names := SeedAgentNames()
 	if len(names) != 3 {

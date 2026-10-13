@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Port grouping: bare=80+443; explicit port (§22). Byte-exact determinism.
+// Port grouping: bare=80+443; explicit port. Byte-exact determinism.
 func TestRenderAllowlistGroups(t *testing.T) {
 	out, err := RenderAllowlist([]string{"api.example.com", "api.example.com:8443"})
 	if err != nil {

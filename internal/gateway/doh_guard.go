@@ -8,11 +8,11 @@ import (
 )
 
 // dohDotProviders are the well-known DNS-over-HTTPS / DNS-over-TLS resolver
-// hostnames (§gateway DNS gate). A DoH domain on the HTTP allowlist — or in
+// hostnames (the DNS gate). A DoH domain on the HTTP allowlist — or in
 // the DNS render — hands the arbitrary-resolution channel back over TLS:
 // from the MITM enforcer's seat a DoH flow is indistinguishable from any
 // other allowed HTTPS session except by SNI, and the inner protocol escapes
-// dnsmasq entirely. The seed allowlist (§13) must never carry these, and the
+// dnsmasq entirely. The seed allowlist must never carry these, and the
 // renderer fails loudly if an operator adds one.
 var dohDotProviders = map[string]bool{
 	// Cloudflare

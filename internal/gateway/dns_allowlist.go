@@ -9,15 +9,14 @@ import (
 )
 
 // DNSUpstreams are the fixed public resolvers the gateway's dnsmasq forwards
-// allowlisted domains to (egress-NAT path; drift-proof like the old bare
-// server= lines — the gateway vNIC IP never changes, §gateway).
+// allowlisted domains to (egress-NAT path; hard-coding is drift-proof —
+// the gateway vNIC IP never changes).
 var DNSUpstreams = []string{"1.1.1.1", "8.8.8.8"}
 
-// RenderDNSAllowlist renders the deterministic dnsmasq include (§gateway DNS
-// gate, 2026-10-07): the sandbox resolver (gateway dnsmasq :53) previously
-// FORWARDED EVERYTHING upstream (bare server=1.1.1.1/8.8.8.8), giving any
-// VM-root process an unfiltered recursive-resolution channel that bypassed
-// the HTTP allowlist entirely (DNS-tunnel exfil: base32 labels of
+// RenderDNSAllowlist renders the deterministic dnsmasq include (the DNS
+// gate): the sandbox resolver (gateway dnsmasq :53) must NOT forward
+// arbitrary names upstream — an unfiltered recursive-resolution channel
+// bypasses the HTTP allowlist entirely (DNS-tunnel exfil: base32 labels of
 // <name>.attacker-ns). The rendered config:
 //
 //   - `address=/#/` catch-all: everything NOT matched below is NXDOMAIN

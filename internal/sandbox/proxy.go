@@ -1,5 +1,5 @@
-// Package sandbox: per-sandbox files pushed to the sandbox VM over SSH
-// (ASB-SPEC §sandbox-config): proxy env files, htpdate unit, CA trust,
+// Package sandbox: per-sandbox files pushed to the sandbox VM over SSH:
+// proxy env files, htpdate unit, CA trust,
 // workspace disk prep invocation.
 package sandbox
 
@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Configurator pushes §08 files via the guest channel.
+// Configurator pushes the per-sandbox file set via the guest channel.
 type Configurator struct {
 	GatewayIP string
 	Guest     Pusher
@@ -25,7 +25,8 @@ type Pusher interface {
 // timeoutDur aliases time.Duration without importing time here.
 type timeoutDur = int64
 
-// ProxyEnvFiles renders the §08 table (NO_PROXY fixed localhost,127.0.0.1).
+// ProxyEnvFiles renders the proxy env file table (NO_PROXY fixed
+// localhost,127.0.0.1).
 //
 // BOTH env cases are set everywhere: curl honors `http_proxy` ONLY in
 // lowercase (uppercase HTTP_PROXY is ignored for http:// URLs — a deliberate
@@ -65,7 +66,7 @@ type pushFile struct {
 	path, mode, owner, body string
 }
 
-// htpdateUnit is the EXACT unit (§08: hardware-validated flags; do not change
+// htpdateUnit is the EXACT unit (hardware-validated flags; do not change
 // without re-validation).
 func (c *Configurator) htpdateUnit() string {
 	return fmt.Sprintf(`[Unit]
@@ -85,12 +86,12 @@ WantedBy=multi-user.target
 `, c.GatewayIP)
 }
 
-// Apply pushes all §08 files in the INSTALL ORDER (§08: mkdirs FIRST → files
+// Apply pushes all per-sandbox files in the INSTALL ORDER: mkdirs FIRST → files
 // → daemon-reload (one reload covers both units) → enable --now htpdate
-// (best-effort) → RestartUnitIfPresent docker).
+// (best-effort) → RestartUnitIfPresent docker.
 func (c *Configurator) Apply(ctx context.Context) error {
 	files := c.proxyEnvFiles()
-	// mkdirs FIRST (§08)
+	// mkdirs FIRST
 	mkdir := "sudo mkdir -p /etc/systemd/system/docker.service.d && sudo mkdir -p /home/agent/.docker && sudo chown agent:agent /home/agent/.docker && sudo chmod 0700 /home/agent/.docker"
 	if _, _, _, err := c.Guest.Exec(ctx, rootBash(mkdir), 0); err != nil {
 		return fmt.Errorf("proxy env mkdirs: %w", err)
@@ -100,16 +101,16 @@ func (c *Configurator) Apply(ctx context.Context) error {
 			return fmt.Errorf("push %s: %w", f.path, err)
 		}
 	}
-	// one daemon-reload covers both units (§08)
+	// one daemon-reload covers both units
 	if _, _, _, err := c.Guest.Exec(ctx, rootBash("sudo systemctl daemon-reload"), 0); err != nil {
 		return err
 	}
-	// enable --now htpdate (best-effort: warn + continue, §08)
+	// enable --now htpdate (best-effort: warn + continue)
 	if _, _, _, err := c.Guest.Exec(ctx, rootBash(
 		"sudo systemctl enable --now asb-htpdate.service || true"), 0); err != nil {
 		return fmt.Errorf("htpdate enable: %w", err)
 	}
-	// RestartUnitIfPresent docker (presence check first, §09)
+	// RestartUnitIfPresent docker (presence check first)
 	if _, _, _, err := c.Guest.Exec(ctx, rootBash(
 		"systemctl list-unit-files docker.service --no-legend --no-pager | grep -q docker && sudo systemctl restart docker || true"), 0); err != nil {
 		return fmt.Errorf("docker restart: %w", err)
@@ -117,8 +118,7 @@ func (c *Configurator) Apply(ctx context.Context) error {
 	return nil
 }
 
-// ApplyCATrust pushes the CA cert + update-ca-certificates (§gateway: mode
-// 0444).
+// ApplyCATrust pushes the CA cert + update-ca-certificates (mode 0444).
 func (c *Configurator) ApplyCATrust(ctx context.Context, certPEM string) error {
 	if err := c.Guest.PushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
 		return fmt.Errorf("push CA: %w", err)
@@ -128,7 +128,7 @@ func (c *Configurator) ApplyCATrust(ctx context.Context, certPEM string) error {
 }
 
 // PrepDisks runs prepare-disks.sh as root with the 5 positional args
-// (§08: root-grow + label/mount/fstab/workspace_dir/owner).
+// (root-grow + label/mount/fstab/workspace_dir/owner).
 func (c *Configurator) PrepDisks(ctx context.Context) error {
 	exit, _, stderr, err := c.Guest.PushScript(ctx, "scripts/guest/prepare-disks.sh",
 		"asb-data", "/data", "/etc/fstab", "/data/workspace", "agent:agent")
@@ -142,7 +142,7 @@ func (c *Configurator) PrepDisks(ctx context.Context) error {
 }
 
 // EnsureWorkspaceDir mkdir -p's + chowns an empty workspace dir in-guest
-// (§10: the default workspace must be usable with NO host repo — the
+// (the default workspace must be usable with NO host repo — the
 // repo-install path creates the dir via the bundle clone, but the
 // empty-workspace path has no other creator and exec/run cd into it).
 // Idempotent: an existing dir passes through (the repo path clones into the

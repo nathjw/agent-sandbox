@@ -5,7 +5,7 @@ package secrets
 import "errors"
 
 // protect/unprotect (exotic GOOS): the two real backends are Windows DPAPI
-// and the Linux age keyfile (§6). Anything else refuses LOUDLY instead of
+// and the Linux age keyfile. Anything else refuses LOUDLY instead of
 // silently storing PLAINTEXT under a .bin extension. Empty-input parity with
 // the Windows side is preserved (missing values ride as nil without touching
 // the crypto).

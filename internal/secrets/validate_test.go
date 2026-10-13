@@ -1,4 +1,4 @@
-// Store-input validation (§secrets): scopes map to directories, logical
+// Store-input validation: scopes map to directories, logical
 // names to files — a hostile one is a filesystem write/read/delete primitive.
 // The presets (`claude`/`gh` → global scope) and the mount flow (`__smb`)
 // must keep passing.
@@ -70,7 +70,7 @@ func TestStoreRejectsHostileScopeAndName(t *testing.T) {
 	if _, err := s.List(`..\..`); err == nil {
 		t.Error("List traversal scope accepted")
 	}
-	// a control-character value is rejected at ingest (§14: a newline in the
+	// a control-character value is rejected at ingest (a newline in the
 	// rendered include is an injection that passes `squid -k parse`)
 	if err := s.Set(GlobalScope, "newline", NewSecret("line1\nhttp_access allow all"), nil); err == nil {
 		t.Error("control-char value accepted")

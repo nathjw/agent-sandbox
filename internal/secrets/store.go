@@ -1,6 +1,6 @@
-// Package secrets: the host credential store (§secrets) —
+// Package secrets: the host credential store —
 // ~/.asb/secrets/<scope>/<logical>.bin (encrypted at rest: DPAPI on Windows,
-// age keyfile on Linux, §6), binding sidecars, presets, merge + profile
+// age keyfile on Linux), binding sidecars, presets, merge + profile
 // filter, canonical hash.
 package secrets
 
@@ -17,13 +17,13 @@ import (
 	"asb/internal/state"
 )
 
-// Reserved scopes/names (§secrets): `_global` scope token is `global`.
+// Reserved scopes/names: `_global` scope token is `global`.
 const (
 	GlobalScope    = "global"
 	globalScopeDir = "_global"
 )
 
-// ReservedLogical names (§secrets).
+// ReservedLogical names.
 var ReservedLogical = map[string]bool{"__smb": true, "__desktop": true}
 
 // Secret wraps a plaintext value with one-time Reveal (never logged/listed).
@@ -41,7 +41,7 @@ func (s *Secret) Reveal() string {
 	return s.value
 }
 
-// Fingerprint is the log-safe form (§host-layout): len=<n> sha256_8=<8hex>.
+// Fingerprint is the log-safe form: len=<n> sha256_8=<8hex>.
 func (s *Secret) Fingerprint() string {
 	return fmt.Sprintf("len=%d sha256_8=%s", len(s.value), fingerprint8(s.value))
 }
@@ -54,13 +54,13 @@ func fingerprint8(v string) string {
 
 // Store is the host credential store rooted at <stateRoot>/secrets. The
 // at-rest mechanism is per-GOOS (tagged files): DPAPI on Windows, the age
-// keyfile (§6) on Linux, a loud stub elsewhere.
+// keyfile on Linux, a loud stub elsewhere.
 type Store struct {
 	root    string
 	keyPath string
 }
 
-// NewStore returns the store. keyPath is the age identity keyfile (§6) —
+// NewStore returns the store. keyPath is the age identity keyfile —
 // unused by the DPAPI path, required by the Linux one.
 func NewStore(stateRoot string) *Store {
 	return &Store{root: filepath.Join(stateRoot, "secrets"), keyPath: AgeKeyPath(stateRoot)}
@@ -83,11 +83,11 @@ func (s *Store) metaPath(scope, logical string) string {
 }
 
 // Set writes the encrypted value + binding metadata sidecar
-// (§secrets: `secret remove` deletes BOTH files). Scope + logical name are
+// (`secret remove` deletes BOTH files). Scope + logical name are
 // validated FIRST — they become directory/file names under the store, and a
 // hostile one is a filesystem-write primitive (path traversal, the reserved
 // _global dir, Windows device names). The value is rejected when it carries
-// control characters (§14 ingest: a newline in the rendered include is a
+// control characters (ingest rule: a newline in the rendered include is a
 // config-injection vector that passes `squid -k parse`).
 func (s *Store) Set(scope, logical string, value *Secret, bindings []state.BindingRecord) error {
 	if err := ValidateScope(scope); err != nil {
@@ -125,7 +125,7 @@ func (s *Store) Set(scope, logical string, value *Secret, bindings []state.Bindi
 }
 
 // Get loads + decrypts the value. Scope + logical validated (the path is a
-// READ primitive — fail closed, §secrets).
+// READ primitive — fail closed).
 func (s *Store) Get(scope, logical string) (*Secret, error) {
 	if err := ValidateScope(scope); err != nil {
 		return nil, err
@@ -135,7 +135,7 @@ func (s *Store) Get(scope, logical string) (*Secret, error) {
 	}
 	raw, err := os.ReadFile(s.valuePath(scope, logical))
 	if os.IsNotExist(err) {
-		return nil, nil // missing = absent (renderers skip, §gateway)
+		return nil, nil // missing = absent (renderers skip)
 	}
 	if err != nil {
 		return nil, err
@@ -147,8 +147,8 @@ func (s *Store) Get(scope, logical string) (*Secret, error) {
 	return NewSecret(string(plain)), nil
 }
 
-// List returns the logical names + binding metadata in a scope (NEVER values,
-// §secrets UX). The scope is validated — it names the directory ReadDir
+// List returns the logical names + binding metadata in a scope (NEVER
+// values). The scope is validated — it names the directory ReadDir
 // walks.
 func (s *Store) List(scope string) ([]state.BindingRecord, error) {
 	if err := ValidateScope(scope); err != nil {
@@ -182,7 +182,7 @@ func (s *Store) List(scope string) ([]state.BindingRecord, error) {
 	return out, nil
 }
 
-// Remove deletes the value file + sidecar (both, §secrets). Scope + logical
+// Remove deletes the value file + sidecar (both). Scope + logical
 // validated — os.Remove on an unvalidated name is a delete primitive.
 func (s *Store) Remove(scope, logical string) error {
 	if err := ValidateScope(scope); err != nil {
@@ -200,7 +200,7 @@ func (s *Store) Remove(scope, logical string) error {
 }
 
 // sortBindings orders by (LogicalName, TargetHostPattern, HeaderName) — the
-// canonical form's ordering (§secrets warm-refresh hash).
+// canonical form's ordering (the warm-refresh hash input).
 func sortBindings(b []state.BindingRecord) {
 	sort.Slice(b, func(i, j int) bool {
 		x, y := b[i], b[j]

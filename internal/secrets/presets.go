@@ -4,7 +4,7 @@ import (
 	"asb/internal/state"
 )
 
-// Presets (§secrets table): claude = 1 binding; gh = 3 bindings from ONE value.
+// Presets: claude = 1 binding; gh = 3 bindings from ONE value.
 // Both write to the GLOBAL scope only (they have no scope argument).
 
 // PresetClaude returns the anthropic binding (Authorization, bearer).
@@ -17,7 +17,7 @@ func PresetClaude() (logical string, bindings []state.BindingRecord) {
 	}}
 }
 
-// PresetGH returns the 3 github bindings from one PAT (§secrets):
+// PresetGH returns the 3 github bindings from one PAT:
 // api.github.com `Authorization: token <pat>`; github.com + codeload.github.com
 // `Authorization: Basic base64(x-access-token:<pat>)`.
 func PresetGH() (logical string, bindings []state.BindingRecord) {
@@ -46,7 +46,7 @@ func PresetGH() (logical string, bindings []state.BindingRecord) {
 }
 
 // MergeBindings merges sandbox-over-global per triple
-// (LogicalName, TargetHostPattern, HeaderName) (§secrets).
+// (LogicalName, TargetHostPattern, HeaderName).
 func MergeBindings(sandbox, global []state.BindingRecord) []state.BindingRecord {
 	key := func(b state.BindingRecord) string {
 		return b.LogicalName + "|" + b.TargetHostPattern + "|" + b.HeaderName
@@ -67,7 +67,7 @@ func MergeBindings(sandbox, global []state.BindingRecord) []state.BindingRecord 
 }
 
 // FilterForProfile drops github-token when the profile has
-// injectGitCredentials=false (§secrets: drop from BOTH sets at create AND
+// injectGitCredentials=false (drop from BOTH sets at create AND
 // warm refresh; explicit per-sandbox binding ALSO dropped — hard block + warn).
 func FilterForProfile(bindings []state.BindingRecord, injectGitCredentials bool) (out []state.BindingRecord, warnings []string) {
 	if injectGitCredentials {

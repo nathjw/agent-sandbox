@@ -1,7 +1,7 @@
 //go:build windows
 
-// Windows-side pins: the DPAPI mechanism name (the store's error-wrap text is
-// byte-identical to the pre-Linux wording) and the empty-value convention.
+// Windows-side pins: the DPAPI mechanism name (the store's error-wrap text)
+// and the empty-value convention.
 package secrets
 
 import (
@@ -14,8 +14,8 @@ func TestDPAPIMechanismName(t *testing.T) {
 	}
 }
 
-// The pre-existing empty-input panic (&plain[0] on an empty DataBlob) is now
-// an explicit ride-as-nil, matching unprotect and the age engine.
+// Empty input rides as nil (&plain[0] on an empty DataBlob would panic) —
+// an explicit convention, matching unprotect and the age engine.
 func TestDPAPIEmptyValueRidesAsNil(t *testing.T) {
 	enc, err := protect("ignored-by-dpapi", nil)
 	if err != nil || enc != nil {

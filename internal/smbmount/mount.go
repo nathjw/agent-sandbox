@@ -11,7 +11,7 @@ import (
 )
 
 // MountFlow carries what the host side needs to mount one sandbox's data
-// share (§16).
+// share.
 type MountFlow struct {
 	// Guest executes the smbpasswd + smbd enable (wired by the caller).
 	Guest GuestExec
@@ -20,12 +20,12 @@ type MountFlow struct {
 	// SandboxIP is the provider-reported mgmt IPv4 (fallback UNC host).
 	SandboxIP string
 	// DNSSuffix is the management DNS suffix the VM name resolves under
-	// (C7 — passed in by app from the provider; this package does not
+	// (passed in by app from the provider; this package does not
 	// import virt). Composed as `\\<VMName><DNSSuffix>\data`.
 	DNSSuffix string
-	// Store is the credential store surface (__smb logical, §16).
+	// Store is the credential store surface (the __smb logical).
 	Store SecretStore
-	// DriveLetter picker ("" = highest free D..Z; §16 free-drive-letter.ps1).
+	// DriveLetter picker ("" = highest free D..Z).
 	DriveLetter string
 	// Status receives per-sub-step progress lines (spinner surface; nil-safe).
 	Status func(format string, args ...any)
@@ -38,7 +38,7 @@ type GuestExec interface {
 }
 
 // SecretStore persists the per-sandbox SMB password under logical `__smb`
-// (§16: credential-store loss → next mount regenerates).
+// (credential-store loss → next mount regenerates).
 type SecretStore interface {
 	GetSMB(scope string) (string, bool)
 	SetSMB(scope, password string) error
@@ -51,18 +51,18 @@ func (f *MountFlow) statusf(format string, args ...any) {
 }
 
 // nameUNC composes the name-form UNC for this sandbox: the VM name under the
-// management DNS suffix passed in by app (C7 — the provider owns the
+// management DNS suffix passed in by app (the provider owns the
 // suffix; this package never hardcodes it).
 func (f *MountFlow) nameUNC() string {
 	return fmt.Sprintf(`\\%s%s\data`, f.VMName, f.DNSSuffix)
 }
 
-// Mount runs the §16 flow: ensure per-sandbox password → staged
+// Mount runs the mount flow: ensure per-sandbox password → staged
 // /root/.asb-smbpasswd → smbpasswd -s -a agent → enable --now smbd →
 // WNetUseConnectionW. Returns the mapped drive letter + which UNC form
-// won (name vs IP - surfaced to the user, §16 mount UX).
+// won (name vs IP - surfaced to the user).
 func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
-	// Idempotency gate FIRST (§16): an alive mapping short-circuits BEFORE
+	// Idempotency gate FIRST: an alive mapping short-circuits BEFORE
 	// any guest work (no SSH dials, no smbpasswd round-trip). Stale mappings
 	// get reconnected in place below.
 	nameUNC0 := f.nameUNC()
@@ -86,9 +86,10 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 		}
 	}
 	f.statusf("preparing guest credentials (smbpasswd)")
-	// per-sandbox password: 24 chars from the §16 charset, crypto-random;
+	// per-sandbox password: 24 chars from the smbPasswordCharset alphabet,
+	// crypto-random;
 	// regenerate when the store lacks one (smbpasswd -a updates the entry)
-	// Password discipline (§16): ALWAYS (re)apply smbpasswd - `smbpasswd -a`
+	// Password discipline: ALWAYS (re)apply smbpasswd - `smbpasswd -a`
 	// updates the guest entry, making host-store and guest agree every mount.
 	// Generate a fresh password only when the store lacks a well-formed one.
 	pw, ok := f.Store.GetSMB("__smb")
@@ -98,7 +99,7 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 			return "", "", fmt.Errorf("store __smb: %w", err)
 		}
 	}
-	// staged file (0600) → smbpasswd reads stdin; never argv (§16).
+	// staged file (0600) → smbpasswd reads stdin; never argv.
 	// smbpasswd -s reads TWO lines (new password + confirmation).
 	if err := f.Guest.PushText(ctx, []byte(pw+"\n"+pw+"\n"), "/root/.asb-smbpasswd", "0600", "root:root"); err != nil {
 		return "", "", fmt.Errorf("stage smbpasswd file: %w", err)
@@ -114,7 +115,7 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	if exit != 0 {
 		return "", "", fmt.Errorf("smbd enable exit %d: %s", exit, stderr)
 	}
-	// host side (§16 mount UX): idempotency gate FIRST - already mapped and
+	// host side (mount UX): idempotency gate FIRST - already mapped and
 	// alive → report the existing letter, zero guest/host work. Then try the
 	// user-facing provider-DNS name; a transient name-resolution/netpath
 	// failure (53/67 - the Default Switch DNS is flaky at cold-VPN moments)
@@ -142,7 +143,7 @@ func (f *MountFlow) Mount(ctx context.Context) (string, string, error) {
 	// Default-Switch DNS settling) resolve within seconds; 4 attempts per
 	// candidate × ~2s/4s/6s waits ≈ up to ~24s before the IP fallback.
 	// escalating schedule; retryWaits is a var so tests can collapse the
-	// sleeps (§22: timing is production policy, tested for COUNT not duration).
+	// sleeps (timing is production policy, tested for COUNT not duration).
 	waits := retryWaits
 	var lastErr error
 	for _, cand := range candidates {
@@ -197,12 +198,11 @@ func isTransientSMBError(err error) bool {
 	return false
 }
 
-// Unmount stops smbd (leave disabled; state remains, §16), then disconnects
+// Unmount stops smbd (left disabled; state remains), then disconnects
 // every mapping this sandbox owns. drive (nullable) is an explicit letter;
-// when empty, BOTH UNC forms (name + IP) are enumerated via MPR - the last
-// mount may have connected through either (audit/UX: the Get-SmbMapping
-// name-keyed lookup missed IP-formed mappings entirely, and forced cancels
-// are verified per §16 so no ghosted Explorer entries survive).
+// when empty, BOTH UNC forms (name + IP) are enumerated via MPR — the last
+// mount may have connected through either. Forced cancels are verified so
+// no ghosted Explorer entries survive.
 func (f *MountFlow) Unmount(ctx context.Context, drive string) error {
 	f.statusf("stopping smbd in the sandbox")
 	body := "sudo systemctl stop smbd"
@@ -272,13 +272,13 @@ func driveLabel(drive, remote string) string {
 	return displayUNC(remote)
 }
 
-// retryWaits is the escalating transient-failure backoff (§16): production
+// retryWaits is the escalating transient-failure backoff: production
 // value; tests replace it to collapse sleeps.
 var retryWaits = []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second}
 
 // Test seams (production values set in mpr_windows.go): the MPR calls and
 // the DNS probe are host-Win32-bound; package-level indirection lets tests
-// script their behavior without a live host SMB stack (§22 tier-2a).
+// script their behavior without a live host SMB stack.
 var (
 	mapFunc                  = Map
 	ResolveDriveByRemoteFunc = ResolveDriveByRemote
@@ -286,7 +286,7 @@ var (
 	nameResolvableFunc       = nameResolvable
 )
 
-// smbPasswordCharset is the §16 alphabet.
+// smbPasswordCharset is the alphabet for generated mount passwords.
 const smbPasswordCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+."
 
 // NewSMBPassword generates the 24-char crypto-random SMB password.
@@ -300,7 +300,7 @@ func NewSMBPassword() string {
 	return string(out)
 }
 
-// HighestFreeDrive scans Z→D for a free letter (§16; the PowerShell picker
+// HighestFreeDrive scans Z→D for a free letter (the PowerShell picker
 // shape, inlined to avoid a process spawn per mount).
 func HighestFreeDrive(taken func(letter string) bool) string {
 	for c := byte('Z'); c >= 'D'; c-- {

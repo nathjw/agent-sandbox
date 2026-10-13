@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-// Parity: the embedded tree carries every pinned artifact (§overview).
+// Parity: the embedded tree carries every pinned artifact.
 func TestEmbeddedArtifactTree(t *testing.T) {
 	root := ArtifactFS()
 	want := []string{
 		"sandbox-template.user-data.yaml.template",
 		"gateway-template.user-data.yaml.template",
-		// P4 per-provider cloud-init fragments (plan §3.5): one packages/
+		// Per-provider cloud-init fragments: one packages/
 		// write_files/runcmd slice per role × provider.
 		"cloud-init/packages.sandbox.hyperv.yaml",
 		"cloud-init/packages.sandbox.libvirt.yaml",
@@ -60,8 +60,8 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		}
 	}
 	// LF endings pinned by .gitattributes — a CRLF worktree would reintroduce
-	// the observed $'\r' bash failures (§21 PoC note). The cloud-init
-	// fragments ride the PINNED template render (P4): CRLF there would drift
+	// the observed $'\r' bash failures. The cloud-init
+	// fragments ride the PINNED template render: CRLF there would drift
 	// the content hashes and spuriously trigger a rebuild.
 	for _, name := range want {
 		if strings.HasSuffix(name, ".sh") || strings.HasPrefix(name, "cloud-init/") {

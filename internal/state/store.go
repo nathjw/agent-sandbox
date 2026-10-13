@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Store persists one sandbox's state.json atomically (§host-layout):
+// Store persists one sandbox's state.json atomically:
 // write→tmp→replace with .bak rotation; parse-failure fallback to .bak;
 // cross-process .lock for writes. Reads are lock-free.
 type Store struct {
@@ -35,7 +35,7 @@ func (s *Store) Exists() bool {
 	return err == nil
 }
 
-// Load reads state.json (→ .bak fallback on parse failure, §host-layout).
+// Load reads state.json (→ .bak fallback on parse failure).
 // Missing → os.ErrNotExist wrapped.
 func (s *Store) Load() (*State, error) {
 	raw, err := os.ReadFile(s.Path())
@@ -62,7 +62,7 @@ func (s *Store) Load() (*State, error) {
 	return st, nil
 }
 
-// Parse decodes state bytes with the null→empty guards (§host-layout).
+// Parse decodes state bytes with the null→empty guards.
 func Parse(raw []byte) (*State, error) {
 	var st State
 	if err := json.Unmarshal(raw, &st); err != nil {
@@ -85,7 +85,7 @@ func Parse(raw []byte) (*State, error) {
 }
 
 // Save atomically persists state (serialize → .tmp → replace; previous
-// becomes .bak). Takes the cross-process lock (§host-layout).
+// becomes .bak). Takes the cross-process lock.
 func (s *Store) Save(st *State) error {
 	return withLock(s.lockPath(), func() error {
 		return s.saveLocked(st)
@@ -105,9 +105,9 @@ func (s *Store) saveLocked(st *State) error {
 	if err := os.WriteFile(s.tmpPath(), raw, 0o600); err != nil {
 		return err
 	}
-	// rotate: previous → .bak via COPY, never rename (F-1: the rename moved
+	// rotate: previous → .bak via COPY, never rename: the rename moved
 	// the primary out first, so a failed final rename left state.json ABSENT
-	// — a lock-free concurrent Load holding the file open across the window
+	// (a lock-free concurrent Load holding the file open across the window
 	// caused a sharing violation exactly there). Copy keeps the primary in
 	// place at all times; .bak staleness is at most one save.
 	if raw, err := os.ReadFile(s.Path()); err == nil {
@@ -133,7 +133,7 @@ var ErrLockTimeout = errors.New("timed out waiting for the state lock")
 
 // withLock holds the cross-process write lock for the duration of fn:
 // CreateFile without sharing (Windows), flock LOCK_EX (POSIX), O_EXCL
-// create (exotic GOOS) — each polling 100 ms up to 30 s (§host-layout).
+// create (exotic GOOS) — each polling 100 ms up to 30 s.
 func withLock(path string, fn func() error) error {
 	release, err := acquireLock(path)
 	if err != nil {

@@ -1,4 +1,4 @@
-// Package e2e implements the §22 tier-3 harness: a suite-scoped fixture
+// Package e2e implements the tier-3 harness: a suite-scoped fixture
 // (vm new ONCE per suite), the real asb binary driven via asb-invocation
 // runner with logging, and assertion helpers.
 package e2e
@@ -25,9 +25,9 @@ type Options struct {
 	Asb   string // binary under test ("" = build a fresh one)
 	Root  string // per-fixture ASB_STATE_ROOT ("" = temp dir)
 	// DiskRoot is the per-fixture ASB_DISK_ROOT ("" = ride the state root —
-	// the single-root layout, byte-identical on windows today). Resolution:
-	// this field > the ASB_DISK_ROOT env (the same override the asb binary
-	// under test honors) > Root.
+	// the single-root layout, byte-identical on windows in that layout).
+	// Resolution: this field > the ASB_DISK_ROOT env (the same override the
+	// asb binary under test honors) > Root.
 	DiskRoot string
 	// SetCacheRoot pins the template-cache source (runAll pins it to the
 	// shared root after the first suite: re-copying the cache onto a running
@@ -40,8 +40,7 @@ type Options struct {
 	// elsewhere). runAll pins it alongside SetCacheRoot after the first suite.
 	SetCacheDiskRoot string
 	// Provider is the VM runtime the harness's hypervisor-facing helpers
-	// route through (orphan sweep, mgmt-IP resolution; plan P5/C9 — the
-	// harness used to shell out to Hyper-V directly). Nil = the resolved
+	// route through (orphan sweep, mgmt-IP resolution). Nil = the resolved
 	// default (provider.go: the ASB_PROVIDER override, else the host-OS
 	// default — hyperv on windows, libvirt on linux), constructed here so
 	// cmd/asb-e2e needs no wiring; a test pins a fake via this field
@@ -55,8 +54,8 @@ type Harness struct {
 	Root string // ASB_STATE_ROOT in effect
 	// DiskRoot is the ASB_DISK_ROOT in effect (the DISK side: base/,
 	// sandboxes/.templates/, sandboxes/<id> clone disks, workspaces/). Equals
-	// Root in the single-root layout (windows default) — every DiskJoin
-	// collapses to the historical path.
+	// Root in the single-root layout (windows default), where DiskJoin is a
+	// plain filepath join.
 	DiskRoot string
 	// pinnedRoot records that Root came from an explicit pin (-root flag or
 	// the ASB_STATE_ROOT env) rather than being harness-GENERATED — pinned
@@ -111,7 +110,7 @@ func New(opts Options) (*Harness, error) {
 		}
 		h.Root = root
 	}
-	// Disk-root resolution (the two-root world, T6b): explicit option > the
+	// Disk-root resolution (two-root layout): explicit option > the
 	// ASB_DISK_ROOT env (the SAME override the spawned asb honors) > the
 	// state root itself. The fallback keeps the single-root layout
 	// byte-identical (windows default: no env, no option → DiskRoot==Root).
@@ -178,14 +177,14 @@ type RunResult struct {
 }
 
 // Run executes the asb binary with args (cwd = workDir when given) and logs
-// argv+exit+duration to <root>/e2e-logs/<name>.log (§22 conventions).
+// argv+exit+duration to <root>/e2e-logs/<name>.log.
 func (h *Harness) Run(name, workDir string, args ...string) RunResult {
 	return h.runEnv(name, workDir, nil, args...)
 }
 
 // RunWithEnv executes asb with EXTRA env merged over os.Environ() (later
 // entries win, so a PATH override here takes effect). Used for
-// host-independent assertions that must control process lookup (§22: the
+// host-independent assertions that must control process lookup (the
 // `vm code` presence gate must not depend on the operator's own VS Code
 // install).
 func (h *Harness) RunWithEnv(name, workDir string, extraEnv []string, args ...string) RunResult {
@@ -199,10 +198,10 @@ func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string
 		cmd.Dir = workDir
 	}
 	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
-	// two-root world: when the fixture's disk side is split off the state
+	// two-root layout: when the fixture's disk side is split off the state
 	// root, spawned asb children MUST resolve the same disk root (the app's
 	// ResolveDiskRootFor honors ASB_DISK_ROOT on every platform). In the
-	// single-root layout nothing is added — byte-identical today.
+	// single-root layout nothing is added — the env stays byte-identical.
 	if h.DiskRoot != h.Root {
 		cmd.Env = append(cmd.Env, "ASB_DISK_ROOT="+h.DiskRoot)
 	}
@@ -235,7 +234,7 @@ func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string
 }
 
 // RunWithStdin executes one asb invocation with stdin fed from a string
-// (secret add reads the value from stdin; §14 UX: never argv).
+// (secret add reads the value from stdin — never argv).
 func (h *Harness) RunWithStdin(name, workDir, stdin string, args ...string) RunResult {
 	start := time.Now()
 	cmd := exec.Command(h.Opts.Asb, args...)
@@ -322,14 +321,14 @@ func oneLine(s string) string {
 	return strings.ReplaceAll(s, "\n", " | ")
 }
 
-// Fixture creates the suite sandbox (vm new ONCE per suite, §22).
+// Fixture creates the suite sandbox (vm new ONCE per suite).
 func (h *Harness) Fixture() {
 	id := "asb-e2e-" + h.Opts.Suite + "-" + fmt.Sprintf("%d", time.Now().Unix()%100000)
 	h.FixtureID = id
 	h.cleanOrphanVMs(id)
 	// fixture-local profile/agent are seeded by first-run (default/claude);
-	// the harness passes them explicitly (§22 fixture contract). 2G keeps the
-	// fixture inside a shared host's RAM budget (§01 template sizing floor).
+	// the harness passes them explicitly (the fixture contract). 2G keeps the
+	// fixture inside a shared host's RAM budget (the template sizing floor).
 	// RAM-failure retry: the host may be running other suites' VMs; one
 	// retry after cleanup gives a clean window.
 	res := h.Run("fixture-new", "", "new", "--profile", "default", "--agent", "claude",
@@ -351,10 +350,10 @@ func (h *Harness) Fixture() {
 
 // cleanOrphanVMs removes any VMs left by a previous crashed harness run for
 // this fixture id (name-scoped; never touches other sandboxes). Provider-
-// routed (plan P5/C9): a prefix scan per VM family + DestroyVM, which is
-// force-stop + remove with vanished-VM-is-no-op semantics — exactly the
-// best-effort shape the direct call it replaced had, minus the Hyper-V
-// vocabulary (a second backend sweeps through the same code).
+// routed: a prefix scan per VM family + DestroyVM, which is force-stop +
+// remove with vanished-VM-is-no-op semantics — best-effort, and written
+// against the provider interface so a second backend sweeps through the
+// same code.
 func (h *Harness) cleanOrphanVMs(id string) {
 	ctx := context.Background()
 	for _, prefix := range []string{"asb-sbx-" + id, "asb-gw-" + id} {
@@ -417,32 +416,30 @@ func (h *Harness) StateJSON() []byte {
 	return raw
 }
 
-// DiskJoin resolves a path under the fixture's DISK root (two-root aware —
-// T6b). Disk artefacts (workspaces/, sandboxes/<id> clone disks, base/,
+// DiskJoin resolves a path under the fixture's DISK root (two-root aware).
+// Disk artefacts (workspaces/, sandboxes/<id> clone disks, base/,
 // .templates/) live under DiskRoot, which equals Root in the single-root
-// layout: DiskJoin then returns exactly the historical path.
+// layout — there DiskJoin is a plain filepath join.
 func (h *Harness) DiskJoin(elem ...string) string {
 	return filepath.Join(h.DiskRoot, filepath.Join(elem...))
 }
 
 // SandboxMgmtIP resolves the sandbox VM's mgmt IPv4 through the provider's
-// snapshot contract (plan P5/C9; was a direct Hyper-V adapter query). The
-// sandbox has TWO NICs (mgmt + privnet 10.42.x.x): the provider resolves the
-// MGMT IP by contract — the Hyper-V backend filters the Default-Switch
-// adapter, the run-11 lesson (adapter enumeration order is not stable across
-// a stop/start cycle and an unfiltered [0] can return the host-UNREACHABLE
-// privnet address, failing every clock probe).
+// snapshot contract. The sandbox has TWO NICs (mgmt + privnet 10.42.x.x):
+// the provider resolves the MGMT IP by contract — the Hyper-V backend
+// filters the Default-Switch adapter, because adapter enumeration order is
+// not stable across a stop/start cycle and an unfiltered [0] can return the
+// host-UNREACHABLE privnet address, failing every clock probe.
 //
-// Semantics preserved from the wildcard query: "" when the VM (or its IP)
-// is not reported yet — callers retry; a provider failure is recorded as a
-// harness failure. The backend keeps its wildcard (the exact VM name is
-// unknown to the harness — orphan-tolerant), so this is a ListVMs scan +
-// one batched snapshot.
+// Semantics: "" when the VM (or its IP) is not reported yet — callers
+// retry; a provider failure is recorded as a harness failure. The backend
+// keeps its wildcard (the exact VM name is unknown to the harness —
+// orphan-tolerant), so this is a ListVMs scan + one batched snapshot.
 func (h *Harness) SandboxMgmtIP() string { return h.mgmtIP("asb-sbx-") }
 
 // GatewayMgmtIP is SandboxMgmtIP for the fixture's gateway VM (same
-// contract; the old direct query grabbed adapter [0] UNFILTERED — the exact
-// run-11 bug class, now routed through the mgmt-by-contract resolver).
+// mgmt-by-contract resolver; an unfiltered adapter [0] can yield the
+// host-unreachable privnet address, so the backend filters by switch).
 func (h *Harness) GatewayMgmtIP() string { return h.mgmtIP("asb-gw-") }
 
 func (h *Harness) mgmtIP(prefix string) string {
@@ -452,7 +449,7 @@ func (h *Harness) mgmtIP(prefix string) string {
 		return ""
 	}
 	if len(names) == 0 {
-		return "" // VM absent: the same silent "" the wildcard query produced
+		return "" // VM absent: silent "" — callers retry
 	}
 	snap, err := h.vp.SnapshotVMs(context.Background(), names)
 	if err != nil {
@@ -473,9 +470,9 @@ func SleepCtx(d time.Duration) {
 }
 
 // wireTemplateCache shares the template cache with the fixture state root
-// (§22: the harness must NOT rebuild templates per suite). The cache root
+// (the harness must NOT rebuild templates per suite). The cache root
 // (E2E_TEMPLATE_CACHE, default ~/.asb) is treated as an ASB STATE ROOT and
-// split against the fixture's two roots (T6b):
+// split against the fixture's two roots:
 //
 //	STATE side (cache) → h.Root:      .build-info.json, ssh/ (CLI-managed keys)
 //	DISK side (cache disk) → h.DiskRoot: base/, sandboxes/.templates/
@@ -534,7 +531,7 @@ func (h *Harness) wireTemplateCache() error {
 				return fmt.Errorf("share ssh key: %w", err)
 			}
 			dst := filepath.Join(sshDir, name)
-			// Plain-Go copy (plan P5: no direct shell left in internal/e2e);
+			// Plain-Go copy on every platform (no shell-outs in internal/e2e);
 			// 0600 at creation on every platform (the .pub is tightened too
 			// — harmless there, and ssh keys off the private mode alone).
 			raw, err := os.ReadFile(src)

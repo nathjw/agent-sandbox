@@ -1,5 +1,5 @@
-// Package config: profile loading (single profile, NO merge — §13) and the
-// baked default egress allowlist (§13 effective-egress list).
+// Package config: profile loading (single profile, NO merge) and the
+// baked default egress allowlist (the effective-egress list).
 package config
 
 import (
@@ -22,14 +22,14 @@ type Profile struct {
 	InjectGitCredentials bool
 }
 
-// HostService is a gateway-path service (via Squid ONLY — no tcp/udp, §13).
+// HostService is a gateway-path service (via Squid ONLY — no tcp/udp).
 type HostService struct {
 	Name string `json:"name"`
 	Port int    `json:"port"`
 }
 
 // Load reads a single profile from <stateRoot>/profiles/<name>/ (no merge,
-// no defaults layer). Missing → error listing available profiles (§23).
+// no defaults layer). Missing → error listing available profiles.
 func Load(stateRoot, name string) (*Profile, error) {
 	if err := cli.ValidateConfigName("profile", name); err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func Load(stateRoot, name string) (*Profile, error) {
 	return p, nil
 }
 
-// Validate enforces §13 hostServices semantics: unique names, unique ports;
+// Validate enforces hostServices semantics: unique names, unique ports;
 // networkAllow labels arbitrary.
 func (p *Profile) Validate() error {
 	seenName := map[string]bool{}
@@ -109,12 +109,11 @@ func (p *Profile) Validate() error {
 	return nil
 }
 
-// sortServices orders host services by port (§22: ordering by port).
 func sortServices(s []HostService) {
 	sort.Slice(s, func(i, j int) bool { return s[i].Port < s[j].Port })
 }
 
-// List returns available profile names (directory listing, §23).
+// List returns available profile names (directory listing).
 func List(stateRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(stateRoot, "profiles"))
 	if os.IsNotExist(err) {
@@ -133,7 +132,7 @@ func List(stateRoot string) ([]string, error) {
 	return out, nil
 }
 
-// ListAgents returns available agent names (§10 preflight 4).
+// ListAgents returns available agent names.
 func ListAgents(stateRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(stateRoot, "agents"))
 	if os.IsNotExist(err) {
@@ -152,11 +151,11 @@ func ListAgents(stateRoot string) ([]string, error) {
 	return out, nil
 }
 
-// EffectiveAllowlist computes the profile-resolved render input (§13): the
+// EffectiveAllowlist computes the profile-resolved render input: the
 // profile's networkAllow (pooled across label keys) ∪ gateway-path host-service
 // entries (`host.agent-sbx.internal:<port>`) → trim/distinct/sort. There is NO
 // baked/hidden union — the FULL seeded set lives in the default profile's
-// ports.json (§23 seedAllowGroups) so an operator can fine-tune any line.
+// ports.json (seedAllowGroups) so an operator can fine-tune any line.
 func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 	pool := map[string]bool{}
 	add := func(e string) error {
@@ -170,7 +169,7 @@ func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 		pool[e] = true
 		return nil
 	}
-	// networkAllow: entries from ALL keys pooled (labels never matched, §13)
+	// networkAllow: entries from ALL keys pooled (labels never matched)
 	for _, entries := range p.NetworkAllow {
 		for _, e := range entries {
 			if err := add(e); err != nil {

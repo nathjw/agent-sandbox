@@ -2,10 +2,10 @@
 
 package secrets
 
-// protect/unprotect (Linux, plan §6): age file encryption against the host
+// protect/unprotect (Linux): age file encryption against the host
 // identity keyfile (<stateRoot>/keys/age.key, 0600, generated at firstrun).
 //
-// Trust model (§6): DPAPI binds ciphertext to the WINDOWS USER; the age
+// Trust model: DPAPI binds ciphertext to the WINDOWS USER; the age
 // keyfile binds it to whoever can READ the file — acceptable parity,
 // documented; optional gnome-keyring/systemd-creds hardening later.
 const cryptoName = "age"

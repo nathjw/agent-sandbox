@@ -9,17 +9,17 @@ import (
 )
 
 // cryptoName names the mechanism in the store's error wraps ("dpapi
-// protect: …") — byte-identical to the pre-Linux wording.
+// protect: …").
 const cryptoName = "dpapi"
 
-// DPAPI CurrentUser protection over the secret bytes (§secrets:
-// CryptProtectData via golang.org/x/sys/windows; encrypted at rest —
+// DPAPI CurrentUser protection over the secret bytes
+// (CryptProtectData via golang.org/x/sys/windows; encrypted at rest —
 // the .bin file is never plaintext).
 func protect(_ string, plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
 		// Empty values ride as nil (parity with unprotect below and with the
 		// age engine): DataBlob takes &plain[0], which would PANIC on an
-		// empty value — the pre-existing empty-input bug, handled here.
+		// empty value.
 		return nil, nil
 	}
 	in := &windows.DataBlob{Size: uint32(len(plain)), Data: &plain[0]}

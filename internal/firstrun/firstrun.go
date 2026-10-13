@@ -1,4 +1,4 @@
-// Package firstrun: the implicit first-run seeding contract (ASB-SPEC §23).
+// Package firstrun: the implicit first-run seeding contract.
 // Runs on ANY command before the command's own work; never-overwrite.
 package firstrun
 
@@ -14,11 +14,11 @@ import (
 	"asb/internal/secrets"
 )
 
-// seedAllowGroups is the FULL seeded egress set (§23). Everything lives in
+// seedAllowGroups is the FULL seeded egress set. Everything lives in
 // the profile's ports.json — there is NO baked/hidden union in the CLI
 // (EffectiveAllowlist renders ONLY the profile) — so an operator can fine-
 // tune any line. Groups are labels (never matched). The Go table (not a
-// JSON const) keeps the one §13 "exact list in one table" contract while
+// JSON const) keeps the exact list in one table while
 // letting the seed stay deterministic.
 var seedAllowGroups = map[string][]string{
 	"anthropic": {
@@ -128,14 +128,14 @@ func SeededPortsJSON() string {
 	return sb.String()
 }
 
-// SeededProfileJSON is the seeded default profile.json (§23).
+// SeededProfileJSON is the seeded default profile.json.
 const SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
 
-// Ensure performs the first-run contract (§23): create the skeleton;
+// Ensure performs the first-run contract: create the skeleton;
 // seed profiles/default + agents/claude IF ABSENT (never overwritten once
 // present); no interactive wizard.
 func Ensure(stateRoot string, embedded fs.FS) error {
-	// 0. host secrets key (§6): the age identity keyfile is ensured BEFORE
+	// 0. host secrets key: the age identity keyfile is ensured BEFORE
 	// any command's work, so the secret store is never reached without it
 	// (the store fails loudly on a missing key — fail-closed, no plaintext
 	// fallback). Linux only: the Windows DPAPI path needs no keyfile and the
@@ -145,7 +145,7 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 			return err
 		}
 	}
-	// 1. skeleton: profiles/, agents/, logs/ created eagerly (§23)
+	// 1. skeleton: profiles/, agents/, logs/ created eagerly
 	for _, d := range []string{"profiles", "agents", "logs"} {
 		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0o755); err != nil {
 			return err
@@ -155,7 +155,7 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 	if err := seedProfile(stateRoot); err != nil {
 		return err
 	}
-	// 3. seed agents (claude, codex, opencode — the §23 seed set)
+	// 3. seed agents (claude, codex, opencode — the seed set)
 	if err := seedAgents(stateRoot); err != nil {
 		return err
 	}
@@ -187,8 +187,8 @@ func seedAgents(stateRoot string) error {
 	return nil
 }
 
-// writeIfAbsent is the content-addressed-if-absent rule (§23: the CLI writes
-// these files only when missing; a user's edits are never clobbered).
+// writeIfAbsent is the content-addressed-if-absent rule: the CLI writes
+// these files only when missing; a user's edits are never clobbered.
 func writeIfAbsent(path, content string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil

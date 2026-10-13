@@ -1,7 +1,7 @@
 // Hermetic tests for the host-bound suite gate (the mount SKIP is a
 // HOST-OS property, not a provider matrix — the provider RESOLUTION matrix
-// lives in internal/app's env_resolution_test.go since T5b; the harness
-// routes through app.ResolveProviderNameFor and carries no replica).
+// lives in internal/app's env_resolution_test.go; the harness routes
+// through app.ResolveProviderNameFor and carries no replica).
 package e2e
 
 import (
@@ -13,7 +13,7 @@ import (
 
 // TestSuiteSkipReasonFor: mount is the only host-bound suite — SKIPped
 // everywhere except the Hyper-V backend on windows; every other suite runs
-// unmodified on both backends (assertions are provider-neutral, plan §8).
+// unmodified on both backends (assertions are provider-neutral).
 func TestSuiteSkipReasonFor(t *testing.T) {
 	for _, suite := range []string{"core", "network", "sync", "lifecycle", "secrets", "config"} {
 		if reason := suiteSkipReasonFor("linux", "libvirt", suite); reason != "" {

@@ -35,7 +35,7 @@ func newTestFlow(guest *fakeGuest, store *fakeStore) *MountFlow {
 		Guest:     guest,
 		VMName:    "asb-sbx-x-aaa",
 		SandboxIP: "10.42.2.10",
-		DNSSuffix: ".mshome.net", // the provider-passed suffix (C7)
+		DNSSuffix: ".mshome.net", // the provider-passed suffix
 		Store:     store,
 	}
 }
@@ -56,7 +56,7 @@ func withSeams(t *testing.T, mapFn func(unc, drive, user, pw string) (string, er
 	})
 }
 
-// ---- the 2026-10-10 mount-change contracts ----
+// ---- mount contracts ----
 
 // The DNS gate: an unresolvable name-UNC is SKIPPED (zero Map attempts on it)
 // and the IP candidate still wins.

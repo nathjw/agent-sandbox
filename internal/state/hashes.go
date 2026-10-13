@@ -8,7 +8,7 @@ import (
 )
 
 // BindingRecord is the state-side snapshot of one secret binding
-// (§secrets binding record; value never persisted here).
+// (value never persisted here).
 type BindingRecord struct {
 	LogicalName       string `json:"logicalName"`
 	HeaderName        string `json:"headerName"`
@@ -18,33 +18,33 @@ type BindingRecord struct {
 	BasicUsername     string `json:"basicUsername,omitempty"`
 }
 
-// GitIdentity is the host git identity (§create-pipeline preflight 5).
+// GitIdentity is the host git identity (name + email, preflight-checked).
 type GitIdentity struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
 }
 
-// CAMaterialHash: sha256(certPem + "\n" + keyPem) (§gateway warm refresh).
+// CAMaterialHash: sha256(certPem + "\n" + keyPem) — the warm-refresh gate.
 func CAMaterialHash(certPem, keyPem string) string {
 	sum := sha256.Sum256([]byte(certPem + "\n" + keyPem))
 	return hex.EncodeToString(sum[:])
 }
 
-// GitIdentityHash: sha256(name + "\n" + email) (§host-layout canonical forms).
+// GitIdentityHash: sha256(name + "\n" + email) — the canonical two-field form.
 func GitIdentityHash(name, email string) string {
 	sum := sha256.Sum256([]byte(name + "\n" + email))
 	return hex.EncodeToString(sum[:])
 }
 
-// AllowlistHash: sha256(httpBody + "\x00" + dnsBody) (§11 warm refresh) —
-// BOTH includes derive from the same merged entry set, so one hash gates the
+// AllowlistHash: sha256(httpBody + "\x00" + dnsBody) — the warm-refresh
+// gate: BOTH includes derive from the same merged entry set, so one hash gates the
 // lockstep pair; the NUL separator keeps the two bodies unambiguous.
 func AllowlistHash(httpBody, dnsBody string) string {
 	sum := sha256.Sum256([]byte(httpBody + "\x00" + dnsBody))
 	return hex.EncodeToString(sum[:])
 }
 
-// SecretCanonicalHash canonical form (§secrets): sort bindings Ordinal by
+// SecretCanonicalHash canonical form: sort bindings Ordinal by
 // (LogicalName, TargetHostPattern, HeaderName); lines
 // "Logical\tTarget\tHeader\tScheme\tBasicUser\tsha256(value)|<missing>\n";
 // outer SHA-256 (uppercase hex). Value hash keeps secrets out of serialization.
@@ -75,7 +75,8 @@ func SecretCanonicalHash(bindings []BindingRecord, values map[string]string) str
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
-// AgentConfigHash: canonical hash of an agent config seed (§11 warm refresh):
+// AgentConfigHash: canonical hash of an agent config seed (the warm-refresh
+// gate):
 // sorted "name\tsha256(bytes)\n" lines per config file; outer sha256 hex.
 // An empty config hashes to the empty string ("" = "never pushed").
 func AgentConfigHash(files map[string][]byte) string {
@@ -96,8 +97,8 @@ func AgentConfigHash(files map[string][]byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Fingerprint8 is the fingerprint-only log form: sha256_8=<8hex> (§host-layout:
-// secrets never logged; fingerprints only).
+// Fingerprint8 is the fingerprint-only log form: sha256_8=<8hex>
+// (secrets never logged; fingerprints only).
 func Fingerprint8(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:8])

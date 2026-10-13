@@ -14,7 +14,7 @@ import (
 	"asb/internal/state"
 )
 
-// Secret schemes (§secrets).
+// Secret schemes.
 const (
 	SchemeRaw    = "raw"
 	SchemeBearer = "bearer"
@@ -28,7 +28,7 @@ const (
 var headerTokenRE = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$`)
 
 // ValidHeaderToken reports whether name is a valid HTTP header field name
-// (RFC 7230 token). Enforced at ingest AND render (§14 + §gateway: the name
+// (RFC 7230 token). Enforced at ingest AND render (the name
 // rides unquoted into the Squid include).
 func ValidHeaderToken(name string) bool { return headerTokenRE.MatchString(name) }
 
@@ -74,12 +74,12 @@ func firstControlChar(s string) rune {
 // SecretSource is one binding + its revealed value for rendering.
 type SecretSource struct {
 	Binding state.BindingRecord
-	Value   string // revealed value; "" = missing (warn + skip, §gateway)
+	Value   string // revealed value; "" = missing (warn + skip)
 	Missing bool
 }
 
 // RenderSecretInclude renders the single-pass secret include from the FULL
-// merged set (§gateway). Sandbox source IP ACL once before the first
+// merged set. Sandbox source IP ACL once before the first
 // surviving binding; target UNQUOTED; header VALUE QUOTED; trailing asb_src
 // scopes injection to THIS sandbox. Missing credential → warn + skip
 // (fingerprint only). Deterministic order.
@@ -116,7 +116,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		}
 		// The header name rides UNQUOTED into request_header_access/add —
 		// reject anything outside the RFC 7230 token charset before any line
-		// is emitted for this binding (§gateway).
+		// is emitted for this binding.
 		if !ValidHeaderToken(b.Binding.HeaderName) {
 			warnings = append(warnings, fmt.Sprintf(
 				"secret %q: header name %q is not a valid HTTP token (RFC 7230) — binding skipped",
@@ -125,10 +125,9 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		}
 		target := b.Binding.TargetHostPattern
 		port := b.Binding.TargetPort
-		// defense-in-depth: a stored pattern carrying `host:port` (records
-		// written before the secret-add ingest split) splits here — a
-		// host:port value in dstdomain never matches (Squid dstdomain is
-		// hostname-only).
+		// defense-in-depth: a stored pattern carrying `host:port` splits
+		// here — a host:port value in dstdomain never matches (Squid
+		// dstdomain is hostname-only).
 		if port == 0 {
 			if idx := strings.LastIndexByte(target, ':'); idx >= 0 {
 				if p, err := strconv.Atoi(target[idx+1:]); err == nil && p >= 1 && p <= 65535 {
@@ -138,8 +137,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 			}
 		}
 		// ACL name: [A-Za-z0-9_] only (others → _), prefix inject_; the loop
-		// index disambiguates same-name ACLs (F-14: the seenName bookkeeping
-		// was dead — the suffix is always the index)
+		// index disambiguates same-name ACLs (the suffix is always the index)
 		// Defense-in-depth: the target rides UNQUOTED into dstdomain — a
 		// stored pattern outside the hostname charset is skipped loudly
 		// rather than emitted (same policy as the header name above).
@@ -155,8 +153,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if port != 0 {
 			// dstdomain matches HOSTNAMES only — a `host:port` value in
 			// dstdomain is a literal string that never matches a parsed
-			// Host/URI (e2e-verified 2026-10-07: the port-scoped header
-			// injection silently never fired). Host scoping rides dstdomain
+			// Host/URI. Host scoping rides dstdomain
 			// with the BARE host; port scoping rides the separate port ACL.
 			portACL = name + "_port"
 			lines = append(lines,
@@ -167,7 +164,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		}
 		rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, b.Value)
 		if err != nil {
-			// the error names the BINDING (the value never prints — §host-layout)
+			// the error names the BINDING (the value never prints)
 			warnings = append(warnings, fmt.Sprintf(
 				"secret %q: %v — binding skipped", b.Binding.LogicalName, err))
 			// remove the ACL lines just added for this skipped binding
@@ -193,7 +190,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 	return strings.Join(lines, "\n") + "\n", warnings, nil
 }
 
-// RenderHeaderValue maps scheme → header value (§gateway): raw → value;
+// RenderHeaderValue maps scheme → header value: raw → value;
 // bearer → "Bearer <v>"; token → "token <v>"; basic →
 // "Basic base64(<user>:<v>)" (default user x-access-token).
 //
@@ -240,7 +237,7 @@ func sanitize(s string) string {
 	return b.String()
 }
 
-// Fingerprint8: len never leaks, hash prefix only (§host-layout).
+// Fingerprint8: len never leaks, hash prefix only.
 func Fingerprint8(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:8])

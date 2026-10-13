@@ -1,8 +1,8 @@
-// Store-input validation (§secrets): scopes map to directories and logical
+// Store-input validation: scopes map to directories and logical
 // names to files under <stateRoot>/secrets — a hostile scope or logical name
 // is a filesystem write/read primitive (path traversal, the reserved _global
 // internal dir, Windows reserved device names). The scope rule MIRRORS
-// cli.ResolveID (§host-layout: [A-Za-z0-9._-]+ single segment, "." / ".." and
+// cli.ResolveID ([A-Za-z0-9._-]+ single segment, "." / ".." and
 // the reserved _global rejected).
 package secrets
 
@@ -43,7 +43,7 @@ func isWindowsReservedName(name string) bool {
 }
 
 // ValidateScope checks a secret scope: "global" (the public constant) or a
-// valid sandbox id per cli.ResolveID's rules (§host-layout). Typed error.
+// valid sandbox id per cli.ResolveID's rules. Typed error.
 func ValidateScope(scope string) error {
 	if scope == GlobalScope {
 		return nil
@@ -102,7 +102,7 @@ func isLogicalCharset(s string) bool {
 }
 
 // ValidateSecretValue rejects control characters (C0 U+0000–U+001F, DEL) in a
-// stored value (§14 ingest): a piped value survives the CLI's trailing-only
+// stored value (the ingest rule): a piped value survives the CLI's trailing-only
 // trim, and an embedded newline would start a NEW line in the rendered Squid
 // include — a config injection that still PASSES `squid -k parse`, so
 // validate-before-swap on the gateway cannot catch it.

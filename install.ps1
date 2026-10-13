@@ -1,4 +1,4 @@
-﻿# install.ps1 — asb installer (ASB-SPEC §23 first-run-and-outputs).
+﻿# install.ps1 — asb installer.
 # Default: downloads the release zip for the pinned version, extracts asb.exe
 # to %LOCALAPPDATA%\asb\bin, adds that dir to the user PATH (registry), prints
 # `asb version` to verify. Repo-root artifact; NOT embedded.

@@ -30,7 +30,7 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 	if strings.TrimSpace(string(profile)) != `{ "injectGitCredentials": true }` {
 		t.Errorf("profile.json: %s", profile)
 	}
-	// every seeded agent dir: agent.json + config/ (§23 seed set)
+	// every seeded agent dir: agent.json + config/ (the seed set)
 	for _, name := range []string{"claude", "codex", "opencode"} {
 		agent, err := os.ReadFile(filepath.Join(root, "agents", name, "agent.json"))
 		if err != nil {
@@ -64,7 +64,7 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 }
 
 // The seeded ports.json must parse through the real config loader and every
-// networkAllow entry must pass the allow-entry grammar (§13).
+// networkAllow entry must pass the allow-entry grammar.
 func TestSeededProfileLoadsAndValidates(t *testing.T) {
 	root := t.TempDir()
 	if err := Ensure(root, nil); err != nil {
@@ -87,10 +87,9 @@ func TestSeededProfileLoadsAndValidates(t *testing.T) {
 	}
 }
 
-// §6: first run ensures the age identity keyfile (0600) BEFORE the store is
+// First run ensures the age identity keyfile (0600) BEFORE the store is
 // ever used — every command's prerun runs Ensure, and the store fails loudly
-// without the key. Windows behavior stays byte-identical to pre-Linux: no
-// keyfile, no keys/ dir.
+// without the key. Windows behavior: no keyfile, no keys/ dir.
 func TestEnsureAgeKeyAtFirstRun(t *testing.T) {
 	root := t.TempDir()
 	if err := Ensure(root, nil); err != nil {

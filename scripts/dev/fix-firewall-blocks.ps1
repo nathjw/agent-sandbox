@@ -1,8 +1,8 @@
 # Removes the auto-created "Query User" Inbound Block rules that Windows Defender
 # Firewall silently created for dev binaries (dismissed firewall prompts), which
-# drop ALL guest->host inbound traffic to listeners owned by these programs — the
-# root cause of the hostServices-hop E2E failure (asb-e2e sink + pwsh/python
-# helpers were unreachable from VMs, while host-local self-connects worked).
+# drop ALL guest->host inbound traffic to listeners owned by these programs —
+# guests cannot reach the hostServices-hop helpers (asb-e2e sink + pwsh/python
+# helpers) from VMs, while host-local self-connects work.
 # Run ELEVATED once:  sudo pwsh -File scripts/dev/fix-firewall-blocks.ps1
 $ErrorActionPreference = 'Stop'
 $targets = @(

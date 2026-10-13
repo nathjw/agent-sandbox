@@ -1,5 +1,5 @@
 // Package iso9660 writes minimal ISO 9660 images for cloud-init NoCloud cidata
-// seeding (ASB-SPEC §vm-factory 3a). Two forms, per PoC P1 step 2:
+// seeding. Two forms:
 //
 //   - Plain: ISO9660 level 1 8.3 names ("USER_DAT.;1" for user-data).
 //   - RockRidge: same layout + SUSP/Rock Ridge entries preserving original names.
@@ -24,7 +24,7 @@ const sectorSize = 2048
 
 // Options controls the image layout.
 type Options struct {
-	RockRidge bool   // add Rock Ridge NM entries (PoC P1 form (b))
+	RockRidge bool   // add Rock Ridge NM entries
 	Label     string // volume label; MUST be "cidata" for NoCloud (validated)
 }
 
@@ -266,7 +266,7 @@ func padA(s string, n int) []byte {
 	return append(b, []byte(strings.Repeat(" ", n-len(b)))...)
 }
 
-// isoDate renders ECMA-119 §8.4.26.1 17-byte ASCII datetime.
+// isoDate renders the ECMA-119 8.4.26.1 17-byte ASCII datetime.
 func isoDate(t time.Time) []byte {
 	t = t.UTC()
 	return []byte(t.Format("20060102150405") + "00\x00")

@@ -1,4 +1,4 @@
-// Package state: the ~/.asb state model (ASB-SPEC §host-layout).
+// Package state: the ~/.asb state model.
 // Grouped schema v1: vms (replaced by recreate) vs config/workspaces/
 // workspaceDisk/security (survive it). Null→empty guards on slices.
 package state
@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Status values (persisted as names, §host-layout).
+// Status values (persisted as names).
 const (
 	StatusProvisioning       = "Provisioning"
 	StatusReady              = "Ready"
@@ -24,8 +24,8 @@ type VMRef struct {
 	IP   string `json:"ip"`
 }
 
-// VMS holds the two VMs and their wiring — replaced by the delete→new
-// recreate path.
+// VMS holds the two VMs and their wiring — replaced wholesale on the
+// delete→new recreate path.
 type VMS struct {
 	Sandbox   VMRef  `json:"sandbox"`
 	Gateway   VMRef  `json:"gateway"`
@@ -72,11 +72,11 @@ type Security struct {
 type Refresh struct {
 	TemplateImageHash string `json:"templateImageHash"`
 	GitIdentityHash   string `json:"gitIdentityHash"`
-	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push (§11):
+	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push:
 	// sha256 of the RENDERED includes (merged effective entries + host-service
 	// hostnames + sandbox IP). Both includes derive from the SAME entry set,
-	// so ONE hash gates the lockstep pair; empty = never pushed (create
-	// stamped it before this field existed) → push once, then converge.
+	// so ONE hash gates the lockstep pair; empty = not yet pushed → push
+	// once, then converge.
 	AllowlistHash string `json:"allowlistHash,omitempty"`
 }
 
@@ -87,12 +87,12 @@ type Workspace struct {
 	HostPath  *string   `json:"hostPath"` // nullable
 	Agent     string    `json:"agent"`
 	CreatedAt time.Time `json:"createdAt"`
-	// AgentConfigHash gates the warm-run agent-config re-push (§11): the
+	// AgentConfigHash gates the warm-run agent-config re-push: the
 	// canonical hash of the host-side agents/<agent>/config/* at push time -
 	// a changed host config re-pushes on the next vm run (edit-and-run).
 	AgentConfigHash string `json:"agentConfigHash,omitempty"`
 	// AgentInstalledVM stamps the last successful agent install+health
-	// (§11 step 6): the sandbox VM NAME at that moment. The warm-run agent
+	// run: the sandbox VM NAME at that moment. The warm-run agent
 	// gate SKIPS install+health while this matches the live VM name (the
 	// 5s SSH round-trip + 3s KVP IP probe per run bought nothing on a
 	// healthy sandbox; a broken install surfaces at launch as
@@ -102,20 +102,19 @@ type Workspace struct {
 	AgentInstalledVM string `json:"agentInstalledVM,omitempty"`
 }
 
-// AgentHomePath is the per-workspace agent home INSIDE the guest
-// (§01 constants): /data/.config/workspace/<name>/agent-home/. It lives on
+// AgentHomePath is the per-workspace agent home INSIDE the guest:
+// /data/.config/workspace/<name>/agent-home/. It lives on
 // the workspace disk (survives the delete→new recreate) but OUTSIDE the
-// synced repo tree - agent state must never sit inside the checkout the
-// §12 sync merges over (the old <inVmPath>/agent-home location was only
-// protected by a .git/info/exclude line; a stray agent-home/ in a host
-// repo would clobber it during the cp -a merge).
+// synced repo tree — agent state must never sit inside the checkout the
+// sync merge writes over (a stray agent-home/ in a host repo would be
+// clobbered by the cp -a merge).
 func (w Workspace) AgentHomePath() string {
 	return "/data/.config/workspace/" + w.Name + "/agent-home"
 }
 
 // AgentHomeForWorkspacePath derives the agent home for a workspace path
 // whose name is not at hand yet (provision-time flows build the record
-// after the seed) - the workspace NAME is the path basename by §12.
+// after the seed) — the workspace NAME is the path basename.
 func AgentHomeForWorkspacePath(inVmPath string) string {
 	return "/data/.config/workspace/" + PathBasename(inVmPath) + "/agent-home"
 }
@@ -130,13 +129,13 @@ func PathBasename(p string) string {
 	return p
 }
 
-// Desktop parks the deferred §desktop fields.
+// Desktop holds the deferred desktop fields.
 type Desktop struct {
 	Environment *string `json:"environment"` // "xfce" | "gnome"
 	ToolingHash *string `json:"toolingHash"`
 }
 
-// State is the full sandbox state record (§host-layout schema v1).
+// State is the full sandbox state record (schema v1).
 type State struct {
 	SchemaVersion int       `json:"schemaVersion"`
 	ID            string    `json:"id"`

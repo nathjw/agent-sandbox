@@ -1,4 +1,4 @@
-// Package agents: agent definitions (§13) — manifest parse/validation, token
+// Package agents: agent definitions — manifest parse/validation, token
 // substitution for the run shape, config/ seed copying, first-install seeds.
 package agents
 
@@ -13,7 +13,7 @@ import (
 	"asb/internal/cli"
 )
 
-// Manifest is agent.json (§13): config seed + install + run + health.
+// Manifest is agent.json: config seed + install + run + health.
 type Manifest struct {
 	Name    string `json:"name"`
 	Install string `json:"install"`
@@ -21,11 +21,12 @@ type Manifest struct {
 	Health  string `json:"health"`
 }
 
-// Required tokens in the run shape. §22 names {agentHome}/{workspace}/{args},
-// but §23's normative claude manifest carries NO {workspace}: the launch
-// wrapper handles cwd (`cd '{workspace}' && <run shape>`, §11). {agentHome}
-// is required ONLY when the agent's launch needs config files (claude's
-// --settings); TUI-first agents (codex, opencode) need none and may omit it.
+// Tokens required in the run shape. The vocabulary is
+// {agentHome}/{workspace}/{args}, but the normative claude manifest carries
+// NO {workspace}: the launch wrapper handles cwd (`cd '{workspace}' && <run
+// shape>`). {agentHome} is required ONLY when the agent's launch needs
+// config files (claude's --settings); TUI-first agents (codex, opencode)
+// need none and may omit it.
 var runTokens = []string{}
 
 // Load reads + validates an agent definition from
@@ -55,8 +56,9 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 	return &m, dir, nil
 }
 
-// Validate enforces §13: required run/health; token coverage (none enforced —
-// {agentHome} is optional: TUI-first agents without config seeds omit it).
+// Validate enforces the agent.json contract: required run/health; token
+// coverage (none enforced — {agentHome} is optional: TUI-first agents
+// without config seeds omit it).
 func (m *Manifest) Validate() error {
 	if m.Run == "" {
 		return fmt.Errorf("agent.json: run is required")
@@ -72,7 +74,7 @@ func (m *Manifest) Validate() error {
 	return nil
 }
 
-// RenderRun substitutes the run-shape tokens (§13): {agentHome} (workspace's
+// RenderRun substitutes the run-shape tokens: {agentHome} (workspace's
 // agent home), {workspace} (launch cwd), {args} (POSIX-quoted forwarded args;
 // omitted when none). The quoting function is injected (internal/guest's
 // POSIXSingleQuote — injected to avoid an import cycle).
@@ -111,9 +113,9 @@ func List(stateRoot string) ([]string, error) {
 	return out, nil
 }
 
-// ---- first-install seeds (§23; content-addressed-if-absent, never overwrite) ----
+// ---- first-install seeds (content-addressed-if-absent, never overwrite) ----
 
-// SeededManifest is the EXACT claude agent.json content (§23).
+// SeededManifest is the EXACT claude agent.json content.
 const SeededManifest = `{
   "name": "claude",
   "install": "claude --version >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash",
@@ -122,7 +124,7 @@ const SeededManifest = `{
 }
 `
 
-// SeededManifests is the full first-install agent seed set (§23): the keys
+// SeededManifests is the full first-install agent seed set: the keys
 // name the agent dir, the values the EXACT agent.json content. TUI-first
 // agents need no {agentHome} token (their run shape rides the launch
 // wrapper's cwd); their installs land in ~/.local/bin via npm --prefix
@@ -146,7 +148,7 @@ var SeededManifests = map[string]string{
 `,
 }
 
-// SeedAgent wires one seeded agent by name (§23 seed set).
+// SeedAgent wires one seeded agent by name from the seed set.
 func SeedAgent(name string) (manifest string, ok bool) {
 	m, ok := SeededManifests[name]
 	return m, ok

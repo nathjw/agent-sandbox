@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// CA holds the generated per-sandbox CA material (§gateway): RSA 2048,
+// CA holds the generated per-sandbox CA material: RSA 2048,
 // SHA-256, self-signed, CN="asb CA (<id>)", O=agent sandbox, OU=asb; 365 days;
 // basicConstraints CA:true pathlen:0 (critical); keyUsage keyCertSign|crlSign
 // (critical); SKI. Key stored UNENCRYPTED PKCS#1.
@@ -79,7 +79,7 @@ func (c *CA) MaterialHash() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ParseCA loads CA material back from PEM (round-trip; §22: PEM parse
+// ParseCA loads CA material back from PEM (round-trip: PEM parse
 // round-trip, subject/validity/extensions, fingerprint stability).
 func ParseCA(certPEM, keyPEM string) (*CA, error) {
 	cBlock, _ := pem.Decode([]byte(certPEM))
@@ -108,7 +108,7 @@ func ParseCA(certPEM, keyPEM string) (*CA, error) {
 	}, nil
 }
 
-// ExpiresSoon reports whether the cert expires within d (§constants: 30-day
+// ExpiresSoon reports whether the cert expires within d (the 30-day
 // drift advisory window) or is already expired.
 func (c *CA) ExpiresSoon(d time.Duration) bool {
 	cert, err := x509.ParseCertificate(c.CertDER)

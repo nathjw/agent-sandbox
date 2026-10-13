@@ -1,5 +1,5 @@
 // Package configrepo: centralized profile/agent configuration from a git
-// repo (§26). The user points asb at a repo whose root holds agents/ and
+// repo. The user points asb at a repo whose root holds agents/ and
 // profiles/; pulls replace/add files in <stateRoot>/agents and
 // <stateRoot>/profiles (existing untracked files are NEVER deleted), and the
 // pulled commit is recorded. All git access rides the host `git` binary —
@@ -77,9 +77,9 @@ func Remove(stateRoot string) error {
 }
 
 // netSlowArgs bounds the offline cost of network-touching git invocations
-// (§26 auto-check): an unreachable repo host fails after ~15 s of <1 KB/s
-// stall instead of a full TCP timeout on EVERY command. The warn-and-
-// continue failure model is unchanged (Sync still wraps ErrUnreachable).
+// (the auto-check on every command): an unreachable repo host fails after
+// ~15 s of <1 KB/s stall instead of a full TCP timeout on EVERY command.
+// Failures stay warn-and-continue (Sync wraps ErrUnreachable).
 var netSlowArgs = []string{"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15"}
 
 // gitOut runs git in dir ("" = cwd) and returns trimmed stdout.
@@ -142,7 +142,7 @@ func HeadSHA(url string) (string, error) {
 
 // Sync pulls the config repo into the state root when it changed.
 //
-// Semantics (§26):
+// Semantics:
 //   - not configured → no-op (false, "", 0, nil)
 //   - !force && recorded commit == remote main head → no-op (the cheap
 //     ls-remote check only; no fetch, no copy)
@@ -166,7 +166,7 @@ func Sync(stateRoot, url, lastCommit string, force bool) (pulled bool, commit st
 	if err := refreshCache(cache, url); err != nil {
 		return false, "", 0, err
 	}
-	// §26 shape contract: both folders at the repo root.
+	// Shape contract: both folders at the repo root.
 	for _, d := range []string{"agents", "profiles"} {
 		info, err := os.Stat(filepath.Join(cache, d))
 		if err != nil || !info.IsDir() {
@@ -224,7 +224,7 @@ func clone(cache, url string) error {
 }
 
 // mirrorTree copies src (a directory tree) into dst (created): files are
-// added or REPLACED; existing dst files absent from src are kept (§26: no
+// added or REPLACED; existing dst files absent from src are kept (no
 // deletes). Returns the number of files copied.
 func mirrorTree(src, dst string) (int, error) {
 	count := 0

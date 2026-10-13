@@ -1,7 +1,7 @@
-# P3 cross-compile gate (docs/plan-hypervisor-abstraction.md, section P3).
+# Cross-compile gate.
 #
 # Builds AND vets the module for GOOS=windows and GOOS=linux. The host-OS
-# axis (C8/C10) is build-tagged: every Windows-only service (DPAPI, MPR
+# axis is build-tagged: every Windows-only service (DPAPI, MPR
 # mount, elevation, lock, hostgit, ssh discovery) must carry a complete
 # non-windows counterpart, so the linux build must stay green. go vet also
 # runs because it is the only check that typechecks *_test.go for the target

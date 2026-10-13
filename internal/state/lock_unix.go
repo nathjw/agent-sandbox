@@ -15,7 +15,7 @@ import (
 // acquireLock (POSIX): flock(2) LOCK_EX on the lock file — the kernel owns
 // the lock, so a killed holder releases automatically and no stale-file
 // steal is ever needed. Same 30 s timeout / 100 ms poll budget as the
-// Windows CreateFile loop (host-layout: <path>.lock, exclusive).
+// Windows CreateFile loop (<path>.lock, exclusive).
 func acquireLock(path string) (release func(), err error) {
 	deadline := time.Now().Add(LockTimeout)
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -26,8 +26,8 @@ func acquireLock(path string) (release func(), err error) {
 		}
 		flErr := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if flErr == nil {
-			// NEVER delete the lock file on release — the F-1 rationale from
-			// the Windows side applies verbatim: a waiter racing the delete
+			// NEVER delete the lock file on release — the Windows-side
+			// rationale applies verbatim: a waiter racing the delete
 			// opens a fresh inode and two holders result. Unlock + close
 			// leaves the (empty) file in place for the next waiter.
 			return func() {

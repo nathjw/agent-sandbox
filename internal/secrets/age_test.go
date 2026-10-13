@@ -1,4 +1,4 @@
-// §6 engine tests — run on EVERY GOOS (the engine is untagged); the per-GOOS
+// Engine tests — run on EVERY GOOS (the engine is untagged); the per-GOOS
 // wiring is pinned in store_linux_test.go / dpapi_windows_test.go.
 package secrets
 

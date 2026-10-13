@@ -30,10 +30,10 @@ func (f *fakePusher) PushScript(ctx context.Context, scriptName string, args ...
 	return 0, "", "", nil
 }
 
-// §08 file table: paths/modes/owners + proxy content; htpdate flags exact.
+// File table: paths/modes/owners + proxy content; htpdate flags exact.
 // BOTH env cases pinned: curl ignores uppercase http_proxy for http:// URLs
 // (CGI security); other tools read one case or the other — both cases must
-// carry the gateway (2026-10-07).
+// carry the gateway.
 func TestProxyEnvFiles(t *testing.T) {
 	c := &Configurator{GatewayIP: "10.42.5.2"}
 	files := c.proxyEnvFiles()
@@ -85,7 +85,7 @@ func TestProxyEnvFiles(t *testing.T) {
 	}
 }
 
-// htpdate exact flags (§08: hardware-validated; do not change).
+// htpdate exact flags (hardware-validated; do not change).
 func TestHtpdateUnitFlags(t *testing.T) {
 	c := &Configurator{GatewayIP: "1.2.3.4"}
 	unit := c.htpdateUnit()
@@ -104,7 +104,7 @@ func TestHtpdateUnitFlags(t *testing.T) {
 	}
 }
 
-// Install order: mkdirs → files → daemon-reload → htpdate → docker (§08).
+// Install order: mkdirs → files → daemon-reload → htpdate → docker.
 func TestApplyOrder(t *testing.T) {
 	f := &fakePusher{}
 	c := &Configurator{GatewayIP: "10.42.5.2", Guest: f}
@@ -147,7 +147,7 @@ func TestApplyCATrust(t *testing.T) {
 	}
 }
 
-// Workspace disk prep: 5 positional args, root invocation (§08/M9).
+// Workspace disk prep: 5 positional args, root invocation.
 func TestPrepWorkspaceDiskArgs(t *testing.T) {
 	f := &fakePusher{}
 	c := &Configurator{GatewayIP: "10.42.5.2", Guest: f}

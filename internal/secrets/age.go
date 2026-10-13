@@ -1,10 +1,10 @@
-// The age at-rest engine (§6): pure-Go encrypt/decrypt against the host's
+// The age at-rest engine: pure-Go encrypt/decrypt against the host's
 // age identity keyfile, plus the load-or-generate for it. UNTAGGED so the
 // round-trip tests run on every GOOS — the OS wiring lives in the tagged
 // files (dpapi_windows.go / crypto_linux.go / dpapi_other.go). The keyfile
 // is the STANDARD age format age-keygen writes, at
 // <stateRoot>/keys/age.key (= ~/.asb/keys/age.key on a real host, 0600,
-// generated at firstrun §6):
+// generated at firstrun):
 //
 //	# created: 2026-10-12T10:00:00Z
 //	# public key: age1…
@@ -27,8 +27,8 @@ import (
 	"filippo.io/age"
 )
 
-// AgeKeyPath returns the age identity keyfile for a state root (§6:
-// ~/.asb/keys/age.key — the state root IS ~/.asb on a real host).
+// AgeKeyPath returns the age identity keyfile for a state root
+// (~/.asb/keys/age.key — the state root IS ~/.asb on a real host).
 func AgeKeyPath(stateRoot string) string {
 	return filepath.Join(stateRoot, "keys", "age.key")
 }
@@ -36,7 +36,7 @@ func AgeKeyPath(stateRoot string) string {
 // EnsureAgeKey loads the age identity keyfile, generating it on first use.
 // A present keyfile is NEVER overwritten — the identity is the only way to
 // decrypt the store, and regenerating would orphan every existing .bin —
-// but its permissions are tightened to 0600 (§6) if looser. Returns the
+// but its permissions are tightened to 0600 if looser. Returns the
 // recipient public key (age1…) for diagnostics.
 func EnsureAgeKey(stateRoot string) (string, error) {
 	keyPath := AgeKeyPath(stateRoot)
@@ -108,7 +108,7 @@ func loadAgeIdentities(keyPath string) ([]age.Identity, error) {
 }
 
 // ageEncrypt seals plain to the keyfile's first identity — the .bin is a
-// standard age file (§6). An empty payload encrypts like any other.
+// standard age file. An empty payload encrypts like any other.
 func ageEncrypt(keyPath string, plain []byte) ([]byte, error) {
 	ids, err := loadAgeIdentities(keyPath)
 	if err != nil {
@@ -154,7 +154,7 @@ func ageDecrypt(keyPath string, enc []byte) ([]byte, error) {
 	return plain, nil
 }
 
-// tightenKeyfilePerms enforces 0600 on an existing keyfile (§6) without
+// tightenKeyfilePerms enforces 0600 on an existing keyfile without
 // touching content. A no-op where the mode is advisory (Windows).
 func tightenKeyfilePerms(keyPath string) {
 	if fi, err := os.Stat(keyPath); err == nil && fi.Mode().Perm() != 0o600 {

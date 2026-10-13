@@ -1,7 +1,7 @@
-# repair-egress.ps1 — standalone repair of the asb egress host stack.
+# repair-egress.ps1 - standalone repair of the asb egress host stack.
 # Run ELEVATED (admin PowerShell):  powershell -ExecutionPolicy Bypass -File .\repair-egress.ps1
 #
-# Repairs exactly what `asb host diag` showed broken on this host:
+# Repairs the two breakages `asb host diag` reports on a damaged host:
 #   1. vEthernet (asb-egress) stuck at APIPA (169.254.x.x) instead of the
 #      static 192.168.64.1 — the gateway's default route points at nothing,
 #      so the sandbox has no internet (npm 503 / dig dead).

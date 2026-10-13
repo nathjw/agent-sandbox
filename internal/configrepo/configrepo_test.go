@@ -1,4 +1,4 @@
-// Package configrepo tests: real local git repos (§26 contract).
+// Package configrepo tests: real local git repos exercising the pull contract.
 package configrepo
 
 import (
@@ -117,7 +117,7 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 }
 
-// The §26 pull contract: replace + add, never delete untracked.
+// The pull contract: replace + add, never delete untracked.
 func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 	repo := initRepo(t, map[string]string{
 		"agents/claude/agent.json":    `{"run":"claude"}`,
