@@ -40,13 +40,13 @@ func TestResolveIDRejections(t *testing.T) {
 		t.Error("charset space: expected error")
 	}
 	// traversal ids: charset-legal but resolve outside the sandbox dir
-	// (F-22: `vm delete .. --forget` would remove the whole state root).
+	// (`vm delete .. --forget` would remove the whole state root).
 	for _, bad := range []string{".", ".."} {
 		if _, err := ResolveID(bad); err == nil {
 			t.Errorf("traversal id %q: expected error", bad)
 		}
 	}
-	// Windows DOS device names (§host-layout: SandboxDir("nul") misbehaves
+	// Windows DOS device names (SandboxDir("nul") misbehaves
 	// on the host): case-insensitive, reserved with ANY extension.
 	for _, bad := range []string{
 		"nul", "NUL", "nul.txt", "con", "Con", "con.tar.gz",
@@ -82,7 +82,7 @@ func TestWorkspaceNames(t *testing.T) {
 }
 
 func TestExitCodeConstants(t *testing.T) {
-	// §constants mapping table: 0/1/2/3/4/5
+	// exit-code mapping table: 0/1/2/3/4/5
 	if ExitOK != 0 || ExitFailure != 1 || ExitUsage != 2 ||
 		ExitPlatform != 3 || ExitNoVMRuntime != 4 || ExitNotElevated != 5 {
 		t.Fatal("exit code values drifted from §constants")

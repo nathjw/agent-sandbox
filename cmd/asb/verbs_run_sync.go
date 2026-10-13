@@ -1,4 +1,4 @@
-// Verbs: run (§11) + sync (§12).
+// Verbs: run + sync.
 package main
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb run (§11) ----
+// ---- asb run ----
 
 func verbRun(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -33,7 +33,7 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
 		flow.ForceAgentInstall = true
 	}
-	// §11 step 2.5 pinned order: hostServices pre-check BEFORE any VM start.
+	// Pinned order: hostServices pre-check BEFORE any VM start.
 	// The flow's RunInteractive implements the full sequence with that
 	// ordering; a tty gets the task TUI (spinner + live [step-id] lines),
 	// pipes get the plain step lines as before.
@@ -66,7 +66,7 @@ func runInteractiveTask(c *cli.Console, flow *app.RunFlow, id, ws string, fwd []
 	return st, err
 }
 
-// ---- asb sync (§12) ----
+// ---- asb sync ----
 
 func verbSync(cmd *cobra.Command, direction string, args []string) int {
 	c := env.Console
@@ -82,7 +82,7 @@ func verbSync(cmd *cobra.Command, direction string, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	// the task TUI (§23, same UX as `asb new`): spinner + live phase lines;
+	// the task TUI (same UX as `asb new`): spinner + live phase lines;
 	// --debug / non-TTY degrade to plain lines (Task's own fallback), so the
 	// [sync.*] timing lines stay visible under --debug.
 	err = c.Task(fmt.Sprintf("Syncing sandbox '%s'", id), func(t *cli.TaskHandle) error {

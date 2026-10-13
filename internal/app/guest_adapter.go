@@ -12,23 +12,23 @@ import (
 )
 
 // GuestAdapter implements create.GuestDeps + the runtime channel surface for
-// one VM (sandbox or gateway) over the in-process SSH client (§09).
+// one VM (sandbox or gateway) over the in-process SSH client.
 type GuestAdapter struct {
 	VMName string
 	Key    []byte // host private key PEM
 	Warnf  func(format string, args ...any)
 
 	// ResolveIP returns the VM's management IPv4 from the provider
-	// (§04: after any detached netplan apply the management address must be
+	// (after any detached netplan apply the management address must be
 	// re-resolved before every SSH attempt — seedless clones keep the
 	// template hostname, so the provider's management DNS-suffix name is NOT
 	// reliable for the CLI transport).
 	ResolveIP func(vm string) (string, error)
 }
 
-// dialTarget resolves the SSH dial target for vmName (§04): the reported
+// dialTarget resolves the SSH dial target for vmName: the reported
 // mgmt IP when a resolver is wired, else the DNS name under the provider's
-// management DNS suffix (C7 — the provider is the single source of truth for
+// management DNS suffix (the provider is the single source of truth for
 // the suffix; template builds, where the hostname IS the VM name). Seedless
 // clones never register that name — dialing it on a clone spins to timeout
 // or (worse) handshakes the WRONG VM (a clone shares the template's baked
@@ -43,14 +43,14 @@ func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 	return host, net.JoinHostPort(host, "22")
 }
 
-// Connect dials the VM's management address (§09 user agent + §04
+// Connect dials the VM's management address (agent user +
 // re-resolution): the provider-reported IPv4 when a resolver is wired, else
 // the DNS name under the provider's management DNS suffix (template builds,
 // where the hostname IS the VM name).
 func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
-	// The mgmt DHCP lease renews after netplan applies (§04); KVP may lag the
+	// The mgmt DHCP lease renews after netplan applies; KVP may lag the
 	// change — retry the resolve+dial a few times before giving up. When the
-	// provider has NO management DNS suffix (libvirt: IP-only, plan §3) the
+	// provider has NO management DNS suffix (libvirt: IP-only) the
 	// resolver is the ONLY dial target — a bare VM name cannot resolve — so
 	// poll the resolver for the lease to appear instead (~45 s: a fresh
 	// clone's first DHCP and a post-netplan-apply lease renew both fit).
@@ -75,11 +75,11 @@ func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	return nil, lastErr
 }
 
-// WaitSSH polls until SSH answers (§09; template build + reconnects). The
+// WaitSSH polls until SSH answers (template build + reconnects). The
 // TCP probe AND the SSH handshake dial the SAME target — the resolved host
-// (§04: the mgmt address is re-resolved before every attempt; the handshake
-// used to dial the DNS name unconditionally, which on seedless clones spins
-// to full timeout or handshakes the wrong VM — the template has the same
+// (the mgmt address is re-resolved before every attempt; a handshake on
+// the bare DNS name would, on seedless clones, spin to full timeout or
+// handshake the wrong VM — the template has the same
 // baked key, so auth succeeds against it).
 func (g *GuestAdapter) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
@@ -108,7 +108,7 @@ func (g *GuestAdapter) WaitSSH(ctx context.Context, vmName string, timeout time.
 	return fmt.Errorf("ssh wait %s timed out after %s: %v", vmName, timeout, lastErr)
 }
 
-// WaitCloudInit waits cloud-init terminal state (§vm-factory 3e): exit 0 =
+// WaitCloudInit waits cloud-init terminal state: exit 0 =
 // clean; exit 2 = degraded-done → warn + continue; else failure + diagnostics.
 func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (bool, bool, string, error) {
 	if err := g.WaitSSH(ctx, vmName, timeout); err != nil {
@@ -122,7 +122,7 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 	deadline := time.Now().Add(timeout)
 	// cloud-init status --wait can race the status file (exit 1 while a run
 	// is mid-flight); poll for a TERMINAL status (done|degraded|error) before
-	// trusting the exit code (§vm-factory 3e: exit 0 clean; exit 2 degraded →
+	// trusting the exit code (exit 0 clean; exit 2 degraded →
 	// warn + continue; anything else = failure).
 	for {
 		res, err := c.RunCaptured(ctx, guest.DirectAgentArgs(
@@ -170,7 +170,7 @@ func parseStatusMarker(out string) int {
 		end++
 	}
 	if end == 0 {
-		return -1 // marker without a number = no code (F-2 edge)
+		return -1 // marker without a number = no code
 	}
 	n := 0
 	for i := 0; i < end; i++ {
@@ -211,7 +211,7 @@ func statusState(out string) string {
 }
 
 // captureDiagnostics grabs the failure module + the last 100 lines of the
-// cloud-init output log (§vm-factory failure handling).
+// cloud-init output log (failure handling).
 func captureDiagnostics(c *guest.Client) string {
 	var b strings.Builder
 	if res, err := c.RunCaptured(context.Background(),
@@ -227,7 +227,7 @@ func captureDiagnostics(c *guest.Client) string {
 }
 
 // finalizeInvocation builds the staged-script root exec body: heredoc the
-// script, then run it under sudo with agentPackage as argv[1] (P4: the
+// script, then run it under sudo with agentPackage as argv[1] (the
 // guest-agent assertion is provider-specific — "" forwards an explicit empty
 // arg, which the script treats as "skip the assertion").
 func finalizeInvocation(body, agentPackage string) string {
@@ -236,11 +236,11 @@ func finalizeInvocation(body, agentPackage string) string {
 		" && rm -f /tmp/asb-finalize.sh"
 }
 
-// FinalizeTemplate uploads+runs finalize-template.sh as root (§vm-factory 3g).
+// FinalizeTemplate uploads+runs finalize-template.sh as root.
 // agentPackage is the provider's guest-agent package (the builder passes
 // virt.Provider.GuestAgentPackage()): forwarded as the script's argv[1]; ""
 // forwards an explicit empty arg — the script then SKIPS the guest-agent
-// assertion (P4: the assertion is provider-specific).
+// assertion (it is provider-specific).
 func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName, agentPackage string) error {
 	c, err := g.connect(ctx)
 	if err != nil {
@@ -252,7 +252,7 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName, agentPackag
 		return err
 	}
 	// root argv exec (shape 1): stage the script then run it under sudo
-	// (the client connects as agent; the finalizer asserts root, §03 3g)
+	// (the client connects as agent; the finalizer asserts root)
 	argv := guest.RootBashScriptInvocation("finalize-template.sh", finalizeInvocation(body, agentPackage))
 	res, err := c.RunCaptured(ctx, argv, 120*time.Second)
 	if err != nil {
@@ -269,7 +269,7 @@ func (g *GuestAdapter) execRoot(ctx context.Context, argv []string, timeout time
 	return g.execDirect(ctx, argv, timeout)
 }
 
-// execAgent runs a captured exec AS AGENT (§09 shape 2 direct-agent; the
+// execAgent runs a captured exec AS AGENT (direct-agent; the
 // in-process client connects as agent — no sudo). The inner string rides
 // raw; the SSH join layer owns quoting.
 func (g *GuestAdapter) execAgent(ctx context.Context, inner string, timeout time.Duration) (int, string, string, error) {
@@ -310,7 +310,7 @@ func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout ti
 		debugConsolef("[ssh] %s exec FAILED took=%s: %v", g.VMName, took, err)
 		return 0, "", "", err
 	}
-	// §23 debug timing: every guest exec is timed + mirrored to the console
+	// debug timing: every guest exec is timed + mirrored to the console
 	// under --debug (the SSH round-trip dominates guest-side steps).
 	debugConsolef("[ssh] %s exec took=%s exit=%d", g.VMName, took, res.ExitCode)
 	// FULL content in the invocation log (never the console): byte counts
@@ -318,7 +318,7 @@ func (g *GuestAdapter) execDirect(ctx context.Context, argv []string, timeout ti
 	// the per-check verdicts). Capped: 2KB per stream, tails kept (errors
 	// live at the end). argv values after the first two are caller bodies —
 	// each capped at 200 chars, secret-bearing bodies are sha-stamped by the
-	// caller (the log surface contract, §host-layout redaction).
+	// caller (the log surface redaction contract).
 	Logf("guest=%s exec argv=%q exit=%d took=%s\n  out> %s\n  err> %s",
 		g.VMName, logArgv(argv), res.ExitCode, took,
 		logStream(res.Stdout), logStream(res.Stderr))
@@ -357,9 +357,8 @@ func logStream(s string) string {
 // restrictedPushPath reports whether a push target carries secret bytes
 // (credential-staging files, CA private keys, secret-store includes, and
 // git-bundle transfer blobs). ONE predicate drives both the 0600
-// host-staging PushOpt and the log redaction (F: the redaction used to key
-// off a bare "secret" filename grep, so /root/.asb-smbpasswd logged the SMB
-// password verbatim).
+// host-staging PushOpt and the log redaction (a bare "secret" filename grep
+// would miss /root/.asb-smbpasswd and log the SMB password verbatim).
 func restrictedPushPath(finalPath string) bool {
 	if strings.Contains(finalPath, "secret") ||
 		strings.HasPrefix(finalPath, "/root/.asb-smbpasswd") ||
@@ -373,7 +372,7 @@ func restrictedPushPath(finalPath string) bool {
 		strings.HasSuffix(ext, ".bundle")
 }
 
-// pushText stages a file onto this VM (§09 staged-finalize).
+// pushText stages a file onto this VM (staged-finalize).
 func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, mode, owner string) error {
 	start := time.Now()
 	restricted := restrictedPushPath(finalPath)
@@ -387,22 +386,21 @@ func (g *GuestAdapter) pushText(ctx context.Context, content []byte, finalPath, 
 	Logf("guest=%s push path=%s bytes=%d err=%v took=%s", g.VMName, finalPath, len(content), err, time.Since(start).Round(time.Millisecond))
 	if err == nil && !restricted {
 		// pushed content head for diagnostics (2KB tail-safe cap); restricted
-		// (secret-carrying) paths log metadata only - the §host-layout
-		// redaction contract.
+		// (secret-carrying) paths log metadata only - the redaction contract.
 		Logf("guest=%s pushed-content path=%s %s", g.VMName, finalPath, logStream(string(content)))
 	}
 	return err
 }
 
 // pushScript uploads an embedded guest script to /tmp and runs it as ROOT
-// with positional args (shape 1). The §12 sync scripts use pushScriptAs
+// with positional args (shape 1). The sync scripts use pushScriptAs
 // (agent user) explicitly.
 func (g *GuestAdapter) pushScript(ctx context.Context, scriptName string, args ...string) (int, string, string, error) {
 	return g.pushScriptAs(ctx, true, scriptName, args...)
 }
 
-// pushScriptAs: root=false runs the script as the AGENT user (§12: the sync
-// scripts run agent-owned, never sudo/root — F-32). Shape 3 (base64 shield)
+// pushScriptAs: root=false runs the script as the AGENT user (the sync
+// scripts run agent-owned, never sudo/root). Shape 3 (base64 shield)
 // carries the multi-statement body through the login shell; args ride
 // POSIX single quotes as positionals.
 func (g *GuestAdapter) pushScriptAs(ctx context.Context, asRoot bool, scriptName string, args ...string) (int, string, string, error) {
@@ -411,18 +409,18 @@ func (g *GuestAdapter) pushScriptAs(ctx context.Context, asRoot bool, scriptName
 		return 0, "", "", err
 	}
 	name := scriptBase(scriptName)
-	// args ride POSIX single-quotes inside the body (F-34: double quotes let
+	// args ride POSIX single-quotes inside the body (double quotes let
 	// $(…)/backticks expand INSIDE the outer bash -c parse = root-scope
 	// injection from operator-controlled values like origin URLs/branch refs;
 	// single quotes are literal). An empty arg collapses to an empty
-	// positional under the same parse (F-31: the old `''` literal from
-	// orEmpty arrived as the two-char string "''", corrupting `git remote
-	// set-url origin "''"` and breaking `cherry-pick -n "''"`).
+	// positional under the same parse (a literal `''` would arrive as the
+	// two-char string "''", corrupting `git remote set-url origin "''"` and
+	// breaking `cherry-pick -n "''"`).
 	body := "cat > /tmp/asb-script.sh <<'ASB_SCRIPT_EOF'\n" + raw + "\nASB_SCRIPT_EOF\nbash /tmp/asb-script.sh " + strings.Join(quoteArgs(args), " ") + " && rm -f /tmp/asb-script.sh"
 	inner := guest.Base64Shielded(body)
 	argv := guest.RootBashScriptInvocation(name, inner)
 	if !asRoot {
-		// direct-agent: the client connects AS agent (§09 shape 2); no sudo
+		// direct-agent: the client connects AS agent; no sudo
 		argv = guest.DirectAgentArgs(inner)
 	}
 	c, err := g.connect(ctx)
@@ -454,7 +452,7 @@ func quoteArgs(args []string) []string {
 	return out
 }
 
-// RunStreaming tails a log on this VM (vm gateway logs, §15).
+// RunStreaming tails a log on this VM (vm gateway logs).
 func (g *GuestAdapter) RunStreaming(ctx context.Context, command string, onLine func(string)) (int, error) {
 	c, err := g.connect(ctx)
 	if err != nil {
@@ -464,7 +462,7 @@ func (g *GuestAdapter) RunStreaming(ctx context.Context, command string, onLine 
 	return c.RunStreaming(ctx, command, onLine)
 }
 
-// Pull downloads a guest file (sync bundle pull, §12).
+// Pull downloads a guest file (sync bundle pull).
 func (g *GuestAdapter) Pull(ctx context.Context, guestPath, hostPath string) error {
 	c, err := g.connect(ctx)
 	if err != nil {

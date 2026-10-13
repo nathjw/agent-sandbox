@@ -1,10 +1,10 @@
 //go:build windows
 
-// M8 regression: the create-side (§10) and warm-side (§11 step 3) secret
+// Regression: the create-side and warm-side secret
 // canonical hashes must be byte-identical for the same secret set —
-// including a MISSING value. The old create path stored sha256("<missing>")
-// via the orMissing wrapper while the warm path omitted the key, so
-// SecretCanonicalHash disagreed and every fresh create paid one spurious
+// including a MISSING value. A create path that stored sha256("<missing>")
+// via the orMissing wrapper while the warm path omits the key would make
+// SecretCanonicalHash disagree and every fresh create would pay one spurious
 // secret re-push on its first warm run.
 package app
 
@@ -33,7 +33,7 @@ func TestCreateAndWarmSecretHashAgree(t *testing.T) {
 		t.Skipf("DPAPI unavailable: %v", err)
 	}
 	// a sidecar WITHOUT a value file: List sees the binding, Get returns nil
-	// (the missing-value case the two paths used to encode differently)
+	// (the missing-value case)
 	if err := store.Set(secrets.GlobalScope, "dead-token", secrets.NewSecret("tmp"), []state.BindingRecord{missing}); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestCreateAndWarmSecretHashAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// create-side hash (§10 pipeline path)
+	// create-side hash (pipeline path)
 	o := &CreateOrchestrator{Env: &Env{StateRoot: root}, Console: &consoleAdapter{c: &fakeConsoleI{}}}
 	in := &CreateInput{ID: "sbx", Profile: &config.Profile{InjectGitCredentials: true}}
 	_, createHash, err := o.mergedSecrets(in, &state.State{ID: "sbx"}, "10.42.5.10")
@@ -49,7 +49,7 @@ func TestCreateAndWarmSecretHashAgree(t *testing.T) {
 		t.Fatalf("create mergedSecrets: %v", err)
 	}
 
-	// warm-side hash (§11 step 3 path)
+	// warm-side hash (warm-refresh path)
 	r := &RunFlow{Env: &Env{StateRoot: root}, Console: &fakeConsoleI{}}
 	_, warmHash, err := r.mergedSecrets(&state.State{ID: "sbx"}, in.Profile)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 // GatewayAdapter implements create.GatewayDeps against the gateway VM
-// (§07 include deployment pattern: render → push candidate → `squid -k parse`
+// (include deployment pattern: render → push candidate → `squid -k parse`
 // validate → swap → reconfigure).
 type GatewayAdapter struct {
 	Guest     *GuestAdapter // gateway VM channel
@@ -21,7 +21,7 @@ type GatewayAdapter struct {
 	SandboxIP string        // for source-scoped injection ACL
 }
 
-// gwConst are the §constants gateway paths.
+// gwConst are the gateway paths.
 const (
 	squidAllowlistPath   = "/etc/squid/allowlist.conf"
 	squidSecretPath      = "/etc/squid/secret.conf"
@@ -33,7 +33,7 @@ const (
 )
 
 // InstallCA pushes the combined PEM (cert + "\n" + key) 0440 root:proxy and
-// restarts squid (first start, §gateway).
+// restarts squid (first start).
 func (g *GatewayAdapter) InstallCA(ctx context.Context) error {
 	return g.InstallCAWith(ctx, "")
 }
@@ -47,7 +47,7 @@ func (g *GatewayAdapter) InstallCAWith(ctx context.Context, combinedPEM string) 
 		return err
 	}
 	// RestartUnit squid.service (first start; the template drop-in runs
-	// `squid -z` cache-init in ExecStartPre, §06/§07). Verify it came up:
+	// `squid -z` cache-init in ExecStartPre). Verify it came up:
 	// a failed first start makes every later `squid -k` fail on the pid file.
 	// The poll RESTARTS on each not-active iteration: a cache-init race
 	// ("cache dir ... exists") makes squid EXIT once; the next start's -z
@@ -91,12 +91,12 @@ func (g *GatewayAdapter) PushAllowlistInclude(ctx context.Context, body string) 
 	return g.pushInclude(ctx, body, squidAllowlistPath, "0644", "root:root", false)
 }
 
-// PushSecretInclude: mode 0600 root:proxy (secret bytes inline; §gateway).
+// PushSecretInclude: mode 0600 root:proxy (secret bytes inline).
 func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) error {
 	return g.pushInclude(ctx, body, squidSecretPath, "0600", "root:proxy", true)
 }
 
-// PushDNSAllowlist pushes the dnsmasq include (§gateway DNS gate): the same
+// PushDNSAllowlist pushes the dnsmasq include (the DNS gate): the same
 // staged-swap pattern as the squid includes with a dnsmasq --test validation.
 // dnsmasq --test takes NO file argument (a positional arg is "junk found in
 // command line" — PoC-verified on the e2e gateway); it validates the default
@@ -148,7 +148,7 @@ func (g *GatewayAdapter) PushDNSAllowlist(ctx context.Context, body string) erro
 	return nil
 }
 
-// pushInclude is the include deployment pattern (§07): push <final>.candidate
+// pushInclude is the include deployment pattern: push <final>.candidate
 // (staged push), validate via a TEMP main config whose include points at the
 // candidate, swap, `squid -k reconfigure`. Validating the LIVE config instead
 // would deadlock: a bungled LIVE include (e.g. a config from before a renderer
@@ -182,7 +182,7 @@ func (g *GatewayAdapter) pushInclude(ctx context.Context, body, finalPath, mode,
 
 func shellPath(p string) string { return "\"" + p + "\"" }
 
-// ReadinessProbe runs the four checks with poll/short-circuit (§gateway).
+// ReadinessProbe runs the four checks with poll/short-circuit.
 func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 	deadline := time.Now().Add(gatewayProbeTimeout)
 	var lastErr error
@@ -203,7 +203,7 @@ func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 	}
 }
 
-// probeOnce runs ALL checks in ONE exec (§gateway combined script;
+// probeOnce runs ALL checks in ONE exec (combined script;
 // warm-run performance: one SSH round-trip instead of four).
 func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	exit, stdout, _, err := g.Guest.execRoot(ctx,
@@ -214,8 +214,8 @@ func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	if exit != 0 {
 		return fmt.Errorf("probe exit %d", exit)
 	}
-	// the CHECK lines ARE the verdict — log them verbatim (the 151B blob was
-	// previously reduced to a byte count, hiding which check failed and what
+	// the CHECK lines ARE the verdict — log them verbatim (a byte count
+	// would hide which check failed and what
 	// the derived probe domain/journal verdict were)
 	Logf("gateway=%s readiness-checks out> %s", g.Guest.VMName, indentLog(stdout))
 	verr := gateway.ReadinessVerdictFromScript(stdout)
@@ -244,7 +244,7 @@ func indentLog(s string) string {
 	return "\n      " + strings.ReplaceAll(s, "\n", "\n      ")
 }
 
-// DiskHealth reports gateway rootfs health (§gateway).
+// DiskHealth reports gateway rootfs health.
 func (g *GatewayAdapter) DiskHealth(ctx context.Context) (ok bool, warning string) {
 	_, stdout, _, err := g.Guest.execRoot(ctx,
 		guest.RootBashScriptInvocation("df", "df -BM /"), 15*time.Second)
@@ -254,7 +254,7 @@ func (g *GatewayAdapter) DiskHealth(ctx context.Context) (ok bool, warning strin
 	return gateway.DiskHealth(stdout)
 }
 
-// Fingerprint8 re-exports the log-safe fingerprint (§host-layout).
+// Fingerprint8 re-exports the log-safe fingerprint.
 func Fingerprint8(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:8])

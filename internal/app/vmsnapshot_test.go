@@ -14,7 +14,7 @@ import (
 	"asb/internal/virt"
 )
 
-// The snapshot is the §15 hot-path spawn-budget surface: ONE pwsh spawn
+// The snapshot is the hot-path spawn-budget surface: ONE pwsh spawn
 // serves state+IP for both VMs, later lookups hit the cache, and a miss
 // (stopped VM → no adapter IP yet) takes exactly one live query and caches
 // it. Tests run against the stub-pwsh seam (hyperv.SetRunnerBinaryForTests).
@@ -180,7 +180,7 @@ func TestSnapshotNegativeCachingForMissingVM(t *testing.T) {
 	}
 }
 
-// Audit fix 2026-10-10: the empty-IP negative cache must consult the LIVE
+// The empty-IP negative cache must consult the LIVE
 // state, not the (possibly zero/stale) cached entry state. A booting VM
 // (state Running, adapter IP not yet grown) stays re-queryable — otherwise
 // every later dial short-circuits errNoCachedIP for the whole invocation.

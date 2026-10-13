@@ -1,11 +1,11 @@
-// asb-e2e — the §22 tier-3 harness binary: drives the REAL asb binary
+// asb-e2e — the tier-3 harness binary: drives the REAL asb binary
 // against the resolved VM runtime (provider.go: ASB_PROVIDER override, else
 // the host-OS default — Hyper-V on windows, KVM/libvirt on linux). Run
 // elevated / in the libvirt group, with templates already built (vm build) —
 // the fixture reuses the shared template cache (~/.asb build-info + ssh
 // key) while keeping a per-suite ASB_STATE_ROOT.
 //
-// Two-root runs (T6b): the harness honors the SAME root envs the asb binary
+// Two-root runs: the harness honors the SAME root envs the asb binary
 // under test does — ASB_STATE_ROOT (per-run state root) and ASB_DISK_ROOT
 // (per-run disk root: base/, .templates/, clone disks, workspaces/). Without
 // them everything stays under the harness-generated single root, exactly as
@@ -14,7 +14,7 @@
 //
 // Usage:
 //
-//	asb-e2e -suite=core            # template+create+run coverage (§22)
+//	asb-e2e -suite=core            # template+create+run coverage
 //	asb-e2e -suite=network         # gateway + allowlist + hostServices
 //	asb-e2e -suite=sync            # workspace provisioning + push/pull
 //	asb-e2e -suite=lifecycle       # stop/start/drift (order-sensitive; last)
@@ -23,7 +23,7 @@
 //	asb-e2e -keep -vv              # retain fixture + stream asb output
 //	asb-e2e -asb=./bin/asb.exe     # test a specific binary (./bin/asb on Linux)
 //
-// mount is windows-host-only (the SMB/MPR client; plan §6) and SKIPs with a
+// mount is windows-host-only (the SMB/MPR client) and SKIPs with a
 // reason everywhere else.
 package main
 
@@ -45,7 +45,7 @@ func main() {
 		case hasPrefix(a, "-suite="):
 			suite = value(a)
 			if suite == "full" {
-				// §22 names the full sweep -suite=full; the usage text says all
+				// The -suite=full name sweeps everything; the usage text says all
 				suite = "all"
 			}
 		case hasPrefix(a, "-asb="):
@@ -62,11 +62,11 @@ func main() {
 		}
 	}
 	if suite == "all" {
-		// §22 order: core first (creates the fixture), lifecycle LAST
+		// Suite order: core first (creates the fixture), lifecycle LAST
 		// (order-sensitive: stop/start cycles). ONE harness + ONE fixture is
 		// shared: network/sync/secrets/mount run against the retained core
-		// fixture (F-11: the old dispatch set suite="core" and fell through —
-		// core ran twice and no other suite was reachable).
+		// fixture (the dispatch must not fall through to "core" — core would
+		// run twice and no other suite would be reachable).
 		os.Exit(runAll(opts))
 	}
 	if !runOne(opts, suite) {

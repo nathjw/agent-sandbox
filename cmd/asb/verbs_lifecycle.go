@@ -1,5 +1,4 @@
-// Verbs: build, list, start, stop, delete, status, resize, workspace (§03,
-// §11, §15).
+// Verbs: build, list, start, stop, delete, status, resize, workspace.
 package main
 
 import (
@@ -19,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb build (§03: elevated, idempotent by hash) ----
+// ---- asb build (elevated, idempotent by hash) ----
 
 func verbBuild(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -72,7 +71,7 @@ func splitComma(s string) []string {
 	return out
 }
 
-// ---- asb list (§15) ----
+// ---- asb list ----
 
 type listEntry struct {
 	ID           string            `json:"id"`
@@ -102,8 +101,8 @@ func verbList(cmd *cobra.Command, args []string) int {
 	}
 	entries := make([]listEntry, 0, len(ids))
 	svc := env.VMRuntime()
-	// ONE batched snapshot covers every VM of every sandbox (audit fix: the
-	// old loop spawned one GetVMState per VM per sandbox - 2N spawns ≈ 6s/N;
+	// ONE batched snapshot covers every VM of every sandbox (per-VM
+	// GetVMState calls would spawn one pwsh each - 2N spawns ≈ 6s/N;
 	// SnapshotVMs takes N names in one pwsh spawn).
 	var allVMs []string
 	perSandbox := map[string]map[string]string{}
@@ -174,7 +173,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- asb start / asb stop (§11) ----
+// ---- asb start / asb stop ----
 
 func verbStart(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -193,7 +192,7 @@ func verbStart(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	// task TUI on a tty (spinner + the flow's [step-id] lines as live
-	// status); the same plain step lines when piped (§11 output unchanged).
+	// status); the same plain step lines when piped.
 	err = c.Task(fmt.Sprintf("Starting sandbox '%s'", id), func(t *cli.TaskHandle) error {
 		_, err := flow.Start(ctxOf(), id)
 		return err
@@ -233,8 +232,8 @@ func verbStop(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	// stop sandbox FIRST (workload quiesces before egress disappears, §11)
-	// task TUI on a tty (spinner); plain when piped (§11 output unchanged).
+	// stop sandbox FIRST (workload quiesces before egress disappears)
+	// task TUI on a tty (spinner); plain when piped.
 	err = c.Task(fmt.Sprintf("Stopping sandbox '%s'", id), func(t *cli.TaskHandle) error {
 		_, err := flow.StopAll(ctxOf(), st)
 		return err
@@ -264,9 +263,9 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 			failed++
 			continue
 		}
-		// §11 --all: skip sandboxes whose BOTH VMs are confirmed stopped
-		// (resolve-once semantics, F-13); a state probe failure still attempts
-		// the stop (the §11 failure fallback). One task per sandbox: the label
+		// --all: skip sandboxes whose BOTH VMs are confirmed stopped
+		// (resolve-once semantics); a state probe failure still attempts
+		// the stop (the failure fallback). One task per sandbox: the label
 		// names the id, the task result line lands inside the task view.
 		skipped := false
 		err = c.Task(fmt.Sprintf("Stopping '%s'", id), func(t *cli.TaskHandle) error {
@@ -293,11 +292,11 @@ func stopAll(env *app.Env, flow *app.RunFlow) int {
 	return cli.ExitOK
 }
 
-// Sentinel error kinds for resolveExistingID (§15 delete --force gate, F-23
-// regression guard): an INVALID id (traversal/reserved/charset — cli.ResolveID
+// Sentinel error kinds for resolveExistingID (the delete --force gate):
+// an INVALID id (traversal/reserved/charset — cli.ResolveID
 // rejected it) is NEVER tolerable, because the id does not name a sandbox and
 // every path derived from it ("" or outside the state root) would target the
-// whole sandboxes/ca/secrets trees; a VALID id with NO state is the §15
+// whole sandboxes/ca/secrets trees; a VALID id with NO state is the
 // orphan-cleanup case --force exists for.
 var (
 	errInvalidSandboxID = errors.New("sandbox id rejected")
@@ -319,7 +318,7 @@ func resolveExistingID(env *app.Env, explicit string) (string, error) {
 }
 
 // deleteBlocked reports whether a resolveExistingID error must fail the
-// delete (§15): --force tolerates ONLY the valid-id-but-no-state case
+// delete: --force tolerates ONLY the valid-id-but-no-state case
 // (orphan cleanup for a real id); an invalid id hard-fails even with
 // --force — app.DeleteSandbox path-math from an unvalidated id would wipe
 // the shared state root.
@@ -335,7 +334,7 @@ func idOf(args []string) string {
 	return ""
 }
 
-// ---- asb delete (§15; elevated; preserves state by default) ----
+// ---- asb delete (elevated; preserves state by default) ----
 
 func verbDelete(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -352,10 +351,10 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 	forget, _ := f.GetBool("forget")
 	deleteDisk, _ := f.GetBool("delete-disk")
 	id, err := resolveExistingID(env, idOf(args))
-	// §15: --force tolerates ONLY the valid-id-no-state case (orphan
+	// --force tolerates ONLY the valid-id-no-state case (orphan
 	// cleanup); an INVALID id (traversal, reserved, charset) hard-fails even
 	// with --force — proceeding would hand DeleteSandbox an id that resolves
-	// to the state root itself (F-23: `delete .. --force --forget` wiped
+	// to the state root itself (`delete .. --force --forget` would wipe
 	// every sandbox's state + VHDXs, all CAs, every DPAPI secret).
 	if deleteBlocked(err, force) {
 		c.WriteError("%v", err)
@@ -382,7 +381,7 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- asb status (§15: read-only health) ----
+// ---- asb status (read-only health) ----
 
 func verbStatus(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -394,15 +393,15 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 	st, err := state.NewStore(env.SandboxDir(id)).Load()
 	if err != nil {
 		// Exists() passed but the file is unreadable (corrupt, no .bak) —
-		// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+		// surface the "no state" contract, not a nil-deref panic
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
 	svc := env.VMRuntime()
 	if st.VMS != nil {
-		// ONE snapshot spawn covers both VM states AND both IPs (audit fix:
-		// the old loop did 2 separate GetVMState probes + an eager one-VM
-		// IP snapshot - 3 spawns for facts one SnapshotVMs call carries).
+		// ONE snapshot spawn covers both VM states AND both IPs (three
+		// separate probes would spawn 3 pwsh queries for facts one
+		// SnapshotVMs call carries).
 		snap := app.NewVMSnapshot(ctxOf(), svc, st.VMS.Sandbox.Name, st.VMS.Gateway.Name)
 		for _, ref := range []struct{ label, name string }{
 			{"sandbox", st.VMS.Sandbox.Name}, {"gateway", st.VMS.Gateway.Name},
@@ -410,9 +409,9 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			s, err := snap.State(ctxOf(), ref.name)
 			c.WriteLine("%-8s %s %s", ref.label, ref.name, stateOrUnknown(s, err))
 		}
-		// the SEVEN gateway readiness checks WITHOUT short-circuit (§15) - via the
-		// COMBINED readiness script (audit fix: 7 separate 15 s dials → 1
-		// dial; per-check verdicts parse back out, detail on failure).
+		// the SEVEN gateway readiness checks WITHOUT short-circuit — via the
+		// COMBINED readiness script (one dial instead of seven separate 15 s
+		// dials; per-check verdicts parse back out, detail on failure).
 		ga := &app.GatewayAdapter{
 			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: snap.ResolveIP()},
 			GatewayIP: st.VMS.Gateway.IP,
@@ -434,7 +433,7 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 		if err != nil || exit != 0 {
 			c.WriteWarning("readiness probe failed: exit %d err=%v (results above may be incomplete)", exit, err)
 		}
-		// disk health rides the SAME gateway dial family (§15)
+		// disk health rides the SAME gateway dial family
 		if ok, warn := ga.DiskHealth(ctxOf()); !ok {
 			c.WriteWarning("%s", warn)
 		}
@@ -502,7 +501,7 @@ func statusMark(mark string) string {
 	return lipgloss.NewStyle().Foreground(col).Bold(true).Render(s)
 }
 
-// ---- asb resize (§15: stopped-only; grow-only; persist) ----
+// ---- asb resize (stopped-only; grow-only; persist) ----
 
 func verbResize(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -520,7 +519,7 @@ func verbResize(cmd *cobra.Command, args []string) int {
 	disk, _ := f.GetString("disk")
 	wsd, _ := f.GetString("workspace-disk")
 	if cpus == 0 && mem == "" && disk == "" && wsd == "" {
-		// no flags → print current sizing (§15)
+		// no flags → print current sizing
 		id, err := resolveExistingID(env, idOf(args))
 		if err != nil {
 			c.WriteError("%v", err)
@@ -529,7 +528,7 @@ func verbResize(cmd *cobra.Command, args []string) int {
 		st, err := state.NewStore(env.SandboxDir(id)).Load()
 		if err != nil {
 			// Exists() passed but the file is unreadable (corrupt, no .bak) —
-			// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+			// surface the "no state" contract, not a nil-deref panic
 			c.WriteError("no state for sandbox '%s': %v", id, err)
 			return cli.ExitFailure
 		}
@@ -553,7 +552,7 @@ func verbResize(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// ---- asb workspace (§15) ----
+// ---- asb workspace ----
 
 func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -565,7 +564,7 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 	st, err := state.NewStore(env.SandboxDir(id)).Load()
 	if err != nil {
 		// Exists() passed but the file is unreadable (corrupt, no .bak) —
-		// surface the §15 "no state" contract, not a nil-deref panic (F-24)
+		// surface the "no state" contract, not a nil-deref panic
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}

@@ -1,9 +1,9 @@
-// asb root command (ASB-SPEC §17 command tree, §25 cobra+fang migration).
+// asb root command.
 //
 // Structure: one flat verb tree (no `vm` group) + a hidden legacy `asb vm …`
 // shim reusing the same constructors. Gating (platform guard, Hyper-V probe,
 // first-run seeding, per-invocation file log) lives in the root
-// PersistentPreRunE; verbs keep the §01 int exit-code contract via the
+// PersistentPreRunE; verbs keep the int exit-code contract via the
 // exitCode sentinel.
 package main
 
@@ -24,11 +24,11 @@ import (
 // (ResolveEnv applies ASB_STATE_ROOT/ASB_DEBUG + the --debug flag).
 var env *app.Env
 
-// theInvLog is the per-invocation file log (§02); main closes it with the
+// theInvLog is the per-invocation file log; main closes it with the
 // final exit code.
 var theInvLog *firstrun.InvLog
 
-// exitCode is the sentinel carrying the §01 exit code through cobra/fang to
+// exitCode is the sentinel carrying the process exit code through cobra/fang to
 // main. Verbs and gating report failures via the console BEFORE returning
 // the code, so the fang error handler stays silent for these.
 type exitCode struct{ code int }
@@ -38,7 +38,7 @@ func (e *exitCode) Error() string { return fmt.Sprintf("asb: exit %d", e.code) }
 // fail wraps an exit code as the RunE error.
 func fail(code int) error { return &exitCode{code} }
 
-// mapExit maps a RunE error to the §01 process exit code: sentinel → its
+// mapExit maps a RunE error to the process exit code: sentinel → its
 // code; any framework error (unknown command/flag, flag parse) → usage (2).
 func mapExit(err error) int {
 	if err == nil {
@@ -51,7 +51,7 @@ func mapExit(err error) int {
 	return cli.ExitUsage
 }
 
-// runVerb adapts a verb (§01 int exit codes) to the cobra RunE contract.
+// runVerb adapts a verb (int exit codes) to the cobra RunE contract.
 func runVerb(fn func(cmd *cobra.Command, args []string) int) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if code := fn(cmd, args); code != cli.ExitOK {
@@ -62,7 +62,7 @@ func runVerb(fn func(cmd *cobra.Command, args []string) int) func(*cobra.Command
 }
 
 // gateFree marks a command subtree that works WITHOUT the Hyper-V probe
-// (§17: list, secret.*, workspace list).
+// (list, secret.*, workspace list).
 func gateFree(c *cobra.Command) *cobra.Command {
 	if c.Annotations == nil {
 		c.Annotations = map[string]string{}
@@ -80,9 +80,9 @@ func isGateFree(cmd *cobra.Command) bool {
 	return false
 }
 
-// hostOSWindows marks a command as a Windows HOST-OS feature (C8, P3): on
+// hostOSWindows marks a command as a Windows HOST-OS feature: on
 // any other host OS the verb refuses with the platform exit code before
-// running. This is the §3.1 build-tagged host-OS axis, orthogonal to the
+// running. This is the build-tagged host-OS axis, orthogonal to the
 // hypervisor axis: a gateFree verb skips the VM-runtime probe but may still
 // be Windows-host-only (`asb host diag` reads the Windows egress stack).
 func hostOSWindows(c *cobra.Command) *cobra.Command {
@@ -129,7 +129,7 @@ func invVerb(cmd *cobra.Command) string {
 }
 
 // parentRun shows child help on a bare parent; an unknown subverb is a usage
-// error (§01 exit 2).
+// error (exit 2).
 func parentRun(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "unknown %s command %q\n", cmd.Name(), args[0])
@@ -170,15 +170,15 @@ Common flow:
 			debug, _ := cmd.Flags().GetBool("debug")
 			env = app.ResolveEnv(debug)
 			c := env.Console
-			// P3 (C8): Windows host-OS verbs (host diag/natfix) refuse on any
-			// other host with the platform exit code — the §3.1 build-tagged
+			// Windows host-OS verbs (host diag/natfix) refuse on any
+			// other host with the platform exit code — the build-tagged
 			// axis, independent of the VM-runtime probe (and checked first so
 			// a hostOS-marked gateFree verb can't slip past it).
 			if hostOSUnsupported(cmd) {
 				c.WriteError("%v (this host is %s)", cli.PlatformError, runtime.GOOS)
 				return fail(cli.ExitPlatform)
 			}
-			// §17 gating: list/secret/workspace-list work WITHOUT Hyper-V;
+			// Gating: list/secret/workspace-list work WITHOUT Hyper-V;
 			// everything else requires the probe (exit 4 when unavailable).
 			if !isGateFree(cmd) {
 				if err := app.GuardPlatform(); err != nil {
@@ -190,7 +190,7 @@ Common flow:
 					return fail(cli.ExitNoVMRuntime)
 				}
 			}
-			// §26 implicit config-repo sync — BEFORE first-run seeding so
+			// Implicit config-repo sync — BEFORE first-run seeding so
 			// repo files land first (seeds only fill gaps, never overwrite).
 			// config verbs skip it (they manage the repo themselves).
 			if cmd.Parent() == nil || cmd.Parent().Name() != "config" {
@@ -199,19 +199,19 @@ Common flow:
 					return fail(cli.ExitFailure)
 				}
 			}
-			// §23 first-run seeding — implicit on any command.
+			// First-run seeding — implicit on any command.
 			if err := env.EnsureFirstRun(); err != nil {
 				c.WriteError("first-run seeding failed: %v", err)
 				return fail(cli.ExitFailure)
 			}
-			// §02 one file log per invocation (<stamp>-<verb>.log under
+			// One file log per invocation (<stamp>-<verb>.log under
 			// logs/; --debug/ASB_DEBUG raises the level). Nil-safe: a failed
 			// open silently disables the file log (console output remains).
 			theInvLog = firstrun.OpenInvLog(env.StateRoot, invVerb(cmd))
 			if env.Debug {
 				theInvLog.Line("debug=1 state_root=%s", env.StateRoot)
 				// --debug console mirror: guest-exec + pwsh timing lines ride
-				// the Info channel (visible inside the task view; §23)
+				// the Info channel (visible inside the task view)
 				app.SetDebugConsole(func(format string, args ...any) {
 					env.Console.Info(format, args...)
 				})
@@ -263,8 +263,8 @@ func newVersionCmd() *cobra.Command {
 }
 
 // idAndForwarded splits the optional <id> positional + post-`--` forwarded
-// args (§11 run / §15 exec). dashLen = cmd.Flags().ArgsLenAtDash() (-1 when
-// no `--` was given). F-21: post-`--` args are NEVER the sandbox id —
+// args (run / exec). dashLen = cmd.Flags().ArgsLenAtDash() (-1 when
+// no `--` was given). Post-`--` args are NEVER the sandbox id —
 // `asb run -- -c` infers the id from the cwd basename.
 func idAndForwarded(args []string, dashLen int) (string, []string) {
 	var id string

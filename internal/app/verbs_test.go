@@ -1,5 +1,5 @@
-// Verb-layer tests for the F-23 delete guard and the §15 resize contract
-// (2026-10-10: disks grow-only; cpus/memory free).
+// Verb-layer tests for the delete guard and the resize contract
+// (disks grow-only; cpus/memory free).
 package app
 
 import (
@@ -12,7 +12,7 @@ import (
 	"asb/internal/cli"
 )
 
-// F-23: DeleteSandbox with an EMPTY id must refuse BEFORE any filesystem
+// DeleteSandbox with an EMPTY id must refuse BEFORE any filesystem
 // action — SandboxDir("")/CADir("")/secrets<"" collapse to the shared state
 // root trees, and --forget --force would RemoveAll every sandbox's state +
 // VHDXs, all CAs and every DPAPI secret.
@@ -48,10 +48,10 @@ func TestDeleteSandboxEmptyIDGuard(t *testing.T) {
 	}
 }
 
-// §15 resize contract (2026-10-10), matrix-tested on the pure decision:
+// The resize contract, matrix-tested on the pure decision:
 // DISKS (root + workspace) are grow-only. cpus/memory are deliberately
-// ABSENT from resizeGrowOnly's inputs — they may move up OR DOWN (the old
-// memory-shrink hard-stop was the bug), and the signature is the proof:
+// ABSENT from resizeGrowOnly's inputs — they may move up OR DOWN (a
+// memory-shrink hard-stop would be wrong), and the signature is the proof:
 // no caller can re-introduce a cpus/memory gate without changing it.
 func TestResizeGrowOnlyMatrix(t *testing.T) {
 	gib := int64(1) << 30

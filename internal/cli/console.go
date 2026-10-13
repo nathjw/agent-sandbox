@@ -10,7 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Console is the human-facing output surface (§cli): WriteLine (info) /
+// Console is the human-facing output surface: WriteLine (info) /
 // WriteWarning / WriteError (stderr); success lines plain; colors honored
 // unless NO_COLOR. Long operations run under Console.Task (tui.go): a
 // bubbletea v2 mini-TUI on a tty, plain lines otherwise.
@@ -32,7 +32,7 @@ func NewConsole() *Console {
 }
 
 // SetDebug wires the --debug flag: task views keep a full echo history on
-// stdout instead of the rolling 4-line window (§23 timing lines survive).
+// stdout instead of the rolling 4-line window (timing lines survive).
 func (c *Console) SetDebug(debug bool) { c.debug = debug }
 
 const (
@@ -49,7 +49,7 @@ func (c *Console) color(code, s string) string {
 	return code + s + ansiReset
 }
 
-// Step prints a step header "[step-id] <description>" (§cli). On a color
+// Step prints a step header "[step-id] <description>". On a color
 // terminal the step id gets an accent tint.
 func (c *Console) Step(id, description string) {
 	line := fmt.Sprintf("[%s] %s", id, description)
@@ -60,7 +60,7 @@ func (c *Console) Step(id, description string) {
 	c.WriteLine("%s", line)
 }
 
-// Banner prints the create-completion banner (§23): plain layout for
+// Banner prints the create-completion banner: plain layout for
 // non-tty/NO_COLOR, lipgloss panel for a color terminal.
 func (c *Console) Banner(d BannerData) {
 	plain := c.NoColor || !isTTYWriter(c.Out)
@@ -89,7 +89,7 @@ func (c *Console) WriteLine(format string, args ...any) {
 // Info aliases WriteLine (the orchestrator surface name).
 func (c *Console) Info(format string, args ...any) { c.WriteLine(format, args...) }
 
-// WriteWarning writes a yellow warning (stderr, §cli); into the task view
+// WriteWarning writes a yellow warning (stderr); into the task view
 // when one is active.
 func (c *Console) WriteWarning(format string, args ...any) {
 	c.activeMu.Lock()
@@ -105,7 +105,7 @@ func (c *Console) WriteWarning(format string, args ...any) {
 // Warn aliases WriteWarning (the orchestrator surface name).
 func (c *Console) Warn(format string, args ...any) { c.WriteWarning(format, args...) }
 
-// WriteError writes a red error (stderr, §cli).
+// WriteError writes a red error (stderr).
 func (c *Console) WriteError(format string, args ...any) {
 	fmt.Fprintf(c.Err, "%s\n", c.color(ansiRed, "error: "+fmt.Sprintf(format, args...)))
 }

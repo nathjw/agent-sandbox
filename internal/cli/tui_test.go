@@ -9,7 +9,7 @@ import (
 
 // TestTaskDebugPlainMode pins the --debug contract: Task runs PLAIN under
 // debug (no rolling view) — every line reaches stdout, nothing is dropped
-// (§23 timing history), and there is no interleaved TUI frame to corrupt it.
+// (the full timing history), and there is no interleaved TUI frame to corrupt it.
 func TestTaskDebugPlainMode(t *testing.T) {
 	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
 	c.SetDebug(true)
@@ -47,7 +47,7 @@ func TestParseStatusLine(t *testing.T) {
 	}
 }
 
-// TestTaskModelStageRollover pins the 2026-10-06 stuck-at-95% fix: the bar
+// TestTaskModelStageRollover pins the stage-rollover behavior: the bar
 // percent is driven via SetPercent (not just the label), a stage-ending line
 // ramps the bar to 100%, and a new stage starts from a fresh bar.
 func TestTaskModelStageRollover(t *testing.T) {

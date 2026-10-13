@@ -52,8 +52,7 @@ func TestResolveProviderNameFor(t *testing.T) {
 	}
 }
 
-// The disk-root resolution matrix (T6b: ASB_DISK_ROOT override — linux-kvm
-// plan §4 storage note + §22 e2e isolation): the explicit env wins on ANY
+// The disk-root resolution matrix (ASB_DISK_ROOT override + e2e isolation): the explicit env wins on ANY
 // host OS; empty falls through to the platform default (linux: the libvirt
 // dir pool — AppArmor's virt-aa-helper denies home-dir disk paths; windows:
 // the state root itself, the byte-identical legacy layout).
@@ -94,7 +93,7 @@ func TestResolveProviderRejectionMessage(t *testing.T) {
 	}
 }
 
-// The dispatch builds the right Service: libvirt's static identity + the §3
+// The dispatch builds the right Service: libvirt's static identity + the
 // IP-only DNS domain ride through constructProvider (no spawn, any host).
 func TestConstructProviderDispatchesLibvirt(t *testing.T) {
 	p := (&Env{}).constructProvider(providerLibvirt)

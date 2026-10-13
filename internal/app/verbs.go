@@ -19,7 +19,7 @@ import (
 	"asb/internal/vmfactory"
 )
 
-// ---- delete (§15: teardown → preserve state → prune ssh block) ----
+// ---- delete (teardown → preserve state → prune ssh block) ----
 
 // DeleteOptions carries the delete flags.
 type DeleteOptions struct {
@@ -28,12 +28,12 @@ type DeleteOptions struct {
 	DeleteDisk bool
 }
 
-// DeleteSandbox implements §15 vm delete: teardown-sandbox.ps1 (both VMs +
+// DeleteSandbox implements vm delete: teardown-sandbox.ps1 (both VMs +
 // private vSwitch) + CLI-side clone VHDX deletion (template-parent guard);
 // PRESERVE state.json/CA/secrets/workspace VHDX by default; --forget deletes
 // state.json + CA + sandbox secrets; prune the ssh config block.
 func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions) error {
-	// Defensive last-line guard (§15, F-23): an empty id makes EVERY path
+	// Defensive last-line guard: an empty id makes EVERY path
 	// below resolve to the state root itself — SandboxDir/CADir/secrets/<id>
 	// collapse to the shared sandboxes/, ca/ and secrets/ trees, and the
 	// --forget RemoveAlls would wipe every sandbox's state + VHDXs, all CAs
@@ -64,16 +64,16 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 				return fmt.Errorf("delete %s: %w", vhdx, err)
 			}
 		}
-		// template sweep (§vm-factory): this sandbox may have been the LAST
+		// template sweep: this sandbox may have been the LAST
 		// referencer of a superseded template pair — if so it is removable
 		// now. Best-effort: never fails the delete.
 		vmfactory.SweepAfterDelete(ctx, f)
-		// prune the ssh config block (§09)
+		// prune the ssh config block
 		_ = guest.PruneSSHBlock(SSHConfigPath(), "asb-"+st.VMS.Sandbox.Name)
 	} else if opts.Force {
-		// §15 teardown step 1: --force cleans ORPHAN clones by suffix-scan
-		// when state is missing (F-23: the old path skipped teardown AND VHDX
-		// deletion entirely → orphaned clone VHDXs unreachable by any verb).
+		// teardown step 1: --force cleans ORPHAN clones by suffix-scan
+		// when state is missing (without it, orphaned clone VHDXs would be
+		// unreachable by any verb).
 		// VMs by name-prefix (asb-sbx-<id>-* / asb-gw-<id>-*); every *.vhdx in
 		// the sandbox dir goes through DeleteCloneVhdx's template-parent
 		// guard (a non-clone disk refuses loudly).
@@ -91,14 +91,13 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 				return fmt.Errorf("orphan %s: %w", e.Name(), err)
 			}
 		}
-		// template sweep (§vm-factory): same rule as the state-present path —
+		// template sweep: same rule as the state-present path —
 		// the orphan clones just deleted may release a superseded template.
 		vmfactory.SweepAfterDelete(ctx, f)
 	}
 	if opts.Forget {
-		// delete state.json + CA + sandbox secrets (§15). RemoveAll failures
-		// must not be silent (audit fix: `asb delete --forget` could report
-		// success while files remained on disk).
+		// delete state.json + CA + sandbox secrets. RemoveAll failures
+		// must not be silent (the operator must learn when files remain on disk).
 		for _, dir := range []string{env.SandboxDir(id), env.CADir(id), filepath.Join(env.StateRoot, "secrets", id)} {
 			if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
 				Logf("delete --forget: RemoveAll %s failed: %v", dir, err)
@@ -109,7 +108,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 	}
 	// default: PRESERVE state (+ workspace VHDX unless --delete-disk)
 	if opts.DeleteDisk && st != nil {
-		// refuses if attached to a live VM; orphan check by name (§15)
+		// refuses if attached to a live VM; orphan check by name
 		if st.VMS != nil {
 			if ok, _ := svc.VMExists(ctx, st.VMS.Sandbox.Name); ok {
 				return fmt.Errorf("workspace disk is attached to a live VM; stop the sandbox first")
@@ -129,14 +128,12 @@ func SSHConfigPath() string {
 	return filepath.Join(home, ".ssh", "config")
 }
 
-// ---- resize (§15/§03: Stopped-only; disks grow-only, cpus/memory free; persist) ----
+// ---- resize (Stopped-only; disks grow-only, cpus/memory free; persist) ----
 
-// resizeGrowOnly is the §15 resize contract decision, extracted as a pure
+// resizeGrowOnly is the resize contract decision, extracted as a pure
 // function (matrix-testable without a live Hyper-V): DISKS — the root disk
 // and the workspace disk — are grow-only (Resize-VHD cannot shrink), while
-// cpus and memory may move up OR DOWN (2026-10-10 contract change from the
-// product owner; the old memory-shrink hard-stop was the bug, and cpus were
-// never gated here). ResolveSizing separately floors --disk at the 15G
+// cpus and memory may move up OR DOWN. ResolveSizing separately floors --disk at the 15G
 // template baseline, so a disk shrink is refused there before this check.
 // Takes plain byte counts (state.Sizing and vmfactory.Sizing do not alias).
 func resizeGrowOnly(curDisk, newDisk, curWsDisk, newWsDisk int64) error {
@@ -153,7 +150,7 @@ func resizeGrowOnly(curDisk, newDisk, curWsDisk, newWsDisk int64) error {
 
 // ResizeSandbox applies cpu/memory/disk/workspace-disk changes. The id is
 // resolved by the verb (cobra positional + cwd default) before this call.
-// Contract (§15/§03, 2026-10-10): disks are grow-only (root via
+// Contract: disks are grow-only (root via
 // resizeGrowOnly, workspace via the same rule); cpus and memory may move up
 // or down; the VM must be Stopped.
 func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, disk, wsd string) error {
@@ -166,7 +163,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		return fmt.Errorf("sandbox '%s' has no VM record", id)
 	}
 	svc := env.VMRuntime()
-	// VM must be Stopped (§15)
+	// VM must be Stopped
 	for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
 		s, err := svc.GetVMState(ctx, ref.Name)
 		if err != nil {
@@ -176,7 +173,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 			return fmt.Errorf("VM must be stopped to resize ('asb stop %s' first)", id)
 		}
 	}
-	// resolve new sizing (§03: absent flags → persisted values; explicit
+	// resolve new sizing (absent flags → persisted values; explicit
 	// flags override; ResolveSizing keeps the 15G template disk floor)
 	newSizing, err := vmfactory.ResolveSizing(cpus, mem, disk, &vmfactory.Sizing{
 		CPUs:               st.Config.Sizing.CPUs,
@@ -187,14 +184,14 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	if err != nil {
 		return err
 	}
-	// §15/§03 contract (2026-10-10): disks grow-only; cpus/memory free —
-	// memory/cpus shrink is now ADMISSIBLE (Set-VMMemory/Set-VMProcessor
+	// Contract: disks grow-only; cpus/memory free —
+	// memory/cpus shrink is ADMISSIBLE (Set-VMMemory/Set-VMProcessor
 	// accept lower values), only the disks are gated.
 	if err := resizeGrowOnly(st.Config.Sizing.DiskBytes, newSizing.DiskBytes,
 		st.Config.Sizing.WorkspaceDiskBytes, newSizing.WorkspaceDiskBytes); err != nil {
 		return err
 	}
-	// --workspace-disk is independent of the VM sizing grammar (§15): parse
+	// --workspace-disk is independent of the VM sizing grammar: parse
 	// it separately and enforce the same grow-only rule against the
 	// persisted value (also covers the flag-less defensive case: a resolved
 	// sizing must never shrink the workspace disk behind the caller's back).
@@ -209,7 +206,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		}
 		newSizing.WorkspaceDiskBytes = wsNew
 	}
-	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD (§03 sizing)
+	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD
 	sbxVhdx := filepath.Join(env.SandboxDiskDir(id), "sandbox.vhdx")
 	if err := svc.ApplySizing(ctx, st.VMS.Sandbox.Name, newSizing.CPUs, newSizing.MemoryBytes, sbxVhdx, newSizing.DiskBytes); err != nil {
 		return err
@@ -227,10 +224,9 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 			st.WorkspaceDisk.SizeBytes = newSizing.WorkspaceDiskBytes
 		}
 	}
-	// guest-side grow (§15): a VHDX resize only re-maxes the disk host-side —
-	// the guest partition+filesystem must grow too. Previously this rode the
-	// vm-run cold-start path (removed 2026-10-09: not a hot-path step);
-	// instead the resize verb ITSELF completes the operation: start both VMs
+	// guest-side grow: a VHDX resize only re-maxes the disk host-side —
+	// the guest partition+filesystem must grow too. The resize verb ITSELF
+	// completes the operation: start both VMs
 	// (the sandbox SSH channel needs the gateway's dnsmasq), run the
 	// idempotent prepare-disks pass in-guest (growpart+resize2fs no-ops when
 	// already full-size; covers BOTH the root disk after --disk and the data
@@ -239,7 +235,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	// the resize (the host-side VHDX is already applied; the next successful
 	// grow converges).
 	resizedAny := wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
-	// persist the APPLIED values (§03)
+	// persist the APPLIED values
 	st.Config.Sizing.CPUs = newSizing.CPUs
 	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes
 	st.Config.Sizing.DiskBytes = newSizing.DiskBytes
@@ -252,8 +248,8 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	}
 	if err := growGuestDisks(ctx, env, st); err != nil {
 		// host VHDX already applied - the guest ext4 grow failed; surface it
-		// (audit fix: this used to be Logf-only, the user never warned that
-		// /data did not grow until the next successful grow)
+		// to the user (the log line alone is easy to miss until the next
+		// successful grow)
 		env.Console.WriteWarning("host VHDX resized but the in-guest filesystem grow failed (converges on the next successful resize/grow): %v", err)
 	}
 	return nil
@@ -290,11 +286,11 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 	return prepErr
 }
 
-// RunHostNATFix runs the host egress-stack repair (§15 `asb host natfix`):
+// RunHostNATFix runs the host egress-stack repair (`asb host natfix`):
 // re-assert the static vNIC IP after host churn, remove colliding NetNats,
 // re-bind the NAT prefix. Elevated (NetNat/Set-NetIPAddress need it). Same
-// implementation the create pipeline's network step calls. Moved off the
-// vm-run hot path (2026-10-09): a host-churn repair is an explicit verb.
+// implementation the create pipeline's network step calls. A host-churn
+// repair belongs in an explicit verb, not on the vm-run hot path.
 func RunHostNATFix(ctx context.Context, env *Env) error {
 	svc := env.VMRuntime()
 	return svc.ReconcileHostNetwork(ctx, virt.NetworkPlan{
@@ -310,10 +306,10 @@ func RunHostNATFix(ctx context.Context, env *Env) error {
 type TemplateGuestDeps struct{ Env *Env }
 
 // adapter stamps the mgmt-IP resolver: on libvirt the DNS name is NOT a
-// dial target (no management DNS suffix, plan §3) so template-build ssh-waits
+// dial target (no management DNS suffix) so template-build ssh-waits
 // MUST resolve the provider-reported address; on Hyper-V the resolver
-// degrades to the historical DNS-name fallback whenever KVP has not yet
-// reported (pre-KVP generic image) — behaviour there is unchanged.
+// degrades to the DNS-name fallback whenever KVP has not yet
+// reported (pre-KVP generic image).
 func (t *TemplateGuestDeps) adapter(vmName string) *GuestAdapter {
 	return &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env), ResolveIP: t.Env.ResolveVMIP()}
 }
@@ -330,21 +326,21 @@ func (t *TemplateGuestDeps) FinalizeTemplate(ctx context.Context, vmName string,
 
 // ---- misc wiring helpers ----
 
-// ElevationRequired maps to exit 5 (§11 step 2.5 unelevated path).
+// ElevationRequired maps to exit 5 (unelevated path).
 type ElevationRequired struct{ Remediation string }
 
 func (e *ElevationRequired) Error() string { return e.Remediation }
 
-// NewSyncDeps wires the sync coordinator (nil-safe until internal/sync lands).
+// NewSyncDeps wires the sync coordinator.
 func NewSyncDeps(env *Env, st *state.State) create.SyncDeps {
 	return newSyncDeps(env, st)
 }
 
-// ColorAccessLine colours a squid access line (§15 verdict colouring: 2xx/3xx
-// green; TCP_DENIED/403 or failing NONE_NONE red + BLOCKED; other red).
-// ColorAccessLine colours a squid access line (§15 verdict colouring: 2xx/3xx
-// green; TCP_DENIED/403 or failing NONE_NONE red + BLOCKED; other red).
-// Matching is anchored on the asbnohdr field layout (`%code/%<Hs` is field 4,
+// ColorAccessLine colours a squid access line: green on the allowlisted
+// statuses (200/201/204/206/301/302/304, or NONE_NONE/200); red + BLOCKED on
+// TCP_DENIED (any status) or a NONE_NONE/4xx|5xx line; other lines pass
+// through uncoloured.
+// Matching is anchored on the asbnohdr field layout (`%code/%<Hs` is field 3,
 // space-delimited) — substring matches on " 30" could hit durations or
 // object sizes.
 func ColorAccessLine(line string, color bool) string {
@@ -381,7 +377,7 @@ var _ = gateway.HostServicesHostname
 var _ = network.AllocateOctet
 var _ = config.Load
 
-// FindSSH locates the in-box ssh.exe (§09 ssh.exe-subprocess transports).
+// FindSSH locates the in-box ssh.exe (ssh.exe-subprocess transports).
 func FindSSH() string { return findSSHExe() }
 
 // manifestRunShapeRefersSettings reports whether the agent's run shape
@@ -395,11 +391,10 @@ func manifestRunShapeRefersSettings(agent string) string {
 }
 
 // teardownOrphanVMs force-removes any VM pair left behind for this sandbox
-// id when the state record is gone (§15 --force orphan cleanup): name-prefix
+// id when the state record is gone (--force orphan cleanup): name-prefix
 // scan, stop (turnoff) + remove, best-effort. Rides the provider's
-// ListVMs + DestroyVM (P1/C3): the old single Get-VM|Stop|Remove spawn is
-// decomposed (one ListVMs per name family + one DestroyVM per hit) — the
-// delete path is not hot, and the plan's C3 shape mandates the split.
+// ListVMs + DestroyVM (one ListVMs per name family + one DestroyVM per hit);
+// the delete path is not hot.
 func teardownOrphanVMs(ctx context.Context, svc virt.Provider, id string) error {
 	for _, prefix := range []string{"asb-sbx-" + id + "-", "asb-gw-" + id + "-"} {
 		names, err := svc.ListVMs(ctx, prefix)

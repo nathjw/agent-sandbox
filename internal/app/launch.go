@@ -1,5 +1,5 @@
-// Interactive launch (§11): the workspace agent rides ssh.exe with a forced
-// PTY; the dial target comes from the invocation snapshot. Split from verbs.go.
+// Interactive launch: the workspace agent rides ssh.exe with a forced
+// PTY; the dial target comes from the invocation snapshot.
 package app
 
 import (
@@ -13,16 +13,16 @@ import (
 	"runtime"
 )
 
-// ---- interactive launch via ssh.exe (§11 Claude launch) ----
+// ---- interactive launch via ssh.exe ----
 
 // LaunchAgentTTY launches the workspace's recorded agent through ssh.exe
 // (login shell env is deliberate; exit code propagated). snap (nullable)
 // routes the dial-target IP through the invocation snapshot — a nil snap
-// builds a one-VM snapshot (one spawn) instead of the legacy per-call query.
+// builds a one-VM snapshot (one spawn) rather than a per-call query.
 func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string, snap *VMSnapshot) int {
 	manifest, _, err := agents.Load(env.StateRoot, ws.Agent)
 	if err != nil {
-		// F(audit): a silent return 1 left `asb run` failing with zero output;
+		// A silent return 1 would leave `asb run` failing with zero output;
 		// the error is the diagnosis (unknown agent / bad manifest) - print it.
 		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", ws.Agent, err)
 		return 1
@@ -38,7 +38,7 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	// seedless clones keep the template hostname — the provider's
-	// management DNS-suffix name is unreliable for the transport (§04);
+	// management DNS-suffix name is unreliable for the transport;
 	// dial the resolved mgmt IP.
 	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
 	if err != nil {
@@ -80,8 +80,7 @@ func SSHInteractiveOpts() []string {
 }
 
 // nullDevice is the OS-appropriate sink for ssh's known-hosts file: NUL on
-// Windows (the Win32 null device), /dev/null elsewhere. Windows behavior is
-// byte-identical to the pre-P3 literal "NUL".
+// Windows (the Win32 null device), /dev/null elsewhere.
 func nullDevice() string {
 	if runtime.GOOS == "windows" {
 		return "NUL"

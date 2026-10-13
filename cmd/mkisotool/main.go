@@ -1,5 +1,5 @@
 // mkisotool writes a cloud-init NoCloud cidata ISO (volume label "cidata") —
-// the PoC P1 / §vm-factory 3a seed ISO writer. Not part of the asb CLI.
+// the seed ISO writer. Not part of the asb CLI.
 //
 // Usage: mkisotool [-rr] -o <out.iso> <name>=<path> [<name>=<path>...]
 //

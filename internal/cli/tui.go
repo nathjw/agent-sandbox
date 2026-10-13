@@ -3,7 +3,7 @@ package cli
 // Task runs a long operation behind a bubbletea v2 mini-TUI (spinner +
 // animated progress bar + status lines) when stderr is a terminal; plain
 // lines otherwise (piped/e2e). The work function receives a TaskHandle and
-// pushes updates; nothing here changes §01 exit codes or output contracts.
+// pushes updates; nothing here changes exit codes or output contracts.
 
 import (
 	"fmt"
@@ -91,7 +91,7 @@ func (t *TaskHandle) send(m taskMsg) bool {
 }
 
 // Task runs fn under the task UI (or plain lines when stderr is not a tty,
-// or ALWAYS under --debug: the full history of [step] lines and §23 timing
+// or ALWAYS under --debug: the full history of [step] lines and timing
 // output is the point of debug mode, so no rolling view). While the TUI is
 // active, console writes (Info/Warn/Step) route into the task view as status
 // lines. fn's error is returned unchanged; fn runs exactly once.

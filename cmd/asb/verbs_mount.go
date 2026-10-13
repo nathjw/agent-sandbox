@@ -1,4 +1,4 @@
-// Verbs: asb mount / unmount (§16) - wired via internal/smbmount.
+// Verbs: asb mount / unmount - wired via internal/smbmount.
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb mount / unmount (§16) — wired via internal/smbmount ----
+// ---- asb mount / unmount — wired via internal/smbmount ----
 
 func verbMount(cmd *cobra.Command, verb string, args []string) int {
 	c := env.Console
@@ -33,9 +33,9 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 		return cli.ExitFailure
 	}
 	drive := smbmount.NormalizeDrive(flagString(cmd, "drive"))
-	// §16 (2026-10-10): unmount without --drive needs NO letter resolution
+	// unmount without --drive needs NO letter resolution
 	// here - the flow sweeps BOTH UNC forms (name + IP) via MPR enumeration
-	// and disconnects every mapping it finds (the old Get-SmbMapping name-
+	// and disconnects every mapping it finds (a Get-SmbMapping name-
 	// keyed lookup missed IP-formed mappings entirely, leaving ghosted
 	// Explorer entries behind).
 	if verb == "mount" {
@@ -77,7 +77,7 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 // renderExecCommand composes the forwarded `asb exec -- <command…>` argv into
 // the single bash -lc command line the shape-2 guest contract requires. Each
 // element is POSIX-single-quoted so the user's argv boundaries survive the
-// join (F-36-adjacent: a bare space-join collapsed `sh -c 'a; b'` payloads
+// join (a bare space-join collapses `sh -c 'a; b'` payloads
 // into bare words - pipes, quoting and `\n` never reached the guest).
 func renderExecCommand(fwd []string) string {
 	// One forwarded element = a whole command LINE (legacy contract: the

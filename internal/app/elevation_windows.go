@@ -9,14 +9,14 @@ import (
 )
 
 // wellKnownHyperVAdmins is the Hyper-V Administrators group SID
-// (S-1-5-32-578, §cli: elevated verbs accept "elevation OR membership of the
+// (S-1-5-32-578; elevated verbs accept "elevation OR membership of the
 // Hyper-V Administrators group, probed at pre-flight"). Membership grants
 // implicit Hyper-V access via the root\virtualization\v2 WMI namespace ACE —
 // no elevated token required.
 const wellKnownHyperVAdmins = "S-1-5-32-578"
 
 // elevatedToken: OpenProcessToken + TokenElevation, OR membership of the
-// Hyper-V Administrators group (§cli elevation matrix).
+// Hyper-V Administrators group.
 func elevatedToken() bool {
 	token, err := windows.OpenCurrentProcessToken()
 	if err != nil {

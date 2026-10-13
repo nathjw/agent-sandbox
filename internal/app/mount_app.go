@@ -1,5 +1,5 @@
-// SMB mount/unmount app-wiring (§16): password store adapter + guest exec
-// adapter + the flow entry points. Split from verbs.go.
+// SMB mount/unmount app-wiring: password store adapter + guest exec
+// adapter + the flow entry points.
 package app
 
 import (
@@ -12,22 +12,21 @@ import (
 	"time"
 )
 
-// mountSandbox runs the §16 SMB flow: per-sandbox __smb password → staged
+// mountSandbox runs the SMB flow: per-sandbox __smb password → staged
 // smbpasswd → smbd enable → WNetUseConnectionW (drive appears).
 func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
 	if st.VMS == nil {
 		return fmt.Errorf("sandbox '%s' has no VM record", st.ID)
 	}
 	// The UNC must target the MGMT NIC (the host-facing path); the privnet
-	// IP in state is guest-side only (§04). ONE snapshot serves the IP
-	// resolution AND every SSH dial in this invocation (F: the flow used to
-	// spawn 3 Get-VMNetworkAdapter queries - one at the flow entry + one per
-	// GuestAdapter dial retry).
+	// IP in state is guest-side only. ONE snapshot serves the IP
+	// resolution AND every SSH dial in this invocation (three
+	// Get-VMNetworkAdapter spawns would otherwise fire per invocation).
 	snap := ensureSnapshot(env, st, nil)
 	mgmtIP, ipErr := snap.IP(ctx, st.VMS.Sandbox.Name)
 	if ipErr != nil {
 		// degraded: the name-based UNC still works when DNS resolves; keep
-		// going but record why the IP fallback is unavailable (§debug)
+		// going but record why the IP fallback is unavailable (debug log)
 		Logf("mount mgmt-ip unavailable for %s (no IP fallback): %v", st.VMS.Sandbox.Name, ipErr)
 	}
 	resolver := snap.ResolveIP()
@@ -48,7 +47,7 @@ func mountSandbox(ctx context.Context, env *Env, st *state.State, drive string) 
 	return nil
 }
 
-// unmountSandbox stops smbd + disconnects the drive (§16). The letter
+// unmountSandbox stops smbd + disconnects the drive. The letter
 // resolution rides the invocation snapshot (one spawn, shared with the
 // smbd-stop dial); the mapped-letter discovery is MPR-side (no spawn).
 func unmountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {

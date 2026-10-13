@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Version returns the CLI version string (§first-run-and-outputs):
+// Version returns the CLI version string:
 // ldflags -X main.version takes precedence; dev builds print 0.0.0-dev
 // (+ short commit from VCS build info when present).
 var versionOverride string

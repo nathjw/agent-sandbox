@@ -36,7 +36,7 @@ func NewCreateOrchestrator(
 		factory:       factory,
 		adoptingOctet: -1,
 		// agentPackage flows to the finalize assertion if the pipeline ever
-		// finalizes a template (P4: provider-specific package, "" = skip).
+		// finalizes a template (provider-specific package, "" = skip).
 		multi: &multiGuest{sbx: sbx, gw: gw, pubkey: pubkey, agentPackage: guestAgentPackage(svc)},
 	}
 	if console != nil {
@@ -58,7 +58,7 @@ func NewCreateOrchestrator(
 }
 
 // guestAgentPackage nil-safely resolves the provider's finalize-assertion
-// package (P4): "" when no provider is wired — the assertion is skipped,
+// package: "" when no provider is wired — the assertion is skipped,
 // never run against a package the guest cannot have.
 func guestAgentPackage(p virt.Provider) string {
 	if p == nil {
@@ -100,7 +100,7 @@ type multiGuest struct {
 	sbx    *GuestAdapter
 	gw     *GuestAdapter
 	pubkey string
-	// agentPackage is the provider's guest-agent package (P4): forwarded to
+	// agentPackage is the provider's guest-agent package: forwarded to
 	// the finalizer's assertion. create.GuestDeps never finalizes today, but
 	// the delegation must stay truthful; "" = skip the assertion.
 	agentPackage string
@@ -156,7 +156,7 @@ func (m *multiGuest) forVM(vm string) *GuestAdapter {
 	return m.sbx
 }
 
-// installAuthorizedKeysOn is the §09 idempotent authorized_keys install
+// installAuthorizedKeysOn is the idempotent authorized_keys install
 // (0700 dir, 0600 file, grep-before-append).
 func installAuthorizedKeysOn(c *guest.Client, pubkey string) error {
 	inner := "mkdir -p ~/.ssh && chmod 0700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 0600 ~/.ssh/authorized_keys && (grep -qF " +
@@ -198,8 +198,8 @@ func (g *createGatewayDeps) warn() func(string, ...any) {
 	return g.o.Console.Warn
 }
 
-// DiskHealth reports gateway rootfs health for the create pipeline (§10
-// gateway step; moved off the vm-run path 2026-10-09).
+// DiskHealth reports gateway rootfs health for the create pipeline
+// (gateway step; not a vm-run step).
 func (g *createGatewayDeps) DiskHealth(ctx context.Context) (bool, string) {
 	gw, ok := g.o.guestDepsVal.(*multiGuest)
 	if !ok {
@@ -214,7 +214,7 @@ func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
 }
 
 // RenderDNSAllowlist renders the dnsmasq include from the SAME merged set
-// (§gateway DNS gate).
+// (the DNS gate).
 func (g *createGatewayDeps) RenderDNSAllowlist(entries []string) (string, error) {
 	return gateway.RenderDNSAllowlist(entries)
 }
@@ -238,7 +238,7 @@ func (g *createGatewayDeps) PushAllowlistInclude(ctx context.Context, body strin
 	return g.o.gwAdapter.PushAllowlistInclude(ctx, body)
 }
 
-// PushDNSAllowlist pushes the dnsmasq include (§gateway DNS gate).
+// PushDNSAllowlist pushes the dnsmasq include (the DNS gate).
 func (g *createGatewayDeps) PushDNSAllowlist(ctx context.Context, body string) error {
 	return g.o.gwAdapter.PushDNSAllowlist(ctx, body)
 }
@@ -275,7 +275,7 @@ func (s *createSandboxDeps) ApplyGitIdentity(ctx context.Context, name, email st
 }
 
 // agentDepsImpl seeds the agent config into the workspace agent home
-// (create.AgentDeps; install+health deferred to the first vm run, §12).
+// (create.AgentDeps; install+health deferred to the first vm run).
 type agentDepsImpl struct{ o *CreateOrchestrator }
 
 func (a *agentDepsImpl) SeedConfig(ctx context.Context, agent, agentHome string) error {
@@ -285,7 +285,7 @@ func (a *agentDepsImpl) SeedConfig(ctx context.Context, agent, agentHome string)
 	return appSeedAgentConfig(a.o.Env, agent, agentHome, a.o.sbAdapter.Guest)
 }
 
-// ReadinessProbe (blocking; §10 gateway-proxy step).
+// ReadinessProbe (blocking; gateway-proxy step).
 func (g *createGatewayDeps) ReadinessProbe(ctx context.Context) error {
 	return g.o.gwAdapter.ReadinessProbe(ctx)
 }

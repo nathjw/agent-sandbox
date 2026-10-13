@@ -8,10 +8,10 @@ import (
 	"asb/internal/state"
 )
 
-// RunInteractive runs the §11 vm run sequence in the PINNED order:
-// hostServices pre-check (2.5) BEFORE any VM start (§21 C7), then start
+// RunInteractive runs the vm run sequence in the PINNED order:
+// hostServices pre-check BEFORE any VM start, then start
 // (gateway first), warm refresh, readiness, workspace resolution.
-// Every step rides the timed windows (§23 --debug: "[<id>] done in <d>" on
+// Every step rides the timed windows (--debug: "[<id>] done in <d>" on
 // the console; the file log records timings regardless).
 func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.State, error) {
 	r.stepTimed("preflight", "Loading sandbox state")
@@ -29,14 +29,14 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		r.endStep()
 		return nil, err
 	}
-	// ONE Hyper-V snapshot for the whole invocation (§15 hot path, 2026-10-09):
+	// ONE Hyper-V snapshot for the whole invocation (hot path):
 	// state + mgmt IP for BOTH VMs in a single pwsh spawn. Every dialer
 	// (readiness, warm refresh, agent install, launch) resolves its IP from
-	// this cache — the per-dial Get-VMNetworkAdapter spawn (≈3 s each) is
-	// gone. VMs started later re-resolve lazily (the snapshot's miss path
+	// this cache instead of paying a ≈3 s per-dial
+	// Get-VMNetworkAdapter spawn. VMs started later re-resolve lazily (the snapshot's miss path
 	// does one live query and caches it).
 	r.Snap = snapshotFor(ctx, r.Env, st)
-	// step 2.5: hostServices pre-check BEFORE any VM starts (§21 C7)
+	// step 2.5: hostServices pre-check BEFORE any VM starts
 	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
 		return r.hostServicesPreCheck(ctx, st, profile)
 	}); err != nil {
@@ -76,7 +76,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 			opts.Workspace, st.ID, opts.Workspace)
 	}
 	// step 6: agent install (idempotent) + health check BEFORE the TTY
-	// hand-off (§11 step 6) — Launch=true means the verb will launch the
+	// hand-off — Launch=true means the verb will launch the
 	// agent immediately after this returns; a missing binary would die in
 	// ssh with "command not found" (codex/opencode installs ride here).
 	if opts.Launch {

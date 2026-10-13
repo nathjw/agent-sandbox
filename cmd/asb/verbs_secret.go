@@ -1,4 +1,4 @@
-// Verbs: asb secret add/list/remove (§14 credential store + gateway injection bindings).
+// Verbs: asb secret add/list/remove (credential store + gateway injection bindings).
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb secret (§14) ----
+// ---- asb secret ----
 
 func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	c := env.Console
@@ -28,7 +28,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("usage: asb secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
 	}
-	// presets: global scope only (§14)
+	// presets: global scope only
 	switch args[0] {
 	case "claude", "gh":
 		value, err := readSecretValue()
@@ -55,7 +55,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	logical := args[1]
 	// Fail early with a good CLI error (the store would reject these too —
 	// the scope becomes <stateRoot>/secrets/<scope> and the name the blob
-	// filename; a hostile one is a filesystem-write primitive, §14).
+	// filename; a hostile one is a filesystem-write primitive).
 	if err := secrets.ValidateScope(scope); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -72,7 +72,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	}
 	port, _ := f.GetInt("port")
 	if svcName != "" {
-		// §14: resolve the profile-declared service → host.agent-sbx.internal:<port>.
+		// Resolve the profile-declared service → host.agent-sbx.internal:<port>.
 		// The scope IS the sandbox id; its profile's ports.json owns the port.
 		if port == 0 {
 			st, err := state.NewStore(env.SandboxDir(scope)).Load()
@@ -102,12 +102,12 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("--host is required (or use the claude/gh presets)")
 		return cli.ExitUsage
 	}
-	// The target rides UNQUOTED into `acl … dstdomain <target>` (§gateway) —
+	// The target rides UNQUOTED into `acl … dstdomain <target>` —
 	// the same injection vector as the header name, so validate through the
 	// allowlist entry parser (hostname charset; no spaces/quotes/newlines
 	// can reach the config). A `host:port` pattern splits into the bare host
-	// + TargetPort (a port in dstdomain never matches — e2e-verified
-	// 2026-10-07). Wildcards are NOT supported for bindings: the render
+	// + TargetPort (a port in dstdomain never matches — e2e-verified).
+	// Wildcards are NOT supported for bindings: the render
 	// emits a bare-host dstdomain.
 	entry, perr := config.ParseAllowEntry(host)
 	if perr != nil {
@@ -130,7 +130,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	if header == "" {
 		header = "Authorization"
 	}
-	// The header name rides UNQUOTED into the Squid include (§gateway) —
+	// The header name rides UNQUOTED into the Squid include —
 	// reject anything outside the RFC 7230 token charset at ingest.
 	if !gateway.ValidHeaderToken(header) {
 		c.WriteError("invalid --header %q: must be an HTTP header name (RFC 7230 token: letters, digits, -._!#$%%&'*+^`|~)", header)
@@ -184,8 +184,8 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 		out := map[string]any{"scope": scope, "secrets": []jsonSecret{}}
 		// pointers SLICE: build the full list first, then store the deref'd
 		// values — appending *js before Bindings is filled produced
-		// `bindings: null` for every secret (bug #14, found by the e2e
-		// secrets suite's §23 binding-metadata assertion).
+		// `bindings: null` for every secret (the e2e
+		// secrets suite's binding-metadata assertion catches it).
 		order := []*jsonSecret{}
 		seen := map[string]*jsonSecret{}
 		for _, b := range bindings {
@@ -229,7 +229,7 @@ func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
 	scope, name := args[0], args[1]
-	// same guards as add (§14): a hostile scope/name is a delete primitive
+	// same guards as add: a hostile scope/name is a delete primitive
 	if err := secrets.ValidateScope(scopeToken(scope)); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -247,7 +247,7 @@ func verbSecretRemove(cmd *cobra.Command, args []string) int {
 }
 
 // scopeOf: the first positional names the scope unless it is a preset name
-// (§14 global scope default).
+// (global scope default).
 func scopeOf(args []string) string {
 	if len(args) > 0 && args[0] != "global" && args[0] != "claude" && args[0] != "gh" {
 		return args[0]
@@ -262,10 +262,10 @@ func scopeToken(s string) string {
 	return s
 }
 
-// readSecretValue reads the value from stdin (never argv; §14 UX). The value
+// readSecretValue reads the value from stdin (never argv). The value
 // is rejected when it carries control characters — a piped value survives the
 // trailing-only trim, and an embedded newline would start a NEW config line
-// in the Squid include (an injection that PASSES `squid -k parse`, §14).
+// in the Squid include (an injection that PASSES `squid -k parse`).
 func readSecretValue() (string, error) {
 	v, err := readSecretValueRaw()
 	if err != nil {

@@ -1,4 +1,4 @@
-// Verbs: gateway shell/ssh/diag/logs (§15: same TTY hand-off shape as shell).
+// Verbs: gateway shell/ssh/diag/logs (same TTY hand-off shape as shell).
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb gateway logs (§15; ssh.exe streaming, colour-coded) ----
+// ---- asb gateway logs (ssh.exe streaming, colour-coded) ----
 
 // gatewayState loads the sandbox state and returns the gateway VM name.
 func gatewayState(id string) (*state.State, error) {
@@ -28,7 +28,7 @@ func gatewayState(id string) (*state.State, error) {
 	return st, nil
 }
 
-// verbGatewayShell: interactive login shell on the GATEWAY VM (§15 same TTY
+// verbGatewayShell: interactive login shell on the GATEWAY VM (same TTY
 // hand-off shape as `asb shell`; the gateway's agent user owns squid/dnsmasq
 // diagnostics via sudo).
 func verbGatewayShell(cmd *cobra.Command, args []string) int {
@@ -80,10 +80,10 @@ func verbGatewaySSH(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// gatewayDiagTimeoutSecs bounds the gateway diag bundle exec (§15 diag).
+// gatewayDiagTimeoutSecs bounds the gateway diag bundle exec.
 // GuestAdapter.ExecCaptured takes SECONDS (it multiplies by time.Second
-// internally, §guest-channel); the old literal 120_000_000_000 read as
-// int64-ns and produced a ~380-year timeout — an effectively unbounded hang.
+// internally); a nanosecond-literal value would be read as
+// int64-ns and produce a ~380-year timeout — an effectively unbounded hang.
 const gatewayDiagTimeoutSecs = 120
 
 // verbGatewayDiag runs the readiness diagnostic bundle on the gateway and

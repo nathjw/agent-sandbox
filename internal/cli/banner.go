@@ -2,7 +2,7 @@ package cli
 
 // Output styling helpers (lipgloss v2): the styled variants are used when
 // output is a color terminal; NO_COLOR and non-tty fall back to the exact
-// plain layouts (spec §23 / e2e parity).
+// plain layouts (e2e parity).
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// BannerData carries the create-completion banner fields (§23).
+// BannerData carries the create-completion banner fields.
 type BannerData struct {
 	ID        string
 	Profile   string
@@ -26,8 +26,8 @@ type BannerData struct {
 	NextCmds  []string // e.g. "asb run <id>   (launch the workspace agent)"
 }
 
-// RenderBanner renders the create-completion banner (§23). plain=true emits
-// the spec's exact text layout; false gets the lipgloss key/value panel.
+// RenderBanner renders the create-completion banner. plain=true emits
+// the exact plain text layout; false gets the lipgloss key/value panel.
 func RenderBanner(d BannerData, plain bool) string {
 	if plain {
 		var b strings.Builder

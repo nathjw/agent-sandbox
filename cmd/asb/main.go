@@ -1,4 +1,4 @@
-// asb — agent sandbox CLI (cobra + fang front-end; §17 command tree).
+// asb — agent sandbox CLI (cobra + fang front-end).
 package main
 
 import (
@@ -30,7 +30,7 @@ func main() {
 		}),
 	)
 	code := mapExit(err)
-	// §02: close the per-invocation file log with the final exit code.
+	// close the per-invocation file log with the final exit code.
 	if theInvLog != nil {
 		app.SetInvLog(nil)
 		theInvLog.Close(code)

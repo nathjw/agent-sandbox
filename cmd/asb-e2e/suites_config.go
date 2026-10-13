@@ -1,4 +1,4 @@
-// runConfig covers §26: set/show/pull/remove + the implicit per-command
+// runConfig covers the config verbs: set/show/pull/remove + the implicit per-command
 // auto-sync, against a LOCAL bare git repo (no network needed).
 package main
 

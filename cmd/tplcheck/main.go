@@ -25,7 +25,7 @@ func main() {
 		"sandbox-template.user-data.yaml.template",
 		"gateway-template.user-data.yaml.template",
 	} {
-		// P4: each template renders for EVERY provider — each render must
+		// Each template renders for EVERY provider — each render must
 		// resolve its provider-selected fragments AND parse as YAML.
 		for _, provider := range []string{"hyperv", "libvirt"} {
 			if err := check(name, provider, root); err != nil {

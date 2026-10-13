@@ -16,7 +16,7 @@ import (
 	"asb/internal/virt"
 )
 
-// RunFlow implements the warm-run sequence (§11 vm run): preflight →
+// RunFlow implements the warm-run sequence: preflight →
 // hostServices pre-check → start VMs (gateway first) → clock → drift
 // advisories → hash-gated refresh → readiness → agent launch.
 type RunFlow struct {
@@ -25,15 +25,15 @@ type RunFlow struct {
 	Console ConsoleI
 
 	// Snap is the invocation-scoped VM facts cache (state + mgmt IP from ONE
-	// pwsh spawn; §15 hot path). Nil until RunInteractive entry (standalone
+	// pwsh spawn; hot path). Nil until RunInteractive entry (standalone
 	// start/stop keep the per-call resolver).
 	Snap *VMSnapshot
 
 	// ForceAgentInstall (--force-agent-install): re-run agent install+health
-	// even when the workspace's stamp matches the live sandbox VM (§11 step 6).
+	// even when the workspace's stamp matches the live sandbox VM.
 	ForceAgentInstall bool
 
-	// step timing (§23 --debug): each completed step logs "timing step=<id>
+	// step timing (--debug): each completed step logs "timing step=<id>
 	// took=<d>" to the file log ALWAYS, and prints "[<id>] done in <d>" to the
 	// console when --debug is on.
 	lastStepID string
@@ -47,7 +47,7 @@ type RunOptions struct {
 	AgentArgs []string
 	Launch    bool // launch the agent (vs refresh-only internal use)
 	// ForceAgentInstall re-runs install+health even when the workspace's
-	// agent stamp matches the live sandbox VM (§11 step 6; --force-agent-install).
+	// agent stamp matches the live sandbox VM (--force-agent-install).
 	ForceAgentInstall bool
 }
 
@@ -85,7 +85,7 @@ func (rc runConsole) warn(f string, a ...any) {
 
 // stepTimed opens a timing window for one step. The elapsed time is logged
 // to the file log when the window closes (next step/endStep), and printed to
-// the console under --debug (§23).
+// the console under --debug.
 func (r *RunFlow) stepTimed(id, desc string) {
 	r.endStep()
 	Logf("step=%s desc=%q", id, desc)
@@ -109,7 +109,7 @@ func (r *RunFlow) endStep() {
 	r.lastStepID = ""
 }
 
-// SubStep times ONE closure inside a step (§23 --debug timing surface):
+// SubStep times ONE closure inside a step (--debug timing surface):
 // always logged to the invocation file log ("timing sub=<id> took=…"), and
 // printed to the console under --debug as "[<parent>.<id>] done in <d>".
 // Lets --debug answer "what inside the step took so long" without changing
@@ -137,7 +137,7 @@ func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
 	return err
 }
 
-// Start implements §11 vm start (unelevated): gateway first, clock push,
+// Start implements vm start (unelevated): gateway first, clock push,
 // warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// preflight already opened by the caller (RunInteractive) when it
@@ -152,16 +152,14 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
-	// (host NAT reconcile MOVED to `asb host natfix`, 2026-10-09: the
-	// reconcile is a host-churn repair, not a per-run step — it spawned
+	// (Host NAT reconcile lives in the explicit `asb host natfix` verb: the
+	// reconcile is a host-churn repair, not a per-run step — it would spawn
 	// pwsh on every `vm run`/warm start for work a healthy stack doesn't
-	// need. Create + vm start still reconcile (the §10 network step runs it
-	// at create; a cold start after host churn is repaired by the explicit
-	// verb). §15 documents `asb host natfix`.)
-	// Each start step measures its OWN span (§23 fix): the old back-to-back
-	// stepTimed("gateway")/stepTimed("sandbox") closed the gateway window
-	// instantly (~0 ms) and attributed the whole start sequence to
-	// "sandbox" — and the trailing double endStep was a no-op.
+	// need. Create still reconciles at its network step; a cold start
+	// after host churn is repaired by the explicit verb.)
+	// Each start step measures its OWN span (one stepTimed window per VM,
+	// closed right after that VM's start) so timings attribute to the
+	// correct step.
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	var states map[string]bool
 	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
@@ -169,9 +167,9 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			// snapshot-backed: the invocation already holds both VMs' facts
 			// (zero spawns). Not-found semantics preserved: a VM the snapshot
 			// definitively reports absent is omitted from the map (the caller
-			// treats absence as not-found, §11).
+			// treats absence as not-found).
 			//
-			// not-found vs query-failure (2026-10-10): Running() errors on a
+			// not-found vs query-failure: Running() errors on a
 			// DEFINITIVE Get-VM NotFound and on a transient pwsh/transport
 			// failure alike; treating both as not-found told the operator to
 			// recreate a healthy sandbox. Exists() CAN distinguish — a
@@ -179,7 +177,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 			// VMExists' explicit 'no'), a query failure is (false, err) — and
 			// it is consulted FIRST, so a transient failure is not
 			// negative-cached as absence. (A typed not-found in the backend
-			// would be cleaner; kept run.go-local per the audit scope.)
+			// would be cleaner.)
 			states = map[string]bool{}
 			for _, name := range []string{st.VMS.Gateway.Name, st.VMS.Sandbox.Name} {
 				found, ferr := r.Snap.Exists(ctx, name)
@@ -246,15 +244,15 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 		}
 	}
 	r.endStep() // the sandbox window closes after ITS span
-	// gateway warnings + readiness + disk grow are NOT vm-run steps any more
-	// (2026-10-09, §11 hot-path trim): gateway readiness + disk health belong
-	// to the create pipeline (gateway-proxy probes readiness blocking; disk
-	// health warns there — failures fail/warn at create, not per-run), and
-	// the guest disk grow runs at create (prepare-disks.sh) + at `asb resize`
-	// (the verb stops→resizes→starts→grows in-guest). Nothing runs here on
-	// the hot path except the clock push (cold-only; Hyper-V time-sync keeps
+	// Gateway warnings + readiness + disk grow are NOT vm-run steps:
+	// gateway readiness + disk health belong to the create pipeline
+	// (gateway-proxy probes readiness blocking; disk health warns there —
+	// failures fail/warn at create, not per-run), and the guest disk grow
+	// runs at create (prepare-disks.sh) + at `asb resize` (the verb
+	// stops→resizes→starts→grows in-guest). Nothing runs here on the hot
+	// path except the clock push (cold-only; Hyper-V time-sync keeps
 	// running guests on time).
-	// clock push both guests (best-effort, §11 step 6) — only needed after a
+	// clock push both guests (best-effort) — only needed after a
 	// cold start (two SSH dials ≈ 2s on every warm run bought nothing)
 	if !warm {
 		r.stepTimed("clock", "Syncing guest clocks")
@@ -265,7 +263,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	}
 
 	r.endStep() // closes the clock window on a cold start; no-op when warm
-	// drift advisories (never fatal, §11 step 7)
+	// drift advisories (never fatal)
 	_ = r.SubStep("start", "drift", "drift advisories (template hash + CA expiry)", func() error {
 		r.driftAdvisories(ctx, st)
 		return nil
@@ -286,13 +284,13 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 }
 
 func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
-	// template stale (§11 step 7): state.refresh.templateImageHash ≠ current
+	// template stale: state.refresh.templateImageHash ≠ current
 	factory := &vmfactoryAlias{env: r.Env}
 	if current, err := factory.sandboxHash(); err == nil && current != "" &&
 		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
 		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb delete %s' + 'asb new %s')", st.ID, st.ID)
 	}
-	// CA expired/expiring (§constants: 30-day window)
+	// CA expired/expiring (30-day window)
 	if ca, err := loadCAFromDisk(r.Env.CADir(st.ID)); err == nil && ca != nil {
 		if ca.ExpiresSoon(30 * 24 * time.Hour) {
 			r.cons().warn("the sandbox CA is expired or expiring soon — every TLS connection through the gateway fails; recreate the sandbox")
@@ -310,7 +308,7 @@ func (r *RunFlow) loadState(id string) (*state.State, error) {
 
 func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
 
-// hostServicesPreCheck (§11 step 2.5): resolved set ≠ persisted → unelevated
+// hostServicesPreCheck: resolved set ≠ persisted → unelevated
 // hard-stop (exit 5 at CLI) / elevated apply + continue.
 func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, profile *config.Profile) error {
 	resolved := resolveHostServices(profile)
@@ -318,9 +316,9 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 		return nil
 	}
 	if !Elevated() {
-		// exported type: the CLI layer type-asserts *ElevationRequired for the
-		// pinned exit 5 (§11 step 2.5) — the old unexported twin made the
-		// assert always-false and the path dead (F-4)
+		// exported type: the CLI layer type-asserts *ElevationRequired for
+		// the pinned exit 5 — an unexported type would make the assert
+		// always-false and the path dead
 		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb run %s", st.ID)}
 	}
 	ports := make([]int, 0, len(resolved))
@@ -334,7 +332,7 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 	return state.NewStore(r.Env.SandboxDir(st.ID)).Save(st)
 }
 
-// egressSpecForReapply builds the §3.3 contract input from the persisted
+// egressSpecForReapply builds the egress contract input from the persisted
 // state (the same fields the create pipeline's ApplyFirewall passes - the
 // re-apply must not drift from create-time policy). The gateway's EGRESS IP
 // is sourced from the state record's CIDROctet via network.EgressIP (the
@@ -354,7 +352,7 @@ func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
 	}
 }
 
-// WarmRefresh applies the hash-gated re-pushes (§11 step 3): CA material,
+// WarmRefresh applies the hash-gated re-pushes: CA material,
 // git identity, secrets; allowlist re-rendered + pushed EVERY run; hash
 // persisted ONLY after success.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
@@ -431,13 +429,13 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=secrets unchanged (skipped)")
 	}
-	// allowlist gate (§11): re-rendered every run, but PUSHED only when the
+	// allowlist gate: re-rendered every run, but PUSHED only when the
 	// rendered body changed (hash of BOTH rendered includes — they derive
-	// from the same entry set, so one hash gates the lockstep pair). The
-	// old every-run push cost ~2s (two staged swaps + HUPs) for work a
+	// from the same entry set, so one hash gates the lockstep pair). An
+	// every-run push would cost ~2s (two staged swaps + HUPs) for work a
 	// healthy gateway doesn't need; a profile edit or a changed host-services
-	// hostname still lands on the NEXT run via the hash miss. Empty stamped
-	// hash (sandboxes created before this gate) = push once, then converge.
+	// hostname lands on the NEXT run via the hash miss. Empty stamped hash =
+	// push once, then converge.
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
@@ -473,7 +471,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=allowlist unchanged (skipped)")
 	}
-	// agent config re-push (per-workspace gate; §11): the host-side
+	// agent config re-push (per-workspace gate): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's
 	// agent-home, converging VMs provisioned before the config existed.
@@ -481,7 +479,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return err
 	}
 	Logf("warm-refresh complete")
-	// persist gate hashes ONLY after successful pushes (§11 invariant 5;
+	// persist gate hashes ONLY after successful pushes (invariant:
 	// the save is unconditional — the gates are skip-no-ops when unchanged)
 	_ = refreshed
 	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
@@ -492,9 +490,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 
 // refreshAgentConfigs re-pushes the agent config seed into every workspace's
 // agent-home when the host-side seed hash differs from the stamped one
-// (edit ~/.asb/agents/<agent>/config → next vm run converges; §11 step 3).
+// (edit ~/.asb/agents/<agent>/config → next vm run converges).
 // Each workspace first gets a one-shot legacy-location migration: sandboxes
-// provisioned before the §01 relocation hold agent state at
+// provisioned before the agent-home relocation hold agent state at
 // <inVmPath>/agent-home (inside the synced repo tree) - move it to
 // /data/.config/workspace/<name>/agent-home on the first post-upgrade run.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
@@ -540,7 +538,7 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 }
 
 // agentHomeMigrationScript builds the guest script that relocates a legacy
-// agent home (§01 relocation of 2026-10-10). Pure function for testability.
+// agent home. Pure function for testability.
 //
 // Three cases:
 //   - old absent (post-relocation sandbox): no-op, one cheap test.
@@ -563,8 +561,8 @@ func agentHomeMigrationScript(oldHome, newHome string) string {
 		q(oldHome))
 }
 
-// migrateAgentHome moves a pre-relocation agent home into the new location
-// (§01 change of 2026-10-10). Same three-case contract as the script builder
+// migrateAgentHome moves a pre-relocation agent home into the new location.
+// Same three-case contract as the script builder
 // above (no-op / wholesale move / selective merge); idempotent: a sandbox
 // provisioned after the relocation has no old dir and pays one cheap `test`.
 func migrateAgentHome(ctx context.Context, sb *GuestAdapter, ws *state.Workspace) error {
@@ -594,9 +592,9 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 	values := map[string]string{}
 	var src []gateway.SecretSource
 	for _, b := range filtered {
-		// sandbox-scope value FIRST, global fallback (§14 override + F-7:
-		// the global-first order rendered the GLOBAL value for a per-sandbox
-		// override of a globally-known logical name)
+		// sandbox-scope value FIRST, global fallback (a per-sandbox override
+		// of a globally-known logical name must win; global-first ordering
+		// would render the GLOBAL value instead)
 		sec, err := store.Get(st.ID, b.LogicalName)
 		if err != nil {
 			return nil, "", err
@@ -621,9 +619,9 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 }
 
 // launchAgent runs install (idempotent, proxy-aware) → health → interactive
-// launch via ssh.exe (§11 step 6; §13).
+// launch via ssh.exe.
 //
-// Stamp gate (§11, 2026-10-09): install+health is a 5s+ SSH round-trip with a
+// Stamp gate: install+health is a 5s+ SSH round-trip with a
 // 3s KVP IP probe in front — on a warm run of a healthy sandbox it re-proves
 // what the last run already proved. The workspace stamps AgentInstalledVM =
 // sandbox VM NAME after a successful pass; while it matches the live VM the
@@ -668,15 +666,14 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 	// silence the next run's re-verification)
 	ws.AgentInstalledVM = st.VMS.Sandbox.Name
 	// interactive launch rides ssh.exe; the CLI verb layer re-renders the
-	// same shape (LaunchAgentTTY) — nothing to surface here (F-29: the old
-	// comment claimed a discarded render was surfaced)
+	// same shape (LaunchAgentTTY) — nothing to surface here
 	_ = agentDir
 	return nil
 }
 
-// ElevationRequired (declared in verbs.go) maps to exit 5 (§cli).
+// ElevationRequired (declared in verbs.go) maps to exit 5.
 
-// HostPathForWorkspace returns the host dir for sync (null → refuse, §12).
+// HostPathForWorkspace returns the host dir for sync (null → refuse).
 func HostPathForWorkspace(ws *state.Workspace) (string, error) {
 	if ws.HostPath == nil || *ws.HostPath == "" {
 		return "", fmt.Errorf("workspace '%s' has no host dir bound (created without one)", ws.Name)
@@ -684,7 +681,7 @@ func HostPathForWorkspace(ws *state.Workspace) (string, error) {
 	return *ws.HostPath, nil
 }
 
-// resolveVMIP resolves the management IPv4 (§04): through the invocation
+// resolveVMIP resolves the management IPv4: through the invocation
 // snapshot when one is wired (cache hit = zero spawns; miss = one live query
 // that refreshes the cache), else the per-call provider query (standalone
 // verbs).
@@ -699,12 +696,10 @@ func (r *RunFlow) resolveVMIP(vm string) (string, error) {
 }
 
 // vmRunningStates maps the provider's ONE batch snapshot onto the
-// name→running shape the start flow consumes (the former hyperv.VMsRunning
-// thin wrapper, folded here in P2 when the field became virt.Provider).
+// name→running shape the start flow consumes.
 // Every name the backend reports maps to State==Running — a MISSING VM
 // arrives as a NotFound line with no state and maps to false, so the flow
-// proceeds to a cold start whose Start-VM then fails natively (behavior
-// identical to the P1 wrapper).
+// proceeds to a cold start whose Start-VM then fails natively.
 func vmRunningStates(ctx context.Context, p virt.Provider, names []string) (map[string]bool, error) {
 	snap, err := p.SnapshotVMs(ctx, names)
 	if err != nil {

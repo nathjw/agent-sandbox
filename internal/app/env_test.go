@@ -11,7 +11,7 @@ import (
 	"asb/internal/hyperv"
 )
 
-// Provider resolution (hypervisor-abstraction plan §3.4/P2): ASB_PROVIDER
+// Provider resolution: ASB_PROVIDER
 // overrides the host-OS default, an unknown value or unsupported host takes
 // the probe-failure path (exit 4 semantics preserved at the CLI layer), and
 // the marker is .vmruntime.json {"provider":...} — written on a positive
@@ -21,7 +21,7 @@ import (
 
 func TestProviderResolutionOverrideAndUnsupported(t *testing.T) {
 	stateRoot := t.TempDir()
-	// DiskRoot is ALWAYS explicit (T5b): ResolveEnv declares it (== StateRoot
+	// DiskRoot is ALWAYS explicit: ResolveEnv declares it (== StateRoot
 	// on windows); the unconditional disk-root check below needs it too.
 	env := &Env{StateRoot: stateRoot, DiskRoot: stateRoot}
 	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))
@@ -62,7 +62,7 @@ func TestProviderResolutionOverrideAndUnsupported(t *testing.T) {
 	}
 }
 
-// T5b: the disk-root check is UNCONDITIONAL (both backends) — a missing
+// The disk-root check is UNCONDITIONAL (both backends) — a missing
 // root self-heals via MkdirAll and the probe dot-file is removed after the
 // check. On windows the root IS the state root; the path identity is what
 // the check exists to guarantee.
@@ -126,7 +126,7 @@ func TestProviderResolutionHostDefault(t *testing.T) {
 }
 
 // A failed probe deletes a STALE positive marker (negative results re-probe
-// every run, §vm-factory).
+// every run).
 func TestProbeFailureDeletesStaleMarker(t *testing.T) {
 	env := &Env{StateRoot: t.TempDir()}
 	if err := os.WriteFile(env.VMRuntimeMarkerPath(), []byte(`{"provider":"hyperv"}`), 0o600); err != nil {
@@ -158,8 +158,7 @@ func TestLegacyMarkerIgnored(t *testing.T) {
 	}
 }
 
-// vmRunningStates (the former hyperv.VMsRunning thin wrapper, folded into
-// app in P2): one batch spawn over N names; every REPORTED name maps to
+// vmRunningStates: one batch spawn over N names; every REPORTED name maps to
 // State==Running, unreported names are absent from the map.
 func TestVMRunningStatesMapping(t *testing.T) {
 	reset := hyperv.SetRunnerBinaryForTests(stubBinary(t))

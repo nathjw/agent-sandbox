@@ -1,4 +1,4 @@
-// §14 ingest guards (audit 2026-10-10): the scope is a directory name, the
+// Secret ingest guards: the scope is a directory name, the
 // logical name a filename, the header name an UNQUOTED Squid token — all
 // rejected at the CLI with a usage error BEFORE any store/stdin effect.
 package main
@@ -29,7 +29,7 @@ func TestSecretAddRejectsTraversalLogical(t *testing.T) {
 	}
 }
 
-// The header name rides UNQUOTED into the Squid include (§gateway) — an
+// The header name rides UNQUOTED into the Squid include — an
 // RFC 7230 token is enforced at ingest. Flags are parsed first (runLeaf does
 // not parse); the rejection fires before the stdin read.
 func TestSecretAddRejectsInvalidHeader(t *testing.T) {
@@ -55,7 +55,7 @@ func TestSecretRemoveRejectsTraversal(t *testing.T) {
 	}
 }
 
-// The binding target rides UNQUOTED into `acl … dstdomain <target>` (§gateway)
+// The binding target rides UNQUOTED into `acl … dstdomain <target>` —
 // — the same injection vector as the header name, validated through the
 // allowlist entry parser. Rejection fires before the stdin read.
 func TestSecretAddRejectsInvalidHost(t *testing.T) {

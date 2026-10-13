@@ -1,4 +1,4 @@
-// Verbs: config set/show/remove/pull (§26 centralized configuration).
+// Verbs: config set/show/remove/pull (centralized configuration).
 package main
 
 import (
@@ -134,7 +134,7 @@ func verbConfigRemove(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// autoSyncConfig is the implicit per-command config-repo check (§26): when
+// autoSyncConfig is the implicit per-command config-repo check: when
 // configured, a cheap ls-remote compare against the recorded commit; a moved
 // main pulls + mirrors. Not-configured → silent no-op. Transport failures
 // (offline, auth hiccups) warn + continue with the local copies; an explicit

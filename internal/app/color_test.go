@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// F-17: anchored field matching (field 4 = verdict/status in the asbnohdr
+// Anchored field matching (field 3 = verdict/status in the asbnohdr
 // layout) — a duration or size containing " 30"/" 200" must NOT colour.
 func TestColorAccessLineAnchored(t *testing.T) {
 	green := "1697779200.123 10.42.5.10 TCP_TUNNEL/200 5124 CONNECT api.anthropic.com:443 -"

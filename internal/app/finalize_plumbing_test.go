@@ -1,6 +1,6 @@
 package app
 
-// P4 drift guard (d): the finalize guest-agent assertion is provider-
+// Drift guard: the finalize guest-agent assertion is provider-
 // parameterized end to end — Builder resolves virt.Provider.GuestAgentPackage,
 // GuestAdapter forwards it as the script's argv[1], and finalize-template.sh
 // asserts the passed package (defaulting to the historical Hyper-V semantics
@@ -73,7 +73,7 @@ func TestFinalizeTemplateScriptContract(t *testing.T) {
 		`AGENT_PACKAGE="hv-kvp-daemon"`,                        // absent arg keeps Hyper-V semantics
 		`if [ $# -ge 1 ]; then`,                                // parameterized via argv[1]
 		`systemctl is-active --quiet "$AGENT_PACKAGE.service"`, // the assert
-		"cloud-init clean --logs --machine-id",                 // §03 3g invariant
+		"cloud-init clean --logs --machine-id",                 // finalize invariant
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("finalize-template.sh missing %q", want)

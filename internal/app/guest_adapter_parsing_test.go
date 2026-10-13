@@ -7,8 +7,8 @@ import (
 	"asb/internal/state"
 )
 
-// F-2 seam: GuestAdapter.WaitCloudInit's pure status parsing — the §22 gap
-// (every e2e bug lived in this layer; the pure parts are testable at zero
+// The pure status-parsing seam of GuestAdapter.WaitCloudInit (the e2e gap:
+// every e2e bug lived in this layer; the pure parts are testable at zero
 // Hyper-V cost).
 func TestParseStatusMarker(t *testing.T) {
 	cases := []struct {
@@ -47,7 +47,7 @@ func TestStatusState(t *testing.T) {
 	}
 }
 
-// F-2 seam: helpers.sameServices (the §11 step 2.5 pre-check comparator) —
+// helpers.sameServices (the hostServices pre-check comparator) —
 // order-insensitive name+port equality.
 func TestSameServices(t *testing.T) {
 	a := []state.HostService{{Name: "litellm", Port: 4000}, {Name: "sink", Port: 8000}}
@@ -68,7 +68,7 @@ func TestSameServices(t *testing.T) {
 	}
 }
 
-// F-2 seam: resolveHostServices maps the profile shape to the state shape.
+// resolveHostServices maps the profile shape to the state shape.
 func TestResolveHostServices(t *testing.T) {
 	p := &config.Profile{HostServices: []config.HostService{{Name: "litellm", Port: 4000}, {Name: "sink", Port: 8000}}}
 	got := resolveHostServices(p)

@@ -1,4 +1,4 @@
-// Config-repo verb tests (§26): local git repos as the remote stand-in.
+// Config-repo verb tests: local git repos as the remote stand-in.
 package main
 
 import (

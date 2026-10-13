@@ -1,8 +1,8 @@
-// Verb command tree (§17 surface, flattened; §25 cobra migration).
+// Verb command tree (flattened).
 //
 // Every constructor returns a FRESH *cobra.Command — wireCommands attaches
 // each one to both the root and the hidden legacy `vm` shim. Verbs keep the
-// §01 int exit-code contract; runVerb adapts them to RunE.
+// int exit-code contract; runVerb adapts them to RunE.
 package main
 
 import (
@@ -301,21 +301,20 @@ direct-to-upstream). Use when gateway readiness or DNS behaviour looks wrong.`,
 }
 
 // newHostCmd groups the HOST-side diagnostics and repairs (the egress stack
-// lives on the host: vEthernet (asb-egress) vNIC + NetNat — the 2026-10-08
-// cross-host failure was host routing with multiple physical NICs on the
-// same L2, where WinNAT followed the wrong egress interface).
+// lives on the host: vEthernet (asb-egress) vNIC + NetNat — the known
+// multi-NIC failure mode is host routing, where WinNAT follows the wrong
+// egress interface).
 func newHostCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "host",
 		Short: "host-side diagnostics and egress-stack repairs",
 		RunE:  parentRun,
 	}
-	// §17: host diag is GATE-FREE — a pure host-side read (vNIC/NAT/routes +
-	// one ICMP probe, no Hyper-V module; its own comment says it should work
-	// without the gate). natfix stays gated (it mutates the host stack).
-	// P3 (C8): BOTH are Windows host-OS features — on any other host OS the
-	// root PersistentPreRunE refuses them with exit 3 (platform) before the
-	// verb body runs.
+	// host diag is GATE-FREE — a pure host-side read (vNIC/NAT/routes +
+	// one ICMP probe, no Hyper-V module). natfix stays gated (it mutates the
+	// host stack). BOTH are Windows host-OS features — on any other host OS
+	// the root PersistentPreRunE refuses them with exit 3 (platform) before
+	// the verb body runs.
 	diag := hostOSWindows(gateFree(&cobra.Command{
 		Use:   "diag",
 		Short: "dump the host egress stack state (vNIC, NAT, routes, adapters)",
@@ -343,12 +342,11 @@ shows the vNIC IP or NAT drifted. Elevation is required.`,
 	return c
 }
 
-// verbHostNATFix runs the host egress-stack repair (§15 `asb host natfix`):
+// verbHostNATFix runs the host egress-stack repair (`asb host natfix`):
 // re-assert the static vNIC IP after host churn, remove colliding NetNats,
 // re-bind the NAT prefix. Elevated (NetNat/Set-NetIPAddress need it) — the
-// same surface `asb host diag` reads. This used to run on every `asb run`
-// (moved out 2026-10-09: a host-churn repair is not a per-run hot-path step);
-// create still reconciles at the §10 network step.
+// same surface `asb host diag` reads. A host-churn repair is not a per-run
+// hot-path step; create still reconciles at its network step.
 func verbHostNATFix(cmd *cobra.Command) int {
 	c := env.Console
 	err := c.Task("Repairing host egress stack (vNIC IP, NAT, prefix)", func(t *cli.TaskHandle) error {

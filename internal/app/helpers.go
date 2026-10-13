@@ -55,7 +55,7 @@ func loadCAFromDisk(dir string) (*gateway.CA, error) {
 	return &gateway.CA{CertDER: block.Bytes, CertPEM: string(cRaw)}, nil
 }
 
-// loadGitIdentity reads ~/.asb/git-identity.json (§10 preflight 5).
+// loadGitIdentity reads ~/.asb/git-identity.json.
 func loadGitIdentity(stateRoot string) (*state.GitIdentity, error) {
 	raw, err := os.ReadFile(filepath.Join(stateRoot, "git-identity.json"))
 	if err != nil {
@@ -124,10 +124,10 @@ type vmfactoryAlias struct{ env *Env }
 
 // sandboxBuildInfoHash reads the SANDBOX content hash from build-info (the
 // value `vm build` maintains; the clone-time refresh.templateImageHash stamp
-// comes from the same computation). The previous re-render approach was
-// broken: without HostPubkey, Render left the pubkey token unresolved and
-// errored, TemplateHashes silently skipped the key, and the advisory was
-// unreachable (§11 step 7; found by the lifecycle E2E).
+// comes from the same computation). A re-render of the template body is NOT
+// usable for this gate: without HostPubkey, Render leaves the pubkey token
+// unresolved and errors, and TemplateHashes silently skips the key — read
+// the recorded build hash instead.
 func sandboxBuildInfoHash(env *Env) (string, error) {
 	bi, err := state.NewBuildInfoStore(env.StateRoot).Load()
 	if err != nil {
@@ -155,7 +155,7 @@ func SaveGitIdentity(stateRoot string, id *state.GitIdentity) error {
 	return saveGitIdentity(stateRoot, id)
 }
 
-// DriftAdvisories surfaces the §11 drift warnings for status/start.
+// DriftAdvisories surfaces the drift warnings for status/start.
 func DriftAdvisories(ctx context.Context, env *Env, st *state.State) []string {
 	r := &RunFlow{Env: env, Console: nopConsole()}
 	// reuse the drift path via a warn collector
@@ -184,17 +184,16 @@ func sprintf(format string, args ...any) string {
 
 // vmSSHTarget resolves the SSH dial target: the provider-reported mgmt
 // IPv4 (the provider's DNS-suffix name does not register for seedless
-// clones, §04). The mgmt NIC on the Default Switch is the only
+// clones). The mgmt NIC on the Default Switch is the only
 // HOST-reachable path — the state-recorded VMRef.IP is the PRIVNET address
 // 10.42.N.10, which the host cannot route and which is never a valid dial
-// target. A resolution miss therefore ERRORS: the old privnet fallback
-// turned a resolution failure into a silent ~75 s connect timeout
-// (2026-10-09 stop/start incident — the guest KVP daemon was dead, every
-// dial went to 10.42.3.10 and timed out). The vmsnapshot.go counterpart
+// target. A resolution miss therefore ERRORS: a privnet fallback would
+// turn a resolution failure into a silent ~75 s connect timeout (the
+// privnet address is unroutable from the host). The vmsnapshot.go counterpart
 // (VMSSHTargetWith) carries the same contract. The stateIP parameter is
 // retained for call-shape compatibility and deliberately unused.
 func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
-	_ = stateIP // privnet fallback REMOVED — see the doc comment
+	_ = stateIP // no privnet fallback — see the doc comment
 	svc := env.VMRuntime()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -216,7 +215,7 @@ func VMSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	return VMSSHTargetWith(snap, env, vmName, stateIP)
 }
 
-// appSnapshot builds a one-VM snapshot (hot-path entry; §23 spawn budget).
+// appSnapshot builds a one-VM snapshot (hot-path entry; spawn budget).
 func appSnapshot(env *Env, vmName string) *VMSnapshot {
 	return NewVMSnapshot(context.Background(), env.VMRuntime(), vmName)
 }

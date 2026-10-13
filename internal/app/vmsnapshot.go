@@ -1,4 +1,4 @@
-// Hot-path VM snapshot cache (§15/§23 2026-10-09): ONE VM-runtime query per
+// Hot-path VM snapshot cache: ONE VM-runtime query per
 // verb entry, shared by every dialer in the invocation.
 package app
 
@@ -12,8 +12,8 @@ import (
 )
 
 // VMSnapshot is the invocation-scoped VM facts cache. Hot paths (run, shell,
-// exec, sync, stop) dial guests repeatedly; every dial used to re-resolve the
-// mgmt IP through its own pwsh spawn (≈3 s) and state checks were separate
+// exec, sync, stop) dial guests repeatedly; a per-dial re-resolve would cost
+// its own pwsh spawn (≈3 s) per mgmt-IP lookup plus separate state-check
 // spawns. A snapshot takes ONE pwsh spawn for BOTH VMs
 // (state + IP together) and serves every later lookup from memory for the
 // rest of the invocation. Complexity stays where it belongs (create — whose
@@ -24,7 +24,7 @@ import (
 // re-snapshots only when the flow needs post-start facts (the resolver falls
 // back to a live query for an IP the snapshot lacks: a stopped VM reports no
 // adapter IP until it boots, so a start-then-dial flow must re-resolve; that
-// fallback costs the old one-spawn path exactly when it is genuinely needed).
+// fallback costs one spawn exactly when it is genuinely needed).
 type VMSnapshot struct {
 	svc    virt.Provider
 	mu     sync.RWMutex
@@ -38,7 +38,7 @@ type VMSnapshot struct {
 func NewVMSnapshot(ctx context.Context, svc virt.Provider, names ...string) *VMSnapshot {
 	s := &VMSnapshot{svc: svc, byName: map[string]virt.VMInfo{}}
 	if info, err := svc.SnapshotVMs(ctx, names); err == nil {
-		// Negative-cache empty IPs ONLY for non-Running VMs (audit fix): a
+		// Negative-cache empty IPs ONLY for non-Running VMs: a
 		// stopped/off VM will not grow an adapter IP mid-verb, so re-querying
 		// it is pure spawn waste (the status-on-stopped-gateway pathology).
 		// A RUNNING VM with an empty IP is booting/KVP-lagging - the next
@@ -89,8 +89,8 @@ func (s *VMSnapshot) State(ctx context.Context, name string) (virt.VMState, erro
 // A MISSED ip (query succeeded but the adapter reports none - e.g. a stopped
 // VM, or a dead guest KVP daemon) is negative-cached for the invocation too:
 // a stopped/offline VM will not start reporting mid-verb, and without this
-// every GuestAdapter.connect retry re-spawns the query (status on a stopped
-// gateway used to burn ~21 pwsh spawns before rendering; audit fix).
+// every GuestAdapter.connect retry would re-spawn the query (a status on a
+// stopped gateway would burn ~21 pwsh spawns before rendering).
 func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 	s.mu.RLock()
 	info, ok := s.byName[name]
@@ -112,7 +112,7 @@ func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 	// Empty IP on a live query: negative-cache only when the LIVE-QUERIED
 	// state is confirmed non-Running (same rule as the batch snapshot above).
 	// The verdict is taken BEFORE the entry is written — see
-	// noteEmptyIPVerdict (audit fix 2026-10-10).
+	// noteEmptyIPVerdict.
 	if ip == "" {
 		s.noteEmptyIPVerdict(ctx, name)
 		return "", errNoCachedIP(name)
@@ -130,7 +130,7 @@ func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 // EMPTY IP (query succeeded, adapter reported none): IPChecked is set ONLY
 // when the fresh state (State() live-queries and caches) is confirmed
 // non-Running. A Running VM with no IP yet is booting/KVP-lagging and must
-// stay re-queryable (the start-then-dial contract, §04); a FAILED state
+// stay re-queryable (the start-then-dial contract); a FAILED state
 // query also stays re-queryable (transient runner failure — same policy as
 // the IP query itself). The verdict runs BEFORE the entry is written:
 // State() returns the cached state whenever Found is set, so writing
@@ -192,12 +192,12 @@ func (s *VMSnapshot) ResolveIP() func(string) (string, error) {
 // VMSSHTargetWith resolves the SSH dial target through the snapshot (cache
 // hit = zero spawns). NO fallback to the state IP when the snapshot/live KVP
 // query fails: the state-recorded IP is the PRIVNET address (10.42.N.10,
-// host-unroutable) — falling back dial-by-timeout hides a dead guest KVP
-// daemon behind a ~75 s silent hang (2026-10-09 stop/start incident). The
+// host-unroutable) — dial-by-timeout would hide a dead guest KVP
+// daemon behind a ~75 s silent hang. The
 // stateIP parameter is retained for call-shape compatibility and deliberately
 // unused.
 func VMSSHTargetWith(snap *VMSnapshot, env *Env, vmName, stateIP string) (string, error) {
-	_ = stateIP // privnet fallback REMOVED — see the doc comment
+	_ = stateIP // no privnet fallback — see the doc comment
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ip, err := snap.IP(ctx, vmName)
@@ -216,7 +216,7 @@ func snapshotFor(ctx context.Context, env *Env, st *state.State) *VMSnapshot {
 
 // ensureSnapshot returns snap, or a one-VM snapshot for the sandbox when nil
 // (callers outside the run flow — e.g. the launch verb — pay one spawn, not
-// the legacy per-call Get-VMNetworkAdapter query).
+// a per-call Get-VMNetworkAdapter query).
 func ensureSnapshot(env *Env, st *state.State, snap *VMSnapshot) *VMSnapshot {
 	if snap != nil {
 		return snap

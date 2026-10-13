@@ -1,6 +1,6 @@
 package cli
 
-// Table rendering (§cli): lipgloss/v2 table on a color tty; the plain path
+// Table rendering: lipgloss/v2 table on a color tty; the plain path
 // keeps the exact printf column layout pipes/e2e already see.
 
 import (

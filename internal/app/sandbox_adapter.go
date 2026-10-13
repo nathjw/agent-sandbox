@@ -37,17 +37,17 @@ func (s *SandboxAdapter) Configurator() *sandbox.Configurator {
 	return &sandbox.Configurator{GatewayIP: s.GatewayIP, Guest: adapterPusher{g: s.Guest}}
 }
 
-// PushProxyEnvFiles (§08).
+// PushProxyEnvFiles applies the sandbox proxy env configuration.
 func (s *SandboxAdapter) PushProxyEnvFiles(ctx context.Context) error {
 	return s.Configurator().Apply(ctx)
 }
 
-// PushCAAndTrust (§08/§gateway).
+// PushCAAndTrust pushes the CA cert and adds host trust.
 func (s *SandboxAdapter) PushCAAndTrust(ctx context.Context) error {
 	return s.Configurator().ApplyCATrust(ctx, s.CertPEM)
 }
 
-// ApplyGitIdentity applies git config as agent (§10 bootstrap: POSIX
+// ApplyGitIdentity applies git config as agent (POSIX
 // single-quoted values, never unescaped).
 func (s *SandboxAdapter) ApplyGitIdentity(ctx context.Context, name, email string) error {
 	body := fmt.Sprintf("git config --global user.name %s && git config --global user.email %s",
@@ -64,12 +64,12 @@ func (s *SandboxAdapter) ApplyGitIdentity(ctx context.Context, name, email strin
 	return nil
 }
 
-// PrepDisks (§08).
+// PrepDisks prepares the guest disks.
 func (s *SandboxAdapter) PrepDisks(ctx context.Context) error {
 	return s.Configurator().PrepDisks(ctx)
 }
 
-// EnsureWorkspaceDir (§10): the empty-workspace creator (the repo path gets
+// EnsureWorkspaceDir: the empty-workspace creator (the repo path gets
 // its dir from the bundle clone; without a repo nothing else mkdirs it).
 func (s *SandboxAdapter) EnsureWorkspaceDir(ctx context.Context, inVmPath string) error {
 	return s.Configurator().EnsureWorkspaceDir(ctx, inVmPath)

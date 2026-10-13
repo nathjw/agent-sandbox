@@ -1,4 +1,4 @@
-// Verb: new (§10 create pipeline) + shared wiring.
+// Verb: new (create pipeline) + shared wiring.
 package main
 
 import (
@@ -27,7 +27,7 @@ import (
 func verbNew(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	f := cmd.Flags()
-	// §10: --profile and --agent REQUIRED (exit 2) — with the available
+	// --profile and --agent REQUIRED (exit 2) — with the available
 	// sets named in the error (discoverability).
 	profileName, _ := f.GetString("profile")
 	agentName, _ := f.GetString("agent")
@@ -38,7 +38,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 			strings.Join(avail, ", "), strings.Join(agentAvail, ", "))
 		return cli.ExitUsage
 	}
-	// id resolution + elevation + platform (§10 preflight 1-2)
+	// id resolution + elevation + platform (preflight 1-2)
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitPlatform
@@ -62,7 +62,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	// templates step pre-work: build-if-changed (elevated; §10 step templates)
+	// templates step pre-work: build-if-changed (elevated)
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
 	if err := ensureTemplates(ctxOf(), factory, env); err != nil {
@@ -78,7 +78,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	disk, _ := f.GetString("disk")
 	wsd, _ := f.GetString("workspace-disk")
 	// the create pipeline rides the task TUI on a tty (spinner + live
-	// [step-id] lines); pipes keep the plain step lines (§10 output).
+	// [step-id] lines); pipes keep the plain step lines.
 	var st *state.State
 	err = c.Task(fmt.Sprintf("Creating sandbox '%s'", id), func(t *cli.TaskHandle) error {
 		st, err = orch.Run(ctxOf(), &app.CreateInput{
@@ -102,7 +102,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-// ensureTemplates runs the template build-if-changed (§vm-factory) under the
+// ensureTemplates runs the template build-if-changed under the
 // task TUI (spinner + progress for download/convert; plain lines otherwise),
 // with the live guest channel wired for the ssh-wait/cloud-init/finalize
 // sequence. Status lines route through Console.Info → the active task.
@@ -116,7 +116,7 @@ func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.E
 // runTemplateTask wraps a vmfactory build in the cli task UI. The builder's
 // Status func (wired to Console.Info in newFactory) lands in the task view:
 // percent lines drive the progress bar, everything else becomes a status
-// line. Non-tty contexts print the same plain lines as before.
+// line. Non-tty contexts print the same plain lines as the TTY path.
 func runTemplateTask(env *app.Env, fn func() (map[string]string, error)) (map[string]string, error) {
 	var hashes map[string]string
 	err := env.Console.Task("Preparing template images", func(t *cli.TaskHandle) error {
@@ -128,7 +128,7 @@ func runTemplateTask(env *app.Env, fn func() (map[string]string, error)) (map[st
 }
 
 // newFactory builds the vmfactory builder against this env's VM runtime
-// provider (plan §P2: cmd passes env.VMRuntime(); no concrete backend type
+// provider (cmd passes env.VMRuntime(); no concrete backend type
 // crosses here).
 func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	paths, _ := guest.EnsureHostKey(env.StateRoot)
@@ -156,7 +156,7 @@ func baseVhdxPath(env *app.Env) string {
 
 func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }
 
-// hostPathOf returns the cwd as a git repo dir when it is one (§12 implicit
+// hostPathOf returns the cwd as a git repo dir when it is one (implicit
 // source); nil otherwise.
 func hostPathOf() *string {
 	cwd, err := os.Getwd()
@@ -169,7 +169,7 @@ func hostPathOf() *string {
 	return nil
 }
 
-// resolveGitIdentity (§10 preflight 5): persisted → host git config →
+// resolveGitIdentity: persisted → host git config →
 // INTERACTIVE prompt on a TTY (persisted after answer) → generic fallback in
 // non-tty contexts (e2e/CI create proceeds; the operator can persist
 // ~/.asb/git-identity.json and a warm run re-applies).
@@ -192,8 +192,8 @@ func resolveGitIdentity(env *app.Env, hostPath *string, c *cli.Console) state.Gi
 	return state.GitIdentity{Name: "asb", Email: "asb@agent-sbx.local"}
 }
 
-// promptGitIdentity reads name + email from the TTY (§10 preflight 5:
-// "interactive prompt (persisted after answer)"). ok=false when stdin is not
+// promptGitIdentity reads name + email from the TTY (persisted after
+// answer). ok=false when stdin is not
 // a character device (piped/e2e) — the caller falls back.
 func promptGitIdentity() (name, email string, ok bool) {
 	fi, err := os.Stdin.Stat()
@@ -237,7 +237,7 @@ func loadKey(env *app.Env) []byte {
 	return raw
 }
 
-// printBanner renders the create completion banner (§23 exact layout on
+// printBanner renders the create completion banner (exact layout on
 // plain output; lipgloss panel on a color tty).
 func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath string) {
 	if st == nil || st.VMS == nil {
@@ -277,8 +277,8 @@ func wsAgent(ws *state.Workspace, fallback string) string {
 
 // ctxOf returns the invocation context: Ctrl-C (SIGINT/SIGTERM) cancels it,
 // so in-flight pwsh spawns and guest execs unwind instead of running to
-// completion detached (audit fix: verbs used to ride context.Background(),
-// making an interrupted `asb new`/`sync` keep mutating the guest).
+// completion detached (a context.Background() ride would let an interrupted
+// `asb new`/`sync` keep mutating the guest).
 // signalCtx is armed once by root PersistentPreRunE (armSignals); before
 // that (tests, meta commands) it stays a plain Background context.
 func ctxOf() context.Context {

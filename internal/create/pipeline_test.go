@@ -10,7 +10,7 @@ import (
 	"asb/internal/network"
 )
 
-// Fake deps recording calls (order + content assertions, §22 tier 1).
+// Fake deps recording calls (order + content assertions, tier 1).
 type fakeDeps struct {
 	calls        []string
 	fail         map[string]error // step id → error injected at the dep layer
@@ -22,7 +22,7 @@ func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
 type fakeHyperv struct{ f *fakeDeps }
 
 func (h *fakeHyperv) EnsureNetwork(ctx context.Context, a, b, c, d string) error {
-	h.f.log("ensure-network:" + d) // $4 EgressCidr (F-33: must be 192.168.64.0/24)
+	h.f.log("ensure-network:" + d) // $4 EgressCidr (must be 192.168.64.0/24)
 	return nil
 }
 func (h *fakeHyperv) ReconcileHostNAT(ctx context.Context, a, b, c string) error {
@@ -186,7 +186,7 @@ func newTestContext(f *fakeDeps) (*Context, *fakeStore) {
 	}, nil
 }
 
-// Step order + per-step checkpoints (§10 run order).
+// Step order + per-step checkpoints.
 func TestPipelineOrder(t *testing.T) {
 	f := &fakeDeps{}
 	c, _ := newTestContext(f)
@@ -195,7 +195,7 @@ func TestPipelineOrder(t *testing.T) {
 	if err := p.Run(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
-	// §10 order
+	// run order
 	want := []string{
 		"ensure-network:192.168.64.0/24", "reconcile-nat:192.168.64.0/24", "clone-gw", "clone-sbx",
 		"gw-exec", "gw-push:/etc/netplan/01-private-nic.yaml", "gw-push:/etc/netplan/10-egress-nic.yaml",
@@ -229,7 +229,7 @@ func TestPipelineOrder(t *testing.T) {
 	}
 }
 
-// firewall comes AFTER bootstrap/workspace content (§10 ordering note).
+// firewall comes AFTER bootstrap/workspace content (ordering note).
 func TestFirewallAfterBootstrap(t *testing.T) {
 	f := &fakeDeps{}
 	c, _ := newTestContext(f)
@@ -302,8 +302,8 @@ func TestNewConsolePassword(t *testing.T) {
 	}
 }
 
-// Netplan bodies byte-exact through the pipeline helpers (§04).
-// F-6: the pipeline's netplan bodies are BYTE-IDENTICAL to internal/network's
+// Netplan bodies byte-exact through the pipeline helpers: the pipeline's
+// netplan bodies are BYTE-IDENTICAL to internal/network's
 // canonical renderers (the delegates must never drift).
 func TestPipelineNetplanDelegatesByteExact(t *testing.T) {
 	c, _ := newTestContext(&fakeDeps{})
@@ -325,7 +325,7 @@ func TestPipelineNetplanDelegatesByteExact(t *testing.T) {
 	}
 }
 
-// F-30: the masquerade script must receive the colon-lowercase MAC (the
+// The masquerade script must receive the colon-lowercase MAC (the
 // script matches $1 against /sys/class/net/*/address; the raw Hyper-V
 // 12-hex form never matched → the step silently no-opped) and a nonzero
 // script exit must FAIL the create step (the exit code was discarded before).

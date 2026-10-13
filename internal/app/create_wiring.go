@@ -21,8 +21,8 @@ import (
 // ---- adapters between app and the create package's interfaces ----
 
 // stateStoreAdapter maps state.Store to create.StateStore, owning the live
-// *state.State: checkpoints serialize the current record (first save has no
-// prior file, §10 early checkpoint after `ca`).
+// *state.State: checkpoints serialize the current record (the first save has
+// no prior file — the early checkpoint after `ca`).
 type stateStoreAdapter struct {
 	store *state.Store
 	live  *state.State
@@ -41,7 +41,7 @@ func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
 	if r != nil {
 		a.live.Status = r.Status
 		if r.SandboxTemplateHash != "" {
-			// §10: refresh.templateImageHash = the sandbox template content
+			// refresh.templateImageHash = the sandbox template content
 			// hash at clone time (warm-run drift gate)
 			a.live.Refresh.TemplateImageHash = r.SandboxTemplateHash
 		}
@@ -57,9 +57,8 @@ type createHyperv struct {
 }
 
 func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr string) error {
-	// The NAT-network name is NOT in the plan (P1): it was the constant
-	// "asb-egress-nat" at every call site and is now provider-owned
-	// (hyperv.natNetworkName) — the plan carries only names/IPs/ports.
+	// The NAT-network name is NOT an argument: it is provider-owned
+	// (hyperv.natNetworkName) — the interface carries only names/IPs/ports.
 	return h.o.hyperv.EnsureNetwork(ctx, virt.NetworkPlan{
 		PrivateNetwork: privateSw,
 		EgressNetwork:  egressSw,
@@ -80,7 +79,7 @@ func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
 	return h.o.hyperv.ApplyEgressPolicy(ctx, h.egressSpec(ports))
 }
 
-// egressSpec builds the §3.3 contract input from the clone context. The
+// egressSpec builds the egress contract input from the clone context. The
 // gateway's EGRESS IP rides GatewayEgressIP (network.EgressIP of the
 // allocated CIDR octet - the same constant the egress netplan push renders):
 // the libvirt backend pins clean-traffic to it; Hyper-V ignores the field.
@@ -98,8 +97,8 @@ func (h *createHyperv) egressSpec(ports []int) virt.EgressSpec {
 	}
 }
 func (h *createHyperv) WaitVMRunning(ctx context.Context, vm string) error {
-	// §10 step clone: "wait Running" — state-gated (F-38: an idempotent rerun
-	// re-ran Start-VM on a LIVE clone instead of waiting on its state).
+	// step clone: "wait Running" — state-gated (an idempotent rerun
+	// must not re-run Start-VM on a LIVE clone; wait on its state instead).
 	if state, err := h.o.hyperv.GetVMState(ctx, vm); err == nil && state == virt.StateRunning {
 		return nil
 	}
@@ -137,7 +136,7 @@ func c2(o *CreateOrchestrator, names create.VMNames, octet int, sizing vmfactory
 	}
 }
 
-// cloneSandbox clones + starts the sandbox VM (§vm-factory clone; sandbox
+// cloneSandbox clones + starts the sandbox VM (sandbox
 // attaches the workspace VHDX).
 func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	if cx == nil || cx.o == nil || cx.o.Env == nil || cx.o.factory == nil {
@@ -152,8 +151,8 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux
-	// (linux-kvm plan §4), the sandbox dir itself on Windows (DiskRoot ==
+	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux,
+	// the sandbox dir itself on Windows (DiskRoot ==
 	// StateRoot there — ResolveEnv declares both).
 	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "sandbox.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
@@ -192,7 +191,7 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "gateway.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	// a prior interrupted create may have left a clone VHDX for a DIFFERENT
-	// VM suffix; the fresh-suffix name owns the path now (§10 idempotent rerun)
+	// VM suffix; the fresh-suffix name owns the path now (idempotent rerun)
 	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
 	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateGatewayMemoryBytes), int64(vmfactory.TemplateGatewayCPUs)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
@@ -221,7 +220,7 @@ func (o *CreateOrchestrator) agentDeps(in *CreateInput) create.AgentDeps {
 	return o.agentDepsVal
 }
 
-// allocateOctet scans existing sandbox states (§10 step network; §03
+// allocateOctet scans existing sandbox states (step network;
 // concurrency note: serialize via "don't run two creates" in v1).
 func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 	ids, err := o.Env.ListSandboxIDs()
@@ -240,12 +239,12 @@ func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 		used = append(used, st.VMS.CIDROctet)
 	}
 	if o.adoptingOctet >= 0 {
-		return o.adoptingOctet, nil // adoption keeps its octet (§10 preflight 9)
+		return o.adoptingOctet, nil // adoption keeps its octet (preflight 9)
 	}
 	return network.AllocateOctet(used)
 }
 
-// mergedSecrets computes the merged binding set + canonical hash (§14).
+// mergedSecrets computes the merged binding set + canonical hash.
 func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, sandboxIP string) ([]create.SecretBindingSource, string, error) {
 	store := secrets.NewStore(o.Env.StateRoot)
 	globalList, _ := store.List(secrets.GlobalScope)
@@ -258,11 +257,10 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 	values := map[string]string{}
 	var src []create.SecretBindingSource
 	for _, b := range filtered {
-		// sandbox-scope value FIRST, global fallback (§14: per-sandbox
+		// sandbox-scope value FIRST, global fallback (per-sandbox
 		// bindings override global on the triple — the merged BINDING already
 		// prefers sandbox; the VALUE lookup must match, or a per-sandbox
-		// override of a globally-known logical name renders the global value
-		// (F-7)).
+		// override of a globally-known logical name renders the global value).
 		sec, err := store.Get(in.ID, b.LogicalName)
 		if err != nil {
 			return nil, "", err
@@ -278,7 +276,7 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 		if !missing {
 			v = sec.Reveal()
 		}
-		// omit the key for a MISSING value (M8): SecretCanonicalHash renders
+		// omit the key for a MISSING value: SecretCanonicalHash renders
 		// the "<missing>" marker for absent keys, and the warm path
 		// (RunFlow.mergedSecrets) uses this same omit convention — the two
 		// hash forms must be byte-identical, or every fresh create pays one
@@ -297,7 +295,7 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 	return src, hash, nil
 }
 
-// consolePassword reuses the persisted one on adopt (§10 post-pipeline).
+// consolePassword reuses the persisted one on adopt (applied post-pipeline).
 func (o *CreateOrchestrator) consolePassword(adopted *state.State) string {
 	if adopted != nil && adopted.Config.ConsolePassword != "" {
 		return adopted.Config.ConsolePassword
@@ -314,9 +312,9 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 	octet int, sizing vmfactory.Sizing, ca *gateway.CA, consolePassword string) *state.State {
 	now := time.Now().UTC().Truncate(time.Second)
 	if adopted != nil {
-		// PRESERVE config/workspaces/workspaceDisk/security; replace vms (§10 pf 9).
+		// PRESERVE config/workspaces/workspaceDisk/security; replace vms (pf 9).
 		// EXPLICIT sizing flags override the persisted config on adopt too
-		// (§21: "explicit flags override" is not adoption-conditional).
+		// ("explicit flags override" is not adoption-conditional).
 		if in.CPUsFlag > 0 || in.MemoryFlag != "" || in.DiskFlag != "" || in.WorkspaceDiskFlag != "" {
 			adopted.Config.Sizing.CPUs = sizing.CPUs
 			adopted.Config.Sizing.MemoryBytes = sizing.MemoryBytes
@@ -324,7 +322,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			adopted.Config.Sizing.WorkspaceDiskBytes = sizing.WorkspaceDiskBytes
 		}
 		// the workspace-disk record must exist for delete --delete-disk + list
-		// (§10 clone step stamps it; older adopted states may lack it)
+		// (the clone step stamps it; older adopted states may lack it)
 		if adopted.WorkspaceDisk == nil {
 			adopted.WorkspaceDisk = &state.WorkspaceDisk{
 				Path:      o.Env.WorkspaceVHDX(in.ID),
@@ -379,11 +377,11 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			CAFingerprint:  ca.Fingerprint(),
 			CAMaterialHash: ca.MaterialHash(),
 		},
-		// §10 step network/bootstrap stamps: the warm-run pre-check (§11 2.5)
-		// compares the profile-resolved set against this baseline — an empty
-		// stamp made every first `vm run` see a delta (F-18); the identity
-		// hash gates the warm-run git-identity re-push (F-20: an empty stamp
-		// forced the re-apply on first run).
+		// network/bootstrap stamps: the warm-run pre-check
+		// compares the profile-resolved set against this baseline (an empty
+		// stamp would make every first `vm run` see a delta); the identity
+		// hash gates the warm-run git-identity re-push (an empty stamp
+		// would force the re-apply on first run).
 		HostServices: hostServicesSnapshot(in.Profile.HostServices),
 		Workspaces: []state.Workspace{{
 			Name:      "default",
@@ -394,18 +392,17 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		}},
 	}
 	if in.Profile.InjectGitCredentials && in.GitIdentity.Name != "" {
-		// §10 step bootstrap: stamp the identity hash the warm-run gate
-		// compares (the step itself applies the config; an empty stamp made
-		// the first `vm run` re-apply unconditionally — F-20)
+		// step bootstrap: stamp the identity hash the warm-run gate
+		// compares (the step itself applies the config; an empty stamp would
+		// make the first `vm run` re-apply unconditionally)
 		st.Refresh.GitIdentityHash = state.GitIdentityHash(in.GitIdentity.Name, in.GitIdentity.Email)
 	}
 	return st
 }
 
 // hostServicesSnapshot maps the profile's services to the state snapshot
-// shape (§10 step network: stamp the hostServices baseline the §11 step 2.5
-// pre-check compares; an empty stamp made every first `vm run` see a delta —
-// F-18).
+// shape (the hostServices baseline the warm-run pre-check
+// compares; an empty stamp would make every first `vm run` see a delta).
 func hostServicesSnapshot(refs []config.HostService) []state.HostService {
 	out := make([]state.HostService, 0, len(refs))
 	for _, r := range refs {

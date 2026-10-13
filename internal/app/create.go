@@ -17,7 +17,7 @@ import (
 	"asb/internal/vmfactory"
 )
 
-// CreateOrchestrator runs the concrete vm new pipeline (§10).
+// CreateOrchestrator runs the concrete vm new pipeline.
 type CreateOrchestrator struct {
 	Env      *Env
 	Hyperv   virt.Provider
@@ -70,7 +70,7 @@ type CreateInput struct {
 	GitIdentity       create.GitIdentity
 }
 
-// PreFlight implements §10 preflight: guards 7/8/9 + adoption decision.
+// PreFlight implements the create preflight: guards 7/8/9 + adoption decision.
 // Returns (adoptedState, freshSuffix, sizing, error).
 func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*state.State, string, vmfactory.Sizing, error) {
 	st, err := o.loadState(in.ID)
@@ -82,7 +82,7 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
 		return nil, suffix, sizing, err
 	}
-	// state exists: refuse when LIVE VMs (§10 preflight 8); adopt otherwise (9)
+	// state exists: refuse when LIVE VMs (preflight 8); adopt otherwise (9)
 	live := false
 	if st.VMS != nil {
 		for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
@@ -97,11 +97,10 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 			"sandbox '%s' exists — run 'asb delete %s' first", in.ID, in.ID)
 	}
 	// ADOPT: preserve config/workspaces/workspaceDisk/security; replace vms
-	// (§10 preflight 9: the octet/IPs RIDE ALONG — stamp the adopted octet so
-	// allocateOctet returns it; the stamp used to live only in newState
-	// (post-allocation), making the adopt branch unreachable and adoption
-	// silently renumbering the pair when another sandbox had taken the
-	// lowest-free octet in between — F-9).
+	// (preflight 9: the octet/IPs RIDE ALONG — stamp the adopted octet so
+	// allocateOctet returns it; stamping only after allocation would silently
+	// renumber the pair when another sandbox had taken the
+	// lowest-free octet in between).
 	if st.VMS != nil && st.VMS.CIDROctet > 0 {
 		o.adoptingOctet = st.VMS.CIDROctet
 	}
@@ -125,14 +124,14 @@ func (o *CreateOrchestrator) loadState(id string) (*state.State, error) {
 	return store.Load()
 }
 
-// Run executes the whole create flow (preflight + pipeline + tail, §10).
+// Run executes the whole create flow (preflight + pipeline + tail).
 func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.State, error) {
 	adopted, suffix, sizing, err := o.PreFlight(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	// names (§10 preflight 3). PrivateSw renders through the resolved
-	// provider itself (virt.Provider.PrivateNetworkName — T5b: the
+	// names (preflight 3). PrivateSw renders through the resolved
+	// provider itself (virt.Provider.PrivateNetworkName — the
 	// per-backend vocabulary lives on the backends; app holds none). Every
 	// consumer (NICs[1], EnsureNetwork plan, GetNicMAC, the state record,
 	// teardown) flows from this one construction.
@@ -142,30 +141,30 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		PrivateSw: o.Hyperv.PrivateNetworkName(in.ID),
 		EgressSw:  "asb-egress",
 	}
-	// octet allocation (§10 step network; scan existing states)
+	// octet allocation (step network; scan existing states)
 	octet, err := o.allocateOctet(in.ID)
 	if err != nil {
 		return nil, err
 	}
-	// host IP (egress static; §constants 192.168.64.1)
+	// host IP (egress static; 192.168.64.1)
 	hostIP := "192.168.64.1"
-	// CA (§10 step ca; generated up-front so the early checkpoint carries it)
+	// CA (step ca; generated up-front so the early checkpoint carries it)
 	ca, err := gateway.GenerateCA(in.ID)
 	if err != nil {
 		return nil, fmt.Errorf("generate CA: %w", err)
 	}
-	// console password (reuse on adopt; §10 post-pipeline)
+	// console password (reuse on adopt; applied post-pipeline)
 	consolePassword := o.consolePassword(adopted)
-	// persist the CA material to ~/.asb/ca/<id>/ (§gateway: create step `ca`,
+	// persist the CA material to ~/.asb/ca/<id>/ (create step `ca`,
 	// user-only ACL dir) — adoption reuses the on-disk material
 	if err := o.persistCA(in.ID, ca, adopted); err != nil {
 		return nil, err
 	}
-	// state record (grouped schema, §host-layout)
+	// state record (grouped schema)
 	st := o.newState(in, adopted, names, octet, sizing, ca, consolePassword)
 	store := state.NewStore(o.Env.SandboxDir(in.ID))
 
-	// effective allowlist + secret sources (§13/§14)
+	// effective allowlist + secret sources
 	entries, err := config.EffectiveAllowlist(in.Profile, gateway.HostServicesHostname)
 	if err != nil {
 		return nil, err
@@ -237,23 +236,23 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	pipeline := create.NewPipeline()
 	pipeline.Console = o.Console
 	if err := pipeline.Run(ctx, c); err != nil {
-		// catch-all → best-effort ProvisioningFailed write (§10). The save
-		// failure surfaces at --debug (audit fix: a lost ProvisioningFailed
-		// stamp made a failed create look Ready in a later state read).
+		// catch-all → best-effort ProvisioningFailed write. The save
+		// failure surfaces at --debug (a lost ProvisioningFailed
+		// stamp would make a failed create look Ready in a later state read).
 		st.Status = state.StatusProvisioningFailed
 		if err := store.Save(st); err != nil {
 			Logf("provisioning-failed state write failed (status may read stale): %v", err)
 		}
 		return nil, err
 	}
-	// Post-pipeline (§10): the console password is applied to BOTH VMs
+	// Post-pipeline: the console password is applied to BOTH VMs
 	// (staged /root/.asb-chpasswd → chpasswd, sshd key-only drop-in). Best-
 	// effort: a failed application warns but does not fail the create.
 	o.applyConsolePassword(ctx, st)
-	// stamp the §11 warm-refresh allowlist gate (the create push IS the first
+	// stamp the warm-refresh allowlist gate (the create push IS the first
 	// push, so the first `asb run` must not re-push identical bodies). Both
 	// rendered includes derive from the same entry set — one hash gates the
-	// lockstep pair. Re-render here (deterministic renderers, §gateway tests).
+	// lockstep pair. Re-render here (the renderers are deterministic).
 	if httpBody, rerr := gateway.RenderAllowlist(entries); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
@@ -264,7 +263,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 }
 
 // applyConsolePassword stages the 0600 chpasswd file on each VM and applies
-// it + the sshd key-only drop-in (§10 post-pipeline; never argv — the staged
+// it + the sshd key-only drop-in (post-pipeline; never argv — the staged
 // file is the contract; an echo-in-command broke the chain silently).
 func (o *CreateOrchestrator) applyConsolePassword(ctx context.Context, st *state.State) {
 	if st.VMS == nil || st.Config.ConsolePassword == "" {
@@ -295,7 +294,7 @@ func (o *CreateOrchestrator) warnf(format string, args ...any) {
 	}
 }
 
-// resolveVMIP resolves the management IPv4 via the provider (§04 KVP).
+// resolveVMIP resolves the management IPv4 via the provider (KVP).
 func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
 	if o.hyperv == nil {
 		return "", fmt.Errorf("vm runtime not wired")
@@ -304,8 +303,8 @@ func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
 }
 
 // persistCA writes asb-ca.crt + asb-ca.key (unencrypted PKCS#1) under
-// ~/.asb/ca/<id>/ (§gateway). On adoption the EXISTING material wins — the
-// recreate path keeps the same CA (state.security survives, §02).
+// ~/.asb/ca/<id>/. On adoption the EXISTING material wins — the
+// recreate path keeps the same CA (state.security survives).
 func (o *CreateOrchestrator) persistCA(id string, ca *gateway.CA, adopted *state.State) error {
 	dir := o.Env.CADir(id)
 	crtPath := filepath.Join(dir, "asb-ca.crt")

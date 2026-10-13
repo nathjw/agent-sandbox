@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// F-28: hostSnapshotCommit must embed an identity (author+committer env) so a
-// host without git config still produces the WIP snapshot commit — the old
-// silent "" snapshot surfaced much later as a misleading install-repo-bundle
+// hostSnapshotCommit must embed an identity (author+committer env) so a
+// host without git config still produces the WIP snapshot commit — a
+// silent "" snapshot would surface much later as a misleading install-repo-bundle
 // exit and blocked push AND create-from-repo. Verified through
 // exportHostBundle: a snapshot-less env now fails LOUDLY, and a
 // no-git-config host still snapshots.
@@ -41,8 +41,8 @@ func TestExportHostBundleSnapshotsWithoutGitConfig(t *testing.T) {
 	}
 }
 
-// exportHostBundle must FAIL LOUDLY when the snapshot commit fails (F-28: it
-// used to return snapshot="" and the failure surfaced later as a misleading
+// exportHostBundle must FAIL LOUDLY when the snapshot commit fails (a
+// silent snapshot="" would surface later as a misleading
 // guest install error). A repo with a broken HEAD (unborn branch) cannot
 // snapshot against -p HEAD.
 func TestExportHostBundleSnapshotFailureIsLoud(t *testing.T) {
@@ -59,7 +59,7 @@ func TestExportHostBundleSnapshotFailureIsLoud(t *testing.T) {
 	}
 }
 
-// F-27: the host pull replay must land the WIP UNSTAGED (mirroring the guest
+// The host pull replay must land the WIP UNSTAGED (mirroring the guest
 // cherry-pick -n + reset) — mods, deletions and untracked files all replay
 // with the working-tree/index parity the guest path produces.
 func TestInstallHostBundleReplayUnstaged(t *testing.T) {
@@ -125,7 +125,7 @@ func TestInstallHostBundleReplayUnstaged(t *testing.T) {
 	}
 }
 
-// §12 pull path: the export metadata is parsed from GUEST stdout and lands
+// Pull path: the export metadata is parsed from GUEST stdout and lands
 // in HOST git argv (checkout -B, restore --source) — implausible values are
 // rejected before any exec.
 func TestValidateGuestMeta(t *testing.T) {
@@ -175,8 +175,8 @@ func run(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// F-2 seam: inspectHostRepo (the host-side §12 inspect) — branch is the
-// CURRENT branch (the historical bug: a bare `git branch` call poisoned it
+// inspectHostRepo (the host-side inspect) — branch is the
+// CURRENT branch (a bare `git branch` call would poison it
 // with a branch list), head/origin/dirty reflect the worktree.
 func TestInspectHostRepo(t *testing.T) {
 	gitBin(t)

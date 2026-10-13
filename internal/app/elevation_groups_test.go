@@ -63,7 +63,7 @@ func TestIsLibvirtMemberToleratesLookupErrors(t *testing.T) {
 	}
 }
 
-// The group name constant is exactly what install.sh creates (plan §6) —
+// The group name constant is exactly what install.sh creates —
 // pinned so a rename cannot silently break the elevation grant.
 func TestLibvirtGroupName(t *testing.T) {
 	if libvirtGroupName != "libvirt" {

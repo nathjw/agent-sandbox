@@ -1,5 +1,5 @@
-// Workspace provision/delete (§12) + the agent config seed (§13): the
-// per-workspace state family. Split from verbs.go (was a 10-concern god file).
+// Workspace provision/delete + the agent config seed: the
+// per-workspace state family.
 package app
 
 import (
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// ---- workspace new / delete (§12 provision procedure) ----
+// ---- workspace new / delete (provision procedure) ----
 
 // WorkspaceNew provisions a workspace (mkdir + agent-home + implicit repo +
 // config seed; install+health deferred to the first vm run) and records it.
@@ -35,8 +35,8 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	}
 	inVmPath := "/data/workspace/" + name
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// mkdir workspace + agent-home (agent-home lives OUTSIDE the repo tree
-	// now: /data/.config/workspace/<name>/agent-home, §01/§13)
+	// mkdir workspace + agent-home (agent-home lives OUTSIDE the repo tree:
+	// /data/.config/workspace/<name>/agent-home)
 	agentHome := state.AgentHomeForWorkspacePath(inVmPath)
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-mkdir",
 		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s %s",
@@ -44,7 +44,7 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(agentHome))), 120*time.Second); err != nil {
 		return fmt.Errorf("workspace mkdir: %w", err)
 	}
-	// implicit repo source: cwd git repo → bundle-push into inVmPath (§12)
+	// implicit repo source: cwd git repo → bundle-push into inVmPath
 	if syncDeps := NewSyncDeps(env, st); syncDeps != nil {
 		if err := syncDeps.ProvisionWorkspaceRepo(ctx, inVmPath, hostPath); err != nil {
 			return err
@@ -54,12 +54,12 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	if err := appSeedAgentConfig(env, agent, agentHome, sb); err != nil {
 		return err
 	}
-	// stamp the seed hash (warm-run re-push gate, §11)
+	// stamp the seed hash (warm-run re-push gate)
 	_, cfgHash, err := agentConfigFiles(env, agent)
 	if err != nil {
 		return err
 	}
-	// record (§12 tuple; agentConfigHash gates the warm re-push)
+	// record (agentConfigHash gates the warm re-push)
 	now := time.Now().UTC().Truncate(time.Second)
 	st.Workspaces = append(st.Workspaces, state.Workspace{
 		Name: name, InVmPath: inVmPath, HostPath: hostPath, Agent: agent,
@@ -69,7 +69,7 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 }
 
 // WorkspaceDelete removes <inVmPath> incl. agent-home + the state record
-// (workspace VHDX untouched; §15).
+// (workspace VHDX untouched).
 func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
@@ -84,9 +84,9 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// agent-home lives OUTSIDE the repo tree (§01): remove BOTH the repo
-	// dir and the agent-home config dir (a plain rm of InVmPath no longer
-	// covers the config side).
+	// agent-home lives OUTSIDE the repo tree: remove BOTH the repo
+	// dir and the agent-home config dir (a plain rm of InVmPath does not
+	// cover the config side).
 	agentHome := ws.AgentHomePath()
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-rm",
 		fmt.Sprintf("sudo rm -rf %s %s",
@@ -135,7 +135,7 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 	return nil
 }
 
-// agentConfigFiles collects the host-side agent config seed (§13):
+// agentConfigFiles collects the host-side agent config seed:
 // <stateRoot>/agents/<agent>/config/* (top-level files only). The second
 // return is the canonical hash (state.AgentConfigHash; "" = empty seed).
 func agentConfigFiles(env *Env, agent string) (map[string][]byte, string, error) {
@@ -158,7 +158,7 @@ func collectConfigFiles(root, prefix string, files map[string][]byte) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) && prefix == "" {
-			return nil // empty config/ is legal (§23)
+			return nil // empty config/ is legal
 		}
 		return err
 	}

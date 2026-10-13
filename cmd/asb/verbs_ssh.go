@@ -1,4 +1,4 @@
-// Verbs: ssh / code / shell / exec (§15 interactive hand-offs) + shared helpers (ssh.exe locator, drive pickers, flagString).
+// Verbs: ssh / code / shell / exec (interactive hand-offs) + shared helpers (ssh.exe locator, drive pickers, flagString).
 package main
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---- asb ssh / code / shell / exec (§15) ----
+// ---- asb ssh / code / shell / exec ----
 
 func verbSSH(cmd *cobra.Command, args []string) int {
 	return verbInteractive(cmd, "ssh", args)
@@ -41,7 +41,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		wsName = "default"
 	}
 	// dash-aware id extraction: post-`--` args are forwarded command args
-	// (§15 exec), NEVER the sandbox id (F-21) — `asb exec -- ls` infers the
+	// (exec), NEVER the sandbox id — `asb exec -- ls` infers the
 	// id from the cwd basename.
 	idArg, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
 	id, err := resolveExistingID(env, idArg)
@@ -81,15 +81,14 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		fmt.Fprintln(c.Out, guest.SSHOneLiner(keyPath, st.VMS.Sandbox.Name, env.DNSDomain()))
 		return cli.ExitOK
 	case "code":
-		// ensure ssh block → launch code --remote ssh-remote+<alias> (§15)
+		// ensure ssh block → launch code --remote ssh-remote+<alias>
 		if err := guest.UpsertSSHBlock(sshConfigPath(), guest.RenderSSHBlock(alias, st.VMS.Sandbox.Name, keyPath, env.DNSDomain())); err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
 		// Presence + launch BOTH resolve from PATH (exec.LookPath): a
-		// per-user VS Code install lives outside Program Files and was
-		// previously rejected by a hardcoded os.Stat that the launch then
-		// contradicted.
+		// per-user VS Code install lives outside Program Files, so a
+		// hardcoded os.Stat would reject it while the launch would succeed.
 		if _, err := exec.LookPath("code"); err != nil {
 			c.WriteError("the VS Code CLI ('code') was not found on PATH")
 			return cli.ExitFailure
@@ -97,9 +96,9 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		c.Success("opening VS Code → ssh-remote+%s (%s)", alias, ws.InVmPath)
 		return runTTY("code", "--remote", "ssh-remote+"+alias, ws.InVmPath)
 	case "shell":
-		// ssh -t <target> direct login shell as agent (§15; no fallback).
+		// ssh -t <target> direct login shell as agent (no fallback).
 		// Seedless clones keep the template hostname — the provider's
-		// management DNS-suffix name does not register (§04); dial the
+		// management DNS-suffix name does not register; dial the
 		// resolved mgmt IP.
 		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
 		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
@@ -118,7 +117,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		return runSSHInteractiveTarget(keyPath, target, inner)
 	case "exec":
 		// captured exec as agent (shape 2); the command rides AFTER a literal
-		// `--` — `asb exec <id>` alone is a usage error (§15: exit 2)
+		// `--` — `asb exec <id>` alone is a usage error (exit 2)
 		if len(fwd) == 0 {
 			c.WriteError("asb exec requires a command after '--'")
 			return cli.ExitUsage
@@ -166,8 +165,8 @@ func sshInteractiveOpts() []string {
 
 func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	ssh := findSSH()
-	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (§05
-	// IdleSessionTimeout 3600) so an idle shell/run session never freezes,
+	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (the
+	// 3600 s idle-session timeout) so an idle shell/run session never freezes,
 	// and detects a dead VM within ~3 min.
 	args := append([]string{"-t", "-i", keyPath}, app.SSHInteractiveOpts()...)
 	cmd := execCmd(ssh, append(args, "agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))...)
@@ -198,7 +197,7 @@ func runTTY(name string, args ...string) int {
 	return cli.ExitOK
 }
 
-// findSSH / execCmd / jsonOut helpers (ssh.exe locator per §09).
+// findSSH / execCmd / jsonOut helpers (ssh.exe locator).
 func findSSH() string { return app.FindSSH() }
 
 func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }

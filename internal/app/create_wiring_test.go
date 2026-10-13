@@ -10,11 +10,11 @@ import (
 	"asb/internal/vmfactory"
 )
 
-// F-18/F-20: the fresh-create state record must stamp the §10 baseline the
-// warm-run gates compare — hostServices (the §11 step 2.5 pre-check compared
-// an empty snapshot → every first `vm run` saw a delta) and
-// refresh.gitIdentityHash (the gate treated "" as force-apply → the first
-// `vm run` re-applied git identity unconditionally). Adopt keeps the
+// The fresh-create state record must stamp the baselines the
+// warm-run gates compare — hostServices (an empty snapshot would make every
+// first `vm run` see a delta) and
+// refresh.gitIdentityHash (the gate treats "" as force-apply → the first
+// `vm run` re-applies git identity unconditionally). Adopt keeps the
 // persisted values (baseline compare, not reset).
 func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 	o := &CreateOrchestrator{Env: &Env{StateRoot: t.TempDir()}}
@@ -55,9 +55,9 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 	}
 }
 
-// F-4: the hostServices pre-check must return the EXPORTED *ElevationRequired
-// (the CLI type-asserts it for the pinned exit 5); the old unexported twin
-// made the assert always-false → exit 1.
+// The hostServices pre-check must return the EXPORTED *ElevationRequired
+// (the CLI type-asserts it for the pinned exit 5); an unexported twin would
+// make the assert always-false → exit 1.
 func TestHostServicesPreCheckReturnsExportedType(t *testing.T) {
 	err := error(&ElevationRequired{Remediation: "x"})
 	if _, ok := err.(*ElevationRequired); !ok {
@@ -68,10 +68,10 @@ func TestHostServicesPreCheckReturnsExportedType(t *testing.T) {
 	var _ *ElevationRequired = &ElevationRequired{}
 }
 
-// F-9: adoption must REUSE the adopted octet (§10 preflight 9: octet/IPs ride
-// along). The stamp used to happen only inside newState (post-allocation),
-// making the allocateOctet adopt branch unreachable — a sandbox created in
-// between silently renumbered the adopted pair.
+// Adoption must REUSE the adopted octet (preflight 9: octet/IPs ride
+// along). Stamping only inside newState (post-allocation) would leave the
+// allocateOctet adopt branch unreachable — a sandbox created in
+// between would silently renumber the adopted pair.
 func TestAdoptionStampsOctetBeforeAllocation(t *testing.T) {
 	root := t.TempDir()
 	o := &CreateOrchestrator{Env: &Env{StateRoot: root}, adoptingOctet: -1}

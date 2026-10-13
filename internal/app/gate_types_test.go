@@ -25,7 +25,7 @@ func (f fakeMeta) Origin() string  { return f.origin }
 
 var (
 	inSync = fakeMeta{gitRepo: true, branch: "main", head: "aaa", origin: "o"}
-	// §12 step 4: in-sync needs same branch+HEAD, NO SOURCE WIP, clean
+	// In-sync needs same branch+HEAD, NO SOURCE WIP, clean
 	// destination. Source WIP must block the no-op (real bug #9: the gate
 	// only checked the destination, so source-side uncommitted changes
 	// never transferred and "already in sync" fired wrongly).
@@ -63,7 +63,7 @@ func TestSyncGatesDirtyDestinationRefused(t *testing.T) {
 }
 
 func TestSyncGatesDivergenceRefused(t *testing.T) {
-	// §12 step 3: destination has commits the source lacks → refuse without
+	// Divergence: destination has commits the source lacks → refuse without
 	// --force (real gap: this gate was never implemented). Distinct heads:
 	// equal heads would be the in-sync case (ancestor ⇒ not diverged).
 	allow, _, reason := SyncGates(inSync, diverged, false, false, true)
@@ -160,13 +160,13 @@ func TestMergeBaseAncestor(t *testing.T) {
 	}
 }
 
-// §11 step 7 drift advisory: state.refresh.templateImageHash (clone-time
+// Drift advisory: state.refresh.templateImageHash (clone-time
 // stamp) must be compared against the SANDBOX build-info contentHash — the
-// value vm build maintains. The previous implementation recomputed the hash
-// WITHOUT the host pubkey, so Render left the pubkey token unresolved and
-// errored; TemplateHashes() silently skipped the key and sandboxHash()
-// returned "" — the `current != ""` guard made the advisory UNREACHABLE
-// (real product bug #11, found by the lifecycle E2E).
+// value vm build maintains. Recomputing the hash by re-rendering the template
+// body is NOT viable: without the host pubkey, Render leaves the pubkey token
+// unresolved and errors; TemplateHashes() silently skips the key and
+// sandboxHash() would return "" — the `current != ""` guard would keep the
+// advisory UNREACHABLE.
 func TestSandboxBuildInfoHash(t *testing.T) {
 	dir := t.TempDir()
 	store := state.NewBuildInfoStore(dir)

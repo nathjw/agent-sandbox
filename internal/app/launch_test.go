@@ -1,6 +1,6 @@
-// Interactive launch ssh-path pins (§6 row: PATH `ssh` on Linux,
+// Interactive launch ssh-path pins (PATH `ssh` on Linux,
 // null known-hosts file, ServerAliveInterval 30 — the stateful-ACL keepalive
-// that now serves nwfilter conntrack entries). GOOS-aware here; exact argv
+// that serves nwfilter conntrack entries). GOOS-aware here; exact argv
 // literals pinned per-GOOS in launch_linux_test.go.
 package app
 
@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// SSHInteractiveOpts carries every §6 option, pairwise (-o, value).
+// SSHInteractiveOpts carries every option, pairwise (-o, value).
 func TestSSHInteractiveOpts(t *testing.T) {
 	opts := SSHInteractiveOpts()
 	want := []string{
@@ -38,7 +38,7 @@ func TestSSHInteractiveOpts(t *testing.T) {
 }
 
 func TestNullDevice(t *testing.T) {
-	// Windows behavior is byte-identical to the pre-P3 literal "NUL".
+	// Windows behavior returns the literal "NUL".
 	if runtime.GOOS == "windows" {
 		if nullDevice() != "NUL" {
 			t.Errorf("nullDevice() = %q, want NUL", nullDevice())
@@ -53,7 +53,7 @@ func TestNullDevice(t *testing.T) {
 func TestFindSSHExe(t *testing.T) {
 	ssh := findSSHExe()
 	if runtime.GOOS != "windows" {
-		// §6: plain PATH ssh — exec reports the missing binary if absent.
+		// Plain PATH ssh — exec reports the missing binary if absent.
 		if ssh != "ssh" {
 			t.Errorf("findSSHExe() = %q, want the PATH literal \"ssh\"", ssh)
 		}

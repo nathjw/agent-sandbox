@@ -1,6 +1,6 @@
 //go:build linux
 
-// §6 launch row pinned with LITERALS for the Linux host: PATH ssh, the
+// Launch options pinned with LITERALS for the Linux host: PATH ssh, the
 // /dev/null known-hosts sink, and the ServerAliveInterval keepalive.
 package app
 

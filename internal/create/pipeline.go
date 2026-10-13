@@ -1,4 +1,4 @@
-// Package create: the `vm new` pipeline (ASB-SPEC §create-pipeline) —
+// Package create: the `vm new` pipeline —
 // stable step IDs, idempotent-by-rerun steps, per-step state checkpoints.
 package create
 
@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Step IDs (§10; NEVER renumbered — logs, state, docs reference them).
+// Step IDs are NEVER renumbered — logs, state, and callers reference them.
 const (
 	StepTemplates      = "templates"
 	StepNetwork        = "network"
@@ -24,14 +24,14 @@ const (
 	StepReady          = "ready"
 )
 
-// StepOrder is the defined run order (§10).
+// StepOrder is the defined run order.
 var StepOrder = []string{
 	StepTemplates, StepNetwork, StepCA, StepClone,
 	StepGatewayNetwork, StepGatewayProxy, StepGatewayHealth,
 	StepSandboxConfig, StepBootstrap, StepFirewall, StepWorkspace, StepReady,
 }
 
-// Input is the resolved CLI input (§10 create context, immutable).
+// Input is the resolved CLI input (immutable).
 type Input struct {
 	ID                string
 	Profile           *ProfileManifest
@@ -41,7 +41,7 @@ type Input struct {
 	DiskFlag          string
 	WorkspaceDiskFlag string
 	ConsolePassword   string  // reused on adopt; generated when empty
-	HostPath          *string // cwd repo dir when invoked from one (§12)
+	HostPath          *string // cwd repo dir when invoked from one
 }
 
 // ProfileManifest carries the loaded profile (kept as an interface to avoid
@@ -59,13 +59,13 @@ type HostServiceRef struct {
 	Port int
 }
 
-// GitIdentity (§10 preflight 5): host git config → persisted → interactive.
+// GitIdentity: host git config → persisted → interactive.
 type GitIdentity struct {
 	Name  string
 	Email string
 }
 
-// Context is the mutable struct threaded through steps (§10 create context).
+// Context is the mutable struct threaded through steps.
 type Context struct {
 	Store           StateStore
 	Hyperv          HypervDeps
@@ -91,13 +91,13 @@ type Context struct {
 	Console         ConsoleDeps
 
 	// stamped by the wiring for the step implementations:
-	SandboxTemplateHash string // refresh.templateImageHash source (§10)
+	SandboxTemplateHash string // refresh.templateImageHash source
 	allowlistEntries    []string
 	secretSources       []SecretBindingSource
 	gatewayMAC          string
 }
 
-// VMNames seeds state.vms (§10).
+// VMNames seeds state.vms.
 type VMNames struct {
 	SandboxVM string
 	GatewayVM string
@@ -105,7 +105,7 @@ type VMNames struct {
 	EgressSw  string
 }
 
-// CaMaterial is the generated per-sandbox CA (§gateway).
+// CaMaterial is the generated per-sandbox CA.
 type CaMaterial struct {
 	CertPEM      string
 	KeyPEM       string
@@ -118,13 +118,13 @@ type CaMaterial struct {
 type StateRecord struct {
 	ID                  string
 	Status              string
-	SandboxTemplateHash string // §10 clone stamp (refresh.templateImageHash)
+	SandboxTemplateHash string // clone stamp (refresh.templateImageHash)
 	Raw                 []byte // opaque serialized form owned by the state store
 }
 
 // ---- dependency interfaces (wired by cmd/ with concrete packages) ----
 
-// StateStore persists the state record after each step (checkpoint, §10).
+// StateStore persists the state record after each step (checkpoint).
 type StateStore interface {
 	Load() (*StateRecord, error)
 	Save(*StateRecord) error
@@ -136,7 +136,7 @@ type HypervDeps interface {
 	EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr string) error
 	// ReconcileHostNAT repairs the shared host egress stack (static vNIC IP
 	// re-assert after host churn, colliding NetNat removal, NAT prefix
-	// re-bind). Runs at create (§10 network step) in addition to vm start.
+	// re-bind). Runs at create (the network step) in addition to vm start.
 	ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr string) error
 	CloneSandbox(ctx context.Context) error
 	CloneGateway(ctx context.Context) error
@@ -148,7 +148,7 @@ type HypervDeps interface {
 	Teardown(ctx context.Context) error
 }
 
-// GuestDeps is the SSH/SFTP surface (§09).
+// GuestDeps is the SSH/SFTP surface.
 type GuestDeps interface {
 	// Gateway SSH
 	GatewayExec(ctx context.Context, argv []string, timeout time.Duration) (ExecResult, error)
@@ -171,8 +171,8 @@ type ExecResult struct {
 	Stderr   string
 }
 
-// GatewayDeps configures the gateway VM (§07/§08). PushDNSAllowlist is the
-// default-deny DNS gate (§gateway 2026-10-07): the dnsmasq include rendered
+// GatewayDeps configures the gateway VM. PushDNSAllowlist is the
+// default-deny DNS gate: the dnsmasq include rendered
 // from the SAME merged entry set as the HTTP allowlist.
 type GatewayDeps interface {
 	RenderAllowlist(entries []string) (string, error)
@@ -198,24 +198,24 @@ type SecretBindingSource struct {
 	Missing           bool
 }
 
-// SandboxDeps configures the sandbox VM (§08).
+// SandboxDeps configures the sandbox VM.
 type SandboxDeps interface {
 	PushProxyEnvFiles(ctx context.Context) error
 	PushCAAndTrust(ctx context.Context) error
 	PrepDisks(ctx context.Context) error
-	// EnsureWorkspaceDir mkdir -p's an empty workspace dir in-guest (§10:
-	// the default workspace is usable with NO host repo — the repo path
+	// EnsureWorkspaceDir mkdir -p's an empty workspace dir in-guest (the
+	// default workspace is usable with NO host repo — the repo path
 	// creates the dir via the bundle clone, the empty path has no creator).
 	EnsureWorkspaceDir(ctx context.Context, inVmPath string) error
 	ApplyGitIdentity(ctx context.Context, name, email string) error
 }
 
-// SyncDeps provisions the workspace repo (§12 implicit source).
+// SyncDeps provisions the workspace repo (implicit source).
 type SyncDeps interface {
 	ProvisionWorkspaceRepo(ctx context.Context, inVmPath string, hostPath *string) error
 }
 
-// AgentDeps seeds agent config (§12: install+health deferred to first run).
+// AgentDeps seeds agent config (install+health deferred to first run).
 type AgentDeps interface {
 	SeedConfig(ctx context.Context, agent string, agentHome string) error
 }
@@ -249,10 +249,10 @@ func (p *Pipeline) Run(ctx context.Context, c *Context) error {
 		if err := fn(ctx, c); err != nil {
 			return &StepError{ID: id, Err: err}
 		}
-		// checkpoint: persist the running state record after the step (§10)
+		// checkpoint: persist the running state record after the step
 		if c.State != nil {
 			if c.SandboxTemplateHash != "" {
-				// §10: the clone stamp rides the record (the adapter writes
+				// the clone stamp rides the record (the adapter writes
 				// refresh.templateImageHash from it)
 				c.State.SandboxTemplateHash = c.SandboxTemplateHash
 			}
@@ -264,7 +264,7 @@ func (p *Pipeline) Run(ctx context.Context, c *Context) error {
 	return nil
 }
 
-// StepError is the typed step failure (§10 error envelope).
+// StepError is the typed step failure (error envelope).
 type StepError struct {
 	ID  string
 	Err error

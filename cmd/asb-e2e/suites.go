@@ -12,7 +12,7 @@ import (
 	"asb/internal/e2e"
 )
 
-// runCore covers the §22 core suite: template+create+run.
+// runCore covers the e2e core suite: template+create+run.
 func runCore(h *e2e.Harness) {
 	// --- vm build idempotency (templates fresh; 2nd run = no rebuild) ---
 	r1 := h.Run("core-build-1", "", "build")
@@ -24,7 +24,7 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- the fixture create already ran (banner + step lines) ---
-	// assert via a fresh state read: groups per §02
+	// assert via a fresh state read: groups per the state schema
 	st := h.StateJSON()
 	var state struct {
 		SchemaVersion int    `json:"schemaVersion"`
@@ -87,7 +87,7 @@ func runCore(h *e2e.Harness) {
 	h.ExpectExit(lr, 0, "vm list")
 	h.ExpectOut(lr, h.FixtureID, "vm list shows fixture")
 
-	// --- list --json shape (§23) ---
+	// --- list --json shape ---
 	lj := h.Run("core-list-json", "", "list", "--json")
 	h.ExpectExit(lj, 0, "vm list --json")
 	var listDoc struct {
@@ -118,7 +118,7 @@ func runCore(h *e2e.Harness) {
 		}
 	}
 
-	// --- usage exits (§10/§23) ---
+	// --- usage exits ---
 	h.ExpectExit(h.Run("core-new-noprofile", "", "new", "--agent", "claude"), 2, "new without --profile")
 	h.ExpectExit(h.Run("core-new-noagent", "", "new", "--profile", "default"), 2, "new without --agent")
 	h.ExpectExit(h.Run("core-new-w", "", "new", "--profile", "default", "--agent", "claude", "-w", "x"), 2, "new with -w")
@@ -135,7 +135,7 @@ func runCore(h *e2e.Harness) {
 		h.Failf("cloud-init on clone: rc=%d out=%q (want disabled)", exit, oneLineOut(out))
 	}
 
-	// --- toolchain health (§22 core list) ---
+	// --- toolchain health (core list) ---
 	_, out = guest(`bash -lc 'docker --version >/dev/null 2>&1 && echo docker-ok;
 		docker image inspect mcr.microsoft.com/mssql/server:2022-latest >/dev/null 2>&1 && echo sql-image-ok;
 		claude --version >/dev/null 2>&1 && echo claude-ok;
@@ -158,7 +158,7 @@ func runCore(h *e2e.Harness) {
 		}
 	}
 
-	// --- console password: sshd drop-in (§10) ---
+	// --- console password: sshd drop-in ---
 	_, out = guest("sudo grep -r PasswordAuthentication /etc/ssh/sshd_config.d/99-asb-no-password-auth.conf")
 	if !strings.Contains(out, "PasswordAuthentication no") {
 		h.Failf("sshd drop-in missing: %q", oneLineOut(out))
@@ -176,14 +176,14 @@ func runCore(h *e2e.Harness) {
 
 	// --- vm run: agent health + launch (claude --version then run shape) ---
 	// the agent run is interactive; verify via a direct in-guest health probe
-	// (§22 core asserts the run path — use `vm run` with an immediate-exit arg)
+	// (the core suite asserts the run path — use `vm run` with an immediate-exit arg)
 	rr := h.Run("core-run-agent", "", "run", h.FixtureID, "--", "--version")
 	if rr.Exit != 0 {
 		h.Failf("vm run --version exit %d (stderr: %s)", rr.Exit, oneLineOut(rr.Stderr))
 	}
 	h.ExpectOut(rr, "claude", "vm run prints claude version")
 
-	// run -w missing → clear error (run cannot create, §12)
+	// run -w missing → clear error (run cannot create)
 	er2 := h.Run("core-run-missing-ws", "", "run", h.FixtureID, "-w", "nope")
 	if er2.Exit == 0 || !strings.Contains(er2.Stderr+er2.Stdout, "does not exist") {
 		h.Failf("vm run -w missing: exit %d (want non-zero + 'does not exist')", er2.Exit)
@@ -191,7 +191,7 @@ func runCore(h *e2e.Harness) {
 
 	// --- warm run gates: unchanged policy re-pushes nothing ---
 	// fingerprint the secret include mtime + allowlist mtime on the gateway.
-	// §11: BOTH includes are hash-gated (secret = canonical secret hash,
+	// BOTH includes are hash-gated (secret = canonical secret hash,
 	// allowlist = sha256(httpBody + NUL + dnsBody)) — pushed only when the
 	// rendered body changed. Re-push-on-change is covered by the network
 	// suite's allowlist edit cycle (profile edit → run → 200/403).
@@ -234,8 +234,8 @@ func runCore(h *e2e.Harness) {
 	// --- vm code: host-independent presence gate (exec.LookPath) ---
 	// MISSING: PATH scrubbed of every code-bearing entry → exit 1 + the
 	// not-found message, regardless of the operator's own VS Code install
-	// (per-user installs live on PATH; the pre-audit os.Stat check only
-	// passed this test on hosts WITHOUT such an install). pwsh/ssh entries
+	// (per-user installs live on PATH; a hardcoded os.Stat check only
+	// passes this test on hosts WITHOUT such an install). pwsh/ssh entries
 	// carry no code executable and survive the scrub, so the provider probe
 	// (which gates this verb) still succeeds.
 	noCode := pathWithoutCode()
@@ -244,7 +244,7 @@ func runCore(h *e2e.Harness) {
 		h.Failf("vm code without code CLI: exit %d (stderr: %s)", mc.Exit, oneLineOut(mc.Stderr))
 	}
 	// PRESENT: a stub code executable prepended to PATH is found + launched,
-	// and its exit code propagates (§09: exit code propagated). Shape per
+	// and its exit code propagates. Shape per
 	// host OS: windows launches code.cmd (a batch file); unix has no
 	// extension fallback in exec.LookPath, so the stub is a +x script named
 	// exactly `code`.
@@ -338,8 +338,8 @@ func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
 }
 
 // gatewayMgmtIP resolves the gateway's mgmt IPv4 (provider-routed via the
-// harness, plan P5/C9: the resolver filters the mgmt adapter by contract —
-// the old direct query grabbed adapter [0] unfiltered, the run-11 bug class).
+// harness: the resolver filters the mgmt adapter by contract —
+// an unfiltered adapter[0] grab can take the wrong NIC).
 func gatewayMgmtIP(h *e2e.Harness) string {
 	return h.GatewayMgmtIP()
 }

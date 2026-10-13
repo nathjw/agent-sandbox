@@ -8,7 +8,7 @@ import (
 
 // Small aliases to keep the app-facing types coherent across files.
 
-// syncMetadata is the app-side metadata shape (mirrors the §12 block contract).
+// syncMetadata is the app-side metadata shape (mirrors the guest block contract).
 type syncMetadata struct {
 	isGitRepo bool
 	dirty     bool
@@ -23,7 +23,7 @@ func (m *syncMetadata) Branch() string  { return m.branch }
 func (m *syncMetadata) Head() string    { return m.head }
 func (m *syncMetadata) Origin() string  { return m.origin }
 
-// parseSyncMetadata parses the ASB_SYNC_METADATA block (§12 contract):
+// parseSyncMetadata parses the ASB_SYNC_METADATA block:
 // lines before the marker ignored; missing marker → is_git_repo=false;
 // partial keys → defaults; parse the BLOCK, not the exit code.
 func parseSyncMetadata(stdout string) *syncMetadata {
@@ -67,12 +67,11 @@ type repoMeta interface {
 	Origin() string
 }
 
-// SyncGates evaluates the §12 gate table: --full implies --force and bypasses
+// SyncGates evaluates the sync gate table: --full implies --force and bypasses
 // the in-sync check; in-sync fires under --force too; dirty destination /
-// divergence / origin mismatch refuse without --force.
-// SyncGates evaluates the §12 gate table. dstAhead is the divergence probe
-// (dst head is NOT an ancestor of src head — §12 step 3: "destination has
-// commits the source lacks"); pass nil to skip it.
+// divergence / origin mismatch refuse without --force. dstAhead is the
+// divergence probe (dst head is NOT an ancestor of src head — "destination
+// has commits the source lacks").
 func SyncGates(src, dst repoMeta, force, full bool, dstAhead bool) (bool, bool, string) {
 	if full {
 		return true, false, ""
@@ -95,7 +94,7 @@ func SyncGates(src, dst repoMeta, force, full bool, dstAhead bool) (bool, bool, 
 	return true, false, ""
 }
 
-// dstAheadOf evaluates the §12 divergence probe: dst head is NOT an ancestor
+// dstAheadOf evaluates the divergence probe: dst head is NOT an ancestor
 // of src head (i.e. the destination has commits the source lacks).
 //   - dst head empty (unborn) → nothing to orphan → never diverged.
 //   - src head empty over a committed dst → the transfer would orphan the dst
@@ -121,7 +120,7 @@ func dstAheadOf(isAncestor func(dst, src string) (bool, error), dstHead, srcHead
 //   - 0  → dst IS an ancestor of src (fast-forwardable) → ancestor=true.
 //   - 1  → dst is NOT an ancestor → diverged (ancestor=false).
 //   - 3  → the dst object itself did not resolve on the probing side →
-//          fail closed (ancestor=false; the caller's !anc → refuse).
+//     fail closed (ancestor=false; the caller's !anc → refuse).
 //   - ≥2 (other) → the SRC head could not be resolved by the destination —
 //     the source holds commits the destination lacks, i.e. the normal
 //     forward case → treat as ancestor (never block a fast-forward).

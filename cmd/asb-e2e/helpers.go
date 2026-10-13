@@ -18,7 +18,7 @@ import (
 	"asb/internal/e2e"
 )
 
-// ---- host sink (§22: probe injected headers without external services) ----
+// ---- host sink (probe injected headers without external services) ----
 
 var (
 	sinkHits   atomic.Int64
@@ -39,7 +39,7 @@ func startSink() string {
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte("ok"))
 	})
-	// the gateway hops to the HOST vNIC address (192.168.64.1, §04) — the
+	// the gateway hops to the HOST vNIC address (192.168.64.1) — the
 	// sink must listen on ALL interfaces (loopback-only is unreachable)
 	ln, err := net.Listen("tcp", ":0")
 	if err != nil {
@@ -66,7 +66,7 @@ func portOf(hostPort string) int {
 	return n
 }
 
-// ---- gateway log streaming (§22: vm gateway logs via the ssh CLI) ----
+// ---- gateway log streaming (vm gateway logs via the ssh CLI) ----
 
 // knownHostsFile is the ssh(1) UserKnownHostsFile target — the host OS's
 // null device (the probes dial fixture IPs with StrictHostKeyChecking=no;
@@ -128,7 +128,7 @@ func readStream(h *e2e.Harness, path string) string {
 // ---- misc ----
 
 // runWithStdin feeds stdin to one asb invocation (secret add reads the
-// value from stdin; §14 UX: never argv).
+// value from stdin; never argv).
 func runWithStdin(h *e2e.Harness, name, stdin string, args ...string) e2e.RunResult {
 	return h.RunWithStdin(name, "", stdin, args...)
 }

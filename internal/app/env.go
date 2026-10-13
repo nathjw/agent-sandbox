@@ -1,5 +1,5 @@
-// Package app wires the concrete implementations behind the CLI verbs
-// (ASB-SPEC §17): state root resolution, elevation, VM-runtime probe, guest
+// Package app wires the concrete implementations behind the CLI verbs:
+// state root resolution, elevation, VM-runtime probe, guest
 // adapters, and the verb implementations.
 package app
 
@@ -27,11 +27,11 @@ import (
 // Env is the resolved per-invocation environment.
 type Env struct {
 	StateRoot string
-	// DiskRoot is where DISK bytes live — ALWAYS explicit (T5b: no ""
+	// DiskRoot is where DISK bytes live — ALWAYS explicit (no ""
 	// =StateRoot default, both backends declare it). Hyper-V/Windows: the
 	// state root itself (~/.asb — the legacy layout, byte-identical);
-	// libvirt/Linux: the dir-pool root (linux-kvm plan §4 storage note)
-	// hosting base/, sandboxes/<id>/ clone disks and workspaces/ — state/
+	// libvirt/Linux: the dir-pool root hosting base/, sandboxes/<id>/ clone
+	// disks and workspaces/ — state/
 	// secrets/CA/build-info stay in StateRoot on BOTH platforms. ResolveEnv
 	// is the single resolution point.
 	DiskRoot string
@@ -39,7 +39,7 @@ type Env struct {
 	Console  *cli.Console
 }
 
-// ResolveEnv applies the debug surface (§23): ASB_STATE_ROOT override,
+// ResolveEnv applies the debug surface: ASB_STATE_ROOT override,
 // ASB_DISK_ROOT override, ASB_DEBUG=1, --debug flag.
 func ResolveEnv(debugFlag bool) *Env {
 	root := os.Getenv("ASB_STATE_ROOT")
@@ -54,11 +54,11 @@ func ResolveEnv(debugFlag bool) *Env {
 	globalEnvStateRoot = root
 	c := cli.NewConsole()
 	c.SetDebug(debug)
-	// Disk-root resolution (linux-kvm plan §4) — the SINGLE resolution point,
-	// both backends populate it (T5b: no ""-default). Hyper-V/Windows: disks
+	// Disk-root resolution — the SINGLE resolution point,
+	// both backends populate it (no ""-default). Hyper-V/Windows: disks
 	// ride the state root (the ~/.asb layout, byte-identical). libvirt/Linux:
-	// the asb dir pool (AppArmor's virt-aa-helper denies home-dir disk paths,
-	// §9.2). Linux has exactly one backend (resolveProviderName), so the
+	// the asb dir pool (AppArmor's virt-aa-helper denies home-dir disk paths).
+	// Linux has exactly one backend (resolveProviderName), so the
 	// host OS alone decides this — a platform-axis branch like GuardPlatform,
 	// not a provider-name switch. An explicit ASB_DISK_ROOT overrides the
 	// platform default on ANY host (e2e isolation: the tier-3 harness pins a
@@ -83,10 +83,9 @@ func ResolveDiskRootFor(goos, stateRoot, envDiskRoot string) string {
 	return stateRoot
 }
 
-// GuardPlatform enforces the host-OS support matrix (§overview): Windows was
-// the only host pre-abstraction; the Linux (KVM/libvirt) backend now shares
-// the verb surface (linux-kvm plan §10 M3+). Any other host OS still refuses
-// with the platform exit code. Windows behaviour is unchanged.
+// GuardPlatform enforces the host-OS support matrix: Windows and the
+// Linux (KVM/libvirt) backend share the verb surface. Any other host OS
+// refuses with the platform exit code.
 func GuardPlatform() error {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		return fmt.Errorf("%w (this host is %s)", cli.PlatformError, runtime.GOOS)
@@ -94,7 +93,7 @@ func GuardPlatform() error {
 	return nil
 }
 
-// SandboxDir / state paths (§constants configuration file names).
+// SandboxDir / state paths (configuration file names).
 // SandboxDir carries the sandbox's STATE (state.json) — on Windows the disks
 // ride the same dir (DiskRoot == StateRoot there). SandboxDiskDir is the
 // DISK-side directory: the pool's sandboxes/<id> on Linux, the same dir on
@@ -108,8 +107,8 @@ func (e *Env) WorkspaceVHDX(id string) string {
 }
 func (e *Env) CADir(id string) string { return filepath.Join(e.StateRoot, "ca", id) }
 
-// ListSandboxIDs enumerates NON-recursively sandboxes/*/state.json (§host-layout:
-// dot-dirs and .bak/.tmp never match).
+// ListSandboxIDs enumerates NON-recursively sandboxes/*/state.json
+// (dot-dirs and .bak/.tmp never match).
 func (e *Env) ListSandboxIDs() ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(e.StateRoot, "sandboxes"))
 	if os.IsNotExist(err) {
@@ -130,21 +129,21 @@ func (e *Env) ListSandboxIDs() ([]string, error) {
 	return ids, nil
 }
 
-// Elevated reports the Windows elevated token (§cli: OpenProcessToken +
+// Elevated reports the Windows elevated token (OpenProcessToken +
 // TokenElevation). Non-Windows returns false.
 func Elevated() bool { return elevatedToken() }
 
-// --- provider selection (hypervisor-abstraction plan §3.4) ---
+// --- provider selection ---
 
 // providerHyperv is the Hyper-V backend's provider name (the host-OS default
 // on Windows).
 const providerHyperv = "hyperv"
 
 // providerLibvirt is the KVM/libvirt backend's provider name (the host-OS
-// default on Linux; the linux-kvm plan's second backend).
+// default on Linux).
 const providerLibvirt = "libvirt"
 
-// providerHostOS records which host OS each backend supports (§3.4: an
+// providerHostOS records which host OS each backend supports (an
 // override is validated against BOTH the known names and the host OS).
 var providerHostOS = map[string][]string{
 	providerHyperv:  {"windows"},
@@ -164,9 +163,8 @@ func resolveProviderName() (string, error) {
 // ResolveProviderNameFor is the pure resolution core: goos + the override
 // string (already the raw env value) → the provider name. Build-tag-free so
 // the resolution matrix is testable for BOTH host OSes from any test host.
-// EXPORTED single source (T5b): internal/e2e's harness routes through the
-// SAME matrix the asb binary under test resolves — the replicated copy (and
-// its pinned error strings) is gone.
+// EXPORTED single source: internal/e2e's harness routes through the
+// SAME matrix the asb binary under test resolves.
 func ResolveProviderNameFor(goos, override string) (string, error) {
 	if v := strings.ToLower(strings.TrimSpace(override)); v != "" {
 		supported, known := providerHostOS[v]
@@ -200,9 +198,9 @@ func osSupported(supported []string, goos string) bool {
 }
 
 // ProbeVMRuntime is the availability probe on the Env (exit 4 when
-// unavailable). Negative results re-probe every run (§vm-factory): a failed
-// probe deletes the marker; a POSITIVE probe persists it (§01:
-// .vmruntime.json, {"provider": ...}) for operators + the §22
+// unavailable). Negative results re-probe every run: a failed
+// probe deletes the marker; a POSITIVE probe persists it
+// (.vmruntime.json, {"provider": ...}) for operators + the e2e
 // skip-if-no-VM-runtime machinery. A legacy .hyperv-available.json may
 // remain on disk — it is ignored, never read.
 func (e *Env) ProbeVMRuntime() error {
@@ -215,12 +213,11 @@ func (e *Env) ProbeVMRuntime() error {
 		_ = os.Remove(e.VMRuntimeMarkerPath())
 		return err
 	}
-	// Disk-root first-use check (BOTH backends — linux-kvm plan §4 storage
-	// note): the CLI itself creates template/clone/workspace files in the
+	// Disk-root first-use check (BOTH backends): the CLI itself creates template/clone/workspace files in the
 	// disk root, so it must exist and be writable by the invoking user
 	// (libvirt re-owns files for qemu AT START; on Windows the root is
 	// ~/.asb). A missing root is created on the spot — pre-first-run Windows
-	// reaches the probe before the §23 seeding (which runs after gating in
+	// reaches the probe before the first-run seeding (which runs after gating in
 	// the CLI) and would create the state root moments later anyway — while
 	// a root that CANNOT be created (the linux pool before install.sh ran)
 	// fails the probe with the installer pointer.
@@ -247,12 +244,12 @@ func (e *Env) ProbeVMRuntime() error {
 	return nil
 }
 
-// VMRuntimeMarkerPath is the VM-runtime availability marker (§01).
+// VMRuntimeMarkerPath is the VM-runtime availability marker.
 func (e *Env) VMRuntimeMarkerPath() string {
 	return filepath.Join(e.StateRoot, ".vmruntime.json")
 }
 
-// VMRuntime resolves this env's VM runtime provider (plan §3.4): the host
+// VMRuntime resolves this env's VM runtime provider: the host
 // default (Windows → hyperv, Linux → libvirt) or the ASB_PROVIDER override.
 // When nothing resolves (unknown ASB_PROVIDER / unsupported host OS — a
 // state the gated verbs never reach because ProbeVMRuntime fails them with
@@ -267,7 +264,7 @@ func (e *Env) VMRuntime() virt.Provider {
 	return e.constructProvider(name)
 }
 
-// constructProvider builds the named backend (the §3.4 dispatch point).
+// constructProvider builds the named backend (the provider dispatch point).
 // The switch is the ONLY place in app that knows the concrete backends.
 func (e *Env) constructProvider(name string) virt.Provider {
 	switch name {
@@ -325,8 +322,8 @@ func (f failingProvider) GetNicMAC(context.Context, string, string) (string, err
 }
 func (f failingProvider) DNSDomain() string { return "" }
 
-// MgmtNetworkName / PrivateNetworkName keep the HISTORICAL names on the
-// stand-in (the pre-T5b fallbacks): the gate-free paths never reach
+// MgmtNetworkName / PrivateNetworkName return the host-default names on
+// the stand-in: the gate-free paths never reach
 // clone/network steps, so the values are never consumed — they only
 // preserve the shape a state record would carry. The live vocabulary lives
 // on the backends (virt.Provider).
@@ -336,7 +333,7 @@ func (f failingProvider) PrivateNetworkName(id string) string {
 }
 
 // ID "" keeps the {{ASB_PROVIDER}} token unresolved → Render fails loudly if
-// a template render is ever attempted without a provider (P4 discipline).
+// a template render is ever attempted without a provider.
 func (f failingProvider) ID() string                { return "" }
 func (f failingProvider) GuestAgentPackage() string { return "" }
 func (f failingProvider) PrepareBaseDisk(context.Context, string, string) error {
@@ -363,10 +360,10 @@ var dnsSuffixOnce struct {
 	val string
 }
 
-// dnsSuffix returns the resolved provider's management DNS suffix (C7): the
+// dnsSuffix returns the resolved provider's management DNS suffix: the
 // provider is the single source of truth (Hyper-V: the Default-Switch
-// suffix; libvirt: "" — IP-only per the linux-kvm plan §3). The value rides
-// the §3.4 dispatch (constructProvider) — NO provider-name switch here, the
+// suffix; libvirt: "" — IP-only). The value rides
+// the provider dispatch (constructProvider) — NO provider-name switch here, the
 // interface fact (DNSDomain) is read off the backend. Resolved lazily and
 // once — free of side effects, no spawn. "" when nothing resolves (the
 // dial/UNC name fallbacks then have no suffix; the resolver-wired hot paths
@@ -385,22 +382,22 @@ func dnsSuffix() string {
 }
 
 // DNSDomain exposes the management DNS suffix to callers that compose
-// name-based dial targets / UNCs (C7). "" when no provider resolves.
+// name-based dial targets / UNCs. "" when no provider resolves.
 func (e *Env) DNSDomain() string { return dnsSuffix() }
 
-// EnsureFirstRun performs the implicit first-run seeding (§23).
+// EnsureFirstRun performs the implicit first-run seeding.
 func (e *Env) EnsureFirstRun() error {
 	return firstrun.Ensure(e.StateRoot, asbArtifacts())
 }
 
 // newHypervService wires the Hyper-V service + runner for this env (the
-// construction site of the plan §3.4 dispatch — the only place in app that
+// construction site of the provider dispatch — the only place in app that
 // knows the concrete backend).
 func newHypervService(e *Env) *hyperv.Service {
 	artifacts.SetFS(asbArtifacts())
 	r := hyperv.NewRunner()
 	if e.Debug {
-		// §23 debug surface: PowerShell invocations logged (script + arg
+		// Debug surface: PowerShell invocations logged (script + arg
 		// COUNT; values never logged — the redaction invariant holds because
 		// the line carries no argv values at all) + TIMED: every spawn's
 		// duration is logged and mirrored to the console (the pwsh spawn
@@ -416,7 +413,7 @@ func newHypervService(e *Env) *hyperv.Service {
 	}
 	svc := hyperv.NewService(r)
 	// provider-side long operations (base-disk conversion progress) report
-	// through the SAME console sink the builder's Status uses (§10 build TUI:
+	// through the SAME console sink the builder's Status uses (build-TUI
 	// percent lines drive the progress bar when a task is active).
 	if cs := e.ConsoleStatus(); cs != nil {
 		svc.Status = func(line string) { cs("%s", line) }
@@ -425,9 +422,9 @@ func newHypervService(e *Env) *hyperv.Service {
 }
 
 // newLibvirtService wires the libvirt service + runner for this env (the
-// other construction site of the §3.4 dispatch). The virsh invocation log
+// other construction site of the provider dispatch). The virsh invocation log
 // rides the SAME file-log/debug surface as the hyperv runner's (one line per
-// spawn: subcommand + arg COUNT, never values — §13 redaction shape).
+// spawn: subcommand + arg COUNT, never values — the redaction shape).
 func newLibvirtService(e *Env) *libvirt.Service {
 	r := libvirt.NewRunner()
 	if e.Debug {
@@ -461,16 +458,16 @@ func (e *Env) EnsureHostKeyWired() error {
 }
 
 // ResolveVMIP returns a resolver closure bound to this env's VM runtime
-// provider (§04: re-resolve the management IPv4 before every SSH attempt).
+// provider (re-resolve the management IPv4 before every SSH attempt).
 func (e *Env) ResolveVMIP() func(string) (string, error) {
 	svc := e.VMRuntime()
 	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
 }
 
-// ResolveVMIPSnapshot returns a cache-backed resolver for ONE VM (§15 hot
-// path for standalone verbs: shell/exec/logs/diag dial repeatedly and each
-// dial used to spawn its own query; the first resolve takes one spawn, the
-// rest hit the cache).
+// ResolveVMIPSnapshot returns a cache-backed resolver for ONE VM (hot
+// path for standalone verbs: shell/exec/logs/diag dial repeatedly and
+// each dial would otherwise spawn its own query; the first resolve takes
+// one spawn, the rest hit the cache).
 func (e *Env) ResolveVMIPSnapshot(vmName string) func(string) (string, error) {
 	snap := NewVMSnapshot(context.Background(), e.VMRuntime(), vmName)
 	return snap.ResolveIP()
@@ -529,7 +526,7 @@ func invLogLine(e *Env, line string) {
 // Logf appends a diagnostic line to the invocation's file log (ALWAYS on —
 // the file log is the primary diagnostic surface; console feedback is the
 // user-facing subset). Callers must never log secret values (fingerprints/
-// hashes only, §host-layout redaction invariant).
+// hashes only — the redaction invariant).
 func Logf(format string, args ...any) {
 	if l := invLogSink.Load(); l != nil {
 		l.Line(format, args...)

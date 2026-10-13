@@ -34,8 +34,8 @@ func runLeaf(t *testing.T, c *cobra.Command, args ...string) error {
 	return c.RunE(c, args)
 }
 
-// F-10: `secret add <scope>` with one positional must exit 2 (usage), not
-// panic on args[1] (the guard only checked len(args) == 0 before).
+// `secret add <scope>` with one positional must exit 2 (usage), not
+// panic on args[1] (a len(args) == 0-only guard would not cover it).
 func TestSecretAddSinglePositionalUsageExit(t *testing.T) {
 	withEnv(t, testEnv(t))
 	add := findChild(t, newSecretCmd(), "add")
@@ -60,7 +60,7 @@ func findChild(t *testing.T, c *cobra.Command, name string) *cobra.Command {
 	return nil
 }
 
-// F-21: post-`--` args are forwarded agent args, never the sandbox id.
+// Post-`--` args are forwarded agent args, never the sandbox id.
 // cobra strips the literal `--` before args reach RunE; ArgsLenAtDash gives
 // the split point.
 func TestIDAndForwardedStripsForwardedArgs(t *testing.T) {
@@ -83,9 +83,9 @@ func TestIDAndForwardedStripsForwardedArgs(t *testing.T) {
 	}
 }
 
-// F-26: `asb new <positional>` is a usage error (the id comes only from
-// --name; the positional was silently dropped and the cwd basename used).
-// The cobra NoArgs validator answers BEFORE RunE — the positional path wins
+// `asb new <positional>` is a usage error (the id comes only from
+// --name; a silently dropped positional would fall back to the cwd
+// basename). The cobra NoArgs validator answers BEFORE RunE — the positional path wins
 // over the missing --profile/--agent error (both exit 2).
 func TestVerbNewRejectsPositional(t *testing.T) {
 	c := newNewCmd()
@@ -146,7 +146,7 @@ func TestWorkspaceRequiredFlagsCobraEnforced(t *testing.T) {
 	}
 }
 
-// P3 (C8): exactly `host diag` + `host natfix` carry the Windows host-OS
+// Exactly `host diag` + `host natfix` carry the Windows host-OS
 // annotation — through the legacy `vm` shim too — and NO other verb is
 // marked (everything else must keep working on a future non-Windows host).
 // The walk itself: a leaf marked for another OS refuses; a leaf marked for

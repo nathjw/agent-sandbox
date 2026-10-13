@@ -1,10 +1,10 @@
 //go:build linux
 
-// The Linux elevation check (linux-kvm plan §6): the effective user is
+// The Linux elevation check: the effective user is
 // "elevated" for asb purposes when they are a member of the libvirt group —
-// that membership is exactly what qemu:///system access requires (plan §9.1:
-// no session daemon, no sudo, no privileged token). A false result drives
-// the verbs' existing guard to its exit-5 path unchanged.
+// that membership is exactly what qemu:///system access requires (no
+// session daemon, no sudo, no privileged token). A false result drives
+// the verbs' guard to its exit-5 path.
 package app
 
 import (

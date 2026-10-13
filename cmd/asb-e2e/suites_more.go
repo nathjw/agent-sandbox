@@ -12,8 +12,8 @@ import (
 	"asb/internal/e2e"
 )
 
-// runNetwork covers the §22 network suite: gateway + allowlist + hostServices
-// + the default-deny DNS gate (§gateway 2026-10-07).
+// runNetwork covers the e2e network suite: gateway + allowlist + hostServices
+// + the default-deny DNS gate.
 func runNetwork(h *e2e.Harness) {
 	// --- vm status: readiness checks pass (incl. the DNS-gate pair) ---
 	st := h.Run("network-status", "", "status", h.FixtureID)
@@ -26,7 +26,7 @@ func runNetwork(h *e2e.Harness) {
 		}
 	}
 
-	// --- DNS gate end-to-end (§gateway 2026-10-07 acceptance criteria) ------
+	// --- DNS gate end-to-end (acceptance criteria) ------
 	// From INSIDE the sandbox: allowlisted name resolves (header-only assert —
 	// CNAME chains make +short print a name first, which would fail an IP
 	// grep); random non-allowlisted name fails fast (NXDOMAIN/REFUSED — never
@@ -55,7 +55,7 @@ func runNetwork(h *e2e.Harness) {
 	time.Sleep(3 * time.Second)
 	logs := readStream(h, logStream)
 	// the stream file is RAW squid output (colouring happens in asb's own
-	// stdout); assert the verdict patterns §15 keys on
+	// stdout); assert the verdict patterns the logs verb keys on
 	if !strings.Contains(logs, "TCP_DENIED") && !strings.Contains(logs, "403") {
 		h.Failf("gateway logs missing denied traffic (got %q)", oneLineOut(logs))
 	}
@@ -104,7 +104,7 @@ func runNetwork(h *e2e.Harness) {
 	h.ExpectOut(curl, "403", "undeclared host service → 403")
 }
 
-// runSync covers the §22 sync suite.
+// runSync covers the e2e sync suite.
 func runSync(h *e2e.Harness) {
 	repo := filepath.Join(h.Root, "sync-repo")
 	mkRepo(repo) // init + commit + WIP
@@ -129,9 +129,9 @@ func runSync(h *e2e.Harness) {
 	if !strings.Contains(res.Stdout, "host push change") {
 		h.Failf("push did not land in guest (out %q)", oneLineOut(res.Stdout))
 	}
-	// in-sync no-op (§12 step 4: same branch+HEAD, no source WIP, clean dst):
+	// in-sync no-op (same branch+HEAD, no source WIP, clean dst):
 	// the first push replayed the host WIP into the guest → the destination is
-	// dirty → the post-commit push rides --force (§12 step 5: stash first,
+	// dirty → the post-commit push rides --force (stash first,
 	// recoverable), leaving the guest clean; the second push hits the no-op.
 	hostGit(repo, "add", "-A")
 	hostGit(repo, "commit", "-m", "wip", "--allow-empty")
@@ -152,7 +152,7 @@ func runSync(h *e2e.Harness) {
 	h.ExpectExit(forced, 0, "sync push --force")
 	// pull: guest change → host. The host dir carries WIP from the earlier
 	// dirty-refusal append — stash it so the pull's destination is clean
-	// (the host IS the pull destination; §12 gates).
+	// (the host IS the pull destination; the gates).
 	hostGit(repo, "stash", "push", "--include-untracked", "-m", "e2e pre-pull")
 	sshGuest(h, sbxIP, "cd /data/workspace/repo1 && git config user.name t && git config user.email t@t && echo pulled-line >> README.md")
 	h.ExpectExit(h.Run("sync-pull-clean-host", "", "sync", "pull", h.FixtureID, "-w", "repo1"), 0, "sync pull (clean host)")
@@ -171,7 +171,7 @@ func runSync(h *e2e.Harness) {
 	h.ExpectExit(h.Run("sync-ws-delete", "", "workspace", "delete", h.FixtureID, "-w", "repo1", "--force"), 0, "workspace delete repo1")
 }
 
-// runLifecycle covers the §22 lifecycle suite (order-sensitive; runs LAST).
+// runLifecycle covers the e2e lifecycle suite (order-sensitive; runs LAST).
 func runLifecycle(h *e2e.Harness) {
 	// stop → both Off
 	h.ExpectExit(h.Run("lc-stop", "", "stop", h.FixtureID), 0, "vm stop")
@@ -180,7 +180,7 @@ func runLifecycle(h *e2e.Harness) {
 	// start → gateway first (readiness order) + clock sane + deny still 403
 	st := h.Run("lc-start", "", "start", h.FixtureID)
 	h.ExpectExit(st, 0, "vm start")
-	// clock within 5 min of host (§22). The probe rides `asb exec` (the
+	// clock within 5 min of host. The probe rides `asb exec` (the
 	// product's guest channel): the DIRECT host→guest ssh probe races a
 	// ~2-minute post-start window where fresh connections to :22 fast-fail
 	// (ACL/sshd settle after the stop/start cycle — runs 9-11: 24 consecutive
@@ -227,7 +227,7 @@ func runLifecycle(h *e2e.Harness) {
 	h.ExpectExit(h.Run("lc-stop-all", "", "stop", "--all"), 0, "stop --all")
 }
 
-// runSecrets covers the §22 secrets suite (running pair required — the
+// runSecrets covers the e2e secrets suite (running pair required — the
 // shared fixture provides it).
 func runSecrets(h *e2e.Harness) {
 	// add presets (stdin)
@@ -246,7 +246,7 @@ func runSecrets(h *e2e.Harness) {
 	if strings.Contains(lst.Stdout, "ghp_e2e_test_token_value") || strings.Contains(lst.Stdout, "sk-ant-e2e-test-value") {
 		h.Failf("secret list LEAKED a value")
 	}
-	// list --json: binding metadata shape (§23)
+	// list --json: binding metadata shape
 	lj := runWithStdin(h, "sec-list-json", "", "secret", "list", "--json")
 	h.ExpectExit(lj, 0, "secret list --json")
 	var doc struct {
@@ -303,12 +303,12 @@ func runSecrets(h *e2e.Harness) {
 	}
 }
 
-// runMount covers the §16 mount suite. HOST-BOUND: the host-side mapping is
-// the Windows SMB/MPR client (New-SmbMapping via pwsh), and plan §6 keeps
-// `asb mount` unsupported on Linux by design — main.go SKIPS this suite
+// runMount covers the mount suite. HOST-BOUND: the host-side mapping is
+// the Windows SMB/MPR client (New-SmbMapping via pwsh), and `asb mount` is
+// unsupported on Linux by design — main.go SKIPS this suite
 // (SKIP + reason, never a failure) unless the harness resolved the Hyper-V
 // backend on windows (SuiteSkipReason). The pwsh call below is therefore the
-// harness's one remaining INTENTIONAL host-exec; the §21 deviation note
+// harness's one remaining INTENTIONAL host-exec; the deviation note
 // stands: the mapping outcome is deliberately unverified.
 func runMount(h *e2e.Harness) {
 	// guest-side path is always verifiable
@@ -323,7 +323,7 @@ func runMount(h *e2e.Harness) {
 	cmd := exec.Command("pwsh", "-NoProfile", "-Command", fmt.Sprintf(
 		"$sec = ConvertTo-SecureString 'x' -AsPlainText -Force; $cred = New-Object System.Management.Automation.PSCredential('agent', $sec); "+
 			"New-SmbMapping -RemotePath '\\\\%s\\data' -Credential $cred", sbxIP))
-	_ = cmd.Run() // outcome intentionally unverified — see §21 deviation
+	_ = cmd.Run() // outcome intentionally unverified — see the deviation note
 	res2 := sshGuest(h, sbxIP, "systemctl is-active smbd || true")
 	if !strings.Contains(res2.Stdout, "active") {
 		h.Failf("smbd not enabled by the mount flow")

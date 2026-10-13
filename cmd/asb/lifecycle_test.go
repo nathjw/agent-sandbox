@@ -1,5 +1,5 @@
-// Delete/resize lifecycle tests (§15): the delete --force gate sentinel
-// distinction + the gateway-diag timeout unit (F-23 regression guards).
+// Delete/resize lifecycle tests: the delete --force gate sentinel
+// distinction + the gateway-diag timeout unit (regression guards).
 package main
 
 import (
@@ -10,7 +10,7 @@ import (
 	"asb/internal/state"
 )
 
-// F-23: resolveExistingID must return DISTINGUISHABLE error kinds — an
+// resolveExistingID must return DISTINGUISHABLE error kinds — an
 // invalid id (cli.ResolveID rejection) wraps errInvalidSandboxID and carries
 // NO usable id; a valid id with no state wraps errNoSandboxState and carries
 // the id (orphan cleanup may proceed under --force).
@@ -33,7 +33,7 @@ func TestResolveExistingIDSentinelKinds(t *testing.T) {
 	}
 
 	// valid id, no state: errNoSandboxState WITH the id (delete --force
-	// proceeds to the §15 orphan path for a REAL id)
+	// proceeds to the orphan path for a REAL id)
 	got, err := resolveExistingID(env, "ghost")
 	if got != "ghost" {
 		t.Errorf("no-state id = %q, want ghost", got)
@@ -54,7 +54,7 @@ func TestResolveExistingIDSentinelKinds(t *testing.T) {
 	}
 }
 
-// F-23: the delete gate matrix. --force tolerates ONLY the
+// The delete gate matrix. --force tolerates ONLY the
 // valid-id-but-no-state case; an invalid id hard-fails even with --force
 // (proceeding would hand DeleteSandbox an id resolving to the state root).
 func TestDeleteGateMatrix(t *testing.T) {

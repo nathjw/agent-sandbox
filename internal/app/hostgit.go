@@ -17,9 +17,9 @@ import (
 	"asb/internal/virt"
 )
 
-// Host-side git + sync plumbing (§12 host bundle service). Cross-platform
-// since P2/P3: plain `exec git` + provider-based RunFlow (virt.Provider) —
-// no windows-only imports or syscalls, so no build tag (host-OS axis §3.1).
+// Host-side git + sync plumbing. Cross-platform:
+// plain `exec git` + provider-based RunFlow (virt.Provider) —
+// no windows-only imports or syscalls, so no build tag.
 
 // probeGit reads user.name/email from the repo dir's git config.
 func probeGit(dir string) (name, email string) {
@@ -36,16 +36,16 @@ func gitOut(dir, key string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// inspectHostRepo runs the host-side inspect (mirrors inspect-repo.sh, §12).
+// inspectHostRepo runs the host-side inspect (mirrors inspect-repo.sh).
 func inspectHostRepo(dir string) *hostRepoMeta {
 	m := &hostRepoMeta{}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return m
 	}
 	m.isGitRepo = true
-	// NOTE: `git branch` (bare) LISTS branches — the real read is the
-	// rev-parse below; this line is removed (it poisoned Branch() with a
-	// branch list, breaking the §12 in-sync/dirty gate comparisons)
+	// NOTE: bare `git branch` LISTS branches — the real read is the
+	// rev-parse below (a branch list would poison Branch() and break the
+	// in-sync/dirty gate comparisons)
 	_ = m
 	if b := gitOutDir(dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "" {
 		m.branch = b
@@ -81,7 +81,7 @@ func gitOutDir(dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// exportHostBundle exports the host repo state per §12 host export:
+// exportHostBundle exports the host repo state (host export:
 // temp index (GIT_INDEX_FILE) + add -A + write-tree + commit-tree on
 // refs/asb/sync + bundle create.
 func exportHostBundle(hostPath string) (bundlePath string, meta map[string]string, err error) {
@@ -92,10 +92,10 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	meta["origin"] = gitOutDir(hostPath, "config", "--get", "remote.origin.url")
 
 	// WIP snapshot on a temp index (skips gitignored via add -A semantics).
-	// F-28: a snapshot failure here used to be silent ("" snapshot) — the
-	// guest installer's `cherry-pick -n ""` then failed with a misleading
-	// install-repo-bundle exit long after the real cause. Fail HERE with the
-	// git-level context instead.
+	// A silent "" snapshot here would surface much later as a misleading
+	// install-repo-bundle exit (the guest installer's `cherry-pick -n ""`
+	// fails), long after the real cause. Fail HERE with the git-level
+	// context instead.
 	idx := uniqueTempPath("asb-sync-index")
 	defer func() { _ = os.Remove(idx) }()
 	snap := hostSnapshotCommit(hostPath, idx)
@@ -138,11 +138,11 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	} else {
 		_ = os.Remove(indexFile)
 	}
-	// identity env (F-28): commit-tree requires author + committer; a host
-	// without git config previously failed SILENTLY here ("" snapshot), and
-	// the failure surfaced much later as a misleading install-repo-bundle
+	// identity env: commit-tree requires author + committer; a host
+	// without git config would otherwise fail SILENTLY here ("" snapshot), and
+	// the failure would surface much later as a misleading install-repo-bundle
 	// exit N — blocking push AND create-from-repo. Resolve like the guest
-	// script's sentinel: persisted identity → repo config → asb sentinel.
+	// script's sentinel: repo config → asb sentinel.
 	name, email := hostGitIdentity(hostPath)
 	env := append(os.Environ(),
 		"GIT_INDEX_FILE="+indexFile,
@@ -156,7 +156,7 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 		out, err := cmd.Output()
 		if err != nil {
 			// do NOT swallow the failure into "" ("" is also a legitimate
-			// success output for plumbing like add — the §12 fallback needs
+			// success output for plumbing like add — the fallback needs
 			// the distinction)
 			return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 		}
@@ -165,8 +165,7 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	_, _ = do("read-tree", "HEAD")
 	// add -A can fail on unreadable entries (Windows device-name files such
 	// as NUL, ACL walls); fall back to tracked-only so the WIP still carries
-	// modifications of known files. (The fallback used to fire on EVERY run:
-	// do returned "" on success too, so the == "" gate was always true.)
+	// modifications of known files.
 	if _, err := do("add", "-A"); err != nil {
 		_, _ = do("add", "-u")
 	}
@@ -183,10 +182,9 @@ func hostSnapshotCommit(hostPath, indexFile string) string {
 	return commit
 }
 
-// hostGitIdentity resolves the host-side snapshot identity: the asb-persisted
-// identity (§10 preflight 5) → the repo's own config → the same generic
-// sentinel the guest install uses. Never empty: commit-tree with no identity
-// fails (the F-28 silent-failure chain).
+// hostGitIdentity resolves the host-side snapshot identity: the repo's
+// own git config, else the same generic sentinel the guest install uses.
+// Never empty: commit-tree with no identity fails.
 func hostGitIdentity(hostPath string) (string, string) {
 	if n, e := gitOut(hostPath, "user.name"), gitOut(hostPath, "user.email"); n != "" && e != "" {
 		return n, e
@@ -194,7 +192,7 @@ func hostGitIdentity(hostPath string) (string, string) {
 	return "asb sync", "sync@agent-sbx.local"
 }
 
-// ---- guest-reported metadata validation (§12 host pull path) ----
+// ---- guest-reported metadata validation (host pull path) ----
 
 // guestSHARe bounds guest-reported commit ids: 4-64 lowercase hex. The guest
 // controls export-bundle stdout and the values land in HOST git argv
@@ -207,7 +205,7 @@ var guestSHARe = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
 var guestRefNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
 // validateGuestMeta rejects guest-controlled metadata before it reaches host
-// git argv (§12: the export metadata is UNTRUSTED INPUT — parsed via
+// git argv (the export metadata is UNTRUSTED INPUT — parsed via
 // strings.Cut from guest stdout).
 func validateGuestMeta(meta map[string]string) error {
 	for _, k := range []string{"head", "snapshot"} {
@@ -223,7 +221,7 @@ func validateGuestMeta(meta map[string]string) error {
 	return nil
 }
 
-// installHostBundle applies a pulled bundle into the host dir (§12 host pull
+// installHostBundle applies a pulled bundle into the host dir (host pull
 // path: clone bundle → re-point origin → checkout -B → replay WIP → swap).
 func installHostBundle(bundlePath, hostPath string, meta map[string]string) error {
 	// the guest owns the metadata; validate BEFORE any argv use
@@ -244,11 +242,11 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 	if _, err := run("fetch", bundlePath, "+refs/asb/sync:refs/asb/sync", "+refs/heads/*:refs/heads/asb-pull-*"); err != nil {
 		return fmt.Errorf("bundle fetch: %w", err)
 	}
-	// The checkout/replay/reset/update-ref family is best-effort by §12 (the
+	// The checkout/replay/reset/update-ref family is best-effort (the
 	// bundle content is already landed via fetch; a failed replay step must
 	// not roll the whole pull back) - but a silent failure means the host
-	// tree diverges from the snapshot without a word. Every failure now
-	// surfaces at --debug (audit fix: the entire family was `_, _ =`).
+	// tree diverges from the snapshot without a word, so every failure
+	// surfaces at --debug.
 	logGitFail := func(args []string, out string, err error) {
 		if err != nil {
 			Logf("hostgit replay failed (best-effort, host tree may lag the snapshot): git -C %s %s: %v %s",
@@ -265,8 +263,7 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 	// replay the WIP snapshot as uncommitted changes (checkout the snapshot
 	// tree over the worktree, then `reset -q` to UNSTAGE - the guest install
 	// path lands the replay unstaged (cherry-pick -n + reset); the reset here
-	// mirrors that exactly (F-27: the old comment promised a reset that did
-	// not exist, so deletions/mods landed STAGED instead of unstaged).
+	// mirrors that exactly — deletions/mods must land UNSTAGED).
 	// Deletions DO apply under restore --worktree --staged (verified: a file
 	// deleted in the snapshot is removed from the destination worktree).
 	if snap := meta["snapshot"]; snap != "" {
@@ -279,7 +276,7 @@ func installHostBundle(bundlePath, hostPath string, meta map[string]string) erro
 	logGitFail([]string{"update-ref", "-d", "refs/asb/sync"}, out, err)
 	out, err = run("branch", "-D", "asb-pull-main", "asb-pull-master")
 	logGitFail([]string{"branch", "-D"}, out, err)
-	// post-mirror best-effort fetch (non-throwing; offline-safe, §12 step 7)
+	// post-mirror best-effort fetch (non-throwing; offline-safe)
 	out, err = run("fetch", "origin")
 	logGitFail([]string{"fetch", "origin"}, out, err)
 	return nil
@@ -303,9 +300,9 @@ func tempPath(name string) string {
 	return filepath.Join(dir, name)
 }
 
-// uniqueTempPath appends a 6-hex suffix to the fixed name (F-25: concurrent
-// invocations collided on asb-sync-host.bundle / asb-sync-index / the host
-// bundle copy in %TEMP%).
+// uniqueTempPath appends a 6-hex suffix to the fixed name (concurrent
+// invocations would otherwise collide on asb-sync-host.bundle / asb-sync-index
+// / the host bundle copy in %TEMP%).
 func uniqueTempPath(name string) string {
 	return tempPath(name) + "." + randHex6()
 }
@@ -320,7 +317,7 @@ func osRemove(p string) error {
 
 // ---- guest-side counterparts on the adapter ----
 
-// Reach probes SSH reachability (§12 step 1).
+// Reach probes SSH reachability.
 func (g *GuestAdapter) Reach(ctx context.Context) error {
 	c, err := g.connect(ctx)
 	if err != nil {
@@ -330,7 +327,7 @@ func (g *GuestAdapter) Reach(ctx context.Context) error {
 	return c.Reachable(ctx)
 }
 
-// PushBundle SFTPs a host bundle to the guest (staged; §12).
+// PushBundle SFTPs a host bundle to the guest (staged).
 func (g *GuestAdapter) PushBundle(ctx context.Context, hostPath, guestPath string) error {
 	raw, err := os.ReadFile(hostPath)
 	if err != nil {
@@ -339,7 +336,7 @@ func (g *GuestAdapter) PushBundle(ctx context.Context, hostPath, guestPath strin
 	return g.pushText(ctx, raw, guestPath, "0644", "agent:agent")
 }
 
-// InspectRepo runs inspect-repo.sh in-guest (shape 2, agent user, §12/M17).
+// InspectRepo runs inspect-repo.sh in-guest (shape 2, agent user).
 func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncMetadata, error) {
 	exit, stdout, stderr, err := g.pushScriptAs(ctx, false, "scripts/guest/inspect-repo.sh", inVmPath, "ASB_SYNC_METADATA")
 	if err != nil {
@@ -355,8 +352,8 @@ func (g *GuestAdapter) InspectRepo(ctx context.Context, inVmPath string) (*syncM
 // workspace_dir, bundle_path, temp_index, sync_ref, commit_message,
 // metadata_marker, author name/email, committer name/email, peer_head) and
 // returns the metadata. guestBundlePath is caller-generated (unique per
-// invocation — the fixed /tmp/asb-sync.bundle collided across concurrent
-// syncs against one sandbox, §12); the temp index derives from it. The
+// invocation — a fixed /tmp/asb-sync.bundle would collide across concurrent
+// syncs against one sandbox); the temp index derives from it. The
 // bundle stays at guestBundlePath in the guest — the caller SFTPs it out
 // (Pull) and cleans it up.
 func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, guestBundlePath, peerHead string) (map[string]string, error) {
@@ -371,7 +368,7 @@ func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, guestBundlePa
 		"sync@agent-sbx.local",     // $8 author_email
 		"asb sync",                 // $9 committer_name
 		"sync@agent-sbx.local",     // ${10} committer_email
-		peerHead,                   // ${11} peer_head (empty = complete bundle; F-36)
+		peerHead,                   // ${11} peer_head (empty = complete bundle)
 	}
 	exit, stdout, stderr, err := g.pushScriptAs(ctx, false, "scripts/guest/export-repo-bundle.sh", args...)
 	if err != nil {
@@ -389,7 +386,7 @@ func (g *GuestAdapter) ExportBundle(ctx context.Context, inVmPath, guestBundlePa
 	return meta, nil
 }
 
-// GuestStash stashes the guest destination (§12 step 5).
+// GuestStash stashes the guest destination.
 func (g *GuestAdapter) GuestStash(ctx context.Context, inVmPath string) error {
 	inner := fmt.Sprintf("cd %s && git stash push --include-untracked -m 'asb sync pre-push' || true",
 		guest.POSIXSingleQuote(inVmPath))
@@ -397,7 +394,7 @@ func (g *GuestAdapter) GuestStash(ctx context.Context, inVmPath string) error {
 	return err
 }
 
-// ExecCaptured exposes the captured exec to verbs (0 = unbounded, §09).
+// ExecCaptured exposes the captured exec to verbs (0 = unbounded).
 func (g *GuestAdapter) ExecCaptured(ctx context.Context, argv []string, timeoutSecs int64) (int, string, string, error) {
 	var d time.Duration
 	if timeoutSecs > 0 {
@@ -406,7 +403,7 @@ func (g *GuestAdapter) ExecCaptured(ctx context.Context, argv []string, timeoutS
 	return g.execRoot(ctx, argv, d)
 }
 
-// Stream tails a log in-process (§15 vm gateway logs).
+// Stream tails a log in-process (vm gateway logs).
 func (g *GuestAdapter) Stream(ctx context.Context, command string, onLine func(string)) (int, error) {
 	return g.RunStreaming(ctx, command, onLine)
 }
@@ -422,13 +419,13 @@ func (g *GatewayAdapter) RunCheck(ctx context.Context, check readinessCheckAlias
 	return g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("readiness", check.Cmd), 15*time.Second)
 }
 
-// ---- sizing application (§03 vm resize) ----
+// ---- sizing application (vm resize) ----
 
-// StopAll stops sandbox then gateway (§11 vm stop order). BothOff reports
-// the §11 --all skip semantics: when BOTH VMs are confirmed stopped the
-// sandbox is skipped without a StopVM round-trip (the resolve-once behavior
-// §11 names; F-13). A state probe error does NOT skip — the stop is
-// attempted anyway (the failure fallback §11 specifies).
+// StopAll stops sandbox then gateway (vm stop order). BothOff reports
+// the --all skip semantics: when BOTH VMs are confirmed stopped the
+// sandbox is skipped without a StopVM round-trip (resolve-once).
+// A state probe error does NOT skip — the stop is
+// attempted anyway (the failure fallback).
 func (f *RunFlow) StopAll(ctx context.Context, st *state.State) (bool, error) {
 	if st.VMS == nil {
 		return false, fmt.Errorf("sandbox '%s' has no VM record", st.ID)
@@ -447,8 +444,8 @@ func (f *RunFlow) StopAll(ctx context.Context, st *state.State) (bool, error) {
 // LoadState re-exports state loading for the verbs.
 func (f *RunFlow) LoadState(id string) (*state.State, error) { return f.loadState(id) }
 
-// MountSandbox / UnmountSandbox wire the SMB mount (§16) — implemented over
-// internal/smbmount (deferred to the mount slice).
+// MountSandbox / UnmountSandbox wire the SMB mount — implemented over
+// internal/smbmount.
 func MountSandbox(ctx context.Context, env *Env, st *state.State, drive string) error {
 	return mountSandbox(ctx, env, st, drive)
 }

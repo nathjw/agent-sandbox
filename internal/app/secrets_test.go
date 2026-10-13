@@ -11,9 +11,9 @@ import (
 	"asb/internal/state"
 )
 
-// F-7: the merged-render VALUE lookup must prefer the SANDBOX scope (§14:
-// per-sandbox bindings override global on the triple). The merge already
-// prefers sandbox BINDINGS; the old global-first VALUE lookup rendered the
+// The merged-render VALUE lookup must prefer the SANDBOX scope (per-sandbox
+// bindings override global on the triple). The merge already
+// prefers sandbox BINDINGS; a global-first VALUE lookup would render the
 // global value for a per-sandbox override of a globally-known logical name.
 // Covers BOTH lookup sites: the warm-run mergedSecrets (this file) — the
 // create-path twin shares the same order via the same fix.
