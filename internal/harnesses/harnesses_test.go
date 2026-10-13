@@ -1,0 +1,242 @@
+package harnesses
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeHarness(t *testing.T, root, name, manifest string) {
+	t.Helper()
+	dir := filepath.Join(root, "harnesses", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "harness.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadAndValidate(t *testing.T) {
+	root := t.TempDir()
+	writeHarness(t, root, "dsh", SeededHarness)
+	m, dir, err := Load(root, "dsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "dsh" || m.Install == "" || m.Serve == "" || m.Health == "" {
+		t.Errorf("manifest: %+v", m)
+	}
+	if m.Port != 3080 {
+		t.Errorf("port = %d", m.Port)
+	}
+	if m.Env["DSH_HOME"] != "/data/.config/harness/dsh" || m.Env["DSH_TELEMETRY_DISABLED"] != "1" {
+		t.Errorf("env = %v", m.Env)
+	}
+	if m.Workdir != "/data/workspace" {
+		t.Errorf("workdir = %q", m.Workdir)
+	}
+	if !strings.HasSuffix(dir, filepath.Join("harnesses", "dsh")) {
+		t.Errorf("dir = %s", dir)
+	}
+}
+
+func TestLoadMissingListsAvailable(t *testing.T) {
+	root := t.TempDir()
+	writeHarness(t, root, "dsh", SeededHarness)
+	_, _, err := Load(root, "other")
+	if err == nil || !strings.Contains(err.Error(), "available: dsh") {
+		t.Errorf("missing harness error: %v", err)
+	}
+}
+
+func TestLoadNoHarnessDir(t *testing.T) {
+	root := t.TempDir()
+	if _, _, err := Load(root, "dsh"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("empty root: %v", err)
+	}
+}
+
+func TestLoadInvalidName(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"", "..", "con"} {
+		if _, _, err := Load(root, name); err == nil {
+			t.Errorf("name %q: expected error", name)
+		}
+	}
+}
+
+func TestValidateFailures(t *testing.T) {
+	cases := []struct{ name, manifest, want string }{
+		{"no-serve", `{"name":"x","health":"h","port":3080}`, "serve is required"},
+		{"no-health", `{"name":"x","serve":"s --port {port}","port":3080}`, "health is required"},
+		{"port-zero", `{"name":"x","serve":"s","health":"h","port":0}`, "port must be in 1..65535"},
+		{"port-negative", `{"name":"x","serve":"s","health":"h","port":-1}`, "port must be in 1..65535"},
+		{"port-too-big", `{"name":"x","serve":"s","health":"h","port":70000}`, "port must be in 1..65535"},
+	}
+	root := t.TempDir()
+	for _, c := range cases {
+		writeHarness(t, root, c.name, c.manifest)
+		if _, _, err := Load(root, c.name); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestRenderPortTokens(t *testing.T) {
+	// zero occurrences: unchanged
+	m := &Manifest{Serve: "dsh --no-open", Health: "curl localhost"}
+	if got := m.RenderServe(3080); got != "dsh --no-open" {
+		t.Errorf("RenderServe no token: %q", got)
+	}
+	if got := m.RenderHealth(3080); got != "curl localhost" {
+		t.Errorf("RenderHealth no token: %q", got)
+	}
+	// one occurrence
+	m = &Manifest{Serve: "dsh --port {port}", Health: "curl -so /dev/null http://127.0.0.1:{port}/"}
+	if got := m.RenderServe(3080); got != "dsh --port 3080" {
+		t.Errorf("RenderServe: %q", got)
+	}
+	if got := m.RenderHealth(8080); got != "curl -so /dev/null http://127.0.0.1:8080/" {
+		t.Errorf("RenderHealth: %q", got)
+	}
+	// multiple occurrences
+	m = &Manifest{Serve: "run {port} --log {port}.log --state {port}.state"}
+	if got := m.RenderServe(42); got != "run 42 --log 42.log --state 42.state" {
+		t.Errorf("RenderServe multiple: %q", got)
+	}
+}
+
+// dshUnitGolden pins the EXACT dsh unit output: User=agent, env lines
+// sorted by key, WorkingDirectory, the POSIX-single-quoted ExecStart, the
+// DSH_HOME append pair, and the [Install] section — byte-stable so the
+// pushed unit only changes when the renderer does.
+const dshUnitGolden = `[Unit]
+Description=asb harness: dsh web
+After=network.target
+
+[Service]
+User=agent
+Environment=DSH_HOME=/data/.config/harness/dsh
+Environment=DSH_TELEMETRY_DISABLED=1
+WorkingDirectory=/data/workspace
+ExecStart=/bin/bash -lc 'dsh --profile web --no-open --port 3080'
+Restart=on-failure
+StandardOutput=append:/data/.config/harness/dsh/web.log
+StandardError=append:/data/.config/harness/dsh/web.log
+
+[Install]
+WantedBy=multi-user.target
+`
+
+func TestRenderUnitDshGolden(t *testing.T) {
+	root := t.TempDir()
+	writeHarness(t, root, "dsh", SeededHarness)
+	m, _, err := Load(root, "dsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.RenderUnit("asb-dsh-web.service"); got != dshUnitGolden {
+		t.Errorf("unit mismatch:\ngot:\n%s\nwant:\n%s", got, dshUnitGolden)
+	}
+}
+
+func TestRenderUnitVariants(t *testing.T) {
+	// env renders sorted by key (ALPHA < MID < ZEBRA); no DSH_HOME → no
+	// append lines; empty Workdir → no WorkingDirectory line.
+	m := &Manifest{
+		Name:   "svc",
+		Serve:  "svc --port {port}",
+		Health: "curl 127.0.0.1:{port}",
+		Port:   8080,
+		Env:    map[string]string{"ZEBRA": "z", "ALPHA": "a", "MID": "m"},
+	}
+	unit := m.RenderUnit("asb-svc-web.service")
+	for _, want := range []string{"User=agent", "Environment=ALPHA=a", "Environment=MID=m", "Environment=ZEBRA=z"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit missing %q:\n%s", want, unit)
+		}
+	}
+	if strings.Contains(unit, "WorkingDirectory") {
+		t.Errorf("empty Workdir must omit the line:\n%s", unit)
+	}
+	if strings.Contains(unit, "StandardOutput") || strings.Contains(unit, "StandardError") {
+		t.Errorf("no DSH_HOME must omit the append lines:\n%s", unit)
+	}
+	if i, j, k := strings.Index(unit, "Environment=ALPHA=a"),
+		strings.Index(unit, "Environment=MID=m"),
+		strings.Index(unit, "Environment=ZEBRA=z"); i > j || j > k {
+		t.Errorf("env lines not sorted:\n%s", unit)
+	}
+	// an empty DSH_HOME value is no capture path either
+	empty := &Manifest{Name: "e", Serve: "s", Health: "h", Port: 1, Env: map[string]string{"DSH_HOME": ""}}
+	if u := empty.RenderUnit("asb-e-web.service"); strings.Contains(u, "append:") {
+		t.Errorf("empty DSH_HOME must omit the append lines:\n%s", u)
+	}
+	// ExecStart POSIX-single-quotes the rendered serve command: each
+	// embedded ' becomes '\'' (guest.POSIXSingleQuote semantics)
+	q := &Manifest{Name: "q", Serve: `awk '{print $1}' --port {port}`, Port: 3080}
+	wantExec := `ExecStart=/bin/bash -lc 'awk '\''{print $1}'\'' --port 3080'`
+	if got := q.RenderUnit("asb-q-web.service"); !strings.Contains(got, wantExec) {
+		t.Errorf("ExecStart quoting:\ngot:  %s\nwant: %s", got, wantExec)
+	}
+}
+
+func TestSeededHarness(t *testing.T) {
+	names := SeedHarnessNames()
+	if len(names) != 1 || names[0] != "dsh" {
+		t.Fatalf("seed set: %v", names)
+	}
+	raw, ok := SeedHarness("dsh")
+	if !ok {
+		t.Fatal("dsh not seeded")
+	}
+	if raw != SeededHarness {
+		t.Errorf("SeedHarness(dsh) does not match the SeededHarness const")
+	}
+	var parsed Manifest
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("seed unparseable: %v", err)
+	}
+	if err := parsed.Validate(); err != nil {
+		t.Errorf("seed fails Manifest validation: %v", err)
+	}
+	if parsed.Name != "dsh" || parsed.Port != 3080 || parsed.Workdir != "/data/workspace" {
+		t.Errorf("seed fields: %+v", parsed)
+	}
+	// pinned exact lines
+	if !strings.Contains(SeededHarness, `"install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh"`) {
+		t.Errorf("install line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"serve": "dsh --profile web --no-open --port {port}"`) {
+		t.Errorf("serve line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'"`) {
+		t.Errorf("health line: %s", SeededHarness)
+	}
+	if !strings.Contains(SeededHarness, `"DSH_HOME": "/data/.config/harness/dsh"`) {
+		t.Errorf("DSH_HOME line: %s", SeededHarness)
+	}
+	if _, ok := SeedHarness("nope"); ok {
+		t.Errorf("unknown harness seeded")
+	}
+}
+
+func TestConfigDirAndHasConfig(t *testing.T) {
+	root := t.TempDir()
+	if HasConfig(root, "dsh") {
+		t.Errorf("absent config reported present")
+	}
+	dir := ConfigDir(root, "dsh")
+	if !strings.HasSuffix(dir, filepath.Join("harnesses", "dsh", "config")) {
+		t.Errorf("ConfigDir = %s", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !HasConfig(root, "dsh") {
+		t.Errorf("existing config reported absent")
+	}
+}
