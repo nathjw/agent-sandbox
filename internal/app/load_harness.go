@@ -26,7 +26,7 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
-	ForceInstall bool // re-run install+health even when stamped
+	ForceInstall bool // re-run install even when stamped
 	Reseed       bool // re-push the config seed and dance again
 }
 
@@ -137,9 +137,9 @@ func walkHostFiles(root string) ([]string, error) {
 }
 
 // LoadHarness loads a global harness into the sandbox: the run-flow prelude
-// (start + warm refresh), install+health with a VM-name stamp gate, the
-// optional config seed with a first-boot dance, the systemd unit push, and
-// a health poll; the tokenized launch URL rides ONLY in the returned
+// (start + warm refresh), install with a VM-name stamp gate, the optional
+// config seed with a first-boot dance, the systemd unit push, and a health
+// poll; the tokenized launch URL rides ONLY in the returned
 // LoadResult — it must never reach the console or the invocation log (the
 // token grants unauthenticated access to the service).
 func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts LoadOptions) (LoadResult, error) {
@@ -177,29 +177,21 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	unitName := "asb-harness-" + harnessName + ".service"
 
-	// install + health, stamp-gated: the stamp names the sandbox VM the
-	// pass succeeded on (delete→new recreates keep the state record but
-	// mint a new VM name → mismatch → fresh install).
+	// install, stamp-gated: the stamp names the sandbox VM the pass
+	// succeeded on (delete→new recreates keep the state record but mint a
+	// new VM name → mismatch → fresh install). Health is NOT checked here —
+	// see harnessInstall.
 	if st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall {
-		Logf("harness=%s install+health SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
-		r.cons().info("harness %s already installed (stamped) — skipping install+health", harnessName)
+		Logf("harness=%s install SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
+		r.cons().info("harness %s already installed (stamped) — skipping install", harnessName)
 	} else {
 		if opts.ForceInstall {
-			Logf("harness=%s install+health FORCED (--force-harness-install)", harnessName)
+			Logf("harness=%s install FORCED (--force-harness-install)", harnessName)
 		}
-		r.cons().info("harness %s: install + health (one exec, 10-min budget)", harnessName)
-		if err := r.SubStep("harness", "install-health", "harness install + health (ONE 10-min-budget exec)", func() error {
-			return r.harnessInstallHealth(ctx, sb, st, manifest)
+		r.cons().info("harness %s: install (one exec, 10-min budget)", harnessName)
+		if err := r.SubStep("harness", "install", "harness install (ONE 10-min-budget exec)", func() error {
+			return r.harnessInstall(ctx, sb, st, manifest)
 		}); err != nil {
-			return LoadResult{}, err
-		}
-		// stamp ONLY after a successful pass (a failed health check must
-		// not silence the next run's re-verification)
-		if st.Harnesses == nil {
-			st.Harnesses = map[string]string{}
-		}
-		st.Harnesses[harnessName] = st.VMS.Sandbox.Name
-		if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
 			return LoadResult{}, err
 		}
 	}
@@ -309,6 +301,18 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 	r.cons().info("harness %s healthy.", harnessName)
 
+	// stamp only now: the stamp means install verified AND the service came
+	// up healthy — a failed poll must not silence the next run's
+	// re-verification (on a fresh sandbox the pre-start install exec could
+	// never prove health: the unit's port only listens after the start).
+	if st.Harnesses == nil {
+		st.Harnesses = map[string]string{}
+	}
+	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
+	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
+		return LoadResult{}, err
+	}
+
 	// URL capture: web.log for home-carrying harnesses, journald otherwise
 	// (quiet exec — the captured text carries the tokenized URL).
 	var raw string
@@ -344,26 +348,27 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	return LoadResult{Harness: harnessName, URL: launchURL, HostPort: hostPort, GuestPort: manifest.Port}, nil
 }
 
-// harnessInstallHealth runs the manifest's install + health as ONE agent
-// exec (the launchAgent shape): proxy-aware for download hosts, sentinel
-// exits 41/42 distinguishing the two halves.
-func (r *RunFlow) harnessInstallHealth(ctx context.Context, sb *GuestAdapter, st *state.State, manifest *harnesses.Manifest) error {
+// harnessInstall runs the manifest's install as ONE agent exec (the
+// launchAgent shape): proxy-aware for download hosts, sentinel exit 41 on
+// failure. There is deliberately NO pre-start health check here: a service
+// harness's health probes the guest port its systemd unit opens only at
+// start, and the unit is pushed/started LATER in the load flow — on a fresh
+// sandbox nothing listens yet, so a pre-start poll is a guaranteed failure.
+// The post-start health poll after `systemctl restart` is the authoritative
+// gate: a broken install surfaces there with the web.log/journalctl diag,
+// and the stamp is written only once that poll passes.
+func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *state.State, manifest *harnesses.Manifest) error {
+	if manifest.Install == "" {
+		return nil
+	}
 	pfx := guest.ProxyAwarePrefix(st.VMS.Gateway.IP)
-	parts := make([]string, 0, 2)
-	if manifest.Install != "" {
-		parts = append(parts, "({ "+pfx+" "+manifest.Install+"; } || exit 41)")
-	}
-	parts = append(parts, "({ "+pfx+" "+manifest.RenderHealth(manifest.Port)+"; } || exit 42)")
-	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(strings.Join(parts, "\n")), 10*time.Minute)
+	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs("({ "+pfx+" "+manifest.Install+"; } || exit 41)"), 10*time.Minute)
 	if err != nil {
-		return fmt.Errorf("harness install/health: %w", err)
-	}
-	if res == 41 {
-		return fmt.Errorf("harness '%s' install failed (exit 41)", manifest.Name)
+		return fmt.Errorf("harness install: %w", err)
 	}
 	if res != 0 {
-		return fmt.Errorf("harness '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
-			manifest.Name, hErrOut)
+		return fmt.Errorf("harness '%s' install failed (exit %d): %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
+			manifest.Name, res, hErrOut)
 	}
 	return nil
 }

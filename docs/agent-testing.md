@@ -184,17 +184,18 @@ defaults to the cwd basename:
 ```
 asb load dsh [<id>]                        # install + seed + start + tunnel
 asb load dsh <id> --no-tunnel              # print the URL + ssh one-liner, exit
-asb load dsh <id> --force-harness-install  # re-run install+health even when stamped
+asb load dsh <id> --force-harness-install  # re-run install even when stamped
 asb load dsh <id> --reseed                 # re-push the config seed + first-boot dance
 ```
 
 One invocation, in order:
 
 1. Starts the VM pair + warm refresh (allowlist re-push).
-2. Install + health — skipped while the sandbox state stamps the harness
-   onto the live sandbox VM (a recreate mints a new VM name, so it re-runs).
-   ONE exec, 10-min budget; the failure error distinguishes the halves:
-   `exit 41` install / `exit 42` health.
+2. Install — skipped while the sandbox state stamps the harness onto the
+   live sandbox VM (a recreate mints a new VM name, so it re-runs). ONE
+   exec, 10-min budget; failure exits 41 (carries the install stderr).
+   Health is verified AFTER the start (step 5) — the stamp is written only
+   once that poll passes.
 3. Config seed — pushed once, presence-checked in the dsh home
    (`/data/.config/harness/dsh`); `--reseed` forces it. A fresh seed runs
    the **first-boot dance**: boot once → stop → re-push the pristine seed
@@ -217,7 +218,7 @@ Troubleshooting (the agent user has passwordless sudo):
 |---|---|
 | harness not up | `asb exec <id> -- tail -40 /data/.config/harness/dsh/web.log` and `asb exec <id> -- sudo journalctl -u asb-harness-dsh --no-pager -n 40` |
 | install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
-| health failed (`exit 42`) | the stderr/journal excerpt the error carries; confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
+| not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
 | token lost | `asb load dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
 | stop it | `asb exec <id> -- sudo systemctl stop asb-harness-dsh` |
 
@@ -227,7 +228,9 @@ Verify on a fresh sandbox (once per template/manifest change):
    Ubuntu 24.04 / Node 22.
 2. `asb exec <id> -- tail -5 /data/.config/harness/dsh/web.log` ends with a
    fresh `dsh web:` line (the systemd `append:` capture works).
-3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-load: the
+3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-load (wrap a
+   scripted run in `timeout 40` — the pre-tunnel prelude alone is ~14 s, so
+   a shorter budget kills a healthy load before the URL prints): the
    printed URL rewrites to 3081 with path + token kept.
 4. The web UI directory picker lists `/data/workspace/*`.
 5. `asb delete <id>` → `asb new …` → `asb load dsh <id>`: the dsh home
