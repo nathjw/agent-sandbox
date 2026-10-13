@@ -14,13 +14,14 @@ import (
 func newConfigCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "centralize your profiles/agents in a git repo",
+		Short: "centralize your profiles/agents/harnesses in a git repo",
 		Long: `Centralize your asb configuration in a git repo.
 
-The repo must have agents/ and profiles/ folders at its root (on main).
-'asb config set' verifies access with git, pulls it into ~/.asb, and every
-later command re-checks the repo (cheap ls-remote) and pulls when main moved.
-Files are added/replaced — local files not in the repo are never deleted.
+The repo must have agents/, profiles/, and harnesses/ folders at its root
+(on main). 'asb config set' verifies access with git, pulls it into ~/.asb,
+and every later command re-checks the repo (cheap ls-remote) and pulls when
+main moved. Files are added/replaced — local files not in the repo are
+never deleted.
 
   asb config set owner/repo     (GitHub shorthand; full URLs + local paths work)
   asb config show
@@ -48,7 +49,7 @@ Files are added/replaced — local files not in the repo are never deleted.
 	}
 	rm := &cobra.Command{
 		Use:   "remove",
-		Short: "forget the configuration repo (local profiles/agents stay)",
+		Short: "forget the configuration repo (local profiles/agents/harnesses stay)",
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigRemove),
 	}
@@ -86,7 +87,7 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	if cfg == nil {
-		c.WriteLine("no config repo set ('asb config set owner/repo' to centralize profiles/agents)")
+		c.WriteLine("no config repo set ('asb config set owner/repo' to centralize profiles/agents/harnesses)")
 		return cli.ExitOK
 	}
 	c.WriteLine("url:         %s", cfg.URL)
@@ -130,7 +131,7 @@ func verbConfigRemove(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("config repo forgotten (local profiles/agents stay)")
+	c.Success("config repo forgotten (local profiles/agents/harnesses stay)")
 	return cli.ExitOK
 }
 

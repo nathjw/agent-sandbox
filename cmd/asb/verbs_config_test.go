@@ -15,8 +15,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// initCfgRepo builds a local git repo with agents/ + profiles/ at the root,
-// clones it BARE as the remote stand-in, pushes, and returns (remote, repo).
+// initCfgRepo builds a local git repo with agents/ + profiles/ + harnesses/
+// at the root, clones it BARE as the remote stand-in, pushes, and returns
+// (remote, repo).
 func initCfgRepo(t *testing.T, files map[string]string) (remote, repo string) {
 	t.Helper()
 	if _, err := exec.Command("git", "--version").Output(); err != nil {
@@ -67,6 +68,7 @@ func TestConfigVerbFlowLocalRepo(t *testing.T) {
 	remote, _ := initCfgRepo(t, map[string]string{
 		"agents/claude/agent.json":    `{"run":"claude --settings {agentHome}/settings.json","health":"claude --version"}`,
 		"profiles/default/ports.json": `{"networkAllow":{"test":["h.test"]}}`,
+		"harnesses/dsh/harness.json":  `{"serve":"dsh"}`,
 	})
 	root := t.TempDir()
 	withEnv(t, &app.Env{StateRoot: root, Console: cli.NewConsole()})
@@ -87,6 +89,9 @@ func TestConfigVerbFlowLocalRepo(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "profiles", "default", "ports.json")); err != nil {
 		t.Fatalf("set did not mirror profiles: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "harnesses", "dsh", "harness.json")); err != nil {
+		t.Fatalf("set did not mirror harnesses: %v", err)
 	}
 	cfg, err := configrepo.Load(root)
 	if err != nil || cfg.URL != remote || cfg.LastCommit == "" {

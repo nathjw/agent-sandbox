@@ -81,6 +81,10 @@ func Parse(raw []byte) (*State, error) {
 	if st.Security.SecretBindings == nil {
 		st.Security.SecretBindings = []BindingRecord{}
 	}
+	// null → empty map
+	if st.Harnesses == nil {
+		st.Harnesses = map[string]string{}
+	}
 	return &st, nil
 }
 

@@ -1,6 +1,6 @@
 // Package state: the ~/.asb state model.
 // Grouped schema v1: vms (replaced by recreate) vs config/workspaces/
-// workspaceDisk/security (survive it). Null→empty guards on slices.
+// workspaceDisk/security (survive it). Null→empty guards on slices and maps.
 package state
 
 import (
@@ -150,7 +150,12 @@ type State struct {
 	HostServices  []HostService  `json:"hostServices"`
 	Refresh       Refresh        `json:"refresh"`
 	Workspaces    []Workspace    `json:"workspaces"`
-	Desktop       Desktop        `json:"desktop"`
+	// Harnesses stamps installed global harnesses: harness name → the sandbox VM
+	// NAME at the successful install+health moment. Mirrors Workspace.AgentInstalledVM:
+	// the load flow skips reinstall while the stamp matches the live VM name, and a
+	// recreate invalidates it naturally (the fresh clone gets a NEW VM suffix).
+	Harnesses map[string]string `json:"harnesses,omitempty"`
+	Desktop   Desktop           `json:"desktop"`
 }
 
 // WorkspaceByName returns the workspace or nil.

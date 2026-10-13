@@ -11,6 +11,7 @@ import (
 	"filippo.io/age"
 
 	"asb/internal/config"
+	"asb/internal/harnesses"
 	"asb/internal/secrets"
 )
 
@@ -43,9 +44,25 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 			t.Errorf("agent %s config/ dir: %v", name, err)
 		}
 	}
+	// seeded harness: manifest ONLY — no config/ ships with the seed (the
+	// user's config seed tree rides the config repo, not firstrun)
+	harness, err := os.ReadFile(filepath.Join(root, "harnesses", "dsh", "harness.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(harness) != harnesses.SeededHarness {
+		t.Errorf("harness.json: %s", harness)
+	}
+	if _, err := os.Stat(filepath.Join(root, "harnesses", "dsh", "config")); !os.IsNotExist(err) {
+		t.Errorf("seeded harness must not ship a config/ dir: %v", err)
+	}
 	// user edit is never clobbered
 	if err := os.WriteFile(filepath.Join(root, "profiles", "default", "ports.json"),
 		[]byte(`{"hostServices":[{"name":"x","port":1}],"networkAllow":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "harnesses", "dsh", "harness.json"),
+		[]byte(`{"name":"dsh","serve":"custom"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Ensure(root, nil); err != nil {
@@ -55,8 +72,12 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 	if !strings.Contains(string(ports2), `"port":1`) {
 		t.Errorf("user edit clobbered: %s", ports2)
 	}
+	harness2, _ := os.ReadFile(filepath.Join(root, "harnesses", "dsh", "harness.json"))
+	if !strings.Contains(string(harness2), `"serve":"custom"`) {
+		t.Errorf("user harness edit clobbered: %s", harness2)
+	}
 	// eager dirs
-	for _, d := range []string{"logs", "agents", "profiles"} {
+	for _, d := range []string{"logs", "agents", "profiles", "harnesses"} {
 		if st, err := os.Stat(filepath.Join(root, d)); err != nil || !st.IsDir() {
 			t.Errorf("%s missing: %v", d, err)
 		}

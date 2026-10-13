@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"asb/internal/agents"
+	"asb/internal/harnesses"
 	"asb/internal/secrets"
 )
 
@@ -132,8 +133,8 @@ func SeededPortsJSON() string {
 const SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
 
 // Ensure performs the first-run contract: create the skeleton;
-// seed profiles/default + agents/claude IF ABSENT (never overwritten once
-// present); no interactive wizard.
+// seed profiles/default, the agents/ seed set, and the harnesses/ seed set
+// IF ABSENT (never overwritten once present); no interactive wizard.
 func Ensure(stateRoot string, embedded fs.FS) error {
 	// 0. host secrets key: the age identity keyfile is ensured BEFORE
 	// any command's work, so the secret store is never reached without it
@@ -145,8 +146,8 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 			return err
 		}
 	}
-	// 1. skeleton: profiles/, agents/, logs/ created eagerly
-	for _, d := range []string{"profiles", "agents", "logs"} {
+	// 1. skeleton: profiles/, agents/, harnesses/, logs/ created eagerly
+	for _, d := range []string{"profiles", "agents", "harnesses", "logs"} {
 		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0o755); err != nil {
 			return err
 		}
@@ -157,6 +158,10 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 	}
 	// 3. seed agents (claude, codex, opencode — the seed set)
 	if err := seedAgents(stateRoot); err != nil {
+		return err
+	}
+	// 4. seed harnesses (dsh — manifest only)
+	if err := seedHarnesses(stateRoot); err != nil {
 		return err
 	}
 	return nil
@@ -181,6 +186,25 @@ func seedAgents(stateRoot string) error {
 			return err
 		}
 		if err := writeIfAbsent(filepath.Join(dir, "agent.json"), manifest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// seedHarnesses writes the seed harness manifests. Manifest ONLY: no
+// config/ subdir and no seed config ships with asb — the user's portable
+// config seed tree rides the asb config git repo
+// (harnesses/<name>/config/) or a manual edit in the state root; a shipped
+// config would run a first-boot dance for a config the user didn't choose.
+func seedHarnesses(stateRoot string) error {
+	for _, name := range harnesses.SeedHarnessNames() {
+		dir := filepath.Join(stateRoot, "harnesses", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		manifest, _ := harnesses.SeedHarness(name)
+		if err := writeIfAbsent(filepath.Join(dir, "harness.json"), manifest); err != nil {
 			return err
 		}
 	}

@@ -1,7 +1,7 @@
-// Package configrepo: centralized profile/agent configuration from a git
-// repo. The user points asb at a repo whose root holds agents/ and
-// profiles/; pulls replace/add files in <stateRoot>/agents and
-// <stateRoot>/profiles (existing untracked files are NEVER deleted), and the
+// Package configrepo: centralized profile/agent/harness configuration from
+// a git repo. The user points asb at a repo whose root holds agents/,
+// profiles/, and harnesses/; pulls replace/add files in the same-named
+// <stateRoot> dirs (existing untracked files are NEVER deleted), and the
 // pulled commit is recorded. All git access rides the host `git` binary —
 // the same credential chain the user already has (gh auth / credential
 // manager), so private repos work out of the box.
@@ -140,15 +140,19 @@ func HeadSHA(url string) (string, error) {
 	return sha, nil
 }
 
+// syncedDirs is the repo↔state-root synced set: every folder REQUIRED at
+// the repo root and mirrored into the same-named <stateRoot> dir.
+var syncedDirs = []string{"agents", "profiles", "harnesses"}
+
 // Sync pulls the config repo into the state root when it changed.
 //
 // Semantics:
 //   - not configured → no-op (false, "", 0, nil)
 //   - !force && recorded commit == remote main head → no-op (the cheap
 //     ls-remote check only; no fetch, no copy)
-//   - otherwise: fetch/clone into the cache, require agents/ + profiles/ at
-//     the repo root, MIRROR both trees into <stateRoot>/agents and
-//     <stateRoot>/profiles (add + replace; never delete untracked files),
+//   - otherwise: fetch/clone into the cache, require every syncedDirs
+//     folder at the repo root, MIRROR each tree into the same-named
+//     <stateRoot> dir (add + replace; never delete untracked files),
 //     record the pulled commit.
 //
 // force (asb config set/pull) always re-copies — also repairs a hand-edited
@@ -166,22 +170,20 @@ func Sync(stateRoot, url, lastCommit string, force bool) (pulled bool, commit st
 	if err := refreshCache(cache, url); err != nil {
 		return false, "", 0, err
 	}
-	// Shape contract: both folders at the repo root.
-	for _, d := range []string{"agents", "profiles"} {
+	// Shape contract: every synced folder at the repo root.
+	for _, d := range syncedDirs {
 		info, err := os.Stat(filepath.Join(cache, d))
 		if err != nil || !info.IsDir() {
 			return false, "", 0, fmt.Errorf("config repo %s: missing %s/ folder at the repo root", url, d)
 		}
 	}
-	files, err = mirrorTree(filepath.Join(cache, "agents"), filepath.Join(stateRoot, "agents"))
-	if err != nil {
-		return false, "", 0, err
+	for _, d := range syncedDirs {
+		n, err := mirrorTree(filepath.Join(cache, d), filepath.Join(stateRoot, d))
+		if err != nil {
+			return false, "", 0, err
+		}
+		files += n
 	}
-	pf, err := mirrorTree(filepath.Join(cache, "profiles"), filepath.Join(stateRoot, "profiles"))
-	if err != nil {
-		return false, "", 0, err
-	}
-	files += pf
 	if err := Save(stateRoot, &Config{URL: url, LastCommit: head}); err != nil {
 		return false, "", 0, err
 	}

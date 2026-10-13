@@ -46,6 +46,7 @@ func sampleState(id string) *State {
 			{Name: "default", InVmPath: "/data/workspace/default", HostPath: &host, Agent: "claude", CreatedAt: now},
 			{Name: "feature-x", InVmPath: "/data/workspace/feature-x", HostPath: nil, Agent: "claude", CreatedAt: now},
 		},
+		Harnesses: map[string]string{"dsh": "asb-sbx-" + id + "-ab12cd"},
 	}
 }
 
@@ -73,6 +74,9 @@ func TestStateRoundTrip(t *testing.T) {
 	if got.Workspaces[0].HostPath == nil || *got.Workspaces[0].HostPath != "C:\\repos\\my-project" {
 		t.Errorf("hostPath lost")
 	}
+	if got.Harnesses["dsh"] != orig.Harnesses["dsh"] {
+		t.Errorf("harnesses stamp lost: %v", got.Harnesses)
+	}
 	// .bak exists after second save
 	if err := st.Save(got); err != nil {
 		t.Fatal(err)
@@ -94,6 +98,31 @@ func TestNullSlicesToEmpty(t *testing.T) {
 	}
 	if len(st.HostServices) != 0 || len(st.Workspaces) != 0 {
 		t.Fatal("expected empty, not non-nil-empty-nonsense")
+	}
+}
+
+// The harnesses stamp is an additive optional field: state written before
+// it existed (field absent) and an explicit null both parse schema v1 with
+// no stamps recorded.
+func TestHarnessesFieldOptional(t *testing.T) {
+	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	st, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("absent harnesses must parse: %v", err)
+	}
+	if len(st.Harnesses) != 0 {
+		t.Errorf("absent harnesses = %v, want empty", st.Harnesses)
+	}
+	rawNull := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}},
+	  "harnesses":null}`
+	st, err = Parse([]byte(rawNull))
+	if err != nil {
+		t.Fatalf("null harnesses must parse: %v", err)
+	}
+	if len(st.Harnesses) != 0 {
+		t.Errorf("null harnesses = %v, want empty", st.Harnesses)
 	}
 }
 

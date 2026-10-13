@@ -123,6 +123,7 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 		"agents/claude/agent.json":    `{"run":"claude"}`,
 		"agents/claude/config/k.json": `{"x":1}`,
 		"profiles/default/ports.json": `{"networkAllow":{"g":["h.test"]}}`,
+		"harnesses/dsh/harness.json":  `{"serve":"dsh"}`,
 	})
 	remote := localRemote(t, repo)
 	root := t.TempDir()
@@ -151,8 +152,8 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 	if commit != head {
 		t.Errorf("commit = %s, want %s", commit, head)
 	}
-	if files != 3 {
-		t.Errorf("files = %d, want 3", files)
+	if files != 4 {
+		t.Errorf("files = %d, want 4", files)
 	}
 	got, _ := os.ReadFile(local)
 	if string(got) != `{"run":"claude"}` {
@@ -164,6 +165,9 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "profiles", "default", "ports.json")); err != nil {
 		t.Errorf("profiles mirrored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "harnesses", "dsh", "harness.json")); err != nil {
+		t.Errorf("harnesses mirrored: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "agents", "claude", "config", "k.json")); err != nil {
 		t.Errorf("nested repo file missed: %v", err)
@@ -194,7 +198,7 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 	newHead := headOf(t, remote)
 
 	pulled, commit, files, err = Sync(root, remote, head, false)
-	if err != nil || !pulled || commit != newHead || files != 4 {
+	if err != nil || !pulled || commit != newHead || files != 5 {
 		t.Fatalf("changed Sync = %v, commit %s (want %s), files %d, err %v", pulled, commit, newHead, files, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "agents", "codex", "agent.json")); err != nil {
@@ -205,13 +209,33 @@ func TestSyncPullMirrorsWithoutDeletes(t *testing.T) {
 	}
 }
 
-// A missing agents/ or profiles/ folder at the repo root is a hard error.
+// A missing synced folder at the repo root is a hard error — every
+// syncedDirs entry is required, agents/ and profiles/ alike.
 func TestSyncRejectsMissingFolders(t *testing.T) {
-	repo := initRepo(t, map[string]string{"profiles/default/ports.json": "{}"})
-	remote := localRemote(t, repo)
-	_, _, _, err := Sync(t.TempDir(), remote, "", true)
-	if err == nil || !strings.Contains(err.Error(), "agents/") {
-		t.Fatalf("missing agents/ err = %v; want agents/ complaint", err)
+	cases := []struct {
+		wantMissing string
+		files       map[string]string
+	}{
+		{"agents/", map[string]string{
+			"profiles/default/ports.json": "{}",
+			"harnesses/dsh/harness.json":  "{}",
+		}},
+		{"profiles/", map[string]string{
+			"agents/claude/agent.json":   "{}",
+			"harnesses/dsh/harness.json": "{}",
+		}},
+		{"harnesses/", map[string]string{
+			"agents/claude/agent.json":    "{}",
+			"profiles/default/ports.json": "{}",
+		}},
+	}
+	for _, tc := range cases {
+		repo := initRepo(t, tc.files)
+		remote := localRemote(t, repo)
+		_, _, _, err := Sync(t.TempDir(), remote, "", true)
+		if err == nil || !strings.Contains(err.Error(), tc.wantMissing) {
+			t.Fatalf("missing %s err = %v; want %s complaint", tc.wantMissing, err, tc.wantMissing)
+		}
 	}
 }
 
@@ -229,6 +253,7 @@ func TestSyncForceRepairs(t *testing.T) {
 	repo := initRepo(t, map[string]string{
 		"agents/claude/agent.json":    `{"run":"v1"}`,
 		"profiles/default/ports.json": `{}`,
+		"harnesses/dsh/harness.json":  `{"serve":"dsh"}`,
 	})
 	remote := localRemote(t, repo)
 	root := t.TempDir()

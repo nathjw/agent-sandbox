@@ -13,7 +13,7 @@ import (
 )
 
 func runConfig(h *e2e.Harness) {
-	// --- local config repo: agents/ + profiles/ at the root, on main ---
+	// --- local config repo: agents/ + profiles/ + harnesses/ at the root, on main ---
 	tmp, err := os.MkdirTemp("", "asb-e2e-cfg-*")
 	if err != nil {
 		h.Failf("temp dir: %v", err)
@@ -35,7 +35,7 @@ func runConfig(h *e2e.Harness) {
 		h.Failf("git not available on PATH")
 		return
 	}
-	for _, d := range []string{"agents/claude/config", "profiles/default"} {
+	for _, d := range []string{"agents/claude/config", "profiles/default", "harnesses/dsh"} {
 		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
 			h.Failf("mkdir: %v", err)
 			return
@@ -50,6 +50,7 @@ func runConfig(h *e2e.Harness) {
 		`{"run":"claude --settings {agentHome}/settings.json {args}","health":"claude --version"}`)
 	write(filepath.Join(repo, "agents", "claude", "config", "settings.json"), `{"ok":true}`)
 	write(filepath.Join(repo, "profiles", "default", "ports.json"), `{"networkAllow":{"e2e":["cfg-e2e.test"]}}`)
+	write(filepath.Join(repo, "harnesses", "dsh", "harness.json"), `{"serve":"dsh web --port {port}","health":"true","port":3080}`)
 	g(repo, "init", "-b", "main")
 	g(repo, "config", "user.email", "e2e@asb")
 	g(repo, "config", "user.name", "e2e")
@@ -69,6 +70,9 @@ func runConfig(h *e2e.Harness) {
 	}
 	if _, err := os.Stat(filepath.Join(h.Root, "profiles", "default", "ports.json")); err != nil {
 		h.Failf("config set did not mirror profile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(h.Root, "harnesses", "dsh", "harness.json")); err != nil {
+		h.Failf("config set did not mirror harness: %v", err)
 	}
 	// recorded state carries the pulled commit
 	var state struct {
