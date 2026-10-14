@@ -110,20 +110,18 @@ func TestMapExitFrameworkErrors(t *testing.T) {
 	}
 }
 
-// The legacy `asb vm …` shim must expose the same verb surface (hidden).
-func TestShimCarriesVerbTree(t *testing.T) {
+// The root verb tree is complete (the legacy `asb vm` shim is gone).
+func TestRootCarriesVerbTree(t *testing.T) {
 	root := newRoot()
-	shim := findChild(t, root, "vm")
-	if !shim.Hidden {
-		t.Errorf("vm shim should be hidden")
-	}
-	for _, name := range []string{"new", "list", "run", "sync", "secret", "workspace", "mount", "config"} {
-		if findChild(t, shim, name) == nil {
-			t.Errorf("shim missing verb %q", name)
+	for _, name := range []string{"new", "list", "run", "sync", "secret", "workspace", "mount", "config", "harness"} {
+		if findChild(t, root, name) == nil {
+			t.Errorf("root missing verb %q", name)
 		}
 	}
-	if findChild(t, root, "run") == nil || findChild(t, root, "run") == findChild(t, root, "vm") {
-		t.Errorf("root verb tree missing or aliased")
+	for _, sub := range root.Commands() {
+		if sub.Name() == "vm" {
+			t.Errorf("legacy vm shim still attached")
+		}
 	}
 }
 
@@ -169,7 +167,6 @@ func TestHostOSVerbMarking(t *testing.T) {
 	sort.Strings(marked)
 	want := []string{
 		"asb host diag", "asb host natfix",
-		"asb vm host diag", "asb vm host natfix",
 	}
 	if len(marked) != len(want) {
 		t.Fatalf("hostos-marked commands = %v, want exactly %v", marked, want)

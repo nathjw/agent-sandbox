@@ -133,14 +133,10 @@ func TestSSHForwardOneLiner(t *testing.T) {
 	}
 }
 
-// harness rides the root AND the hidden legacy vm shim (wireCommands calls
-// the same constructors fresh for both).
-func TestHarnessWiredRootAndShim(t *testing.T) {
+// harness rides the root verb tree (the legacy vm shim is gone).
+func TestHarnessWired(t *testing.T) {
 	root := newRoot()
 	if findChild(t, root, "harness") == nil {
 		t.Errorf("root is missing the harness verb")
-	}
-	if findChild(t, findChild(t, root, "vm"), "harness") == nil {
-		t.Errorf("the vm shim is missing the harness verb")
 	}
 }

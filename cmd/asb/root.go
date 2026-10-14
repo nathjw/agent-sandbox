@@ -225,29 +225,14 @@ Common flow:
 	return root
 }
 
-// wireCommands attaches the verb tree to root AND to the hidden legacy `vm`
-// shim (same constructors, called fresh each time — a *cobra.Command cannot
-// be added twice).
+// wireCommands attaches the verb tree to root. (The hidden legacy `asb vm`
+// shim is gone — the surface is `asb <verb>` everywhere.)
 func wireCommands(root *cobra.Command) {
 	for _, c := range verbCommands() {
 		root.AddCommand(c)
 	}
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newConfigCmd())
-	shim := &cobra.Command{
-		Use:    "vm",
-		Hidden: true,
-		Short:  "(deprecated) the old 'asb vm <verb>' surface — drop the 'vm'",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.ErrOrStderr(), "asb vm is deprecated — drop the 'vm' (asb new, asb list, asb run, …)")
-			return fail(cli.ExitUsage)
-		},
-	}
-	for _, c := range verbCommands() {
-		shim.AddCommand(c)
-	}
-	shim.AddCommand(newConfigCmd())
-	root.AddCommand(shim)
 }
 
 func newVersionCmd() *cobra.Command {
