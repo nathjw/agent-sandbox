@@ -3,7 +3,10 @@ bin/
 .e2e-state/
 asb-e2e.exe
 
-# e2e harness state roots
+# e2e harness state roots (any suffix — a pinned root inside the repo tree
+# poisons the create pipeline's repo-provisioning snapshot with harness disks)
+.e2e-state/
+.e2e-state*/
 .e2e-run/
 Codeagent-sandbox.e2e-run/
 /.vs
