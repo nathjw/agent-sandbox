@@ -2,6 +2,22 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-15 — Multi-agent workspaces (`asb run --agent`)
+
+- [x] `asb run --agent X` opens any workspace in any seeded agent (claude/codex/opencode);
+      first use provisions (config seed → per-agent home `agent-home/<agent>/`, install+health)
+      behind per-(workspace, agent) stamps; `asb workspace set-agent` swaps the default
+      dial-free; bare `asb run` keeps the default. State schema v2 — per-agent stamps in
+      `Workspace.Agents`, flat stamps + the legacy agent-home relocation deleted; pre-v2
+      state fails fast (recreate, don't convert). Commits: b324a05 (state substrate),
+      a3d94b1 + dc66122 (provisioning/plumbing), f29ee05 + 7271bdc (CLI; the empty-seed
+      hash fix — config-less agents still seed once). New agent seeds (gemini/copilot/…)
+      deliberately skipped: their runtime egress hosts are not in the default networkAllow.
+- [x] Full-feature review (3a1f800, 1a589a7): both `__complete` request forms ride the
+      completion fast-path (`__completeNoDesc` used to hit the full gated pre-run), and
+      refreshAgentConfigs' converged/stale skip paths are pinned (no dial on an all-skip
+      refresh). E2E (core + lifecycle) runs separately.
+
 ## 2026-10-06 — Centralized configuration repo (spec 26)
 
 - [x] internal/configrepo: state (config-repo.json), ExpandURL (owner/repo shorthand),
