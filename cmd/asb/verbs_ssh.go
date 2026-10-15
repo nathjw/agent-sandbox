@@ -106,10 +106,14 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		// Seedless clones keep the template hostname — the provider's
 		// management DNS-suffix name does not register; dial the
 		// resolved mgmt IP.
-		// CLAUDE_USER_DIR exports the agent-home so config-relative refs
-		// (${CLAUDE_USER_DIR:-...} in settings) resolve inside the shell too.
-		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && exec bash -l",
-			guest.POSIXSingleQuote(ws.AgentHomePath(ws.Agent)), guest.POSIXSingleQuote(ws.InVmPath))
+		// The agent env exports ride the shell too (default agent; shell has
+		// no --agent): CLAUDE_USER_DIR keeps config-relative refs
+		// (${CLAUDE_USER_DIR:-...} in settings) resolving inside the shell,
+		// and ASB_AGENT_HOME/ASB_AGENT_NAME carry the same home + agent under
+		// the agent-neutral convention — matching the launch exports.
+		inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s && cd %s && exec bash -l",
+			guest.POSIXSingleQuote(ws.AgentHomePath(ws.Agent)), guest.POSIXSingleQuote(ws.AgentHomePath(ws.Agent)),
+			guest.POSIXSingleQuote(ws.Agent), guest.POSIXSingleQuote(ws.InVmPath))
 		var target string
 		err := c.Task(fmt.Sprintf("Connecting to sandbox '%s'", id), func(t *cli.TaskHandle) error {
 			var err error
