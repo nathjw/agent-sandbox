@@ -93,8 +93,8 @@ func TestStateRoundTrip(t *testing.T) {
 }
 
 func TestNullSlicesToEmpty(t *testing.T) {
-	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
-	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	raw := fmt.Sprintf(`{"schemaVersion":%d,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`, SchemaVersion)
 	st, err := Parse([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +111,8 @@ func TestNullSlicesToEmpty(t *testing.T) {
 // it existed (field absent) and an explicit null both parse with no stamps
 // recorded.
 func TestHarnessesFieldOptional(t *testing.T) {
-	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
-	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	raw := fmt.Sprintf(`{"schemaVersion":%d,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`, SchemaVersion)
 	st, err := Parse([]byte(raw))
 	if err != nil {
 		t.Fatalf("absent harnesses must parse: %v", err)
@@ -120,9 +120,9 @@ func TestHarnessesFieldOptional(t *testing.T) {
 	if len(st.Harnesses) != 0 {
 		t.Errorf("absent harnesses = %v, want empty", st.Harnesses)
 	}
-	rawNull := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	rawNull := fmt.Sprintf(`{"schemaVersion":%d,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
 	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}},
-	  "harnesses":null}`
+	  "harnesses":null}`, SchemaVersion)
 	st, err = Parse([]byte(rawNull))
 	if err != nil {
 		t.Fatalf("null harnesses must parse: %v", err)
@@ -133,8 +133,8 @@ func TestHarnessesFieldOptional(t *testing.T) {
 }
 
 func TestUnknownFieldsIgnored(t *testing.T) {
-	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
-	  "futureField":123,"config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	raw := fmt.Sprintf(`{"schemaVersion":%d,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "futureField":123,"config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`, SchemaVersion)
 	if _, err := Parse([]byte(raw)); err != nil {
 		t.Fatalf("unknown fields must be ignored: %v", err)
 	}
