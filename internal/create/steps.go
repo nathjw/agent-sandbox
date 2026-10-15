@@ -427,7 +427,7 @@ func stepWorkspace(ctx context.Context, c *Context) error {
 	if err := c.Sync.ProvisionWorkspaceRepo(ctx, inVmPath, hostPath); err != nil {
 		return fmt.Errorf("repo install: %w", err)
 	}
-	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath)); err != nil {
+	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath, c.Input.Agent)); err != nil {
 		return fmt.Errorf("agent config seed: %w", err)
 	}
 	return nil

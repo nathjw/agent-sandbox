@@ -78,6 +78,11 @@ func Parse(raw []byte) (*State, error) {
 	if st.Workspaces == nil {
 		st.Workspaces = []Workspace{}
 	}
+	for i := range st.Workspaces {
+		if st.Workspaces[i].Agents == nil {
+			st.Workspaces[i].Agents = map[string]AgentStamp{}
+		}
+	}
 	if st.Security.SecretBindings == nil {
 		st.Security.SecretBindings = []BindingRecord{}
 	}

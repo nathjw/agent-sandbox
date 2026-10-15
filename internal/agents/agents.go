@@ -169,10 +169,10 @@ var opencodeManifest = `{
 // opencode persists its state into {agentHome}/opencode-state on the
 // workspace disk: the run shape links ~/.config/opencode,
 // ~/.local/share/opencode, and ~/.local/state/opencode into it, so config,
-// data, and state survive sandbox recreation (the recreate merge in
-// agentHomeMigrationScript carries opencode-state/ across intact). The
-// seed-file copies run AFTER the links and so write into persistent
-// storage. ~/.cache/opencode is deliberately not linked: caches are
+// data, and state survive sandbox recreation (opencode-state/ lives under
+// the per-agent home on the workspace disk, which the delete→new recreate
+// keeps). The seed-file copies run AFTER the links and so write into
+// persistent storage. ~/.cache/opencode is deliberately not linked: caches are
 // regenerable and persisting them would bloat the workspace. When a real
 // rootfs directory stands where a link must go, its contents are copied
 // into the persistent target and the original is moved to a timestamped

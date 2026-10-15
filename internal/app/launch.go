@@ -27,7 +27,7 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", ws.Agent, err)
 		return 1
 	}
-	agentHome := ws.AgentHomePath()
+	agentHome := ws.AgentHomePath(ws.Agent)
 	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
 	// CLAUDE_USER_DIR points the agent's own env-reference convention
 	// (${CLAUDE_USER_DIR:-$HOME/.claude}) at the agent-home so config

@@ -35,9 +35,9 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	}
 	inVmPath := "/data/workspace/" + name
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// mkdir workspace + agent-home (agent-home lives OUTSIDE the repo tree:
-	// /data/.config/workspace/<name>/agent-home)
-	agentHome := state.AgentHomeForWorkspacePath(inVmPath)
+	// mkdir workspace + per-agent home (the agent home lives OUTSIDE the
+	// repo tree: /data/.config/workspace/<name>/agent-home/<agent>)
+	agentHome := state.AgentHomeForWorkspacePath(inVmPath, agent)
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-mkdir",
 		fmt.Sprintf("sudo mkdir -p %s %s && sudo chown -R agent:agent %s %s",
 			guest.POSIXSingleQuote(inVmPath), guest.POSIXSingleQuote(agentHome),
@@ -59,11 +59,12 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	if err != nil {
 		return err
 	}
-	// record (agentConfigHash gates the warm re-push)
+	// record (the config hash gates the warm re-push)
 	now := time.Now().UTC().Truncate(time.Second)
 	st.Workspaces = append(st.Workspaces, state.Workspace{
 		Name: name, InVmPath: inVmPath, HostPath: hostPath, Agent: agent,
-		CreatedAt: now, AgentConfigHash: cfgHash,
+		CreatedAt: now,
+		Agents:    map[string]state.AgentStamp{agent: {ConfigHash: cfgHash}},
 	})
 	return store.Save(st)
 }
@@ -84,10 +85,10 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	// agent-home lives OUTSIDE the repo tree: remove BOTH the repo
-	// dir and the agent-home config dir (a plain rm of InVmPath does not
-	// cover the config side).
-	agentHome := ws.AgentHomePath()
+	// the agent-home root lives OUTSIDE the repo tree: remove BOTH the
+	// repo dir and the config dir — the root covers every agent's home
+	// (a plain rm of InVmPath does not cover the config side).
+	agentHome := ws.AgentHomeRoot()
 	if _, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("ws-rm",
 		fmt.Sprintf("sudo rm -rf %s %s",
 			guest.POSIXSingleQuote(ws.InVmPath), guest.POSIXSingleQuote(agentHome))), 60*time.Second); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,8 +44,10 @@ func sampleState(id string) *State {
 		HostServices: []HostService{{Name: "litellm", Port: 4000}},
 		Refresh:      Refresh{TemplateImageHash: "th", GitIdentityHash: "gh"},
 		Workspaces: []Workspace{
-			{Name: "default", InVmPath: "/data/workspace/default", HostPath: &host, Agent: "claude", CreatedAt: now},
-			{Name: "feature-x", InVmPath: "/data/workspace/feature-x", HostPath: nil, Agent: "claude", CreatedAt: now},
+			{Name: "default", InVmPath: "/data/workspace/default", HostPath: &host, Agent: "claude", CreatedAt: now,
+				Agents: map[string]AgentStamp{"claude": {ConfigHash: "cfg-claude", InstalledVM: "asb-sbx-" + id + "-ab12cd"}}},
+			{Name: "feature-x", InVmPath: "/data/workspace/feature-x", HostPath: nil, Agent: "claude", CreatedAt: now,
+				Agents: map[string]AgentStamp{"claude": {ConfigHash: "cfg-claude"}}},
 		},
 		Harnesses: map[string]string{"dsh": "asb-sbx-" + id + "-ab12cd"},
 	}
@@ -77,6 +80,9 @@ func TestStateRoundTrip(t *testing.T) {
 	if got.Harnesses["dsh"] != orig.Harnesses["dsh"] {
 		t.Errorf("harnesses stamp lost: %v", got.Harnesses)
 	}
+	if got.Workspaces[0].Agents["claude"] != orig.Workspaces[0].Agents["claude"] {
+		t.Errorf("agent stamp lost: %+v", got.Workspaces[0].Agents)
+	}
 	// .bak exists after second save
 	if err := st.Save(got); err != nil {
 		t.Fatal(err)
@@ -87,7 +93,7 @@ func TestStateRoundTrip(t *testing.T) {
 }
 
 func TestNullSlicesToEmpty(t *testing.T) {
-	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
 	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
 	st, err := Parse([]byte(raw))
 	if err != nil {
@@ -102,10 +108,10 @@ func TestNullSlicesToEmpty(t *testing.T) {
 }
 
 // The harnesses stamp is an additive optional field: state written before
-// it existed (field absent) and an explicit null both parse schema v1 with
-// no stamps recorded.
+// it existed (field absent) and an explicit null both parse with no stamps
+// recorded.
 func TestHarnessesFieldOptional(t *testing.T) {
-	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
 	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
 	st, err := Parse([]byte(raw))
 	if err != nil {
@@ -114,7 +120,7 @@ func TestHarnessesFieldOptional(t *testing.T) {
 	if len(st.Harnesses) != 0 {
 		t.Errorf("absent harnesses = %v, want empty", st.Harnesses)
 	}
-	rawNull := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	rawNull := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
 	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}},
 	  "harnesses":null}`
 	st, err = Parse([]byte(rawNull))
@@ -127,7 +133,7 @@ func TestHarnessesFieldOptional(t *testing.T) {
 }
 
 func TestUnknownFieldsIgnored(t *testing.T) {
-	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	raw := `{"schemaVersion":2,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
 	  "futureField":123,"config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
 	if _, err := Parse([]byte(raw)); err != nil {
 		t.Fatalf("unknown fields must be ignored: %v", err)
@@ -284,8 +290,53 @@ func TestBuildInfoJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"schemaVersion":1`) {
+	if !strings.Contains(string(raw), fmt.Sprintf(`"schemaVersion":%d`, SchemaVersion)) {
 		t.Error("schemaVersion must persist")
+	}
+}
+
+// A workspace carrying a populated Agents map (one stamp per agent, some
+// partial) saves and loads intact, keyed by agent name.
+func TestAgentStampsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(filepath.Join(dir, "sb"))
+	orig := sampleState("sb")
+	orig.Workspaces[0].Agents = map[string]AgentStamp{
+		"claude":   {ConfigHash: "hash-claude", InstalledVM: "asb-sbx-sb-ab12cd"},
+		"opencode": {ConfigHash: "hash-opencode"},
+	}
+	if err := st.Save(orig); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := got.WorkspaceByName("default")
+	if ws == nil {
+		t.Fatal("default workspace lost")
+	}
+	if len(ws.Agents) != 2 {
+		t.Fatalf("agents = %v, want 2 entries", ws.Agents)
+	}
+	if ws.Agents["claude"] != (AgentStamp{ConfigHash: "hash-claude", InstalledVM: "asb-sbx-sb-ab12cd"}) {
+		t.Errorf("claude stamp = %+v", ws.Agents["claude"])
+	}
+	if ws.Agents["opencode"] != (AgentStamp{ConfigHash: "hash-opencode"}) {
+		t.Errorf("opencode stamp = %+v, want empty InstalledVM", ws.Agents["opencode"])
+	}
+}
+
+// A pre-v2 record fails the parse loudly (recreate, don't convert).
+func TestParseRejectsLegacySchemaVersion(t *testing.T) {
+	raw := `{"schemaVersion":1,"id":"x","status":"Ready","createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-01-01T00:00:00Z",
+	  "config":{"profileName":"default","sizing":{"cpus":1,"memoryBytes":1,"diskBytes":1,"workspaceDiskBytes":1}}}`
+	_, err := Parse([]byte(raw))
+	if err == nil {
+		t.Fatal("schemaVersion 1 must be rejected")
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("state schemaVersion 1, want %d", SchemaVersion)) {
+		t.Fatalf("error = %v, want the schema-version mismatch", err)
 	}
 }
 

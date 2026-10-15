@@ -490,11 +490,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 
 // refreshAgentConfigs re-pushes the agent config seed into every workspace's
 // agent-home when the host-side seed hash differs from the stamped one
-// (edit ~/.asb/agents/<agent>/config → next vm run converges).
-// Each workspace first gets a one-shot legacy-location migration: sandboxes
-// provisioned before the agent-home relocation hold agent state at
-// <inVmPath>/agent-home (inside the synced repo tree) - move it to
-// /data/.config/workspace/<name>/agent-home on the first post-upgrade run.
+// (edit ~/.asb/agents/<agent>/config → next vm run converges). Stamps ride
+// the workspace's per-agent map, keyed here by each workspace's DEFAULT
+// agent.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	byAgent := map[string]map[string][]byte{}
@@ -502,9 +500,6 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 	saved := false
 	for i := range st.Workspaces {
 		ws := &st.Workspaces[i]
-		if err := migrateAgentHome(ctx, sb, ws); err != nil {
-			return fmt.Errorf("agent-home migration (workspace '%s'): %w", ws.Name, err)
-		}
 		files, ok := byAgent[ws.Agent]
 		if !ok {
 			var err error
@@ -520,62 +515,22 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 		if files == nil {
 			continue
 		}
-		if ws.AgentConfigHash == hashByAgent[ws.Agent] {
+		if ws.Stamp(ws.Agent).ConfigHash == hashByAgent[ws.Agent] {
 			continue // unchanged
 		}
 		wsName := ws.Name
 		agent := ws.Agent
 		if err := r.SubStep("refresh", "agent-config", "agent config re-push (workspace '"+wsName+"')", func() error {
-			return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(), sb)
+			return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(agent), sb)
 		}); err != nil {
 			return fmt.Errorf("agent config re-push (workspace '%s'): %w", ws.Name, err)
 		}
-		ws.AgentConfigHash = hashByAgent[ws.Agent]
+		stamp := ws.Stamp(agent)
+		stamp.ConfigHash = hashByAgent[agent]
+		ws.SetStamp(agent, stamp)
 		saved = true
 	}
 	_ = saved // the caller saves st after WarmRefresh completes
-	return nil
-}
-
-// agentHomeMigrationScript builds the guest script that relocates a legacy
-// agent home. Pure function for testability.
-//
-// Three cases:
-//   - old absent (post-relocation sandbox): no-op, one cheap test.
-//   - new empty: move old→new wholesale (the common first-migration path).
-//   - new non-empty (recreate re-seeded it before this ran): MERGE - move
-//     each old top-level entry that does not exist in new (state dirs like
-//     opencode-state/ arrive intact; seed files the fresh push already
-//     replaced stay), then remove the old dir. Backing the whole old dir
-//     aside here would orphan persisted agent state behind a backup dir.
-func agentHomeMigrationScript(oldHome, newHome string) string {
-	q := guest.POSIXSingleQuote
-	return fmt.Sprintf(
-		"if [ -d %s ] && [ ! -L %s ]; then if [ -z \"$(ls -A %s 2>/dev/null)\" ]; then mkdir -p $(dirname %s) && mv %s %s && chown -R agent:agent $(dirname %s); else for e in %s/* %s/.[!.]*; do [ -e \"$e\" ] || continue; b=$(basename \"$e\"); if [ ! -e %s/$b ]; then mv \"$e\" %s/$b; fi; done; rm -rf %s; fi; fi",
-		q(oldHome), q(oldHome),
-		q(newHome),
-		q(newHome), q(oldHome), q(newHome),
-		q(newHome),
-		q(oldHome), q(oldHome),
-		q(newHome), q(newHome),
-		q(oldHome))
-}
-
-// migrateAgentHome moves a pre-relocation agent home into the new location.
-// Same three-case contract as the script builder
-// above (no-op / wholesale move / selective merge); idempotent: a sandbox
-// provisioned after the relocation has no old dir and pays one cheap `test`.
-func migrateAgentHome(ctx context.Context, sb *GuestAdapter, ws *state.Workspace) error {
-	oldHome := ws.InVmPath + "/agent-home"
-	newHome := ws.AgentHomePath()
-	if oldHome == newHome {
-		return nil
-	}
-	script := agentHomeMigrationScript(oldHome, newHome)
-	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("agent-home-migrate", script), 120*time.Second)
-	if err != nil || exit != 0 {
-		return fmt.Errorf("exit %d: %s (%v)", exit, stderr, err)
-	}
 	return nil
 }
 
@@ -623,9 +578,9 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 //
 // Stamp gate: install+health is a 5s+ SSH round-trip with a
 // 3s KVP IP probe in front — on a warm run of a healthy sandbox it re-proves
-// what the last run already proved. The workspace stamps AgentInstalledVM =
-// sandbox VM NAME after a successful pass; while it matches the live VM the
-// whole step is SKIPPED (one Logf line, no SSH dial). Invalidation is
+// what the last run already proved. The workspace stamps the agent's
+// InstalledVM = sandbox VM NAME after a successful pass; while it matches the
+// live VM the whole step is SKIPPED (one Logf line, no SSH dial). Invalidation is
 // natural: delete→new recreate keeps the state record but mints a NEW VM
 // suffix → stamp mismatch → the fresh clone gets its install; `asb run
 // --force-agent-install` forces the pass regardless (suspected-broken
@@ -635,8 +590,9 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 	if err != nil {
 		return err
 	}
-	if !r.ForceAgentInstall && ws.AgentInstalledVM == st.VMS.Sandbox.Name {
-		Logf("agent=%s install+health SKIPPED (stamped vm=%s matches; --force-agent-install re-verifies)", ws.Agent, ws.AgentInstalledVM)
+	stamp := ws.Stamp(ws.Agent)
+	if !r.ForceAgentInstall && stamp.InstalledVM == st.VMS.Sandbox.Name {
+		Logf("agent=%s install+health SKIPPED (stamped vm=%s matches; --force-agent-install re-verifies)", ws.Agent, stamp.InstalledVM)
 		return nil
 	}
 	if r.ForceAgentInstall {
@@ -664,7 +620,9 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 	}
 	// stamp ONLY after a successful pass (a failed health check must not
 	// silence the next run's re-verification)
-	ws.AgentInstalledVM = st.VMS.Sandbox.Name
+	stamp = ws.Stamp(ws.Agent)
+	stamp.InstalledVM = st.VMS.Sandbox.Name
+	ws.SetStamp(ws.Agent, stamp)
 	// interactive launch rides ssh.exe; the CLI verb layer re-renders the
 	// same shape (LaunchAgentTTY) — nothing to surface here
 	_ = agentDir

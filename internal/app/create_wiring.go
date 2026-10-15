@@ -384,11 +384,14 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		// would force the re-apply on first run).
 		HostServices: hostServicesSnapshot(in.Profile.HostServices),
 		Workspaces: []state.Workspace{{
-			Name:      "default",
-			InVmPath:  "/data/workspace/default",
-			HostPath:  hostPath,
-			Agent:     in.Agent,
+			Name:     "default",
+			InVmPath: "/data/workspace/default",
+			HostPath: hostPath,
+			Agent:    in.Agent,
+			// the config hash is stamped by the first warm run's re-push (the
+			// create-time seed pushes the files but leaves the stamp empty)
 			CreatedAt: now,
+			Agents:    map[string]state.AgentStamp{in.Agent: {}},
 		}},
 	}
 	if in.Profile.InjectGitCredentials && in.GitIdentity.Name != "" {

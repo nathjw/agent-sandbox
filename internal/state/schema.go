@@ -1,5 +1,5 @@
 // Package state: the ~/.asb state model.
-// Grouped schema v1: vms (replaced by recreate) vs config/workspaces/
+// Grouped schema v2: vms (replaced by recreate) vs config/workspaces/
 // workspaceDisk/security (survive it). Null→empty guards on slices and maps.
 package state
 
@@ -16,7 +16,7 @@ const (
 )
 
 // SchemaVersion is the persisted schema version.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // VMRef is one VM's name + ip.
 type VMRef struct {
@@ -80,43 +80,80 @@ type Refresh struct {
 	AllowlistHash string `json:"allowlistHash,omitempty"`
 }
 
-// Workspace is one first-class workspace (default always exists).
-type Workspace struct {
-	Name      string    `json:"name"`
-	InVmPath  string    `json:"inVmPath"`
-	HostPath  *string   `json:"hostPath"` // nullable
-	Agent     string    `json:"agent"`
-	CreatedAt time.Time `json:"createdAt"`
-	// AgentConfigHash gates the warm-run agent-config re-push: the
-	// canonical hash of the host-side agents/<agent>/config/* at push time -
-	// a changed host config re-pushes on the next vm run (edit-and-run).
-	AgentConfigHash string `json:"agentConfigHash,omitempty"`
-	// AgentInstalledVM stamps the last successful agent install+health
-	// run: the sandbox VM NAME at that moment. The warm-run agent
-	// gate SKIPS install+health while this matches the live VM name (the
-	// 5s SSH round-trip + 3s KVP IP probe per run bought nothing on a
-	// healthy sandbox; a broken install surfaces at launch as
-	// command-not-found, and `asb run --force-agent-install` re-verifies on
-	// demand). Recreate invalidates it naturally: state survives delete→new
-	// but the fresh clone gets a NEW VM suffix, so the stamp never matches.
-	AgentInstalledVM string `json:"agentInstalledVM,omitempty"`
+// AgentStamp records one agent's provisioning state within a workspace.
+type AgentStamp struct {
+	// ConfigHash gates the warm-run agent-config re-push: the canonical
+	// hash of the host-side agents/<agent>/config/* at push time - a
+	// changed host config re-pushes on the next vm run (edit-and-run).
+	ConfigHash string `json:"configHash,omitempty"`
+	// InstalledVM stamps the last successful agent install+health run:
+	// the sandbox VM NAME at that moment. The warm-run agent gate SKIPS
+	// install+health while this matches the live VM name (the 5s SSH
+	// round-trip + 3s KVP IP probe per run bought nothing on a healthy
+	// sandbox; a broken install surfaces at launch as command-not-found,
+	// and `asb run --force-agent-install` re-verifies on demand).
+	// Recreate invalidates it naturally: state survives delete→new but
+	// the fresh clone gets a NEW VM suffix, so the stamp never matches.
+	InstalledVM string `json:"installedVM,omitempty"`
 }
 
-// AgentHomePath is the per-workspace agent home INSIDE the guest:
-// /data/.config/workspace/<name>/agent-home/. It lives on
-// the workspace disk (survives the delete→new recreate) but OUTSIDE the
-// synced repo tree — agent state must never sit inside the checkout the
-// sync merge writes over (a stray agent-home/ in a host repo would be
-// clobbered by the cp -a merge).
-func (w Workspace) AgentHomePath() string {
+// Workspace is one first-class workspace (default always exists).
+type Workspace struct {
+	Name string `json:"name"`
+	// InVmPath is the workspace's repo dir inside the guest.
+	InVmPath string  `json:"inVmPath"`
+	HostPath *string `json:"hostPath"` // nullable
+	// Agent is the workspace's DEFAULT agent: the one a plain `asb run`
+	// launches when nothing overrides it.
+	Agent     string    `json:"agent"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Agents records every agent provisioned for this workspace (the
+	// default included), keyed by agent name; the per-agent provisioning
+	// stamps ride on it (see AgentStamp).
+	Agents map[string]AgentStamp `json:"agents"`
+}
+
+// Stamp returns the agent's provisioning stamp (the zero value when the
+// agent was never provisioned — a nil Agents map reads as no stamps).
+func (w *Workspace) Stamp(agent string) AgentStamp {
+	if w.Agents == nil {
+		return AgentStamp{}
+	}
+	return w.Agents[agent]
+}
+
+// SetStamp records the agent's provisioning stamp, initializing the map on
+// first write.
+func (w *Workspace) SetStamp(agent string, s AgentStamp) {
+	if w.Agents == nil {
+		w.Agents = map[string]AgentStamp{}
+	}
+	w.Agents[agent] = s
+}
+
+// AgentHomePath is one agent's home INSIDE the guest:
+// /data/.config/workspace/<name>/agent-home/<agent>. Per-agent homes keep
+// agents' seed files (settings.json is not agent-exclusive) and persistent
+// state (opencode-state/ etc.) from colliding. It lives on the workspace
+// disk (survives the delete→new recreate) but OUTSIDE the synced repo tree
+// — agent state must never sit inside the checkout the sync merge writes
+// over (a stray agent-home/ in a host repo would be clobbered by the
+// cp -a merge).
+func (w Workspace) AgentHomePath(agent string) string {
+	return w.AgentHomeRoot() + "/" + agent
+}
+
+// AgentHomeRoot is the parent dir holding every per-agent home for this
+// workspace: /data/.config/workspace/<name>/agent-home.
+func (w Workspace) AgentHomeRoot() string {
 	return "/data/.config/workspace/" + w.Name + "/agent-home"
 }
 
-// AgentHomeForWorkspacePath derives the agent home for a workspace path
+// AgentHomeForWorkspacePath derives the per-agent home for a workspace path
 // whose name is not at hand yet (provision-time flows build the record
 // after the seed) — the workspace NAME is the path basename.
-func AgentHomeForWorkspacePath(inVmPath string) string {
-	return "/data/.config/workspace/" + PathBasename(inVmPath) + "/agent-home"
+func AgentHomeForWorkspacePath(inVmPath, agent string) string {
+	return "/data/.config/workspace/" + PathBasename(inVmPath) + "/agent-home/" + agent
 }
 
 // PathBasename is the last path segment of a POSIX path ("": when the path
@@ -135,7 +172,7 @@ type Desktop struct {
 	ToolingHash *string `json:"toolingHash"`
 }
 
-// State is the full sandbox state record (schema v1).
+// State is the full sandbox state record (schema v2).
 type State struct {
 	SchemaVersion int       `json:"schemaVersion"`
 	ID            string    `json:"id"`
@@ -151,9 +188,10 @@ type State struct {
 	Refresh       Refresh        `json:"refresh"`
 	Workspaces    []Workspace    `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM
-	// NAME at the successful install+health moment. Mirrors Workspace.AgentInstalledVM:
-	// the load flow skips reinstall while the stamp matches the live VM name, and a
-	// recreate invalidates it naturally (the fresh clone gets a NEW VM suffix).
+	// NAME at the successful install+health moment. Mirrors the per-agent
+	// install stamp (Workspace.Agents): the load flow skips reinstall while the
+	// stamp matches the live VM name, and a recreate invalidates it naturally
+	// (the fresh clone gets a NEW VM suffix).
 	Harnesses map[string]string `json:"harnesses,omitempty"`
 	Desktop   Desktop           `json:"desktop"`
 }
