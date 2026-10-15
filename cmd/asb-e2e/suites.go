@@ -217,6 +217,40 @@ func runCore(h *e2e.Harness) {
 		h.Failf("allowlist.conf mtime changed across unchanged warm runs (%s,%s,%s) — the allowlist hash gate should skip", allowM1, allowM2, allowM3)
 	}
 
+	// --- run --agent: per-run override on the claude-default workspace ---
+	// an unknown agent fails EARLY (before any flow or VM work — the pair
+	// is live here) naming the seeded agents
+	bogus := h.Run("core-run-agent-bogus", "", "run", h.FixtureID, "--agent", "bogus")
+	if bogus.Exit != 1 || !strings.Contains(bogus.Stderr+bogus.Stdout, "available:") {
+		h.Failf("run --agent bogus: exit %d, want 1 + 'available:' error (stderr: %s)", bogus.Exit, oneLineOut(bogus.Stderr))
+	}
+	// first codex run provisions in-guest (config seed + npm install through
+	// the allowlisted registry — may take minutes; the harness sets no
+	// per-run timeout) + health + headless launch
+	cx1 := h.Run("core-run-agent-codex-1", "", "run", h.FixtureID, "--agent", "codex", "--", "--version")
+	if cx1.Exit != 0 {
+		h.Failf("run --agent codex -- --version exit %d (stderr: %s)", cx1.Exit, oneLineOut(cx1.Stderr))
+	}
+	h.ExpectOut(cx1, "codex", "codex run launches the effective agent")
+	// repeat: seed+install stamps skip provisioning — the generous bound is
+	// evidence, not a gate on a slow host (a stamp miss re-rides npm: minutes)
+	cx2 := h.Run("core-run-agent-codex-2", "", "run", h.FixtureID, "--agent", "codex", "--", "--version")
+	h.ExpectExit(cx2, 0, "codex run (2nd, fast path)")
+	if cx2.Elapsed > 90e9 {
+		h.Failf("codex run 2nd took %s — seed+install stamps should skip provisioning (evidence: timing)", cx2.Elapsed)
+	}
+	// plain run returns to the workspace default; claude's stamps were
+	// untouched by the codex runs (per-agent stamp isolation)
+	back := h.Run("core-run-agent-back-claude", "", "run", h.FixtureID, "--", "--version")
+	if back.Exit != 0 {
+		h.Failf("plain run after codex exit %d (stderr: %s)", back.Exit, oneLineOut(back.Stderr))
+	}
+	h.ExpectOut(back, "claude", "plain run returns to claude")
+	// the workspace's AGENT column carries the provisioned override
+	wla := h.Run("core-ws-list-agents", "", "workspace", "list", h.FixtureID)
+	h.ExpectExit(wla, 0, "workspace list (agent set)")
+	h.ExpectOut(wla, "(also: codex)", "workspace list shows codex in the agent set")
+
 	// --- vm ssh: block print + --write idempotent ---
 	sr := h.Run("core-ssh-print", "", "ssh", h.FixtureID)
 	h.ExpectExit(sr, 0, "vm ssh print")
