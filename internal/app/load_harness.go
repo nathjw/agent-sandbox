@@ -381,8 +381,9 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 }
 
 // harnessInstall runs the manifest's install as ONE agent exec (the
-// launchAgent shape): proxy-aware for download hosts, sentinel exit 41 on
-// failure. There is deliberately NO pre-start health check here: a service
+// provisionAgentForRun install shape): proxy-aware for download hosts,
+// sentinel exit 41 on failure. There is deliberately NO pre-start health
+// check here: a service
 // harness's health probes the guest port its systemd unit opens only at
 // start, and the unit is pushed/started LATER in the load flow — on a fresh
 // sandbox nothing listens yet, so a pre-start poll is a guaranteed failure.

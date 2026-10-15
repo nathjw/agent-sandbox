@@ -37,7 +37,7 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// The flow's RunInteractive implements the full sequence with that
 	// ordering; a tty gets the task TUI (spinner + live [step-id] lines),
 	// pipes get the plain step lines as before.
-	st, err := runInteractiveTask(c, flow, idResolved, wsName, fwd)
+	st, err := runInteractiveTask(c, flow, idResolved, wsName, "", fwd)
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
 			c.WriteError("%s", elev.Remediation)
@@ -50,16 +50,20 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// launch dial target rides the flow's snapshot (no separate IP spawn)
 	ws := st.WorkspaceByName(wsName)
 	c.WriteLine("\nlaunching %s in workspace '%s' …\n", ws.Agent, wsName)
-	return app.LaunchAgentTTY(env, st, ws, fwd, flow.Snap)
+	// the workspace default rides the launch for now — the --agent override
+	// wires in with the run flag (the flow provisions the effective agent
+	// either way)
+	return app.LaunchAgentTTY(env, st, ws, ws.Agent, fwd, flow.Snap)
 }
 
-// runInteractiveTask wraps RunInteractive in the cli task TUI.
-func runInteractiveTask(c *cli.Console, flow *app.RunFlow, id, ws string, fwd []string) (*state.State, error) {
+// runInteractiveTask wraps RunInteractive in the cli task TUI. agent is the
+// per-run agent override ("" = the workspace's default agent).
+func runInteractiveTask(c *cli.Console, flow *app.RunFlow, id, ws, agent string, fwd []string) (*state.State, error) {
 	var st *state.State
 	err := c.Task(fmt.Sprintf("Preparing sandbox '%s'", id), func(t *cli.TaskHandle) error {
 		var err error
 		st, err = flow.RunInteractive(ctxOf(), app.RunOptions{
-			ID: id, Workspace: ws, AgentArgs: fwd, Launch: true,
+			ID: id, Workspace: ws, Agent: agent, AgentArgs: fwd, Launch: true,
 		})
 		return err
 	})

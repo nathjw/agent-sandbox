@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,6 +45,9 @@ type RunFlow struct {
 type RunOptions struct {
 	ID        string
 	Workspace string // -w; default "default"
+	// Agent is the per-run agent override: "" launches the workspace's
+	// default agent (ws.Agent).
+	Agent     string
 	AgentArgs []string
 	Launch    bool // launch the agent (vs refresh-only internal use)
 	// ForceAgentInstall re-runs install+health even when the workspace's
@@ -488,50 +492,65 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	return nil
 }
 
-// refreshAgentConfigs re-pushes the agent config seed into every workspace's
-// agent-home when the host-side seed hash differs from the stamped one
-// (edit ~/.asb/agents/<agent>/config → next vm run converges). Stamps ride
-// the workspace's per-agent map, keyed here by each workspace's DEFAULT
-// agent.
+// refreshAgentConfigs re-pushes the agent config seed into every provisioned
+// agent's per-agent home when the host-side seed hash differs from the
+// stamped one (edit ~/.asb/agents/<agent>/config → next vm run converges).
+// EVERY agent in each workspace's Agents map converges — not just the
+// default — so config edits reach any agent the workspace has provisioned;
+// agents sort within each workspace so the push order and log lines are
+// deterministic. The first-use seed for a brand-new agent does NOT ride
+// here (the agent is not in the map yet) — it happens in
+// provisionAgentForRun. A failed push leaves the stamp untouched; the
+// caller (WarmRefresh) saves st after the gates complete.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	byAgent := map[string]map[string][]byte{}
+	filesByAgent := map[string]map[string][]byte{}
 	hashByAgent := map[string]string{}
-	saved := false
 	for i := range st.Workspaces {
 		ws := &st.Workspaces[i]
-		files, ok := byAgent[ws.Agent]
-		if !ok {
-			var err error
-			files, hashByAgent[ws.Agent], err = agentConfigFiles(r.Env, ws.Agent)
-			if err != nil {
-				// unknown agent on a stale record: skip with a warning
-				r.cons().warn("agent config for workspace '%s': %v (skipping re-push)", ws.Name, err)
-				byAgent[ws.Agent] = nil
+		for _, agent := range sortedAgentNames(ws.Agents) {
+			files, ok := filesByAgent[agent]
+			if !ok {
+				var err error
+				files, hashByAgent[agent], err = agentConfigFiles(r.Env, agent)
+				if err != nil {
+					// unknown agent on a stale record (config dir
+					// deleted): skip that agent only
+					r.cons().warn("agent config for workspace '%s' agent '%s': %v (skipping re-push)", ws.Name, agent, err)
+					filesByAgent[agent] = nil
+					continue
+				}
+				filesByAgent[agent] = files
+			}
+			if files == nil {
 				continue
 			}
-			byAgent[ws.Agent] = files
+			if ws.Stamp(agent).ConfigHash == hashByAgent[agent] {
+				continue // unchanged
+			}
+			if err := r.SubStep("refresh", "agent-config", "agent config re-push (workspace '"+ws.Name+"', agent '"+agent+"')", func() error {
+				return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(agent), sb)
+			}); err != nil {
+				return fmt.Errorf("agent config re-push (workspace '%s', agent '%s'): %w", ws.Name, agent, err)
+			}
+			stamp := ws.Stamp(agent)
+			stamp.ConfigHash = hashByAgent[agent]
+			ws.SetStamp(agent, stamp)
 		}
-		if files == nil {
-			continue
-		}
-		if ws.Stamp(ws.Agent).ConfigHash == hashByAgent[ws.Agent] {
-			continue // unchanged
-		}
-		wsName := ws.Name
-		agent := ws.Agent
-		if err := r.SubStep("refresh", "agent-config", "agent config re-push (workspace '"+wsName+"')", func() error {
-			return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(agent), sb)
-		}); err != nil {
-			return fmt.Errorf("agent config re-push (workspace '%s'): %w", ws.Name, err)
-		}
-		stamp := ws.Stamp(agent)
-		stamp.ConfigHash = hashByAgent[agent]
-		ws.SetStamp(agent, stamp)
-		saved = true
 	}
-	_ = saved // the caller saves st after WarmRefresh completes
 	return nil
+}
+
+// sortedAgentNames returns the workspace's provisioned agent names sorted
+// (deterministic refresh order and log lines); a nil or empty map iterates
+// nothing.
+func sortedAgentNames(m map[string]state.AgentStamp) []string {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // mergedSecrets for the warm path (same merge as create).
@@ -573,32 +592,56 @@ func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gat
 	return src, state.SecretCanonicalHash(filtered, values), nil
 }
 
-// launchAgent runs install (idempotent, proxy-aware) → health → interactive
-// launch via ssh.exe.
+// provisionAgentForRun prepares ONE agent for launch on this run: manifest
+// load, hash-gated config seed into the per-agent home, then install+health.
 //
-// Stamp gate: install+health is a 5s+ SSH round-trip with a
-// 3s KVP IP probe in front — on a warm run of a healthy sandbox it re-proves
-// what the last run already proved. The workspace stamps the agent's
-// InstalledVM = sandbox VM NAME after a successful pass; while it matches the
-// live VM the whole step is SKIPPED (one Logf line, no SSH dial). Invalidation is
-// natural: delete→new recreate keeps the state record but mints a NEW VM
-// suffix → stamp mismatch → the fresh clone gets its install; `asb run
+// Config seed: the host-side agents/<agent>/config/* is the source of truth —
+// a changed (or never-stamped) hash pushes the seed into the agent's
+// per-agent home and stamps ConfigHash on push success, independent of
+// install (a failed install must not re-push next time, and a failed push
+// must not stamp).
+//
+// Stamp gate (install+health): a 5s+ SSH round-trip with a 3s KVP IP probe
+// in front — on a warm run of a healthy sandbox it re-proves what the last
+// run already proved. The workspace stamps the agent's InstalledVM = sandbox
+// VM NAME after a successful pass; while it matches the live VM the whole
+// step is SKIPPED (one Logf line, no SSH dial). Invalidation is natural:
+// delete→new recreate keeps the state record but mints a NEW VM suffix →
+// stamp mismatch → the fresh clone gets its install; `asb run
 // --force-agent-install` forces the pass regardless (suspected-broken
 // install); a failed pass never stamps (next run retries).
-func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Workspace, args []string) error {
-	manifest, agentDir, err := agents.Load(r.Env.StateRoot, ws.Agent)
+func (r *RunFlow) provisionAgentForRun(ctx context.Context, st *state.State, ws *state.Workspace, agent string) error {
+	manifest, _, err := agents.Load(r.Env.StateRoot, agent)
 	if err != nil {
 		return err
 	}
-	stamp := ws.Stamp(ws.Agent)
-	if !r.ForceAgentInstall && stamp.InstalledVM == st.VMS.Sandbox.Name {
-		Logf("agent=%s install+health SKIPPED (stamped vm=%s matches; --force-agent-install re-verifies)", ws.Agent, stamp.InstalledVM)
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	// config seed (hash-gated, independent of install). agentConfigFiles
+	// re-validates the manifest name, but the load above already did — a
+	// failure here is a read error on the seed tree, so fatal. The files
+	// themselves ride the push inside appSeedAgentConfig; only the hash
+	// gates here.
+	_, cfgHash, err := agentConfigFiles(r.Env, agent)
+	if err != nil {
+		return err
+	}
+	if needsSeed(ws, agent, cfgHash) {
+		if err := r.SubStep("agent", "seed", "agent config seed (per-agent home push, hash-gated)", func() error {
+			return appSeedAgentConfig(r.Env, agent, ws.AgentHomePath(agent), sb)
+		}); err != nil {
+			return fmt.Errorf("agent '%s' config seed: %w", agent, err)
+		}
+		stamp := ws.Stamp(agent)
+		stamp.ConfigHash = cfgHash
+		ws.SetStamp(agent, stamp)
+	}
+	if !needsInstall(ws, agent, st.VMS.Sandbox.Name, r.ForceAgentInstall) {
+		Logf("agent=%s install+health SKIPPED (stamped vm=%s matches; --force-agent-install re-verifies)", agent, ws.Stamp(agent).InstalledVM)
 		return nil
 	}
 	if r.ForceAgentInstall {
-		Logf("agent=%s install+health FORCED (--force-agent-install)", ws.Agent)
+		Logf("agent=%s install+health FORCED (--force-agent-install)", agent)
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	// install + health in ONE exec (warm-run performance: one SSH round-trip;
 	// the manifest's install is idempotent + self-gating via its own `||`).
 	parts := make([]string, 0, 2)
@@ -612,21 +655,46 @@ func (r *RunFlow) launchAgent(ctx context.Context, st *state.State, ws *state.Wo
 		return fmt.Errorf("agent install/health: %w", err)
 	}
 	if res == 41 {
-		return fmt.Errorf("agent '%s' install failed (exit 41)", ws.Agent)
+		return fmt.Errorf("agent '%s' install failed (exit 41)", agent)
 	}
 	if res != 0 {
 		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
-			ws.Agent, hErrOut)
+			agent, hErrOut)
 	}
 	// stamp ONLY after a successful pass (a failed health check must not
 	// silence the next run's re-verification)
-	stamp = ws.Stamp(ws.Agent)
+	stamp := ws.Stamp(agent)
 	stamp.InstalledVM = st.VMS.Sandbox.Name
-	ws.SetStamp(ws.Agent, stamp)
+	ws.SetStamp(agent, stamp)
 	// interactive launch rides ssh.exe; the CLI verb layer re-renders the
 	// same shape (LaunchAgentTTY) — nothing to surface here
-	_ = agentDir
 	return nil
+}
+
+// needsSeed reports whether the agent's config seed must push: the stamped
+// ConfigHash differs from the live host-side seed hash ("" = the agent was
+// never provisioned).
+func needsSeed(ws *state.Workspace, agent, cfgHash string) bool {
+	return ws.Stamp(agent).ConfigHash != cfgHash
+}
+
+// needsInstall reports whether install+health must run: the force flag
+// overrides the stamp, and a stamp naming a different sandbox VM (a recreate
+// mints a new VM suffix) means the install has not proven itself on THIS VM.
+func needsInstall(ws *state.Workspace, agent, vmName string, force bool) bool {
+	if force {
+		return true
+	}
+	return ws.Stamp(agent).InstalledVM != vmName
+}
+
+// effectiveAgent resolves the run's agent: the per-run override wins; ""
+// falls back to the workspace's default agent.
+func effectiveAgent(ws *state.Workspace, override string) string {
+	if override != "" {
+		return override
+	}
+	return ws.Agent
 }
 
 // ElevationRequired (declared in verbs.go) maps to exit 5.

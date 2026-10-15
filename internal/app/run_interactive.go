@@ -75,22 +75,26 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		return nil, fmt.Errorf("workspace '%s' does not exist; run 'asb workspace new %s -w %s --agent <agent>' first",
 			opts.Workspace, st.ID, opts.Workspace)
 	}
-	// step 6: agent install (idempotent) + health check BEFORE the TTY
-	// hand-off — Launch=true means the verb will launch the
+	// step 5.5: the run's effective agent — the per-run override wins; ""
+	// rides the workspace's default agent.
+	agent := effectiveAgent(ws, opts.Agent)
+	// step 6: agent provision (config seed + install + health) BEFORE the
+	// TTY hand-off — Launch=true means the verb will launch the
 	// agent immediately after this returns; a missing binary would die in
 	// ssh with "command not found" (codex/opencode installs ride here).
 	if opts.Launch {
-		r.stepTimed("agent", "Verifying agent install ("+ws.Agent+")")
-		Logf("launch agent=%s workspace=%s args=%d", ws.Agent, ws.Name, len(opts.AgentArgs))
-		if err := r.SubStep("agent", "install-health", "agent install + health (ONE 10-min-budget exec)", func() error {
-			return r.launchAgent(ctx, st, ws, opts.AgentArgs)
+		r.stepTimed("agent", "Verifying agent install ("+agent+")")
+		Logf("launch agent=%s workspace=%s args=%d", agent, ws.Name, len(opts.AgentArgs))
+		if err := r.SubStep("agent", "install-health", "agent config seed + install + health (seed hash-gated; install+health in ONE 10-min-budget exec)", func() error {
+			return r.provisionAgentForRun(ctx, st, ws, agent)
 		}); err != nil {
 			r.endStep()
 			return nil, err
 		}
-		// persist the agent stamp (set inside launchAgent AFTER WarmRefresh's
-		// save; a skipped pass leaves the workspace untouched — the save is
-		// cheap and idempotent, and a failed launch must not lose the stamp)
+		// persist the agent stamp (set inside provisionAgentForRun AFTER
+		// WarmRefresh's save; a skipped pass leaves the workspace untouched
+		// — the save is cheap and idempotent, and a failed launch must not
+		// lose the stamp)
 		if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
 			r.endStep()
 			return nil, err

@@ -1,4 +1,4 @@
-// Interactive launch: the workspace agent rides ssh.exe with a forced
+// Interactive launch: the run's effective agent rides ssh.exe with a forced
 // PTY; the dial target comes from the invocation snapshot.
 package app
 
@@ -15,26 +15,22 @@ import (
 
 // ---- interactive launch via ssh.exe ----
 
-// LaunchAgentTTY launches the workspace's recorded agent through ssh.exe
-// (login shell env is deliberate; exit code propagated). snap (nullable)
-// routes the dial-target IP through the invocation snapshot — a nil snap
-// builds a one-VM snapshot (one spawn) rather than a per-call query.
-func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []string, snap *VMSnapshot) int {
-	manifest, _, err := agents.Load(env.StateRoot, ws.Agent)
+// LaunchAgentTTY launches the run's agent through ssh.exe (login shell env
+// is deliberate; exit code propagated). agent is the effective agent name —
+// the workspace default, or the per-run override. snap (nullable) routes the
+// dial-target IP through the invocation snapshot — a nil snap builds a
+// one-VM snapshot (one spawn) rather than a per-call query.
+func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot) int {
+	manifest, _, err := agents.Load(env.StateRoot, agent)
 	if err != nil {
 		// A silent return 1 would leave `asb run` failing with zero output;
 		// the error is the diagnosis (unknown agent / bad manifest) - print it.
-		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", ws.Agent, err)
+		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", agent, err)
 		return 1
 	}
-	agentHome := ws.AgentHomePath(ws.Agent)
+	agentHome := ws.AgentHomePath(agent)
 	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
-	// CLAUDE_USER_DIR points the agent's own env-reference convention
-	// (${CLAUDE_USER_DIR:-$HOME/.claude}) at the agent-home so config
-	// files riding the seed (status-line.py etc.) resolve by relative
-	// reference; -i bash login shell would otherwise leave it unset.
-	inner := fmt.Sprintf("export CLAUDE_USER_DIR=%s && cd %s && %s",
-		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(ws.InVmPath), runShape)
+	inner := launchInnerCommand(agent, agentHome, ws.InVmPath, runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	// seedless clones keep the template hostname — the provider's
@@ -61,6 +57,22 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, args []strin
 		return 1
 	}
 	return 0
+}
+
+// launchInnerCommand renders the inner bash -lc string for the TTY launch:
+// the agent env exports, the cd into the workspace, and the manifest's run
+// shape. CLAUDE_USER_DIR points the agent's own env-reference convention
+// (${CLAUDE_USER_DIR:-$HOME/.claude}) at the per-agent home so config files
+// riding the seed (status-line.py etc.) resolve by relative reference —
+// existing seeds depend on that name; ASB_AGENT_HOME/ASB_AGENT_NAME carry
+// the same home + agent under an agent-neutral convention for future seeds
+// (a -i bash login shell would otherwise leave them unset). Every value
+// rides POSIXSingleQuote'd.
+func launchInnerCommand(agent, agentHome, workspace, runShape string) string {
+	return fmt.Sprintf(
+		"export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s && cd %s && %s",
+		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome),
+		guest.POSIXSingleQuote(agent), guest.POSIXSingleQuote(workspace), runShape)
 }
 
 // SSHInteractiveOpts is the ssh option set for TTY hand-offs (run/shell/
