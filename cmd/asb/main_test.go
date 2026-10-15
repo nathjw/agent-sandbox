@@ -144,9 +144,9 @@ func TestWorkspaceRequiredFlagsCobraEnforced(t *testing.T) {
 	}
 }
 
-// Exactly `host diag` + `host natfix` carry the Windows host-OS
-// annotation — through the legacy `vm` shim too — and NO other verb is
-// marked (everything else must keep working on a future non-Windows host).
+// Exactly `host diag` + `host natfix` + `host netreset` carry the Windows
+// host-OS annotation — and NO other verb is marked (everything else must keep
+// working on a future non-Windows host).
 // The walk itself: a leaf marked for another OS refuses; a leaf marked for
 // THIS OS is a no-op (Windows behavior unchanged); an unmarked verb never
 // refuses; and a marked ANCESTOR gates the leaf (the gate can't be dodged
@@ -166,7 +166,7 @@ func TestHostOSVerbMarking(t *testing.T) {
 	walk(root)
 	sort.Strings(marked)
 	want := []string{
-		"asb host diag", "asb host natfix",
+		"asb host diag", "asb host natfix", "asb host netreset",
 	}
 	if len(marked) != len(want) {
 		t.Fatalf("hostos-marked commands = %v, want exactly %v", marked, want)

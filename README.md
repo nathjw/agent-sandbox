@@ -141,7 +141,8 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |
 | `asb gateway logs\|shell\|ssh\|diag` | Squid access log stream, gateway inspection, DNS/proxy diagnostics |
-| `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated |
+| `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated. `diag` also dumps the guest mgmt plane (Default Switch, per-VM IPs as reported via KVP, Key-Value Pair Exchange status) |
+| `asb host netreset [--heavy]` | Restart the Default Switch vNIC (guests re-lease DHCP); `--heavy` restarts the hns service (re-creates ALL HNS networks). Elevated. Host-side recovery for the "VMs report no IP after a host reboot" failure mode |
 | `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (auto-pulled on every command) |
 | `asb version` | Print the version |
 

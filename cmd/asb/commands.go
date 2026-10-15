@@ -6,10 +6,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"asb/internal/app"
@@ -336,18 +339,26 @@ func newHostCmd() *cobra.Command {
 		RunE:  parentRun,
 	}
 	// host diag is GATE-FREE — a pure host-side read (vNIC/NAT/routes +
-	// one ICMP probe, no Hyper-V module). natfix stays gated (it mutates the
-	// host stack). BOTH are Windows host-OS features — on any other host OS
-	// the root PersistentPreRunE refuses them with exit 3 (platform) before
-	// the verb body runs.
+	// one ICMP probe; the Hyper-V-module sections degrade to a one-line
+	// skip when the module is absent). natfix and netreset stay gated (they
+	// mutate the host stack). ALL THREE are Windows host-OS features — on
+	// any other host OS the root PersistentPreRunE refuses them with exit 3
+	// (platform) before the verb body runs.
 	diag := hostOSWindows(gateFree(&cobra.Command{
 		Use:   "diag",
-		Short: "dump the host egress stack state (vNIC, NAT, routes, adapters)",
+		Short: "dump host egress stack + guest mgmt plane (vNIC, NAT, routes, Default Switch, VM IP reports)",
 		Long: `Dumps everything that governs the gateway's internet path on the HOST:
 the asb-egress vNIC and its IP, the NetNat entries (ours + collisions), the
 egress route, all physical adapters (default route metrics — on multi-NIC
 hosts WinNAT follows the wrong interface), and an ICMP probe to an upstream.
-Read-only; safe to run anytime. Elevation is required for the full picture.`,
+Read-only; safe to run anytime. Elevation is required for the full picture.
+
+Also dumps the guest MGMT plane — how the sandbox/gateway declare their IPs
+to Hyper-V: the Default Switch (the VMs' DHCP source; re-created with a new
+subnet on every host boot), each VM's adapter IPs AS REPORTED via the guest
+KVP channel (empty on a running VM = no lease or a dead hv-kvp-daemon), the
+per-VM Key-Value Pair Exchange status ("No Contact" = dead guest daemon), and
+the hns/WinNat service states.`,
 		Args: cobra.NoArgs,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
 	}))
@@ -364,6 +375,28 @@ shows the vNIC IP or NAT drifted. Elevation is required.`,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNATFix(cmd) }),
 	})
 	c.AddCommand(natfix)
+	// netreset repairs the MGMT plane after host churn (the other half of
+	// the 2026-10-14 failure mode): the Default Switch vNIC bounce re-arms
+	// DHCP for the guests; --heavy restarts hns (re-creates ALL HNS-managed
+	// networks) when the vNIC bounce alone does not bring the switch back.
+	netreset := hostOSWindows(&cobra.Command{
+		Use:   "netreset",
+		Short: "restart the Default Switch vNIC (guest mgmt plane) — elevated; --heavy restarts hns",
+		Long: `Recovers guest mgmt-IP reporting after host churn. Without --heavy the
+vEthernet (Default Switch) vNIC is bounced (guests re-lease DHCP on their
+next retry); with --heavy the Host Network Service (hns) is restarted, which
+re-creates ALL HNS-managed networks (Default Switch, Docker/WSL NAT) —
+briefly disruptive to everything riding them.
+
+Run 'asb host diag' first: a dead guest hv-kvp-daemon ("Key-Value Pair
+Exchange: No Contact") is NOT fixed here (repair it in-guest) — this repairs
+the HOST side. Elevation is required (Restart-NetAdapter / Restart-Service
+are admin-only).`,
+		Args: cobra.NoArgs,
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNetReset(cmd) }),
+	})
+	netreset.Flags().Bool("heavy", false, "restart the hns service (re-creates ALL HNS networks) instead of bouncing the Default Switch vNIC")
+	c.AddCommand(netreset)
 	return c
 }
 
@@ -397,6 +430,25 @@ func verbHostDiag(cmd *cobra.Command) int {
 	c.WriteLine("%s", runPS("Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' } | ForEach-Object { [pscustomobject]@{ Alias=$_.InterfaceAlias; IPv4=($_.IPv4DefaultGateway.NextHop -join ','); Metric=$_.NetAdapter.InterfaceMetric; LinkSpeed=$_.NetAdapter.LinkSpeed } } | Format-Table -AutoSize | Out-String"))
 	c.WriteLine("%s", "=== ICMP probe (host -> upstream) ===")
 	c.WriteLine("%s", runPS("$r = Test-Connection 1.1.1.1 -Count 1 -Quiet -ErrorAction SilentlyContinue; \"ping 1.1.1.1: $r\""))
+	// ---- guest mgmt plane (how the VMs declare their IPs to Hyper-V) ----
+	// The egress stack above is asb-managed (natfix repairs it); the
+	// Default Switch + the guest KVP channel are NOT. After a host reboot
+	// the switch is re-created with a NEW subnet and the guests must
+	// re-lease; the IPs surface in Get-VMNetworkAdapter.IPAddresses only if
+	// the guest hv-kvp-daemon is alive. These sections surface exactly the
+	// conditions that leave both VMs unreachable by SSH (2026-10-14):
+	// no vNIC IPv4 (guests cannot lease) or KVP "No Contact" (dead daemon).
+	c.WriteLine("%s", "=== Default Switch (guest mgmt plane — the VMs' DHCP source) ===")
+	c.WriteLine("%s", runPS("if (Get-Command Get-VMSwitch -ErrorAction SilentlyContinue) { Get-VMSwitch -ErrorAction SilentlyContinue | Where-Object Name -eq 'Default Switch' | Select-Object Name,SwitchType | Format-Table -AutoSize | Out-String } else { '(Hyper-V module not available)' }"))
+	c.WriteLine("%s", runPS("$ip = Get-NetIPAddress -InterfaceAlias 'vEthernet (Default Switch)' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1; if ($ip) { $ip | Select-Object IPAddress,PrefixLength | Format-Table -AutoSize | Out-String } else { '(no IPv4 on vEthernet (Default Switch) - guests cannot lease an address)' }"))
+	c.WriteLine("%s", "=== Hyper-V vNICs (candidates - localized Windows may name the Default Switch vNIC differently) ===")
+	c.WriteLine("%s", runPS("Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -like '*Hyper-V*' } | Select-Object Name,Status,InterfaceDescription | Format-Table -AutoSize | Out-String"))
+	c.WriteLine("%s", "=== VM network adapters - IPs as REPORTED to Hyper-V via guest KVP (empty on a running VM = no lease or a dead hv-kvp-daemon) ===")
+	c.WriteLine("%s", runPS("if (Get-Command Get-VM -ErrorAction SilentlyContinue) { Get-VM -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $vm = $_; Get-VMNetworkAdapter -VM $vm -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ VM=$vm.Name; State=$vm.State; StartAction=$vm.AutomaticStartAction; Switch=$_.SwitchName; IPs=($_.IPAddresses -join ', ') } } } | Format-Table -AutoSize | Out-String } else { '(Hyper-V module not available)' }"))
+	c.WriteLine("%s", "=== Key-Value Pair Exchange per VM ('No Contact' = the guest hv-kvp-daemon is dead - a stop/start does NOT revive it; boot cold or repair in-guest) ===")
+	c.WriteLine("%s", runPS("if (Get-Command Get-VMIntegrationService -ErrorAction SilentlyContinue) { Get-VM -ErrorAction SilentlyContinue | Get-VMIntegrationService -ErrorAction SilentlyContinue | Where-Object Name -eq 'Key-Value Pair Exchange' | Select-Object VMName,Enabled,@{n='Status';e={ $_.Status, $_.PrimaryStatusDescription, $_.StatusDescription | Where-Object { $_ } | Select-Object -First 1 }} | Format-Table -AutoSize | Out-String } else { '(Hyper-V module not available)' }"))
+	c.WriteLine("%s", "=== HNS / WinNAT / Hyper-V host services (hns serves the Default Switch - stopped after a reboot = guests cannot lease) ===")
+	c.WriteLine("%s", runPS("Get-Service hns,WinNat,vmcompute,vmms -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType | Format-Table -AutoSize | Out-String"))
 	return cli.ExitOK
 }
 
@@ -421,6 +473,111 @@ func runPS(script string) string {
 		return fmt.Sprintf("(ps error: %v)", err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// netresetVnicScript bounces the Default Switch vNIC and waits (bounded) for
+// it to come back Up, reporting the post-restart IPv4. The vNIC name is the
+// English literal (the whole Hyper-V layer pins it); localized-Windows naming
+// is surfaced by the diag vNIC-candidates section.
+const netresetVnicScript = `
+$name = 'vEthernet (Default Switch)'
+$a = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }
+if (-not $a) { throw "adapter '$name' not found (Hyper-V not running, or a localized Windows names the vNIC differently - see the vNIC candidates in 'asb host diag')" }
+$a | Restart-NetAdapter -Confirm:$false
+$deadline = (Get-Date).AddSeconds(60)
+do {
+  Start-Sleep -Seconds 2
+  $a = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }
+  $ip = Get-NetIPAddress -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+} while ((Get-Date) -lt $deadline -and (-not $a -or $a.Status -ne 'Up'))
+if (-not $a) { throw "adapter '$name' did not come back after the restart" }
+if ($a.Status -ne 'Up') { throw "adapter '$name' did not reach Up within 60 s (status: $($a.Status))" }
+"adapter=Up ip=$(if ($ip) { $ip.IPAddress } else { '(no IPv4 yet - guests will lease on their next DHCP retry)' })"
+`
+
+// netresetHeavyScript restarts the Host Network Service: ALL HNS-managed
+// networks (Default Switch, Docker/WSL NAT) are torn down and re-created, so
+// the wait covers hns Running + the vNIC back Up + an IPv4 assigned (the
+// re-created switch gets a NEW subnet — guests re-lease against it).
+const netresetHeavyScript = `
+Restart-Service -Name hns -Force
+$deadline = (Get-Date).AddSeconds(180)
+$name = 'vEthernet (Default Switch)'
+do {
+  Start-Sleep -Seconds 3
+  $svc = Get-Service -Name hns -ErrorAction SilentlyContinue
+  $a = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }
+  $ip = Get-NetIPAddress -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+} while ((Get-Date) -lt $deadline -and (-not $svc -or $svc.Status -ne 'Running' -or -not $a -or $a.Status -ne 'Up' -or -not $ip))
+if (-not $svc -or $svc.Status -ne 'Running') { throw "hns did not reach Running within 180 s (check 'Get-Service hns'; a host reboot may be needed)" }
+if (-not $a -or $a.Status -ne 'Up') { throw "vEthernet (Default Switch) did not come back Up within 180 s after the hns restart" }
+"service=Running adapter=Up ip=$(if ($ip) { $ip.IPAddress } else { '(no IPv4 yet - guests will lease on their next DHCP retry)' })"
+`
+
+// runPSChecked runs one PowerShell snippet to completion and returns its
+// trimmed stdout; a non-zero exit or timeout is an error carrying the stderr
+// tail. netreset MUTATES the host stack — unlike runPS (diag's best-effort
+// reads, where one dead section must not kill the dump) its failures must
+// fail the verb.
+func runPSChecked(script string, timeout time.Duration) (string, error) {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 2*len(u))
+	for i, v := range u {
+		b[2*i] = byte(v)
+		b[2*i+1] = byte(v >> 8)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+	if err := c.Run(); err != nil {
+		tail := strings.TrimSpace(stderr.String())
+		if len(tail) > 400 {
+			tail = tail[len(tail)-400:]
+		}
+		if tail == "" {
+			return "", fmt.Errorf("pwsh: %w", err)
+		}
+		return "", fmt.Errorf("pwsh: %w: %s", err, tail)
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// verbHostNetReset runs `asb host netreset`: bounce the Default Switch vNIC
+// (default) or restart the hns service (--heavy). Host-restart recovery for
+// the MGMT plane — the guests re-lease via DHCP on their next retry once the
+// host serves again. A dead guest hv-kvp-daemon is NOT fixed here (that is
+// the in-guest repair path); this repairs the host side. Elevated only —
+// Restart-NetAdapter/Restart-Service are admin-only (Hyper-V-Admins without
+// an elevated token gets a native access-denied from pwsh and the same
+// failure exit).
+func verbHostNetReset(cmd *cobra.Command) int {
+	c := env.Console
+	heavy, _ := cmd.Flags().GetBool("heavy")
+	if !app.Elevated() {
+		c.WriteError("netreset must run from an elevated terminal (Restart-NetAdapter / Restart-Service are admin-only)")
+		return cli.ExitNotElevated
+	}
+	script, budget, label := netresetVnicScript, 90*time.Second, "Restarting vEthernet (Default Switch)"
+	if heavy {
+		c.WriteLine("%s", "restarting hns: ALL HNS-managed networks (Default Switch, Docker/WSL NAT) are torn down and re-created")
+		script, budget, label = netresetHeavyScript, 200*time.Second, "Restarting hns (re-creates the Default Switch)"
+	}
+	var out string
+	err := c.Task(label, func(t *cli.TaskHandle) error {
+		var e error
+		out, e = runPSChecked(script, budget)
+		return e
+	})
+	if err != nil {
+		c.WriteError("netreset failed: %v (check 'asb host diag' and that this shell is elevated)", err)
+		return cli.ExitFailure
+	}
+	c.Success("%s", out)
+	c.WriteLine("%s", "guests re-lease via DHCP on their next retry; if a VM still reports no IP to Hyper-V, cold-boot the pair (a latched hv-kvp-daemon does not self-heal on old templates)")
+	return cli.ExitOK
 }
 
 func newSyncCmd() *cobra.Command {
