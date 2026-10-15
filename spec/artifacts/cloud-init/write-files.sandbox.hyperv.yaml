@@ -6,18 +6,21 @@
 # host reports "Key-Value Pair Exchange: No Contact",
 # Get-VMNetworkAdapter.IPAddresses stays empty, and the CLI cannot dial the
 # VM. The wedge persisted across stop/start (a fresh boot hit the same
-# race); only delete→new recovered. The drop-in restarts on failure with a
-# short backoff and disables the burst limiter, so a lost registration race
-# self-heals within seconds. (No WatchdogSec: hv_kvp_daemon is not
-# sd_notify-aware — a watchdog would kill a healthy daemon.)
+# race); only delete→new recovered. The drop-in restarts the daemon ALWAYS
+# with a short backoff and disables the burst limiter, so a lost registration
+# race self-heals within seconds — and a clean exit is treated the same as a
+# failed one (the daemon has no business exiting while the VM runs).
+# (No WatchdogSec: hv_kvp_daemon is not sd_notify-aware — a watchdog would
+# kill a healthy daemon.)
 - path: /etc/systemd/system/hv-kvp-daemon.service.d/restart.conf
   permissions: "0644"
   owner: root:root
   content: |
     [Unit]
-    # A failed start (device not ready) must not latch the unit dead for the
-    # whole boot; the 5 s backoff below retries until the device appears.
+    # An unsuccessful start (device not ready) must not latch the unit dead
+    # for the whole boot; the 5 s backoff below retries until the device
+    # appears (and Restart=always keeps the daemon up for the VM's lifetime).
     StartLimitIntervalSec=0
     [Service]
-    Restart=on-failure
+    Restart=always
     RestartSec=5

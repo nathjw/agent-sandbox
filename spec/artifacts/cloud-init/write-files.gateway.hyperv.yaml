@@ -2,8 +2,9 @@
 # sandbox template): the stock hv-kvp-daemon unit has NO Restart= — a
 # registration race with the host kernel driver left it running-but-dead
 # ("Key-Value Pair Exchange: No Contact") across stop/start cycles. Drop-in:
-# restart on failure with backoff; StartLimitIntervalSec=0 keeps the burst
-# limiter from latching the unit dead during early-boot device races.
+# restart ALWAYS with backoff (a clean exit is treated like a failed one);
+# StartLimitIntervalSec=0 keeps the burst limiter from latching the unit dead
+# during early-boot device races.
 - path: /etc/systemd/system/hv-kvp-daemon.service.d/restart.conf
   permissions: "0644"
   owner: root:root
@@ -11,5 +12,5 @@
     [Unit]
     StartLimitIntervalSec=0
     [Service]
-    Restart=on-failure
+    Restart=always
     RestartSec=5

@@ -24,7 +24,7 @@ if (Get-VM -Name $LiveName -ErrorAction SilentlyContinue) {
 New-VHD -Differencing -ParentPath $BaseVhdx -Path $TemplateVhdx -SizeBytes $SizeBytes | Out-Null
 
 New-VM -Name $LiveName -Generation 2 -MemoryStartupBytes $MemoryBytes -VHDPath $TemplateVhdx | Out-Null
-Set-VM -Name $LiveName -AutomaticCheckpointsEnabled $false | Out-Null
+Set-VM -Name $LiveName -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing | Out-Null
 Set-VMMemory -VMName $LiveName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
 Set-VMProcessor -VMName $LiveName -Count $CpuCount | Out-Null
 # Secure Boot stays off for cross-host compatibility. The PoC confirmed current Noble also

@@ -117,8 +117,11 @@ For each of sandbox + gateway (in parallel):
    10-positional contract is in the embedded-scripts list below) — differencing VHDX (size ≥
    parent maximum, grow-only enforced by the script), seconds-fast. **[POC]**
 2. `New-VM -Name <new> -Generation 2 … -VHDPath <clone.vhdx>`; fixed memory; cpu count;
-   `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`; the `Time Synchronization`
-   integration service on.
+   `EnableSecureBoot Off`; `AutomaticCheckpointsEnabled $false`;
+   `AutomaticStartAction Nothing` (2026-10-14: a host reboot no longer resurrects the
+   pair — the VMs stay Off until `asb start`/`asb run` starts them; a surprise boot-time
+   start would re-arm the KVP device-shows-late race with nobody watching); the
+   `Time Synchronization` integration service on.
 3. Cold-attach NICs BEFORE start (guest enumerates on first boot):
    - both VMs: `Default Switch` (mgmt/eth0) + private vSwitch `asb-net-<id>` (privnet)
    - gateway: + `asb-egress` (egress NIC)
@@ -133,7 +136,8 @@ Embedded scripts (full positional contracts — the CLI passes §constants value
 - `create-vm.ps1 <VmName> <Differencing:true|false> <ParentVhdxPath> <VhdxPath> <SizeBytes>
   <MemoryBytes> <CpuCount> <DefaultSwitchName> <InternalSwitchName> <ExtraSwitchNamesCsv>` —
   the whole clone sequence + start in one invocation: differencing VHDX (size ≥ parent max
-  enforced), Gen-2 VM, fixed memory, cpus, Secure Boot Off, cold NICs (mgmt + privnet, plus
+  enforced), Gen-2 VM, fixed memory, cpus, Secure Boot Off, `AutomaticStartAction Nothing`,
+  cold NICs (mgmt + privnet, plus
   each CSV entry), `Time Synchronization` integration service on, `Start-VM` + bounded
   wait-Running (300 s). Called ONCE per VM
   (no existence guard — a name collision fails loudly).

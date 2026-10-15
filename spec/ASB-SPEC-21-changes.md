@@ -1090,3 +1090,29 @@ are now closed:
 - Stale comments corrected (verbs_lifecycle: "four readiness checks" → seven,
   "sandbox disk rows" removed); §14's logical-name rule now matches the code
   (single [A-Za-z0-9._-] segment; exact ./.. and device names rejected).
+
+## 2026-10-14 - host-restart recovery: KVP always-restart, no auto-start, mgmt-plane diag + netreset
+
+Four changes from the "after a HOST reboot neither VM reported its IP to Hyper-V"
+failure mode (§04's two failure domains: no Default-Switch lease, a dead KVP daemon):
+
+- **hv-kvp-daemon drop-in (both hyperv templates)**: `Restart=on-failure` →
+  `Restart=always` — a clean exit is treated like a failed one (the daemon has no
+  business exiting while the VM runs); `StartLimitIntervalSec=0` keeps the burst
+  limiter off. Carried by templates rebuilt after this change (hash pin re-derived).
+- **`AutomaticStartAction Nothing` on created VMs** (create-vm.ps1 + build-template.ps1):
+  a host reboot no longer resurrects the pair behind asb's back — the VMs stay Off
+  until `asb start`/`asb run` starts them (§03; boot ordering and the
+  start-then-dial contract stay asb's). EXISTING sandboxes keep the Hyper-V default
+  (StartIfRunning) — one-liner to convert them:
+  `Get-VM asb-* | Set-VM -AutomaticStartAction Nothing`.
+- **`asb host diag` gains the mgmt plane** (still gate-free + read-only): Default
+  Switch (module-guarded) + vNIC IPv4 (a missing IP = guests cannot lease), all
+  Hyper-V vNICs (localized-name candidates), per-VM adapter IPs AS REPORTED via
+  KVP (+ each VM's StartAction), Key-Value Pair Exchange per-VM status
+  ("No Contact" = dead guest daemon), and hns/WinNat/vmcompute/vmms service states.
+- **`asb host netreset` (NEW, elevated, hostos-marked like natfix)**: bounces the
+  Default Switch vNIC and waits bounded for Up + an IPv4; `--heavy` restarts the
+  hns service instead (re-creates ALL HNS networks — Docker/WSL NAT included) and
+  waits for hns Running + the vNIC Up + an address. A dead guest KVP daemon is NOT
+  fixed here (repair it in-guest); this repairs the HOST side.

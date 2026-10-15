@@ -80,8 +80,8 @@ func TestProviderFragmentDriftGuard(t *testing.T) {
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "fe7de6bddf178fbcf823efaf1314556de1ede76479ea948ee586b0ce7c00fab5",
-		state.ImageKeyGateway: "c4a7d66fe3c41051d72b66f70b0166d064f8efe898dc54aa7bcf2e25558736c6",
+		state.ImageKeySandbox: "a8394a9f98468ac314dbfef85f64f6ecde50f0ce3da487271e8e9939c5d2e079",
+		state.ImageKeyGateway: "4fe07041edc5d70c783aca682999a5c344e99c517dbc9379881967d0f2dd26d1",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
 		if err != nil {

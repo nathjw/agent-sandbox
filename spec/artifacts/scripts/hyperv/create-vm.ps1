@@ -24,6 +24,11 @@
 #   - SecureBoot is DISABLED for cross-host compatibility. The PoC confirmed current Noble
 #     boots under both Microsoft templates; a future option may enable either explicitly.
 #   - AutomaticCheckpointsEnabled is OFF so the CLI's disk budget is not silently consumed.
+#   - AutomaticStartAction is NOTHING so a host reboot does NOT resurrect the
+#     pair on its own: the VMs stay Off until `asb start`/`asb run` starts
+#     them (the start-then-dial contract owns boot ordering; a surprise
+#     boot-time start would also re-arm the KVP device-shows-late race with
+#     nobody watching).
 #   - Time Synchronization integration service asserted ON (belt-and-braces clock path; §warm-run).
 param(
     [string]$VmName,
@@ -63,7 +68,7 @@ else {
 
 # --- 2. Create the VM ------------------------------------------------------------------------
 New-VM -Name $VmName -Generation 2 -MemoryStartupBytes $MemoryBytes -VHDPath $VhdxPath | Out-Null
-Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false | Out-Null
+Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing | Out-Null
 # New-VM auto-creates one NOT-CONNECTED NIC (blank SwitchName); the guest enumerates it as
 # eth0, where it DHCPs forever against nothing. Remove it before adding the real NICs.
 Get-VMNetworkAdapter -VMName $VmName | Where-Object { -not $_.SwitchName } | Remove-VMNetworkAdapter
