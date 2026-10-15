@@ -167,13 +167,14 @@ Common flow:
 				return nil
 			}
 			debug, _ := cmd.Flags().GetBool("debug")
-			// Shell completion requests (`asb __complete …`) need only the
-			// resolved env: the gating below (VM-runtime probe, config
-			// sync, first-run seeding) is irrelevant to flag-value
-			// completion and would make every TAB slow and side-effecting —
-			// and a probe failure on a no-VM-runtime host would kill
-			// completions that never touch the runtime.
-			if cmd.Name() == cobra.ShellCompRequestCmd {
+			// Shell completion requests (`asb __complete …` and the
+			// --no-descriptions variant) need only the resolved env: the
+			// gating below (VM-runtime probe, config sync, first-run
+			// seeding) is irrelevant to flag-value completion and would
+			// make every TAB slow and side-effecting — and a probe failure
+			// on a no-VM-runtime host would kill completions that never
+			// touch the runtime.
+			if cmd.Name() == cobra.ShellCompRequestCmd || cmd.Name() == cobra.ShellCompNoDescRequestCmd {
 				env = app.ResolveEnv(debug)
 				return nil
 			}
