@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"asb/internal/app"
@@ -88,7 +90,10 @@ type listEntry struct {
 type listWorkspace struct {
 	Name     string  `json:"name"`
 	HostPath *string `json:"hostPath"`
-	Agent    string  `json:"agent"`
+	// Agent is the workspace's DEFAULT agent (what a plain `asb run` rides).
+	Agent string `json:"agent"`
+	// Agents is the full provisioned set (the default included), sorted.
+	Agents []string `json:"agents"`
 }
 
 func verbList(cmd *cobra.Command, args []string) int {
@@ -144,7 +149,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 			}
 		}
 		for _, w := range st.Workspaces {
-			e.Workspaces = append(e.Workspaces, listWorkspace{Name: w.Name, HostPath: w.HostPath, Agent: w.Agent})
+			e.Workspaces = append(e.Workspaces, listWorkspace{Name: w.Name, HostPath: w.HostPath, Agent: w.Agent, Agents: sortedAgentSet(&w)})
 		}
 		for _, s := range st.HostServices {
 			e.HostServices = append(e.HostServices, map[string]any{"name": s.Name, "port": s.Port})
@@ -554,6 +559,28 @@ func verbResize(cmd *cobra.Command, args []string) int {
 
 // ---- asb workspace ----
 
+// sortedAgentSet returns the workspace's provisioned agent names sorted
+// (the `asb list --json` agents array; a nil map sorts to empty).
+func sortedAgentSet(w *state.Workspace) []string {
+	return slices.Sorted(maps.Keys(w.Agents))
+}
+
+// agentSetCell renders the workspace list AGENT column: the default agent,
+// plus the rest of the provisioned set when the workspace carries more
+// than one ("claude (also: codex, opencode)").
+func agentSetCell(w *state.Workspace) string {
+	extra := make([]string, 0, len(w.Agents))
+	for _, name := range sortedAgentSet(w) {
+		if name != w.Agent {
+			extra = append(extra, name)
+		}
+	}
+	if len(extra) == 0 {
+		return w.Agent
+	}
+	return w.Agent + " (also: " + strings.Join(extra, ", ") + ")"
+}
+
 func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	id, err := resolveExistingID(env, idOf(args))
@@ -575,9 +602,9 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 		if w.HostPath != nil {
 			host = *w.HostPath
 		}
-		rows = append(rows, []string{w.Name, w.Agent, host})
+		rows = append(rows, []string{w.Name, agentSetCell(&w), host})
 	}
-	fmt.Fprint(c.Out, cli.RenderTable([]string{"NAME", "AGENT", "HOST PATH"}, rows, []int{16, 8}, plain))
+	fmt.Fprint(c.Out, cli.RenderTable([]string{"NAME", "AGENT", "HOST PATH"}, rows, []int{16, 12}, plain))
 	return cli.ExitOK
 }
 
@@ -605,6 +632,34 @@ func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	c.Success("workspace '%s' created (agent: %s)", name, agent)
+	return cli.ExitOK
+}
+
+// verbWorkspaceSetAgent: -w defaults to "default"; --agent is
+// cobra-required. The app call is a pure state op (dial-free) — the agent's
+// seed + install converge on the next run.
+func verbWorkspaceSetAgent(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	f := cmd.Flags()
+	name, _ := f.GetString("workspace")
+	if name == "" {
+		name = "default"
+	}
+	agent, _ := f.GetString("agent")
+	if err := cli.ValidateWorkspaceName(name); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	id, err := resolveExistingID(env, idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if err := app.WorkspaceSetAgent(ctxOf(), env, id, name, agent); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.Success("workspace '%s' default agent set to '%s' (seed + install converge on the next run)", name, agent)
 	return cli.ExitOK
 }
 

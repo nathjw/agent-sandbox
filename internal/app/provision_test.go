@@ -15,11 +15,11 @@ import (
 
 func TestEffectiveAgent(t *testing.T) {
 	ws := &state.Workspace{Name: "default", Agent: "claude"}
-	if got := effectiveAgent(ws, ""); got != "claude" {
-		t.Errorf("effectiveAgent(\"\") = %q, want the workspace default claude", got)
+	if got := EffectiveAgent(ws, ""); got != "claude" {
+		t.Errorf("EffectiveAgent(\"\") = %q, want the workspace default claude", got)
 	}
-	if got := effectiveAgent(ws, "codex"); got != "codex" {
-		t.Errorf("effectiveAgent(codex) = %q, want the override codex", got)
+	if got := EffectiveAgent(ws, "codex"); got != "codex" {
+		t.Errorf("EffectiveAgent(codex) = %q, want the override codex", got)
 	}
 }
 

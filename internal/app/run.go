@@ -688,9 +688,11 @@ func needsInstall(ws *state.Workspace, agent, vmName string, force bool) bool {
 	return ws.Stamp(agent).InstalledVM != vmName
 }
 
-// effectiveAgent resolves the run's agent: the per-run override wins; ""
-// falls back to the workspace's default agent.
-func effectiveAgent(ws *state.Workspace, override string) string {
+// EffectiveAgent resolves the run's agent: the per-run override wins; ""
+// falls back to the workspace's default agent. Shared by the run flow
+// (RunInteractive) and the CLI verb, so the launch the verb renders always
+// matches the agent the flow provisioned.
+func EffectiveAgent(ws *state.Workspace, override string) string {
 	if override != "" {
 		return override
 	}

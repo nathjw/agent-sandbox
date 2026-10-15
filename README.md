@@ -105,6 +105,7 @@ asb new --profile default --agent claude
 asb build                     # one-time: base image + VM templates (idempotent)
 asb secret add claude         # store ANTHROPIC_AUTH_TOKEN on the host (DPAPI/age)
 asb run                       # boot the VM pair + launch Claude Code in the workspace
+asb run --agent codex         # one-off: a different agent for this run
 asb sync push                 # push host repo state into the VM (git bundles)
 #   …agent works in the VM…  asb sync pull
 asb status                    # VM states, gateway readiness, drift advisories
@@ -129,13 +130,13 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
-| `asb run [-w ws] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; args after `--` pass through verbatim |
+| `asb run [-w ws] [--agent A] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; args after `--` pass through verbatim |
 | `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |
 | `asb code` | Open the workspace in VS Code Remote-SSH |
 | `asb ssh [--write]` | Print (or upsert) the SSH config block for the sandbox VM |
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
-| `asb workspace new\|delete\|list` | Workspaces: one repo/dir + one agent per workspace, agent home per workspace |
+| `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
 | `asb secret add\|list\|remove` | DPAPI/age credential store + gateway injection bindings (values never on argv, never printed) |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
@@ -145,6 +146,15 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb host netreset [--heavy]` | Restart the Default Switch vNIC (guests re-lease DHCP); `--heavy` restarts the hns service (re-creates ALL HNS networks). Elevated. Host-side recovery for the "VMs report no IP after a host reboot" failure mode |
 | `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (auto-pulled on every command) |
 | `asb version` | Print the version |
+
+A workspace's agent is a **default**, not a cage: `asb run --agent codex`
+launches codex for that one run (the workspace's default is untouched),
+while `asb workspace set-agent --agent opencode` makes opencode the default —
+the next plain `asb run` launches it. Each agent keeps its own home on the
+workspace disk (`agent-home/<agent>/`: the seeded config plus its persistent
+state), and the first use of an agent on a workspace provisions it (config
+seed + install + health, stamped — later runs skip straight to launch).
+`asb workspace list` and `asb list --json` show the full agent set.
 
 ## Configuration
 

@@ -77,7 +77,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	// step 5.5: the run's effective agent — the per-run override wins; ""
 	// rides the workspace's default agent.
-	agent := effectiveAgent(ws, opts.Agent)
+	agent := EffectiveAgent(ws, opts.Agent)
 	// step 6: agent provision (config seed + install + health) BEFORE the
 	// TTY hand-off — Launch=true means the verb will launch the
 	// agent immediately after this returns; a missing binary would die in

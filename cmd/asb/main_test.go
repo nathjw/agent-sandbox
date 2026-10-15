@@ -131,6 +131,7 @@ func TestWorkspaceRequiredFlagsCobraEnforced(t *testing.T) {
 	ws := newWorkspaceCmd()
 	for _, tc := range []struct{ verb, flag string }{
 		{"new", "workspace"}, {"new", "agent"}, {"delete", "workspace"},
+		{"set-agent", "agent"},
 	} {
 		sub := findChild(t, ws, tc.verb)
 		if err := sub.ParseFlags([]string{}); err != nil {

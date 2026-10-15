@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 
+	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/state"
@@ -19,6 +20,17 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	wsName := flagString(cmd, "workspace")
 	if wsName == "" {
 		wsName = "default"
+	}
+	agentOverride := flagString(cmd, "agent")
+	// --agent validates EARLY: an unknown agent fails before any flow
+	// construction or VM start (the launch path would only surface it
+	// after the pair is already up). agents.Load's error names the
+	// available agents.
+	if agentOverride != "" {
+		if _, _, err := agents.Load(env.StateRoot, agentOverride); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
 	}
 	if err := env.EnsureHostKeyWired(); err != nil {
 		c.WriteError("%v", err)
@@ -37,7 +49,7 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// The flow's RunInteractive implements the full sequence with that
 	// ordering; a tty gets the task TUI (spinner + live [step-id] lines),
 	// pipes get the plain step lines as before.
-	st, err := runInteractiveTask(c, flow, idResolved, wsName, "", fwd)
+	st, err := runInteractiveTask(c, flow, idResolved, wsName, agentOverride, fwd)
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
 			c.WriteError("%s", elev.Remediation)
@@ -49,11 +61,11 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// interactive launch rides ssh.exe; the flow prepared everything — the
 	// launch dial target rides the flow's snapshot (no separate IP spawn)
 	ws := st.WorkspaceByName(wsName)
-	c.WriteLine("\nlaunching %s in workspace '%s' …\n", ws.Agent, wsName)
-	// the workspace default rides the launch for now — the --agent override
-	// wires in with the run flag (the flow provisions the effective agent
-	// either way)
-	return app.LaunchAgentTTY(env, st, ws, ws.Agent, fwd, flow.Snap)
+	// the SAME resolution RunInteractive used (the flow provisioned this
+	// agent): the override wins; "" rides the workspace default
+	agent := app.EffectiveAgent(ws, agentOverride)
+	c.WriteLine("\nlaunching %s in workspace '%s' …\n", agent, wsName)
+	return app.LaunchAgentTTY(env, st, ws, agent, fwd, flow.Snap)
 }
 
 // runInteractiveTask wraps RunInteractive in the cli task TUI. agent is the

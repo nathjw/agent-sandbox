@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
 
@@ -144,15 +145,34 @@ func newRunCmd() *cobra.Command {
 		Short: "start the VM pair (if needed) and launch the workspace agent",
 		Long: `Start the VM pair (if needed) and launch the workspace agent.
 
-Everything after -- is forwarded verbatim to the agent, e.g.:
+--agent launches a different agent for this one run (the workspace's
+default is unchanged; first use of an agent on the workspace provisions
+it). Everything after -- is forwarded verbatim to the agent, e.g.:
   asb run -- -c          claude with -c (continue)
   asb run sbx -- --model claude-opus-4-5`,
 		Args: cobra.ArbitraryArgs,
 	}
 	c.Flags().StringP("workspace", "w", "", "workspace to launch (default: default)")
+	c.Flags().String("agent", "", "agent to launch (default: the workspace's agent)")
 	c.Flags().Bool("force-agent-install", false, "re-run agent install + health even if already verified (stamped) on this VM")
+	_ = c.RegisterFlagCompletionFunc("agent", agentNameCompletion)
 	c.RunE = runVerb(verbRun)
 	return c
+}
+
+// agentNameCompletion completes --agent values with the available agent
+// names (a state-root directory read). env is nil only on paths that skip
+// the root pre-run (it resolves it first) — nil answers nothing rather than
+// dereferencing.
+func agentNameCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if env == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	names, err := agents.List(env.StateRoot)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
 func newHarnessCmd() *cobra.Command {
@@ -201,6 +221,19 @@ func newWorkspaceCmd() *cobra.Command {
 	_ = wn.MarkFlagRequired("workspace")
 	_ = wn.MarkFlagRequired("agent")
 	wn.RunE = runVerb(verbWorkspaceNew)
+	// set-agent swaps the workspace's DEFAULT agent — a pure state op (the
+	// seed + install converge on the next run), so unlike `new` it needs no
+	// Ready sandbox; -w defaults to "default".
+	wsa := &cobra.Command{
+		Use:   "set-agent [<id>]",
+		Short: "set the workspace's default agent",
+		Args:  cobra.MaximumNArgs(1),
+	}
+	wsa.Flags().StringP("workspace", "w", "", "workspace name (default: default)")
+	wsa.Flags().String("agent", "", "agent to make the workspace's default (required)")
+	_ = wsa.MarkFlagRequired("agent")
+	_ = wsa.RegisterFlagCompletionFunc("agent", agentNameCompletion)
+	wsa.RunE = runVerb(verbWorkspaceSetAgent)
 	wd := &cobra.Command{
 		Use:   "delete [<id>]",
 		Short: "delete a workspace (its repo stays on the host)",
@@ -210,7 +243,7 @@ func newWorkspaceCmd() *cobra.Command {
 	wd.Flags().Bool("force", false, "delete without the confirmation guard")
 	_ = wd.MarkFlagRequired("workspace")
 	wd.RunE = runVerb(verbWorkspaceDelete)
-	c.AddCommand(wn, wd, list)
+	c.AddCommand(wn, wsa, wd, list)
 	return c
 }
 

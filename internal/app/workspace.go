@@ -69,6 +69,42 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	return store.Save(st)
 }
 
+// WorkspaceSetAgent makes agent the workspace's default. A PURE STATE OP,
+// deliberately DIAL-FREE: the agent's config seed and install ride the
+// normal warm path (refreshAgentConfigs / provisionAgentForRun converge on
+// the next run — the agent's stamps stay empty until then), so a STOPPED
+// sandbox is fine and no guest dial can fail between the load and the save.
+// (Seeding eagerly when the sandbox happens to be Ready was considered and
+// rejected: it needs a GuestAdapter dial whose failure would have to either
+// block the state change or save state after a failed push — the warm path
+// produces the identical end state on the next run, so the eager dial buys
+// nothing.) The Agents map entry is ensured only when MISSING: an
+// already-provisioned agent keeps its stamps, so re-defaulting it does not
+// re-provision. Unknown agents and unknown workspaces are errors.
+func WorkspaceSetAgent(ctx context.Context, env *Env, id, name, agent string) error {
+	store := state.NewStore(env.SandboxDir(id))
+	st, err := store.Load()
+	if err != nil {
+		return err
+	}
+	ws := st.WorkspaceByName(name)
+	if ws == nil {
+		names := make([]string, 0, len(st.Workspaces))
+		for _, w := range st.Workspaces {
+			names = append(names, w.Name)
+		}
+		return fmt.Errorf("workspace '%s' does not exist (existing: %s)", name, strings.Join(names, ", "))
+	}
+	if _, _, err := agents.Load(env.StateRoot, agent); err != nil {
+		return err
+	}
+	if _, ok := ws.Agents[agent]; !ok {
+		ws.SetStamp(agent, state.AgentStamp{})
+	}
+	ws.Agent = agent
+	return store.Save(st)
+}
+
 // WorkspaceDelete removes <inVmPath> incl. agent-home + the state record
 // (workspace VHDX untouched).
 func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
