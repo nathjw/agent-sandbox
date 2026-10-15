@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -118,5 +119,44 @@ func TestLaunchShapeNonDefaultAgent(t *testing.T) {
 		if !strings.Contains(inner, want) {
 			t.Errorf("launch inner missing %q:\n%s", want, inner)
 		}
+	}
+}
+
+// refreshAgentConfigs converges EVERY agent in EVERY workspace's map, and a
+// nil error here proves no guest dial fired: every stamp matches the live
+// hash (skip), and the stale-record agent (manifest deleted from the state
+// root) is warned about and skipped, not fatal. A wrong gate or a map
+// iteration that misses an agent would push → the GuestAdapter dials → the
+// exec fails → the verb errors.
+func TestRefreshAgentConfigsSkipsConvergedAndStale(t *testing.T) {
+	root := t.TempDir()
+	seedAgentDir(t, root, "claude") // manifest only; no config/ → the empty-seed hash
+	emptySeed := state.AgentConfigHash(nil)
+	flow := &RunFlow{Env: &Env{StateRoot: root}}
+	st := &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            "sbx",
+		VMS:           &state.VMS{Sandbox: state.VMRef{Name: "asb-sbx-sb-ab12cd"}},
+		Workspaces: []state.Workspace{
+			{Name: "default", Agent: "claude", Agents: map[string]state.AgentStamp{
+				"claude": {ConfigHash: emptySeed}, // converged → skip
+				"ghost":  {},                      // stale record (manifest gone) → warn + skip
+			}},
+			{Name: "w2", Agent: "claude", Agents: map[string]state.AgentStamp{
+				// same agent in a SECOND workspace: the file cache must
+				// serve it and the hash must still match → skip
+				"claude": {ConfigHash: emptySeed},
+			}},
+		},
+	}
+	if err := flow.refreshAgentConfigs(context.Background(), st); err != nil {
+		t.Fatalf("refreshAgentConfigs: %v (a converged set must not dial)", err)
+	}
+	// skips stamp nothing: the map entries are untouched
+	if got := st.Workspaces[0].Stamp("claude"); got.ConfigHash != emptySeed {
+		t.Errorf("claude stamp mutated by the skip path: %+v", got)
+	}
+	if got := st.Workspaces[0].Stamp("ghost"); got != (state.AgentStamp{}) {
+		t.Errorf("ghost stamp written on the skip path: %+v", got)
 	}
 }
