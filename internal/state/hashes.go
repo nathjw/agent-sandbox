@@ -78,7 +78,10 @@ func SecretCanonicalHash(bindings []BindingRecord, values map[string]string) str
 // AgentConfigHash: canonical hash of an agent config seed (the warm-refresh
 // gate):
 // sorted "name\tsha256(bytes)\n" lines per config file; outer sha256 hex.
-// An empty config hashes to the empty string ("" = "never pushed").
+// The EMPTY seed hashes the empty canonical form (never "") — a zero/absent
+// stamp always differs from it, so an agent that ships no config files still
+// seeds once (the push mkdirs the per-agent home and materializes any
+// manifest-required file, e.g. claude's settings.json).
 func AgentConfigHash(files map[string][]byte) string {
 	names := make([]string, 0, len(files))
 	for n := range files {
@@ -89,9 +92,6 @@ func AgentConfigHash(files map[string][]byte) string {
 	for _, n := range names {
 		sum := sha256.Sum256(files[n])
 		sb.WriteString(n + "\t" + hex.EncodeToString(sum[:]) + "\n")
-	}
-	if sb.Len() == 0 {
-		return ""
 	}
 	sum := sha256.Sum256([]byte(sb.String()))
 	return hex.EncodeToString(sum[:])

@@ -60,6 +60,22 @@ func TestProvisionStampDecisions(t *testing.T) {
 	}
 }
 
+// The set-agent → next-run convergence for a CONFIG-LESS agent: an
+// ensured-empty stamp (WorkspaceSetAgent) must still seed — the empty seed's
+// hash is a real hash, so the zero stamp differs from it and the push (which
+// mkdirs the per-agent home and materializes the manifest-required
+// settings.json) fires instead of being gated away.
+func TestNeedsSeedEnsuredEmptyStampEmptySeed(t *testing.T) {
+	ws := &state.Workspace{Name: "default", Agent: "codex"}
+	ws.SetStamp("claude", state.AgentStamp{}) // ensured-empty (set-agent)
+	if needsSeed(ws, "claude", "") {
+		t.Error("needsSeed = true for an empty-seed hash of its own, want false")
+	}
+	if !needsSeed(ws, "claude", state.AgentConfigHash(nil)) {
+		t.Error("needsSeed = false for an ensured-empty stamp + the empty-seed hash, want true (the agent home must still be created)")
+	}
+}
+
 func TestSortedAgentNames(t *testing.T) {
 	ws := &state.Workspace{Name: "default", Agent: "claude", Agents: map[string]state.AgentStamp{
 		"opencode": {}, "claude": {}, "codex": {},
