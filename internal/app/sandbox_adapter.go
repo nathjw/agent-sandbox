@@ -74,3 +74,36 @@ func (s *SandboxAdapter) PrepDisks(ctx context.Context) error {
 func (s *SandboxAdapter) EnsureWorkspaceDir(ctx context.Context, inVmPath string) error {
 	return s.Configurator().EnsureWorkspaceDir(ctx, inVmPath)
 }
+
+// ConfigureDiagCapture resolves the sandbox's diagnostic-collector switch
+// (the collector + timer are baked by the template): ENABLED=1 arms the
+// timer now; ENABLED=0 makes every capture a no-op. Both write the same
+// bounded conf file, so the switch is a single source of truth.
+func (s *SandboxAdapter) ConfigureDiagCapture(ctx context.Context, enabled bool) error {
+	val := "0"
+	if enabled {
+		val = "1"
+	}
+	body := "# asb guest diagnostic capture (per-sandbox switch).\n" +
+		"# ENABLED=0: the timer still ticks; the script exits immediately.\n" +
+		"ENABLED=" + val + "\n" +
+		"DIR=/data/logs/diag\n" +
+		"KEEP=144\n"
+	if err := s.Guest.pushText(ctx, []byte(body), "/etc/asb/diag.conf", "0644", "root:root"); err != nil {
+		return err
+	}
+	verb := "disable"
+	if enabled {
+		verb = "enable"
+	}
+	exit, _, stderr, err := s.Guest.execRoot(ctx,
+		guest.RootBashScriptInvocation("diag-capture",
+			"sudo systemctl "+verb+" --now asb-diag-capture.timer"), 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return fmt.Errorf("diag-capture %s exit %d: %s", verb, exit, stderr)
+	}
+	return nil
+}

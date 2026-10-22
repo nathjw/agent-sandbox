@@ -295,9 +295,21 @@ Contract/e2e runs on the VM follow the Ubuntu sections above.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Windows e2e: `stdout missing "200"` / `sink received no request` | harness binary firewall-blocked (`go run` temp path) | build to `bin\asb-e2e.exe` |
+| `no mgmt IP ... KVP daemon not running?` after a host restart, gateway fine, `hv vm show` → KVP "No Contact" | guest booted a kernel with no `hv_kvp_daemon` (a guest self-upgrade installed a newer kernel image; the dispatcher resolves the daemon by `uname -r`) | fixed in-template (self-upgrades off + `linux-cloud-tools-virtual`); for an existing sandbox, read `/data/logs/diag` on the recreate and rebuild the template |
 | libvirt: `Cannot access storage file` / `apparmor="DENIED" ... virt-aa-helper` | disk path outside the pool | use `/var/lib/libvirt/asb/**` (install.sh) |
 | libvirt create: `/dev/kvm ... permission denied` | `kvm` group missing (libvirt group is NOT enough) | `usermod -aG kvm $USER` + re-login |
 | cloud-init hangs 30 min at 100% CPU in-guest | CPU model lacking SSE4.2 (e.g. `qemu64`) | `<cpu mode='host-passthrough'/>` (default in the backend) |
 | clone gets no DHCP lease; netplan targets `eth0` | NIC named `ensX` (virtio naming) | libvirt fragments bake `net.ifnames=0` — rebuild templates |
 | `finalize: no artifact loader wired` | libvirt Service constructed without artifact FS | use the app's construction path (env.go wires it) |
 | sync push "destination has uncommitted changes" forever | no git identity on the host → silent hostGit failure | `git config --global user.name/email` (install.sh warns) |
+
+### Guest diagnostics (wedge forensics)
+
+A wedged guest cannot be reached over SSH, so every sandbox writes bounded
+diagnostic captures to its **persistent workspace disk**: `/data/logs/diag/<utc>/report.txt`
+(boot + every 15 min). After `asb delete` + `asb new` (same id, workspace disk
+preserved) read them with `asb exec -- sudo ls /data/logs/diag`. The capture
+contains the KVP/dispatcher verdict, the next-boot kernel check, apt/upgrade
+provenance, DHCP/netplan/DNS state, failed units and journal tails. Disable per
+sandbox with `asb new --diag-capture=false`. The collector's own contract is
+pinned by `TestDiagCaptureScriptContract` / `TestRenderedDiagScriptRoundTrips`.

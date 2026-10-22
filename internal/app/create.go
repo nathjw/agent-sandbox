@@ -68,6 +68,10 @@ type CreateInput struct {
 	WorkspaceDiskFlag string
 	HostPath          *string
 	GitIdentity       create.GitIdentity
+	// DiagCapture arms the guest diagnostic collector for this sandbox
+	// (--diag-capture, default true): captures land on the persistent
+	// workspace disk (/data/logs/diag) and survive delete/recreate.
+	DiagCapture bool
 }
 
 // PreFlight implements the create preflight: guards 7/8/9 + adoption decision.
@@ -197,6 +201,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			DiskFlag:          in.DiskFlag,
 			WorkspaceDiskFlag: in.WorkspaceDiskFlag,
 			HostPath:          in.HostPath,
+			DiagCapture:       in.DiagCapture,
 		},
 		VMNames:   names,
 		Octet:     octet,

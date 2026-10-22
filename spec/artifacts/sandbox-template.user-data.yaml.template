@@ -265,6 +265,75 @@ write_files:
       {
         "ipv6": false
       }
+  # --- Guest diagnostics (wedge forensics, persistent) ----------------------
+  # A wedged guest cannot be reached over SSH, so its evidence must be written
+  # to a disk that outlives it: /data is the persistent workspace VHDX
+  # (survives `asb delete`/recreate). The timer captures at boot (45 s) and
+  # every 15 min; captures are bounded, rotated, and skipped when /data is
+  # nearly full. Per-sandbox switch: ENABLED=0 in /etc/asb/diag.conf (set by
+  # `asb new --diag-capture=false`).
+  # --- apt: no guest self-upgrades -----------------------------------------
+  # Freshness is hash-driven (an `asb build` rebuilds the template); a guest
+  # that upgrades itself is drift. The concrete failure: unattended-upgrades
+  # installs a NEWER kernel image while the hv_kvp_daemon wrapper resolves its
+  # daemon by RUNNING kernel version — with no cloud-tools for that kernel the
+  # wrapper exits 2, the unit restart-loops, Hyper-V never gets a guest IP
+  # ("No Contact") and the sandbox is unreachable after its next cold boot (a
+  # host restart). Disable periodic upgrades; the provider's cloud-tools
+  # metapackage (see the packages fragment) keeps the tools tracking any kernel
+  # installed deliberately.
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    owner: root:root
+    content: |
+      APT::Periodic::Update-Package-Lists "0";
+      APT::Periodic::Unattended-Upgrade "0";
+  - path: /usr/local/sbin/asb-diag-capture.sh
+    permissions: "0755"
+    owner: root:root
+    content: |
+      {{include:scripts/guest/diag-capture.sh}}
+  - path: /etc/asb/diag.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      # asb guest diagnostic capture. ENABLED=0 turns the collector off for
+      # this sandbox (the timer still ticks; the script exits immediately).
+      # `asb new --diag-capture=false` writes the per-sandbox override.
+      ENABLED=1
+      DIR=/data/logs/diag
+      KEEP=144
+  - path: /etc/systemd/system/asb-diag-capture.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=asb guest diagnostic capture (wedge forensics on /data)
+      After=local-fs.target
+      ConditionPathIsMountPoint=/data
+
+      [Service]
+      Type=oneshot
+      Nice=10
+      IOSchedulingClass=idle
+      ExecStart=/usr/local/sbin/asb-diag-capture.sh
+      TimeoutStartSec=120
+  - path: /etc/systemd/system/asb-diag-capture.timer
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Periodic asb guest diagnostic capture
+
+      [Timer]
+      OnBootSec=45s
+      OnUnitActiveSec=15min
+      AccuracySec=1min
+      Persistent=false
+      Unit=asb-diag-capture.service
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   # --- sudo DNS-death fix (measured on the gateway: sudo -n true = 10 s) ----
   # sudo resolves the LOCAL HOSTNAME on every invocation; without a hosts
@@ -294,6 +363,13 @@ runcmd:
   # after this boot's render). 01-asb-sandbox.yaml is the surviving config.
   - 'rm -f /etc/netplan/50-cloud-init.yaml'
   {{include:cloud-init/runcmd.sandbox.{{ASB_PROVIDER}}.yaml}}
+  # Guest diagnostic capture: capture at boot + every 15 min to the persistent
+  # /data disk (wedge forensics survive the recreate). Enabled per-sandbox;
+  # the template arms the timer once and clones inherit it. /data is not
+  # mounted on the template, so the service's ConditionPathIsMountPoint keeps
+  # it dormant here.
+  - 'systemctl daemon-reload'
+  - 'systemctl enable asb-diag-capture.timer'
   # Ensure the modern apt keyring dir exists before any vendor snippet writes into it.
   - 'install -m 0755 -d /etc/apt/keyrings'
 

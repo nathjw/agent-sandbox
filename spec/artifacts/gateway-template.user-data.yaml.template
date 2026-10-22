@@ -318,6 +318,18 @@ write_files:
       # file touched, no race with ExecStart.
       ExecStartPre=+/usr/sbin/squid --foreground -N -z
       ExecStartPre=+/bin/chown -R proxy:proxy /var/spool/squid
+  # --- apt: no guest self-upgrades -----------------------------------------
+  # Freshness is hash-driven (`asb build`); a self-upgrading guest is drift.
+  # On Hyper-V specifically a periodic kernel upgrade wedges the guest-IP
+  # channel (the hv_kvp_daemon dispatcher resolves by RUNNING kernel version;
+  # a kernel without its cloud-tools restart-loops the unit and Hyper-V reports
+  # "No Contact" / no IP after the next cold boot — §21 2026-10-22).
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    owner: root:root
+    content: |
+      APT::Periodic::Update-Package-Lists "0";
+      APT::Periodic::Unattended-Upgrade "0";
   {{include:cloud-init/write-files.gateway.{{ASB_PROVIDER}}.yaml}}
 runcmd:
   # --- sudo DNS-death fix (measured: sudo -n true = 10 s) ------------------

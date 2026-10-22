@@ -1,8 +1,18 @@
-# Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image ships
-# the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter IPAddresses
-# stays empty and the CLI cannot discover guest IPs host-side. The daemon comes from
-# linux-cloud-tools-common; the versioned linux-cloud-tools-$(uname -r) is installed in
-# runcmd (the -virtual metapackage can select a NEWER kernel's tools than the RUNNING
-# kernel, which then fails to bind — PoC-verified). udev also needs a trigger after the
-# new rules land on first boot, and the unit must be enabled+started (runcmd).
+# Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image
+# ships the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter
+# IPAddresses stays empty and the CLI cannot discover guest IPs host-side.
+#
+# TWO packages, deliberately:
+# - linux-cloud-tools-common: the /usr/sbin/hv_kvp_daemon dispatcher;
+# - linux-cloud-tools-virtual: the metapackage tracking the NEWEST kernel's
+#   versioned cloud tools. The dispatcher resolves the daemon by RUNNING kernel
+#   version (/usr/lib/linux-tools/$(uname -r)/hv_kvp_daemon); without a daemon
+#   for a booted kernel it exits 2 and the Restart=always unit loops forever —
+#   Hyper-V then reports "Key-Value Pair Exchange: No Contact" and NO guest IP.
+#   The template's own kernel is covered by the runcmd install (matched to
+#   uname -r); the metapackage covers kernels installed later (a deliberate
+#   upgrade, or one an operator lets through). The -virtual metapackage must NOT
+#   replace the runcmd line: it resolves to the archive's newest kernel, which
+#   may not be the RUNNING one (the PoC-verified "fails to bind" trap).
 - linux-cloud-tools-common
+- linux-cloud-tools-virtual

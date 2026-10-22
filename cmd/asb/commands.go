@@ -66,6 +66,7 @@ basename is used. --profile and --agent are required.`,
 	f.String("memory", "", "VM memory override (e.g. 4G)")
 	f.String("disk", "", "sandbox disk override (e.g. 80G)")
 	f.String("workspace-disk", "", "workspace disk override (e.g. 60G)")
+	f.Bool("diag-capture", true, "capture guest diagnostics to /data/logs/diag (survives recreate; --diag-capture=false disables)")
 	c.RunE = runVerb(verbNew)
 	return c
 }

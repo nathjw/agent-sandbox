@@ -1,4 +1,4 @@
-# KVP daemon restart policy (same 2026-10-09 stop/start incident as the
+# Hyper-V KVP daemon restart policy (same 2026-10-09 stop/start incident as the
 # sandbox template): the stock hv-kvp-daemon unit has NO Restart= — a
 # registration race with the host kernel driver left it running-but-dead
 # ("Key-Value Pair Exchange: No Contact") across stop/start cycles. Drop-in:

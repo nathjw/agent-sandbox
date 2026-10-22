@@ -119,7 +119,11 @@ type fakeSandbox struct{ f *fakeDeps }
 
 func (s *fakeSandbox) PushProxyEnvFiles(ctx context.Context) error { s.f.log("proxy-env"); return nil }
 func (s *fakeSandbox) PushCAAndTrust(ctx context.Context) error    { s.f.log("ca-trust"); return nil }
-func (s *fakeSandbox) PrepDisks(ctx context.Context) error         { s.f.log("disk-prep"); return nil }
+func (s *fakeSandbox) ConfigureDiagCapture(ctx context.Context, enabled bool) error {
+	s.f.log("diag-capture")
+	return nil
+}
+func (s *fakeSandbox) PrepDisks(ctx context.Context) error { s.f.log("disk-prep"); return nil }
 func (s *fakeSandbox) EnsureWorkspaceDir(ctx context.Context, p string) error {
 	s.f.log("workspace-dir")
 	return nil
@@ -205,7 +209,7 @@ func TestPipelineOrder(t *testing.T) {
 		"gw-ca", "render-allowlist", "push-allowlist", "render-dns-allowlist", "push-dns-allowlist",
 		"render-secrets", "push-secrets", "readiness",
 		"sbx-push:/etc/netplan/01-private-nic.yaml", "sbx-exec", "sbx-exec", // apply + settle poll
-		"proxy-env", "ca-trust",
+		"proxy-env", "ca-trust", "diag-capture",
 		"git-identity", "firewall",
 		"disk-prep", "auth-keys", "ssh-config", "workspace-dir", "repo", "agent-seed",
 	}

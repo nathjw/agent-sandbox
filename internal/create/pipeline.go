@@ -42,6 +42,9 @@ type Input struct {
 	WorkspaceDiskFlag string
 	ConsolePassword   string  // reused on adopt; generated when empty
 	HostPath          *string // cwd repo dir when invoked from one
+	// DiagCapture is the per-sandbox diagnostic-collector switch
+	// (--diag-capture; default true is resolved by the CLI flag default).
+	DiagCapture bool
 }
 
 // ProfileManifest carries the loaded profile (kept as an interface to avoid
@@ -208,6 +211,10 @@ type SandboxDeps interface {
 	// creates the dir via the bundle clone, the empty path has no creator).
 	EnsureWorkspaceDir(ctx context.Context, inVmPath string) error
 	ApplyGitIdentity(ctx context.Context, name, email string) error
+	// ConfigureDiagCapture applies the per-sandbox diagnostic switch:
+	// enabled pushes ENABLED=1 + arms the timer; disabled writes ENABLED=0
+	// (the timer keeps ticking; the script exits immediately at no cost).
+	ConfigureDiagCapture(ctx context.Context, enabled bool) error
 }
 
 // SyncDeps provisions the workspace repo (implicit source).

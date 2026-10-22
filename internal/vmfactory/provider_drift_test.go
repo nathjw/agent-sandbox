@@ -8,6 +8,8 @@ package vmfactory
 // rendered user-data for Hyper-V must be byte-identical pre/post).
 
 import (
+	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -55,8 +57,16 @@ func TestProviderFragmentDriftGuard(t *testing.T) {
 			if !strings.Contains(rendered, want.wantAgent) {
 				t.Errorf("%s[%s]: missing guest agent %q", tpl, want.provider, want.wantAgent)
 			}
+			// The shared diag-capture script is provider-NEUTRAL: it probes
+			// both providers' guest-agent units (harmless when absent) and
+			// names the Hyper-V kernel-tools paths as wedge markers. Exclude
+			// that one artifact from the agent-story check — the drift this
+			// guard owns is the per-provider packages/runcmd/write-files
+			// fragments, not a shared diagnostic. The include expander
+			// re-indents the body, so strip the indented form.
+			scoped := stripIncludedArtifact(t, root, tpl, rendered, "scripts/guest/diag-capture.sh")
 			for _, b := range want.banned {
-				if strings.Contains(rendered, b) {
+				if strings.Contains(scoped, b) {
 					t.Errorf("%s[%s]: must NOT contain %q", tpl, want.provider, b)
 				}
 			}
@@ -72,7 +82,59 @@ func TestProviderFragmentDriftGuard(t *testing.T) {
 	}
 }
 
-// TestExpandTemplatePinnedHyperVHashes pins the Hyper-V renders' content
+// stripIncludedArtifact removes one included artifact's body from a rendered
+// template so a provider-drift check can ignore shared, provider-neutral
+// content. The include expander re-indents every non-empty line with the
+// directive's leading whitespace, so both raw and indented forms are removed.
+// An artifact the template does not include is a no-op (not every template
+// includes every shared fragment).
+func stripIncludedArtifact(t *testing.T, root fs.FS, tpl, rendered, path string) string {
+	t.Helper()
+	raw, err := fs.ReadFile(root, path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	body := string(raw)
+	if strings.HasSuffix(body, "\n") {
+		body = body[:len(body)-1]
+	}
+	// The directive line in the template carries the indent.
+	directive := fmt.Sprintf("{{include:%s}}", path)
+	tplRaw, err := fs.ReadFile(root, tpl)
+	if err != nil {
+		t.Fatalf("read %s: %v", tpl, err)
+	}
+	indent := ""
+	found := false
+	for _, line := range strings.Split(string(tplRaw), "\n") {
+		if strings.Contains(line, directive) {
+			indent = line[:strings.Index(line, "{")]
+			found = true
+			break
+		}
+	}
+	if !found {
+		return rendered
+	}
+	candidates := []string{body}
+	if indent != "" {
+		indented := make([]string, 0, len(strings.Split(body, "\n")))
+		for _, l := range strings.Split(body, "\n") {
+			if l != "" {
+				l = indent + l
+			}
+			indented = append(indented, l)
+		}
+		candidates = append(candidates, strings.Join(indented, "\n"))
+	}
+	for _, c := range candidates {
+		if i := strings.Index(rendered, c); i >= 0 {
+			return rendered[:i] + rendered[i+len(c):]
+		}
+	}
+	return rendered
+}
+
 // hashes (byte-identical pre/post fragment split — the
 // hash test is the permanent form of that proof). If one of these fails
 // after a DELIBERATE template change, re-derive the hash with the same
@@ -80,8 +142,8 @@ func TestProviderFragmentDriftGuard(t *testing.T) {
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "a8394a9f98468ac314dbfef85f64f6ecde50f0ce3da487271e8e9939c5d2e079",
-		state.ImageKeyGateway: "4fe07041edc5d70c783aca682999a5c344e99c517dbc9379881967d0f2dd26d1",
+		state.ImageKeySandbox: "bb122b655a97b2812b9be76a8f96f85ec2aff7f56442a3e83c03c5cf582c278e",
+		state.ImageKeyGateway: "a70cb3dfae07f9660b7dd23bd9f7f13c0bac3f7a00fec0cd0d6a5409c6f79caf",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
 		if err != nil {
@@ -116,8 +178,8 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "734cfe2b6ce24f9b1d19e2410da0894db3d589a794d736b91b4c5cb9535536e3",
-		state.ImageKeyGateway: "20c59e6db608e675eebab9c239db37b09d3e96bf851cb19e3a0ea5005461e13f",
+		state.ImageKeySandbox: "714affe95099d1fefd6efe8e4cd562dec8a7b3142ee426cded2414506b59acd8",
+		state.ImageKeyGateway: "ccd9bb85f94608347dc6abcf4bd212729d9d57d548ced5d05d9f3f51e75df22b",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")
 		if err != nil {

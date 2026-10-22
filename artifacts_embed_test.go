@@ -28,6 +28,7 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"cloud-init/runcmd.gateway.libvirt.yaml",
 		"scripts/guest/apply-egress-masquerade.sh",
 		"scripts/guest/checkout-host-state.sh",
+		"scripts/guest/diag-capture.sh",
 		"scripts/guest/export-repo-bundle.sh",
 		"scripts/guest/finalize-template.sh",
 		"scripts/guest/inspect-repo.sh",

@@ -1116,3 +1116,56 @@ failure mode (§04's two failure domains: no Default-Switch lease, a dead KVP da
   hns service instead (re-creates ALL HNS networks — Docker/WSL NAT included) and
   waits for hns Running + the vNIC Up + an address. A dead guest KVP daemon is NOT
   fixed here (repair it in-guest); this repairs the HOST side.
+
+## 2026-10-22 (fix) — sandbox unreachable after a host restart: guest self-upgrade booted a kernel with no KVP daemon
+
+Reported intermittently: `asb run` after a host restart failed with `no mgmt IP ...
+(KVP daemon not running?)`, Hyper-V showed **Key-Value Pair Exchange: No Contact** on
+the sandbox (the gateway was fine), and host-side repairs (`natfix`/`netreset`,
+including `--heavy`, plus stop/start) did not help. Only `delete`→`new` recovered.
+
+Root cause (reproduced live; the guest's own `/data/logs/diag` capture recorded it):
+
+1. The template installs `linux-cloud-tools-$(uname -r)` in runcmd — the userspace KVP
+   daemon **matched to the template-build kernel** (6.8.0-142). `/usr/sbin/hv_kvp_daemon`
+   is a dispatcher: it executes `/usr/lib/linux-tools/$(uname -r)/hv_kvp_daemon`, and
+   exits 2 with a `WARNING: ... not found for kernel <ver>` when that path is absent.
+2. The guest had apt periodic unattended upgrades **on** (`20auto-upgrades`:
+   `Unattended-Upgrade "1"`, unowned by dpkg — cloud-init's default). It installed a
+   newer kernel image (`linux-image-virtual` 6.8.0-142 → 6.8.0-147) but the cloud-tools
+   metapackage was not installed, so no 147 daemon came with it.
+3. `GRUB_DEFAULT=0` boots the newest kernel. The **next cold boot** (i.e. after a host
+   restart; created VMs are `AutomaticStartAction Nothing` since 2026-10-14) ran 147;
+   the dispatcher found no daemon and exited 2 every 5 s. The 2026-10-09 `Restart=always`
+   drop-in then restart-loops it forever — `NRestarts=8`, `Result=exit-code`,
+   `ExecMainStatus=2` in the capture — so KVP never registers and Hyper-V never learns a
+   guest IP. The already-running old boot was healthy, which is why the failure only
+   surfaced after a reboot. `delete`→`new` recovered because a fresh clone boots the
+   template's 142 kernel (until *it* upgrades).
+
+Fixes (both Hyper-V cloud-init fragments):
+
+- **`linux-cloud-tools-virtual` added beside `linux-cloud-tools-common`** (sandbox +
+  gateway packages): the metapackage tracks the newest kernel's versioned tools, so a
+  kernel installed later brings its daemon with it. The runcmd install matched to
+  `uname -r` stays — the metapackage alone can select a kernel newer than the RUNNING
+  one (the PoC-verified "fails to bind" trap), so both halves are required.
+- **Periodic guest upgrades disabled** (`/etc/apt/apt.conf.d/20auto-upgrades` with both
+  `"0"`, sandbox + gateway): freshness is hash-driven (`asb build`); a guest that
+  upgrades itself is drift — and this particular drift breaks the host's only IP
+  discovery channel.
+
+Diagnostics (the evidence path that made the diagnosis possible, and which the user
+asked to bake in): the sandbox template now installs `asb-diag-capture.sh` +
+`asb-diag-capture.{service,timer}` + `/etc/asb/diag.conf`, armed at template build and
+inherited by clones. It captures at boot (45 s) and every 15 min into
+**`/data/logs/diag/<utc-stamp>/report.txt`** — `/data` is the persistent workspace disk,
+so the wedged boot's evidence survives `asb delete` + the next `asb new` (same id), which
+is exactly when SSH access returns. Captures are bounded (journal tails, unit/apt/IP/DHCP
+state, the KVP dispatcher verdict and next-boot-kernel check), rotated (`KEEP`), skipped
+on a nearly-full `/data`, and atomic-published. Per-sandbox switch:
+`asb new --diag-capture=false` (writes `ENABLED=0`; the timer still ticks and the script
+exits immediately at no cost). The collector reads no secret material.
+
+Specs amended: §21 (this entry), §06 template contract (collector + upgrade pin).
+

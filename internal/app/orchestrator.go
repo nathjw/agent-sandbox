@@ -273,6 +273,9 @@ func (s *createSandboxDeps) EnsureWorkspaceDir(ctx context.Context, inVmPath str
 func (s *createSandboxDeps) ApplyGitIdentity(ctx context.Context, name, email string) error {
 	return s.o.sbAdapter.ApplyGitIdentity(ctx, name, email)
 }
+func (s *createSandboxDeps) ConfigureDiagCapture(ctx context.Context, enabled bool) error {
+	return s.o.sbAdapter.ConfigureDiagCapture(ctx, enabled)
+}
 
 // agentDepsImpl seeds the agent config into the workspace agent home
 // (create.AgentDeps; install+health deferred to the first vm run).

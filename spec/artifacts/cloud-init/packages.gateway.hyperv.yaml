@@ -1,4 +1,8 @@
 # Hyper-V KVP daemon userspace (ASB PoC finding): without it Get-VMNetworkAdapter
-# IPAddresses stays empty and the CLI cannot discover guest IPs host-side. Versioned
-# tools installed in runcmd to match the RUNNING kernel.
+# IPAddresses stays empty and the CLI cannot discover guest IPs host-side. The
+# versioned tools matched to the template's RUNNING kernel are installed in
+# runcmd; linux-cloud-tools-virtual keeps the metapackage tracking kernels
+# installed later (the dispatcher resolves the daemon by `uname -r`; a kernel
+# without its cloud-tools restart-loops the unit and the VM reports no IP).
 - linux-cloud-tools-common
+- linux-cloud-tools-virtual

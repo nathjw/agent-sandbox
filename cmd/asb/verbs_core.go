@@ -77,6 +77,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	memory, _ := f.GetString("memory")
 	disk, _ := f.GetString("disk")
 	wsd, _ := f.GetString("workspace-disk")
+	diagCapture, _ := f.GetBool("diag-capture")
 	// the create pipeline rides the task TUI on a tty (spinner + live
 	// [step-id] lines); pipes keep the plain step lines.
 	var st *state.State
@@ -91,6 +92,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 			WorkspaceDiskFlag: wsd,
 			HostPath:          hostPath,
 			GitIdentity:       create.GitIdentity{Name: ident.Name, Email: ident.Email},
+			DiagCapture:       diagCapture,
 		})
 		return err
 	})

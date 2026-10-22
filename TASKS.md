@@ -2,6 +2,43 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-22 — host-restart wedge (kernel upgrade outran the KVP daemon) + baked guest diagnostics
+
+- [x] **Root cause (reproduced live)**: the guest's apt periodic unattended upgrades
+      installed a newer kernel image (142 → 147) without cloud-tools for it. The
+      `/usr/sbin/hv_kvp_daemon` dispatcher resolves the daemon by RUNNING kernel
+      (`/usr/lib/linux-tools/$(uname -r)/`), so the next cold boot (a host restart;
+      created VMs are `AutomaticStartAction Nothing`) ran the dispatcher's
+      `WARNING ... not found` + exit 2 every 5 s. The `Restart=always` drop-in
+      restart-loops it forever → KVP never registers → Hyper-V reports
+      `Key-Value Pair Exchange: No Contact` + no guest IP → `asb run` cannot dial.
+      Host-side repairs (natfix/netreset/--heavy, stop/start) cannot help; the old
+      boot was healthy, so it only surfaced after the reboot; delete→new recovered
+      (a fresh clone boots the template kernel until it upgrades too).
+- [x] **Fix**: `linux-cloud-tools-virtual` added beside `-common` in both Hyper-V
+      packages fragments (the metapackage tracks any kernel installed later; the
+      runcmd install matched to `uname -r` stays — the metapackage alone can point
+      at a kernel newer than the RUNNING one); periodic guest upgrades disabled
+      (`20auto-upgrades` both `"0"`) in the sandbox template AND the shared gateway
+      template (libvirt included). Hash pins re-derived consciously.
+- [x] **Guest diagnostics baked into the sandbox template** (user request):
+      `asb-diag-capture.sh` + `asb-diag-capture.{service,timer}` + `/etc/asb/diag.conf`,
+      armed at build; boot (45 s) + 15 min captures into
+      `/data/logs/diag/<utc-stamp>/report.txt` on the persistent workspace disk
+      (survives delete/recreate). KVP/dispatcher verdict, next-boot kernel check,
+      apt/upgrade provenance, DHCP/netplan/DNS, failed units, bounded journal tails;
+      no secret material; rotation (`KEEP=144`), nearly-full-/data skip, atomic publish.
+      Per-sandbox switch: `asb new --diag-capture=false`. Live-verified in-guest:
+      enabled capture, disabled no-op, retention pruning, and the wedged boot's own
+      capture recorded `Result=exit-code`, `ExecMainStatus=2`, `NRestarts=8`,
+      `daemon path MISSING`, `wrapper_exit=2` — read from the next recreated sandbox.
+- [x] Tests: `TestSandboxTemplateBakesDiagCapture`, `TestGatewayTemplateDisablesSelfUpgrades`,
+      `TestHyperVKVPCloudToolsMetapackage`, `TestDiagCaptureScriptContract`,
+      `TestRenderedDiagScriptRoundTrips`; pipeline order pins the per-sandbox switch.
+- [x] Specs: §21 entry; §06 template contract. README + `docs/agent-testing.md`
+      retrieval/failure-signature entries.
+
+
 ## 2026-10-15 — Multi-agent workspaces (`asb run --agent`)
 
 - [x] `asb run --agent X` opens any workspace in any seeded agent (claude/codex/opencode);

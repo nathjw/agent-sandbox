@@ -376,6 +376,12 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	if err := c.Sandbox.PushCAAndTrust(ctx); err != nil {
 		return fmt.Errorf("CA trust: %w", err)
 	}
+	// Per-sandbox diagnostic switch: the template bakes the collector and
+	// arms the timer; this resolves the sandbox's ENABLED state so
+	// `asb new --diag-capture=false` actually turns it off.
+	if err := c.Sandbox.ConfigureDiagCapture(ctx, c.Input.DiagCapture); err != nil {
+		return fmt.Errorf("diagnostic capture: %w", err)
+	}
 	return nil
 }
 

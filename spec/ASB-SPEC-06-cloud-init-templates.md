@@ -47,7 +47,9 @@ activity. Therefore:
 Bakes (the template is the source of truth; summary):
 - User `agent` (passwordless sudo, bash) seeded with `{{ASB_HOST_SSH_PUBKEY}}`.
 - Packages: ca-certificates, curl, git, gnupg, ripgrep, apt-transport-https, unzip, samba,
-  htpdate (SSL build ≥ 1.3.7-2), linux-cloud-tools-common.
+  htpdate (SSL build ≥ 1.3.7-2), linux-cloud-tools-common + linux-cloud-tools-virtual
+  (the metapackage tracks future kernels' daemons; without it a kernel upgrade boots
+  without a KVP daemon and the sandbox reports no mgmt IP).
 - Clone-stable `/etc/netplan/01-asb-sandbox.yaml` matches only `eth0` by name for DHCP and is
   optional; `99-asb-disable-network-config.cfg` prevents future cloud-init MAC-pinned renders.
 - `/etc/profile.d/asb-env.sh`: static env — `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-ca.crt`,
@@ -70,13 +72,23 @@ Bakes (the template is the source of truth; summary):
 - runcmd first removes the first boot's `50-cloud-init.yaml`, installs
   `linux-cloud-tools-$(uname -r)`, reloads/triggers/settles udev, and enables+starts KVP.
   It does NOT clean cloud-init state; the post-wait finalizer owns that operation.
+- Guest diagnostics: `asb-diag-capture.sh` + `asb-diag-capture.{service,timer}` +
+  `/etc/asb/diag.conf`, timer armed in runcmd (clones inherit it). Captures at boot
+  (45 s) + every 15 min into `/data/logs/diag/<utc-stamp>/report.txt` — `/data` is the
+  persistent workspace disk, so a wedged guest's evidence survives delete/recreate.
+  Bounded + rotated (`KEEP=144`) + skipped on a nearly-full `/data`; atomic publish.
+  Per-sandbox switch `ENABLED` (`asb new --diag-capture=false`); reads no secrets.
+- Periodic guest upgrades are DISABLED (`20auto-upgrades` both `"0"`): freshness is
+  hash-driven; a self-upgrading guest booted a kernel without cloud-tools and wedged
+  the KVP/IP channel (§21 2026-10-22).
 - NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
 
 ## Gateway template (`gateway-template.user-data.yaml.template`)
 
 - User `agent` with passwordless sudo + `{{ASB_HOST_SSH_PUBKEY}}` (one SSH user on every VM).
 - Packages: squid-openssl (stock squid has no TLS), openssl, ca-certificates, dnsmasq,
-  iptables-persistent, netfilter-persistent, linux-cloud-tools-common.
+  iptables-persistent, netfilter-persistent, linux-cloud-tools-common +
+  linux-cloud-tools-virtual (same future-kernel coverage as the sandbox template).
 - Writes: ip_forward sysctl; journald size cap (200M/500M); clone-stable
   `/etc/netplan/01-asb-gateway.yaml` (name-match only `eth0`, DHCP, optional,
   use-routes/use-dns false) plus `99-asb-disable-network-config.cfg`;

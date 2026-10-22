@@ -119,13 +119,30 @@ per-project: `cd myrepo; asb new --profile default --agent claude; asb run`.
 Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 `ASB_DEBUG=1`) for verbose timing.
 
+## Guest diagnostics
+
+Each sandbox captures a bounded diagnostic snapshot at boot and every 15 minutes
+into **`/data/logs/diag/<utc-stamp>/report.txt`** on its persistent workspace
+disk. `/data` survives `asb delete`, so when a sandbox is unreachable (for
+example after a host restart) the evidence from the wedged boot is still readable
+from the recreated sandbox: `asb exec -- ls /data/logs/diag` then
+`asb exec -- sudo cat /data/logs/diag/<stamp>/report.txt`.
+
+The capture covers the failure domains that can strand a sandbox: the guest-IP
+channel (`hv-kvp-daemon` unit state, the running kernel's daemon path, the
+next-boot kernel check, the KVP dispatcher's own verdict), apt/upgrade provenance,
+DHCP/netplan/DNS state, failed units, and bounded kernel/journal tails. It reads
+no secret material, rotates the newest 144 captures, and skips when `/data` is
+nearly full. Turn it off per sandbox with `asb new --diag-capture=false` (no
+measurable cost when on: idle-IO, nice 10, a few hundred KB per capture).
+
 ## Commands
 
 Sandbox ids are optional positionals — omitted means "infer from the cwd basename".
 
 | Command | What it does |
 |---|---|
-| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides) |
+| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics) |
 | `asb build [--force] [--images k,k]` | Build base image + templates (idempotent; content-hash gated) |
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
