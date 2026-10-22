@@ -1,7 +1,6 @@
 package vmfactory
 
 import (
-	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -29,15 +28,11 @@ func TestSandboxTemplateBakesDiagCapture(t *testing.T) {
 		t.Fatalf("render is not valid YAML: %v", err)
 	}
 	// The collector script is the embedded artifact, byte-for-byte.
-	script, err := fs.ReadFile(root, "scripts/guest/diag-capture.sh")
-	if err != nil {
+	if _, err := fs.ReadFile(root, "scripts/guest/diag-capture.sh"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rendered, "/usr/local/sbin/asb-diag-capture.sh") {
 		t.Error("missing collector script path")
-	}
-	if !strings.Contains(rendered, "DIAG") && !strings.Contains(rendered, "diag") {
-		t.Error("missing diagnostic wiring")
 	}
 	// Every write_files entry the collector needs is present.
 	paths := writeFilePaths(t, doc)
@@ -67,7 +62,6 @@ func TestSandboxTemplateBakesDiagCapture(t *testing.T) {
 	if !strings.Contains(rendered, `APT::Periodic::Update-Package-Lists "0"`) {
 		t.Error("periodic package-list updates not disabled")
 	}
-	_ = script
 }
 
 // The gateway template disables self-upgrades too (the same KVP dispatcher
@@ -174,5 +168,4 @@ func TestDiagCaptureScriptContract(t *testing.T) {
 			t.Errorf("collector must not read secret material %q", banned)
 		}
 	}
-	_ = fmt.Sprintf
 }
