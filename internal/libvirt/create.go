@@ -193,20 +193,20 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 	}
 
 	zero := uint(0)
-	// Nested virtualization on libvirt needs no domain-XML toggle: the guest
+	// Nested virtualization on libvirt needs NO domain-XML change: the guest
 	// sees VMX/SVM through <cpu mode='host-passthrough'/> exactly when the host
-	// CPU exposes it, and its own kvm module loads against the guest's
-	// emulated VMX. What DOES differ is MAC spoofing: nested guests' frames
-	// cross a second virtual switch, so the NICs must accept foreign source
-	// MACs. libvirt expresses that as the no-mac-spoofing nwfilter NOT being
-	// attached — asb already attaches clean-traffic (which pins the source
-	// MAC) to the priv/egress NICs, and nested mode has to skip that pin.
+	// CPU exposes them, and its own kvm module then loads against the guest's
+	// emulated VMX. NestedVirt is therefore carried on the spec for the
+	// capability check (Service.NestedVirtSupported) and for the record, not to
+	// alter this document.
 	//
-	// The egress policy still applies: clean-traffic's anti-spoof is what
-	// makes nested traffic look like an attack, so a nested sandbox trades
-	// per-NIC MAC pinning for the ability to route inner frames. The IP-level
-	// rules (which are the actual egress contract) stay in force via the role
-	// filters; only the MAC pin is dropped.
+	// MAC spoofing (the Hyper-V side's inseparable partner) has no libvirt
+	// counterpart to toggle: QEMU's virtio NICs do not filter source MACs, so
+	// an inner VM's frames leave normally. The anti-spoof pinning asb applies
+	// with clean-traffic is a different concern — it pins the GUEST's own MAC
+	// per NIC, which stays correct for a nested host (the guest still sources
+	// from its own MACs; only its inner VMs' frames differ, and those are
+	// NATed by the nested gateway before they reach this plane).
 	dom := &libvirtxml.Domain{
 		Type:   "kvm",
 		Name:   spec.Name,
