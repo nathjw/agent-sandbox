@@ -61,6 +61,15 @@ var seedAllowGroups = map[string][]string{
 		"download.docker.com",
 		"auth.docker.io",
 		"registry-1.docker.io",
+		// Docker redirects every blob GET (307) to production.cloudfront.docker.com
+		// — the host Docker's own allowlist documents for Pull/Push. Without it a
+		// pull authenticates and fetches the manifest, then dies on the layer
+		// ("unexpected status from GET request ... 403 Forbidden"), which looks
+		// like a registry failure rather than a firewall gap.
+		"production.cloudfront.docker.com",
+		// production.cloudflare.docker.com resolves and is CDN-served, so it is
+		// kept as a belt-and-braces entry for older clients/mirrors that still
+		// reference it.
 		"production.cloudflare.docker.com",
 		"ghcr.io",
 	},
