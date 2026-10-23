@@ -29,7 +29,7 @@ func TestNestedTokenGatedByBuildFlag(t *testing.T) {
 			t.Errorf("%s render still contains %s", name, NestedPackagesToken)
 		}
 	}
-	for _, pkg := range []string{"qemu-kvm", "libvirt-daemon-system", "virtinst", "qemu-utils"} {
+	for _, pkg := range []string{"qemu-system-x86", "libvirt-daemon-system", "virtinst", "qemu-utils"} {
 		if !strings.Contains(nested, "\n  - "+pkg) {
 			t.Errorf("nested render missing package %q", pkg)
 		}
@@ -59,5 +59,26 @@ func TestNestedFlagChangesContentHash(t *testing.T) {
 	}
 	if leanHash == nestedHash {
 		t.Fatal("content hash identical across the nested flag — build-if-changed would miss the rebuild")
+	}
+}
+
+// TestNestedPackagesAvoidVirtualNames pins the specific bug that broke the
+// first --nested build: qemu-kvm is a VIRTUAL package on noble (only a
+// Provides from qemu-system-x86), and cloud-init's apt manager filters the
+// package list against `apt-cache pkgnames` (an exact-NAME test). A virtual
+// package is therefore marked unavailable, never attempted, and fails the
+// whole package module — aborting the template build with a message that looks
+// like an apt failure.
+//
+// The real requirement is qemu-system-x86 (which actually Provides qemu-kvm);
+// this test pins that substitution so a future "tidy-up" cannot reintroduce
+// the virtual name.
+func TestNestedPackagesAvoidVirtualNames(t *testing.T) {
+	block := strings.Join(nestedPkgLines(), "\n")
+	if strings.Contains(block, "\n  - qemu-kvm") {
+		t.Fatal("nested package block lists qemu-kvm — a virtual package cloud-init refuses (see comment in nestedPkgLines)")
+	}
+	if !strings.Contains(block, "\n  - qemu-system-x86") {
+		t.Fatal("nested package block is missing qemu-system-x86 (the real package providing qemu-kvm)")
 	}
 }

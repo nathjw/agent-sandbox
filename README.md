@@ -81,7 +81,7 @@ go build -o bin/asb ./cmd/asb        # on the Linux host; cross-compiling from W
 sudo ./install.sh bin/asb            # or any downloaded linux/amd64 binary path
 ```
 
-`install.sh` is idempotent (safe to re-run). It apt-installs `qemu-kvm
+`install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
 `kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates + defines + starts +
 autostarts the `/var/lib/libvirt/asb` dir pool (base/, sandboxes/.templates/,

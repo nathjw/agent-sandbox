@@ -14,7 +14,7 @@
 #
 # What it does, in order:
 #   1. verifies the host is Ubuntu (the installer is apt-based)
-#   2. apt-installs qemu-kvm libvirt-daemon-system virtinst qemu-utils
+#   2. apt-installs qemu-system-x86 libvirt-daemon-system virtinst qemu-utils
 #      openssh-client git age
 #   3. adds the invoking user to the kvm + libvirt groups (/dev/kvm is
 #      root:kvm 0660 — membership in libvirt alone does not grant access)
@@ -39,7 +39,7 @@ VIRSH_URI="qemu:///system"
 POOL_NAME="asb"
 POOL_ROOT="/var/lib/libvirt/asb"
 AA_PROFILE="/etc/apparmor.d/usr.lib.libvirt.virt-aa-helper"
-PACKAGES=(qemu-kvm libvirt-daemon-system virtinst qemu-utils openssh-client git age)
+PACKAGES=(qemu-system-x86 libvirt-daemon-system virtinst qemu-utils openssh-client git age)
 
 die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }

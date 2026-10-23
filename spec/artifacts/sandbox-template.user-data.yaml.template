@@ -542,7 +542,14 @@ runcmd:
 
   # dotnet global tools (csharpier, pwsh) — installed as the agent user so the shims land under
   # ~agent/.dotnet/tools (already on PATH via asb-env.sh). No pipeline here, so no pipefail wrapper.
-  - "sudo -iu agent bash -lc 'dotnet tool install -g csharpier && dotnet tool install -g powershell'"
+  #
+  # Bounded retry, deliberately: nuget.org intermittently truncates a response
+  # mid-body ("The response ended prematurely, with at least N additional bytes
+  # expected (ResponseEnded)"). One flake used to abort the WHOLE template build
+  # through runcmd's nonzero exit — a network hiccup turning into a build
+  # failure for an optional convenience tool. The retry keeps a genuine outage a
+  # failure after a bounded wait, while a transient cut recovers.
+  - "sudo -iu agent bash -lc 'for i in 1 2 3; do if dotnet tool install -g csharpier && dotnet tool install -g powershell; then exit 0; fi; echo \"dotnet tool install attempt $i failed; retrying in ${i}0s\"; sleep ${i}0; done; dotnet tool install -g csharpier && dotnet tool install -g powershell'"
 
   # git → HTTPS + gh protocol + credential.helper (ALL constants; all under agent).
   # Single login-shell invocation so PATH is populated and the gh binary resolves.
