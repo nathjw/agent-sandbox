@@ -69,6 +69,15 @@ func TestSandboxTemplateBakesDiagCapture(t *testing.T) {
 	if !strings.Contains(string(scriptBody), "mountpoint -q /data") {
 		t.Error("collector must wait for /data itself")
 	}
+	// The wait must outlast the create pipeline, which mounts the workspace
+	// disk minutes after boot (2026-10-23 measurement: ~188 s). A shorter
+	// budget expires just before the mount and silently loses the boot
+	// capture (the 120 s budget did exactly that, 1 s early).
+	for _, want := range []string{"seq 1 300", "TimeoutStartSec=360"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("boot-capture budget too small: missing %q (create mounts /data ~188 s into boot)", want)
+		}
+	}
 	// Periodic guest upgrades are OFF (the kernel-drift root cause).
 	if !strings.Contains(rendered, `APT::Periodic::Unattended-Upgrade "0"`) {
 		t.Error("unattended upgrades not disabled")

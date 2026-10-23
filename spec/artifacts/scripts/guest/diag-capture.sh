@@ -24,10 +24,12 @@ KEEP=144
 # /data is a separate disk (LABEL=asb-data, nofail). On a HOST RESTART the
 # disk is already attached and fstab mounts it early, so the boot capture
 # lands on the persistent disk. On a FRESH CLONE the create pipeline attaches
-# and mounts it minutes after boot — the unit no longer carries a start
-# condition (that latched it "skipped"), so this bounded wait covers the
-# fstab race and the script exits 0 to let the next timer tick capture.
-for _ in $(seq 1 120); do
+# and mounts it MINUTES after boot (measured 2026-10-23: mounted ~188 s into
+# boot — a 120 s wait expired 1 s before the mount and lost the capture). The
+# unit carries no start condition (that latched it "skipped"), so this wait is
+# the only gate: budget 300 s to clear the create pipeline, then exit 0 and let
+# the next timer tick capture.
+for _ in $(seq 1 300); do
   mountpoint -q /data && break
   sleep 1
 done

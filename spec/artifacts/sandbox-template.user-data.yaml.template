@@ -319,7 +319,10 @@ write_files:
       Nice=10
       IOSchedulingClass=idle
       ExecStart=/usr/local/sbin/asb-diag-capture.sh
-      TimeoutStartSec=180
+      # The script waits up to 300 s for /data (a fresh clone's create
+      # pipeline mounts it minutes after boot); the unit budget must exceed
+      # that wait plus the capture itself.
+      TimeoutStartSec=360
   - path: /etc/systemd/system/asb-diag-capture.timer
     permissions: "0644"
     owner: root:root

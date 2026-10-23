@@ -1167,16 +1167,25 @@ HOST RESTART the disk is already attached and fstab mounts it early, so the boot
 tick worked there — which is why the earlier wedge run captured fine.)
 
 Fix: the packaged unit no longer carries `ConditionPathIsMountPoint=/data`; the
-collector script owns the decision (bounded 120 s `mountpoint -q /data` wait, exit 0
-when absent) and the unit's `TimeoutStartSec` rose to 180 s to cover it. The timer
-itself still fires at boot and every 15 min, so a clone whose disk arrives late gets
-its evidence from the next tick.
+collector script owns the decision (bounded `mountpoint -q /data` wait, exit 0
+when absent) and the unit's `TimeoutStartSec` exceeds that wait. The timer itself
+still fires at boot and every 15 min, so a clone whose disk arrives late gets its
+evidence from the next tick.
+
+A second pass after the template rebuild showed the boot tick now RUNS (no longer
+latched skipped) but still captured nothing: `/data` mounted at 03:22:50, exactly
+one second after the original 120 s wait expired at 03:22:49. The create pipeline
+needs ~188 s on a fresh clone (attach → mkfs → fstab → `mount -a`), so the wait is
+now **300 s** and `TimeoutStartSec` is **360 s**; the regression test pins both
+values so the budget cannot silently shrink below the create pipeline's window.
+A host restart is unaffected — fstab mounts the already-attached disk early, which
+is why the wedge run captured correctly in the first place.
 
 Regression: `TestSandboxTemplateBakesDiagCapture` fails if the rendered service
-regains the start condition, and asserts the script's own `/data` wait. Pinned
-template hashes re-derived for both providers. Live-verified in the recreated
-sandbox: `Result=success`, `ExecMainStatus=0`, and the capture's `boot_id` matches
-the running boot.
+regains the start condition, and asserts the script's own `/data` wait plus the
+300 s/360 s budgets. Pinned template hashes re-derived for both providers.
+Live-verified in the recreated sandbox: `Result=success`, `ExecMainStatus=0`, and
+the capture's `boot_id` matches the running boot.
 
 Specs amended: §21 (this entry); §06 collector contract.
 

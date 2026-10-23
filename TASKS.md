@@ -14,8 +14,16 @@ after boot; the disk was visible at 02:48 but unmounted until then). The next
 
 - [x] **Fix**: the service no longer carries `ConditionPathIsMountPoint=/data` (a
       start condition latches ONCE and never re-evaluates as satisfied); the
-      script owns the wait/skip decision (bounded 120 s `mountpoint` wait, exit 0
-      when `/data` is absent) and `TimeoutStartSec` raised to 180 s.
+      script owns the wait/skip decision (bounded `mountpoint` wait, exit 0 when
+      `/data` is absent).
+- [x] **Second pass** after the template rebuild: the boot tick now RUNS (no
+      longer latched skipped) but still produced no capture — `/data` mounted at
+      **03:22:50**, one second after the 120 s wait expired at 03:22:49. The
+      create pipeline needs ~188 s to attach+format+mount the workspace disk on a
+      fresh clone. Wait raised to **300 s**, `TimeoutStartSec` to **360 s**; the
+      test pins both (`seq 1 300`, `TimeoutStartSec=360`) against regression.
+      (A host restart is unaffected: fstab mounts the already-attached disk early,
+      which is why the wedge run captured correctly.)
 - [x] **Regression test**: `TestSandboxTemplateBakesDiagCapture` now fails if the
       rendered service regains the condition, and asserts the script's own
       `mountpoint -q /data` wait.
