@@ -5,6 +5,7 @@
 # (privileged steps go through sudo; everything is provisioned for YOU):
 #
 #   sudo ./install.sh <path-to-asb>
+#   ./install.sh -local              # use bin/asb; build it when missing
 #
 # <path-to-asb> is a prebuilt linux/amd64 asb binary. Build one from a repo
 # checkout:
@@ -45,19 +46,51 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
-BIN_SRC="${1:-}"
+usage() {
+    cat <<'EOF'
+Usage: ./install.sh -local
+       ./install.sh <path-to-asb>
+
+  -local, --local  Install bin/asb from this checkout; run build.sh when missing
+  -h, --help      Show this help
+
+Installs KVM/libvirt prerequisites and ~/.local/bin/asb. Privileged steps
+use sudo; running the whole installer with sudo also provisions your user.
+EOF
+}
+
+BIN_SRC=""
+LOCAL=0
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -local|--local|-Local)
+            [ -z "$BIN_SRC" ] || die "-local cannot be combined with a binary path"
+            LOCAL=1
+            ;;
+        -h|--help) usage; exit 0 ;;
+        -*) die "unknown option: $1 (see --help)" ;;
+        *)
+            [ "$LOCAL" -eq 0 ] || die "-local cannot be combined with a binary path"
+            [ -z "$BIN_SRC" ] || die "expected one binary path (see --help)"
+            BIN_SRC="$1"
+            ;;
+    esac
+    shift
+done
 
 # Fail fast on a missing binary argument — before any system mutation.
-if [ -z "$BIN_SRC" ]; then
-    die "no asb binary given. Usage: sudo ./install.sh <path-to-asb>
+if [ "$LOCAL" -eq 0 ]; then
+    [ -n "$BIN_SRC" ] || die "no asb binary given. Usage: ./install.sh -local
+  or: sudo ./install.sh <path-to-asb>
 
   Build one from a repo checkout:
-    go build -o bin/asb ./cmd/asb                                 (on this Linux host)
+    ./build.sh                                                 (on this Linux host)
     GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb        (cross-compiling from Windows)
   or download a release binary from https://github.com/agent-sandbox/asb/releases
   and pass its path here."
+    [ -f "$BIN_SRC" ] || die "asb binary not found: $BIN_SRC"
 fi
-[ -f "$BIN_SRC" ] || die "asb binary not found: $BIN_SRC"
 
 # The installer provisions for the INVOKING user (pool ownership, groups,
 # binary install). A root login shell hides who that is — refuse.
@@ -79,6 +112,15 @@ else
 fi
 USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
 [ -n "$USER_HOME" ] || die "cannot resolve the home directory of user '$INVOKING_USER'"
+
+if [ "$LOCAL" -eq 1 ]; then
+    BIN_SRC="$SCRIPT_DIR/bin/asb"
+    if [ ! -f "$BIN_SRC" ]; then
+        step "bin/asb missing — building local binaries as '$INVOKING_USER'"
+        run_user "$SCRIPT_DIR/build.sh"
+    fi
+    [ -f "$BIN_SRC" ] || die "local build did not produce $BIN_SRC"
+fi
 
 groups_added=0
 bin_dir_created=0

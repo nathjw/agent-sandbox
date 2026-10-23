@@ -119,12 +119,25 @@ git clone <repo> && cd asb
 ### Linux (KVM + libvirt; Ubuntu 22.04 / 24.04)
 
 ```bash
-# From a repo checkout — build a linux/amd64 binary first, then install it:
+# From a repo checkout (builds bin/asb on the spot if missing):
 git clone <repo> && cd asb
-go build -o bin/asb ./cmd/asb        # on the Linux host; cross-compiling from Windows:
+./install.sh -local
+
+# Build explicitly, with the same options as build.ps1:
+./build.sh                         # bin/asb + bin/asb-e2e, git-stamped dev version
+./build.sh -release -version 1.2.3  # trim paths and strip debug symbols
+./build.sh -test                   # run unit tests before building
+sudo ./install.sh bin/asb          # or any downloaded linux/amd64 binary path
+
+# Cross-compiling from Windows:
 #   GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb
-sudo ./install.sh bin/asb            # or any downloaded linux/amd64 binary path
 ```
+
+`install.sh -local` (also `--local`) uses this checkout regardless of your current
+directory and runs `build.sh` as your regular user when `bin/asb` is missing. Go
+must satisfy the version in `go.mod` to build; an existing binary needs no Go
+toolchain. You can run the installer directly (privileged steps use `sudo`) or
+with `sudo`; both provision your regular account.
 
 `install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
