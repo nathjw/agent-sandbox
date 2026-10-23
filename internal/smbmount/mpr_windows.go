@@ -121,6 +121,7 @@ func Map(unc, drive, user, password string) (string, error) {
 	}
 	return windows.UTF16ToString(buf[:bufSize]), nil
 }
+
 // ResolveDriveByRemote returns the local drive letter currently mapped to
 // the given remote UNC (idempotency gate for mount: WNetGetConnectionW on a
 // deviceless remote name is unreliable, so enumerate candidate letters and
