@@ -82,6 +82,13 @@ Bakes (the template is the source of truth; summary):
   hash-driven; a self-upgrading guest booted a kernel without cloud-tools and wedged
   the KVP/IP channel (§21 2026-10-22).
 - NOTE: dash runs runcmd — pipefail pipelines wrapped in `bash -c`.
+- Toolchain pins: the Go SDK and rustup-init are SHA-256-verified downloads. Their
+  URLs MUST be immutable for the pinned version — Go's versioned tarball
+  (`go1.27.1.linux-<arch>.tar.gz`) and rustup's release archive
+  (`/rustup/archive/<version>/<triple>/rustup-init`). rustup's `/dist/<triple>/`
+  path always serves the LATEST build, so a hash pinned there breaks the template
+  build on every upstream release (§21 2026-10-23); `TestPinnedDownloadsUseImmutableURLs`
+  enforces this.
 
 ## Gateway template (`gateway-template.user-data.yaml.template`)
 

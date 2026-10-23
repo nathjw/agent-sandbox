@@ -1117,6 +1117,35 @@ failure mode (§04's two failure domains: no Default-Switch lease, a dead KVP da
   waits for hns Running + the vNIC Up + an address. A dead guest KVP daemon is NOT
   fixed here (repair it in-guest); this repairs the HOST side.
 
+## 2026-10-23 (fix) — template build broken by the mutable Rust download URL
+
+`asb build` failed inside the sandbox template's runcmd: `/tmp/rustup-init:
+FAILED`, `sha256sum: WARNING: 1 computed checksum did NOT match`, then
+`cloud-init finished with errors (exit 1)` / `Runparts: 1 failures (runcmd)`.
+
+Root cause: the Rust toolchain block pinned a fixed SHA-256 against
+`https://static.rust-lang.org/rustup/dist/<triple>/rustup-init`. That path
+always serves the LATEST rustup-init, so any upstream release silently
+invalidates the pinned hash — and a failing runcmd fails the whole cloud-init
+`scripts_user` module, which fails the template build. (The Go pin is fine: its
+URL carries the version, `go1.27.1.linux-<arch>.tar.gz`.) This is unrelated to
+the guest-diagnostics/upgrade work; it broke because upstream published a new
+rustup.
+
+Fix: pin the IMMUTABLE release archive instead —
+`https://static.rust-lang.org/rustup/archive/1.29.0/<triple>/rustup-init`,
+with hashes verified against the actual downloaded bytes (amd64
+`4acc9acc…aa10`, arm64 `9732d6c5…5792`; the installer reports `rustup-init
+1.29.0`). The comment records the trap and the version-bump recipe (hashes from
+`.../archive/<version>/<triple>/rustup-init.sha256`).
+
+Guard: `TestPinnedDownloadsUseImmutableURLs` fails the suite if any pinned
+download returns to a mutable URL, loses its explicit version, or drops one of
+the four pinned hashes (Go amd64/arm64 + rustup amd64/arm64). Pinned template
+content hashes re-derived for both providers.
+
+Specs amended: §21 (this entry); §06 toolchain-pin contract.
+
 ## 2026-10-22 (fix) — sandbox unreachable after a host restart: guest self-upgrade booted a kernel with no KVP daemon
 
 Reported intermittently: `asb run` after a host restart failed with `no mgmt IP ...

@@ -2,6 +2,30 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-23 — template build broken by a mutable Rust download URL (pinned hash drift)
+
+Host `asb build` failed inside the sandbox template's cloud-init: `sh: 1:
+/tmp/rustup-init: FAILED`, `sha256sum: WARNING: 1 computed checksum did NOT
+match`, then `cloud-init finished with errors (exit 1)` /
+`Runparts: 1 failures (runcmd)`. Not related to the diagnostics work.
+
+- [x] **Root cause**: the Rust block pinned a fixed SHA-256 against
+      `https://static.rust-lang.org/rustup/dist/<triple>/rustup-init` — that
+      path always serves the LATEST rustup-init, so an upstream release
+      silently invalidated the pin and failed the whole runcmd. The Go pin is
+      safe (versioned tarball URL `go1.27.1.linux-<arch>.tar.gz`).
+- [x] **Fix**: pin an IMMUTABLE release archive —
+      `https://static.rust-lang.org/rustup/archive/1.29.0/<triple>/rustup-init`,
+      hashes verified against the real downloaded bytes (amd64
+      `4acc9acc…aa10`, arm64 `9732d6c5…5792`; installer reports 1.29.0).
+      Comment records the trap and the version-bump recipe.
+- [x] **Guard test** `TestPinnedDownloadsUseImmutableURLs`: fails if the
+      template ever goes back to `rustup/dist/`, loses the archive version, or
+      drops any of the four pinned hashes (go amd64/arm64 + rustup
+      amd64/arm64).
+- [x] Pinned template content hashes re-derived (both providers, sandbox).
+      `cmd/tplcheck` renders + parses both providers OK; full gate green.
+
 ## 2026-10-23 — secret scopes: preset bare form is sandbox-local, global is explicit
 
 User-driven limitation: `asb secret add gh` only wrote the GLOBAL scope, so a

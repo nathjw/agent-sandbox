@@ -78,6 +78,43 @@ func TestGatewayTemplateDisablesSelfUpgrades(t *testing.T) {
 	}
 }
 
+// TestPinnedDownloadsUseImmutableURLs is a supply-chain guard: every
+// sha256-pinned download in the sandbox template must use a URL that is
+// immutable for that version. rustup's /dist/ path always serves the LATEST
+// rustup-init, so pinning a hash against it silently breaks the whole
+// template build whenever upstream publishes a release (2026-10-23: the
+// `sha256sum --check` failed inside runcmd and cloud-init reported
+// scripts_user failure). The /archive/<version>/ path is immutable.
+func TestPinnedDownloadsUseImmutableURLs(t *testing.T) {
+	root := asb.ArtifactFS()
+	rendered, _, err := ExpandTemplate(root, state.ImageKeySandbox, "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rendered, "rustup/dist/") {
+		t.Error("rustup download uses the mutable /dist/ path; pin an /archive/<version>/ URL instead")
+	}
+	if !strings.Contains(rendered, "rustup/archive/1.29.0/") {
+		t.Error("rustup download must pin an explicit archive version")
+	}
+	// The Go tarball URL is versioned (immutable); assert it stays so.
+	if !strings.Contains(rendered, "go1.27.1.linux-${goarch}.tar.gz") {
+		t.Error("Go tarball URL must carry an explicit version")
+	}
+	// Both pinned hashes are present (a sha256sum --check with no hash set
+	// would fail closed anyway, but pin the values explicitly).
+	for _, want := range []string{
+		"rsha=4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
+		"rsha=9732d6c5e2a098d3521fca8145d826ae0aaa067ef2385ead08e6feac88fa5792",
+		"gosha=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445",
+		"gosha=3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("missing pinned hash %q", want)
+		}
+	}
+}
+
 // writeFilePaths returns the set of write_files paths in a rendered doc.
 func writeFilePaths(t *testing.T, doc map[string]any) map[string]bool {
 	t.Helper()
