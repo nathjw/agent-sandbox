@@ -81,8 +81,9 @@ Bakes (the template is the source of truth; summary):
   The service deliberately has NO `ConditionPathIsMountPoint=/data`: on a fresh
   clone the create pipeline mounts the workspace disk minutes after boot, and a
   systemd start condition is evaluated once and latched — it would eat the boot
-  capture (§21 2026-10-23). The script waits (bounded 120 s) and exits 0 when
-  `/data` is absent.
+  capture (§21 2026-10-23). The script waits (bounded 300 s — a fresh clone's
+  create pipeline mounts the disk ~188 s into boot) and exits 0 when `/data` is
+  absent; the unit's `TimeoutStartSec` is 360 s.
 - Periodic guest upgrades are DISABLED (`20auto-upgrades` both `"0"`): freshness is
   hash-driven; a self-upgrading guest booted a kernel without cloud-tools and wedged
   the KVP/IP channel (§21 2026-10-22).
