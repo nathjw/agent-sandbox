@@ -103,7 +103,10 @@ if [ "$(id -u)" -eq 0 ]; then
     fi
     INVOKING_USER="$SUDO_USER"
     run_root() { "$@"; }
-    run_user() { sudo -H -u "$INVOKING_USER" "$@"; }
+    # sudo retains the caller's cwd, which may be inaccessible to this user.
+    run_user() {
+        sudo -H -u "$INVOKING_USER" sh -c 'cd "$HOME" && exec "$@"' sh "$@"
+    }
 else
     command -v sudo >/dev/null 2>&1 || die "sudo is required — the privileged steps run through it"
     INVOKING_USER="$(id -un)"
