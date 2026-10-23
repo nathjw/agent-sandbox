@@ -311,7 +311,13 @@ build` + `asb new` and test asb on the same platform the product targets.
   VMX/SVM through host-passthrough.
 
 Verify inside the sandbox: `grep -cE 'vmx|svm' /proc/cpuinfo` > 0 and
-`sudo kvm-ok` passes.
+`sudo kvm-ok` passes, plus `command -v virsh qemu-img` and
+`sudo virsh -c qemu:///system uri`.
+
+Nested builds are slow by nature: the inner template is a full cloud-init
+install running two virtualisation layers deep. Budget ~25 minutes for
+`asb build --nested` inside a sandbox; the template VM's cloud-init is the long
+pole.
 
 **Egress.** A sandbox has no direct route out — its only path is its gateway
 proxy. A gateway created inside a sandbox therefore CHAINS to that proxy, which
