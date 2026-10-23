@@ -31,6 +31,7 @@ func verbCommands() []*cobra.Command {
 		newStopCmd(),
 		newDeleteCmd(),
 		newStatusCmd(),
+		newShowCmd(),
 		newRunCmd(),
 		newHarnessCmd(),
 		newWorkspaceCmd(),
@@ -139,6 +140,25 @@ func newStatusCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 	}
 	c.RunE = runVerb(verbStatus)
+	return c
+}
+
+func newShowCmd() *cobra.Command {
+	c := gateFree(&cobra.Command{
+		Use:   "show [<id>]",
+		Short: "show a sandbox's full record (identity, network, sizing, secrets, workspaces)",
+		Long: `Show a sandbox's persisted record plus its derived network facts:
+identity (id, status, timestamps, profile, agent, nested), the private
+network (subnet, switch, egress IP), both VMs (name, IP, live state), sizing,
+the workspace disk, the CA fingerprint, the effective secret names, and every
+workspace / host service / harness.
+
+Unlike 'asb status' (live gateway readiness dials), 'show' is static and
+cheap — it works without a VM runtime, rendering VM states as Unknown.`,
+		Args: cobra.MaximumNArgs(1),
+	})
+	c.Flags().Bool("json", false, "machine-readable output")
+	c.RunE = runVerb(verbShow)
 	return c
 }
 

@@ -206,6 +206,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
+| `asb show [--json]` | The sandbox's full record in one view: identity (status, timestamps, profile, agent, nested), private network (subnet, switch, egress IP), both VMs (name, IP, live state), sizing + workspace disk, CA fingerprint, effective secret names, workspaces / host services / harnesses. Static and gate-free — unlike `status`, it needs no VM runtime (VM states render as Unknown) |
 | `asb run [-w ws] [--agent A] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; args after `--` pass through verbatim |
 | `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |

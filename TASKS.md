@@ -2,6 +2,36 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-23 — `asb show` (the full per-sandbox record in one view)
+
+Sandbox details were spread across `status` (live readiness), `list --json`
+(inventory), `resize` with no flags (sizing), `workspace list`, `secret list`,
+and the raw `state.json` — with several fields (created/updated timestamps, CA
+fingerprint, nested flag, workspace-disk path, harness stamps) reachable only
+from the file.
+
+- [x] `asb show [<id>] [--json]` (`cmd/asb/verbs_show.go`): identity (status,
+      created/updated, profile, default agent, nested), the private network
+      derived from the persisted CIDR octet (subnet, switch, egress IP), both
+      VMs (name, mgmt IP, live state), sizing + the workspace disk, the CA
+      fingerprint, the effective secret names with their scope labels, and every
+      workspace / host service / harness.
+- [x] Gate-free (same allowlist as `list`): no VM-runtime probe, so it renders
+      on a host with no hypervisor — the VM rows degrade to Unknown. ONE
+      `SnapshotVMs` spawn covers both states + both IPs (the `list`/`status`
+      snapshot discipline); the record's IP is the fallback when a live resolve
+      misses.
+- [x] `--json` and the text view read the SAME `showView` struct, so they cannot
+      drift. `sizeText` renders in the `ParseSize` grammar so sizing round-trips
+      into `asb resize` (uneven byte counts fall back to raw bytes).
+- [x] Secret names only — never values; the merge is the same
+      global-overlaid-by-sandbox view `secret list` shows.
+- [x] Tests: view assembly from a full record, the no-VMs (ProvisioningFailed)
+      degrade path, effective-secret labels (global + sandbox + global-only),
+      `sizeText` round-trip cases, JSON shape, text render, unknown-id exit 1,
+      and the gate-free + arg-count assertions.
+- [x] Docs: README command table, spec §17 tree + gating note.
+
 ## 2026-10-23 — diag collector skipped its boot capture (start-condition latched on an unmounted /data)
 
 Live health check of a freshly recreated sandbox (template rebuilt from the fixed

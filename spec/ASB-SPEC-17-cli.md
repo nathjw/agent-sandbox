@@ -12,6 +12,7 @@ asb list     [--json]
 asb start|stop [<id>]        # stop also --all
 asb delete   [<id>] [--force] [--forget] [--delete-disk]
 asb status   [<id>]
+asb show     [<id>] [--json]        # the full record in one view (gate-free)
 asb run      [<id>] [-w <name>] [-- <args…>]      # existing workspaces only; -w omitted = default
 asb workspace new|delete|list [<id>] (-w required; --agent required on new)
 asb resize   [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>]
@@ -23,8 +24,8 @@ asb config   set|show|pull|remove (§26 centralized config repo; gate-free)
 asb mount|unmount  (§verbs-mount)
 asb version        (fang also provides --version/-v, `completion`, hidden `man`)
 ```
-Verb gating: `list`, `secret.*`, `workspace list`, `config.*` work WITHOUT
-Hyper-V/VMs (declarative allowlist); everything else requires the Hyper-V
+Verb gating: `list`, `show`, `secret.*`, `workspace list`, `config.*` work
+WITHOUT Hyper-V/VMs (declarative allowlist); everything else requires the Hyper-V
 probe (exit 4 when unavailable).
 
 ## Exit codes
