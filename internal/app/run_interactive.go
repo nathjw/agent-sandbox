@@ -59,7 +59,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	// step 4: gateway-readiness probe (blocking)
 	r.stepTimed("readiness", "Probing gateway readiness")
-	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP}
+	ga := &GatewayAdapter{Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
 	if err := r.SubStep("readiness", "probe", "readiness checks exec (all checks in ONE guest exec; retry-poll ≤60s)", func() error {
 		return ga.ReadinessProbe(ctx)
 	}); err != nil {

@@ -361,7 +361,7 @@ func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	ga := &GatewayAdapter{Guest: gw, GatewayIP: st.VMS.Gateway.IP}
+	ga := &GatewayAdapter{Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash

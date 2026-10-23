@@ -46,6 +46,14 @@ var seedAllowGroups = map[string][]string{
 	"ubuntu": {
 		"archive.ubuntu.com",
 		"security.ubuntu.com",
+		// cloud-images.ubuntu.com: the NOBLE BASE IMAGE (`asb build`). On a
+		// bare host this is not needed — the host dials out directly and no
+		// sandbox allowlist is involved. It IS required when asb runs INSIDE a
+		// sandbox (a nested host): that sandbox's build goes through its OWN
+		// gateway, whose allowlist is this seed, and the two-layer chain
+		// intersects with the outer policy. Without the entry the inner build
+		// fails 403 even though the outer host allows it (verified live).
+		"cloud-images.ubuntu.com",
 		"deb.nodesource.com",
 		"api.snapcraft.io",
 		"dashboard.snapcraft.io",

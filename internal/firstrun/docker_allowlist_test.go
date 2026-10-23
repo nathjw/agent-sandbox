@@ -42,3 +42,17 @@ func TestDockerGroupCarriesRegistryAndCDN(t *testing.T) {
 		}
 	}
 }
+
+// TestBaseImageHostIsSeeded pins cloud-images.ubuntu.com in the seed.
+//
+// On a BARE host the base-image download is host-side (direct egress) and no
+// sandbox allowlist applies. When asb runs INSIDE a sandbox (a nested host) the
+// same download goes through that sandbox's OWN gateway, whose allowlist IS
+// this seed — and the two-layer chain intersects with the outer policy. Without
+// this entry the nested `asb build` fails 403 even though the outer host allows
+// the host (verified live: outer 200, inner 403 on the identical URL).
+func TestBaseImageHostIsSeeded(t *testing.T) {
+	if !strings.Contains(SeededPortsJSON(), `"cloud-images.ubuntu.com"`) {
+		t.Fatal("seed allowlist is missing cloud-images.ubuntu.com — `asb build` inside a nested sandbox will 403 on the base image")
+	}
+}

@@ -133,6 +133,21 @@ func resolveBuildProxy(body, proxyURL string) string {
 			indent + "  owner: root:root",
 			indent + "  content: |",
 			indent + "    BUILD_PROXY=" + proxyURL,
+			indent + "# Also install a PROFILE script: the agents install as the `agent` user",
+			indent + "# via `sudo -iu agent`, which starts a fresh LOGIN shell. That shell",
+			indent + "# reads /etc/profile.d and therefore needs the proxy there — the",
+			indent + "# runcmd exports do not survive `sudo -u`. Deleted with the file above",
+			indent + "# at the end of the build, so no clone inherits it.",
+			indent + "- path: /etc/profile.d/00-asb-build-proxy.sh",
+			indent + "  permissions: \"0o644\"",
+			indent + "  owner: root:root",
+			indent + "  content: |",
+			indent + "    export http_proxy=" + proxyURL,
+			indent + "    export https_proxy=" + proxyURL,
+			indent + "    export HTTP_PROXY=" + proxyURL,
+			indent + "    export HTTPS_PROXY=" + proxyURL,
+			indent + "    export no_proxy=localhost,127.0.0.1",
+			indent + "    export NO_PROXY=localhost,127.0.0.1",
 		}
 		out = append(out, block...)
 	}
@@ -213,7 +228,7 @@ func resolveBuildProxyCleanup(body, proxyURL string) string {
 			continue
 		}
 		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-		out = append(out, indent+"- 'rm -f /etc/asb/build-proxy'")
+		out = append(out, indent+"- 'rm -f /etc/asb/build-proxy /etc/profile.d/00-asb-build-proxy.sh'")
 	}
 	return strings.Join(out, "\n")
 }
