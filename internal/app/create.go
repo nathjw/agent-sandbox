@@ -235,7 +235,9 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// proxy, so the gateway we create here must chain to it (otherwise the
 	// inner sandbox boots with no working internet). On a normal host the
 	// detection is empty and behaviour is unchanged.
+	var nestedParentHost string
 	if ne := detectNestedEgress(); ne.Enabled() {
+		nestedParentHost = ne.ParentHost
 		var caPEM []byte
 		if ne.UpstreamCAPath != "" {
 			if b, err := os.ReadFile(ne.UpstreamCAPath); err == nil {
@@ -259,6 +261,9 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		Guest:     &GuestAdapter{VMName: names.GatewayVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
 		GatewayIP: network.GatewayIP(octet),
 		SandboxIP: network.SandboxIP(octet),
+		// Nested egress: the readiness probe must know the chain, because the
+		// upstream-egress check differs by topology (no direct path exists).
+		ParentProxyHost: nestedParentHost,
 	}
 	o.sbAdapter = &SandboxAdapter{
 		Guest:     &GuestAdapter{VMName: names.SandboxVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},

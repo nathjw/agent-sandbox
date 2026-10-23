@@ -242,6 +242,22 @@ func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 	if o.adoptingOctet >= 0 {
 		return o.adoptingOctet, nil // adoption keeps its octet (preflight 9)
 	}
+	// Reserve the subnet THIS HOST is already using.
+	//
+	// Why: the allocator otherwise only knows about sandboxes in its own state
+	// root, so a NESTED host (a sandbox running `asb`) can hand out an octet
+	// whose 10.42.<N>.0/24 is identical to the host's OWN privnet. The inner
+	// gateway then comes up on the host's gateway address — the same address
+	// the host uses to reach its parent proxy — and every chained request
+	// routes to itself: the readiness probe fails, egress dies, and the cause
+	// is invisible (the addresses look valid).
+	//
+	// The host's own subnet is discovered from the interfaces that carry one
+	// (privnet/ethX on Linux; the Default-Switch subnet on Windows has a
+	// different range, so this is a no-op there).
+	if hostOctet := network.HostSubnetOctet(); hostOctet > 0 {
+		used = append(used, hostOctet)
+	}
 	return network.AllocateOctet(used)
 }
 

@@ -30,6 +30,8 @@ packages:
   - netfilter-persistent
   {{include:cloud-init/packages.gateway.{{ASB_PROVIDER}}.yaml}}
 write_files:
+  {{ASB_BUILD_PROXY}}
+  {{ASB_BUILD_PROXY_CA}}
   # --- Clone-stable networking (ASB PoC findings; see §vm-factory template-build) ----------
   # The PoC found: cloud-init renders a MAC-pinned 50-cloud-init.yaml; a standalone
   # 91-eth0-deprio.yaml + that render BOTH define eth0 → netplan generator exit 1 →
@@ -359,6 +361,9 @@ write_files:
       APT::Periodic::Unattended-Upgrade "0";
   {{include:cloud-init/write-files.gateway.{{ASB_PROVIDER}}.yaml}}
 runcmd:
+  # Build-host egress proxy exports (empty on a host with direct egress). MUST be
+  # the first entry: cloud-init runs each runcmd entry with its own environment.
+  {{ASB_BUILD_PROXY_RUNCMD}}
   # --- sudo DNS-death fix (measured: sudo -n true = 10 s) ------------------
   # sudo resolves the LOCAL HOSTNAME on every invocation; the stock /etc/hosts
   # here carries only the baked host.agent-sbx.internal line, so the lookup
@@ -429,3 +434,6 @@ runcmd:
   - systemctl daemon-reload
   - systemctl enable dnsmasq
   - systemctl enable squid
+
+  # LAST entry: drop the build-only proxy file (see the sandbox template).
+  {{ASB_BUILD_PROXY_CLEANUP}}

@@ -16,8 +16,18 @@ import (
 
 // CA holds the generated per-sandbox CA material: RSA 2048,
 // SHA-256, self-signed, CN="asb CA (<id>)", O=agent sandbox, OU=asb; 365 days;
-// basicConstraints CA:true pathlen:0 (critical); keyUsage keyCertSign|crlSign
-// (critical); SKI. Key stored UNENCRYPTED PKCS#1.
+// basicConstraints CA:true with an UNBOUNDED path length (critical); keyUsage
+// keyCertSign|crlSign (critical); SKI. Key stored UNENCRYPTED PKCS#1.
+//
+// Why pathlen is unbounded (it was 0): pathlen:0 means "may sign end-entity
+// certificates but NOT another CA", and squid's ssl_bump needs the latter in a
+// nested topology. An inner gateway is a TLS CLIENT of the outer proxy; it
+// mints its own leaves from its own per-sandbox CA, and when that CA presents
+// its own chain upward the pathlen:0 constraint fails verification — squid then
+// aborts with SQUID_TLS_ERR_ACCEPT on every accept (observed live: the sandbox
+// CONNECTed 200 and then stalled on TLS forever). Unbounded keeps the CA valid
+// for both roles with no security loss here: this CA only ever signs for ONE
+// sandbox's own traffic, and the sandbox is the only holder of its key.
 type CA struct {
 	CertDER []byte
 	KeyDER  []byte
@@ -47,10 +57,12 @@ func GenerateCA(id string) (*CA, error) {
 		NotAfter:              time.Now().AddDate(0, 0, 365).UTC(),
 		BasicConstraintsValid: true,
 		IsCA:                  true,
-		MaxPathLen:            0,
-		MaxPathLenZero:        true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		SubjectKeyId:          nil, // computed by CreateCertificate when nil
+		// MaxPathLenZero must stay FALSE: it is the flag that WRITES pathlen:0
+		// into the certificate. Leaving MaxPathLen at its zero value with
+		// MaxPathLenZero false omits the constraint entirely (see the type doc).
+		MaxPathLenZero: false,
+		KeyUsage:       x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SubjectKeyId:   nil, // computed by CreateCertificate when nil
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {

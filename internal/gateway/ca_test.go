@@ -45,8 +45,19 @@ func TestCAGeneration(t *testing.T) {
 	if cert.Subject.OrganizationalUnit[0] != "asb" {
 		t.Errorf("OU = %v", cert.Subject.OrganizationalUnit)
 	}
-	if !cert.IsCA || cert.MaxPathLen != 0 || !cert.MaxPathLenZero {
-		t.Errorf("basicConstraints: IsCA=%v pathlen=%d zero=%v", cert.IsCA, cert.MaxPathLen, cert.MaxPathLenZero)
+	// IsCA yes; pathlen UNBOUNDED (MaxPathLenZero false).
+	//
+	// pathlen:0 was the original shape and it broke NESTED topologies: it
+	// forbids signing another CA, and an inner gateway re-mints leaves from its
+	// own per-sandbox CA while the outer proxy is the chain's root — squid then
+	// failed every accept with SQUID_TLS_ERR_ACCEPT (the sandbox CONNECTed 200
+	// and then stalled on TLS). Unbounded is safe here: this CA signs only for
+	// its own sandbox and only the sandbox holds the key.
+	if !cert.IsCA {
+		t.Error("CA must have IsCA set")
+	}
+	if cert.MaxPathLenZero {
+		t.Errorf("basicConstraints: pathlen is zero (MaxPathLenZero=%v) — that forbids signing a sub-CA and breaks a nested gateway", cert.MaxPathLenZero)
 	}
 	if cert.KeyUsage&x509.KeyUsageCertSign == 0 || cert.KeyUsage&x509.KeyUsageCRLSign == 0 {
 		t.Error("keyUsage must be keyCertSign|crlSign")

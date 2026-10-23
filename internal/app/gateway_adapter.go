@@ -19,6 +19,11 @@ type GatewayAdapter struct {
 	Guest     *GuestAdapter // gateway VM channel
 	GatewayIP string        // privnet IP (proxy port target)
 	SandboxIP string        // for source-scoped injection ACL
+	// ParentProxyHost is the upstream proxy this gateway chains to (nested
+	// sandboxes only; "" = direct egress). The readiness probe needs it: the
+	// upstream-egress check differs by topology (a raw dial can never succeed
+	// for a gateway whose only path is a parent proxy).
+	ParentProxyHost string
 }
 
 // gwConst are the gateway paths.
@@ -46,6 +51,29 @@ func (g *GatewayAdapter) InstallCAWith(ctx context.Context, combinedPEM string) 
 	}
 	if err := g.Guest.pushText(ctx, []byte(combinedPEM), caPemPath, "0440", "root:proxy"); err != nil {
 		return err
+	}
+	// Trust this gateway's OWN CA in its system store.
+	//
+	// Squid presents the minted leaf AND the issuing CA as a chain (verified
+	// live: `openssl s_client` shows the leaf `CN=github.com` issued by
+	// `CN=asb CA (nest1)` followed by that CA itself). Anything verifying
+	// through the system store — curl without --cacert, Go, Node, a nested
+	// gateway chaining upward — rejects a SELF-SIGNED cert in the chain unless
+	// the CA is trusted. The create pipeline trusts it in the SANDBOX, but
+	// nothing installed it in the GATEWAY, so the gateway could not verify its
+	// own chain: readiness' `upstream-egress` probe (a plain curl through the
+	// gateway) failed with "self-signed certificate in certificate chain" even
+	// though the proxy was working.
+	certOnly := combinedPEM
+	if i := strings.Index(certOnly, "-----END CERTIFICATE-----"); i >= 0 {
+		certOnly = certOnly[:i+len("-----END CERTIFICATE-----")] + "\n"
+	}
+	if err := g.Guest.pushText(ctx, []byte(certOnly), "/usr/local/share/ca-certificates/asb-gateway-ca.crt", "0644", "root:root"); err != nil {
+		return fmt.Errorf("push gateway CA to trust store: %w", err)
+	}
+	if _, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("trust-gateway-ca",
+		"sudo update-ca-certificates --fresh >/dev/null"), 120*time.Second); err != nil {
+		return fmt.Errorf("trust gateway CA: %w: %s", err, stderr)
 	}
 	// RestartUnit squid.service (first start; the template drop-in runs
 	// `squid -z` cache-init in ExecStartPre). Verify it came up:
@@ -240,7 +268,7 @@ func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 // warm-run performance: one SSH round-trip instead of four).
 func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	exit, stdout, _, err := g.Guest.execRoot(ctx,
-		guest.RootBashScriptInvocation("readiness", gateway.ReadinessScript(g.GatewayIP)), 30*time.Second)
+		guest.RootBashScriptInvocation("readiness", gateway.ReadinessScriptWithParent(g.GatewayIP, g.ParentProxyHost)), 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("probe exec: %w", err)
 	}

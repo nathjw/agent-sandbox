@@ -129,3 +129,60 @@ func proxyFromEnvironmentFile(path string) string {
 	}
 	return firstProxy(vals["https_proxy"], vals["HTTPS_PROXY"], vals["http_proxy"], vals["HTTP_PROXY"])
 }
+
+// BuildHostProxy returns THIS host's egress proxy URL, or "" when the host
+// dials origins directly.
+//
+// `asb build` creates the template VM with only the management NIC and no
+// gateway, so the template's cloud-init has no per-sandbox proxy to use. On a
+// host whose own egress is a proxy (a nested build) that means apt/npm dial
+// origins and hit a blackhole, failing the build. The CLI passes this value
+// into the template render so the guest's apt/environment get it.
+//
+// ASB_BUILD_PROXY overrides; otherwise the host's proxy environment decides —
+// the same resolution detectNestedEgress uses, because both answer the same
+// question ("how does THIS host reach origins?").
+func BuildHostProxy() string {
+	if v := strings.TrimSpace(os.Getenv("ASB_BUILD_PROXY")); v != "" {
+		return v
+	}
+	raw := firstProxy(os.Getenv("https_proxy"), os.Getenv("HTTPS_PROXY"), os.Getenv("http_proxy"), os.Getenv("HTTP_PROXY"))
+	if raw == "" {
+		raw = proxyFromEnvironmentFile(environmentFilePath())
+	}
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+		return raw
+	}
+	// A bare host:port value is accepted and normalised.
+	if _, err := strconv.Atoi(strings.TrimSpace(strings.Split(raw, ":")[0])); err == nil {
+		return "http://" + raw
+	}
+	return ""
+}
+
+// BuildHostProxyCA returns the build host's egress-proxy CA PEM, or "" when
+// there is no proxy or its CA is unavailable.
+//
+// The proxy terminates TLS and re-mints origins' certificates from its own CA,
+// so the TEMPLATE VM cannot verify anything without it. ASB_BUILD_PROXY_CA
+// overrides the path; the default is where every asb guest installs it.
+func BuildHostProxyCA() string {
+	if proxyURLIsEmpty(BuildHostProxy()) {
+		return ""
+	}
+	path := strings.TrimSpace(os.Getenv("ASB_BUILD_PROXY_CA"))
+	if path == "" {
+		path = "/usr/local/share/ca-certificates/asb-ca.crt"
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// proxyURLIsEmpty reports whether s carries no proxy URL.
+func proxyURLIsEmpty(s string) bool { return strings.TrimSpace(s) == "" }

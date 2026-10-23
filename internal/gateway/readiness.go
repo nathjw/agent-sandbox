@@ -135,28 +135,55 @@ echo "=== END DIAG ==="
 // "CHECK <name> <pass|fail> [detail]" line per check; the caller's predicate
 // walks the lines in order.
 func ReadinessScript(gatewayIP string) string {
+	return ReadinessScriptWithParent(gatewayIP, "")
+}
+
+// ReadinessScriptWithParent is ReadinessScript with the nested-egress parent
+// proxy made explicit.
+//
+// The upstream-egress check is topologically dependent. A DIRECT-egress
+// gateway reaches the internet over the host's NAT, probed with a raw TCP dial
+// (no TLS-verify dependency — WinNAT follows the HOST routing table, so
+// multi-NIC hosts can steer NAT'd packets out the wrong interface). A NESTED
+// gateway has NO direct path at all: its only egress is the parent proxy
+// (cache_peer in /etc/squid/parent.conf), so the raw dial can never succeed and
+// the poll would abort a perfectly healthy create. With parentHost set the
+// probe goes THROUGH this gateway to the parent instead, which is the actual
+// contract for that topology (000 = parent unreachable; any status = live).
+func ReadinessScriptWithParent(gatewayIP, parentHost string) string {
+	var upstream string
+	if strings.TrimSpace(parentHost) == "" {
+		upstream = fmt.Sprintf(`# upstream egress: the gateway's own path to the internet — TCP 1.1.1.1:443
+# via bash /dev/tcp (no TLS-verify dependency). WinNAT follows the HOST routing
+# table: multiple physical NICs on the same L2 (or a VPN) can steer NAT'd packets
+# out the wrong interface where they die. Must precede the DNS checks: dead
+# egress voids every forward verdict, and the downstream npm-503-style failure
+# it produces is opaque (fix is host-side: 'asb host diag' / routing metrics).
+if timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null; then echo "CHECK upstream-egress pass"; else echo "CHECK upstream-egress fail (no gateway->internet path: host NAT/routing — run 'asb host diag')"; fi
+`)
+	} else {
+		upstream = fmt.Sprintf(`# upstream egress: NESTED gateway. There is no direct path — every origin
+# request chains to the parent proxy. Probe the chain end-to-end (through this
+# gateway to the parent) rather than a raw dial that can never succeed here.
+# 000 = the parent is unreachable (a real failure); any HTTP status = live.
+code=$(curl -sS -o /dev/null -w '%%{http_code}' --max-time 8 -x http://%s:3128 https://github.com/ 2>/dev/null)
+[ "$code" != "000" ] && echo "CHECK upstream-egress pass (via parent %s)" || echo "CHECK upstream-egress fail (parent proxy %s unreachable from the gateway)"
+`, gatewayIP, parentHost, parentHost)
+	}
 	return fmt.Sprintf(`set +e
 a=$(systemctl is-active squid 2>/dev/null); [ "$a" = "active" ] && echo "CHECK squid-active pass" || echo "CHECK squid-active fail state=$a"
 ss -ltn 'sport = :3128' 2>/dev/null | grep -q ':3128' && echo "CHECK proxy-listen pass" || echo "CHECK proxy-listen fail"
 if squid -k parse >/dev/null 2>&1; then echo "CHECK config-parse pass"; else echo "CHECK config-parse fail"; fi
 code=$(curl --cacert /etc/squid/ssl_cert/asb-ca.pem -sS -o /dev/null -w '%%{http_code}' --max-time 5 -x http://%s:3128 https://probe.invalid/ 2>/dev/null)
 [ "$code" = "403" ] && echo "CHECK deny-fires pass" || echo "CHECK deny-fires fail code=$code"
-# upstream egress (2026-10-08, cross-host finding): the gateway's own path to
-# the internet — TCP 1.1.1.1:443 via bash /dev/tcp (no TLS-verify dependency).
-# WinNAT follows the HOST routing table: with multiple physical NICs on the
-# same L2 (or a VPN), NAT'd packets can leave via the wrong interface and die.
-# This must come BEFORE the DNS checks — dead egress makes every forward
-# verdict meaningless, and the npm-503-style downstream failure it produces is
-# opaque (the fix is host-side: 'asb host diag' / routing metric steering).
-if timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null; then echo "CHECK upstream-egress pass"; else echo "CHECK upstream-egress fail (no gateway->internet path: host NAT/routing — run 'asb host diag')"; fi
+%s
 # DNS gate: catch-all refuses a random name; a domain
 # FROM THE LIVE INCLUDE forwards. The forward probe name is derived from the
 # pushed include itself (first server=/dom/) — the allowlist legitimately
 # varies per profile (the e2e edit-cycle narrows it to one domain), so a
-# hardcoded name (github.com) asserted policy content, not the mechanism, and
-# failed on narrowed policies. Header-only matches (+noall +comments) are
-# answer-shape agnostic (CNAME chains in +short broke the IP grep); bounded
-# probes — never hang the run.
+# hardcoded name asserted policy content, not the mechanism. Header-only
+# matches (+noall +comments) are answer-shape agnostic (CNAME chains in +short
+# broke the IP grep); bounded probes — never hang the run.
 if dig +time=2 +tries=1 @127.0.0.1 asb-probe-$RANDOM.invalid A +noall +comments 2>/dev/null | grep -qE 'status: (NXDOMAIN|REFUSED|SERVFAIL)'; then echo "CHECK dns-gate-refuses pass"; else echo "CHECK dns-gate-refuses fail"; fi
 d=$(grep -m1 '^server=/[^.]' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/||; s|/.*||')
 if [ -z "$d" ]; then w=$(grep -m1 '^server=/\.' /etc/dnsmasq.d/asb-allowlist.conf 2>/dev/null | sed 's|^server=/\.||; s|/.*||'); [ -n "$w" ] && d="asb-fwd-$RANDOM.$w"; fi
@@ -166,7 +193,7 @@ if [ -z "$d" ]; then echo "CHECK dns-gate-forwards pass (empty-include)"; else
   if [ -n "$verd" ]; then echo "CHECK dns-gate-forwards pass domain=$d verdict=$(echo "$verd" | sed 's/.*dnsmasq\[[0-9]*\]: //')"; else echo "CHECK dns-gate-forwards fail domain=$d journal-verdict=none"; fi
 fi
 exit 0
-`, gatewayIP)
+`, gatewayIP, upstream)
 }
 
 // ReadinessVerdictFromScript parses the combined-script output: the FIRST

@@ -229,3 +229,39 @@ func TestDiagCaptureScriptContract(t *testing.T) {
 		}
 	}
 }
+
+// TestUVUsesImmutableGitHubRelease pins uv's install source.
+//
+// The astral.sh installer is a 301 to releases.astral.sh (a separate CDN), so
+// an egress policy allowing astral.sh alone lets the redirect through and 403s
+// the body — `curl: (22) 403` aborts the whole template build (observed
+// 2026-10-23). It ALSO always resolves "latest", so the template body changes
+// whenever upstream publishes, which defeats hash-driven freshness.
+//
+// The replacement pins an immutable github.com release path plus a sha256, so
+// the downloaded bytes are fixed for a given version.
+func TestUVUsesImmutableGitHubRelease(t *testing.T) {
+	root := asb.ArtifactFS()
+	rendered, _, err := ExpandTemplate(root, state.ImageKeySandbox, "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rendered, "astral.sh/uv/install.sh") {
+		t.Error("uv still installs via astral.sh/install.sh — that 301s to a CDN host and tracks latest")
+	}
+	if !strings.Contains(rendered, "github.com/astral-sh/uv/releases/download/") {
+		t.Error("uv install is not pinned to an immutable github release path")
+	}
+	// The sha256 check must guard the download (a hash for each arch).
+	for _, sha := range []string{
+		"f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f",
+		"4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403",
+	} {
+		if !strings.Contains(rendered, sha) {
+			t.Errorf("uv sha256 %s missing — the tarball is not verified", sha[:12])
+		}
+	}
+	if !strings.Contains(rendered, "sha256sum --check") {
+		t.Error("uv download is not sha256-verified")
+	}
+}

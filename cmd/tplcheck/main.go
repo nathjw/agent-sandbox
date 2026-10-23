@@ -59,7 +59,10 @@ func check(name, provider string, nested bool, root fs.FS) error {
 	// catch callers that forget; tplcheck must exercise the resolved shape).
 	// The gateway template never carries the token, so the flag is a no-op
 	// there and both iterations render the same body.
-	body := vmfactory.ExpandNestedTokenForRender(string(file), nested)
+	// Resolve the build-option tokens (nested packages + build proxy) before
+	// Render: they are build choices, not provider choices, and Render's guard
+	// rejects a survivor. "" proxy = the direct-egress shape.
+	body := vmfactory.ExpandBuildTokensForRender(string(file), nested, "", "")
 	rendered, err := artifacts.Render(artifacts.SubstituteProvider(body, provider), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)

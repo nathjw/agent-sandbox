@@ -123,7 +123,26 @@ func (c *Configurator) ApplyCATrust(ctx context.Context, certPEM string) error {
 	if err := c.Guest.PushText(ctx, []byte(certPEM), "/usr/local/share/ca-certificates/asb-ca.crt", "0444", "root:root"); err != nil {
 		return fmt.Errorf("push CA: %w", err)
 	}
-	_, _, _, err := c.Guest.Exec(ctx, rootBash("sudo update-ca-certificates"), 0)
+	// --fresh, not the plain invocation: update-ca-certificates SKIPS a cert
+	// whose file mtime is older than the existing bundle ("nothing to do"), and
+	// a freshly-pushed CA routinely loses that race because the bundle was
+	// written later by an earlier run. The result is a CA that is present and
+	// valid but ABSENT from /etc/ssl/certs/ca-certificates.crt, so every tool
+	// using the system store rejects the gateway's minted certs — observed live
+	// as a two-layer chain that CONNECTed fine (200) and then stalled on TLS.
+	_, _, _, err := c.Guest.Exec(ctx, rootBash("sudo update-ca-certificates --fresh"), 0)
+	if err != nil {
+		return err
+	}
+	// Assert the OUTCOME, not the exit code: the failure mode above is SILENT
+	// (exit 0, "0 added"). The pushed cert's own subject must appear in the
+	// bundle, so a future caching change cannot regress trust unnoticed.
+	exit, _, stderr, err := c.Guest.Exec(ctx, rootBash(
+		"openssl x509 -in /usr/local/share/ca-certificates/asb-ca.crt -outform PEM > /tmp/asb-ca-check.pem && "+
+			"openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /tmp/asb-ca-check.pem >/dev/null 2>&1"), 0)
+	if err == nil && exit != 0 {
+		return fmt.Errorf("pushed CA is not trusted by the system bundle (verify failed, exit %d): %s", exit, stderr)
+	}
 	return err
 }
 

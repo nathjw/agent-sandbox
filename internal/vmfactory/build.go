@@ -95,7 +95,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		// while the gate believes it is current. Accepting either makes that
 		// mismatch impossible.
 		nested := (opts.Nested || b.Nested) && key == state.ImageKeySandbox
-		rendered, hash, err := ExpandTemplateNested(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested)
+		// Build-host egress proxy: "" on a host with direct egress (renders
+		// nothing); set when this host itself egresses through a proxy (a nested
+		// build), so the TEMPLATE VM's cloud-init can reach apt/npm at all.
+		rendered, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			return nil, err
 		}
@@ -279,7 +282,7 @@ func (b *Builder) TemplateHashes() map[string]string {
 		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 	} {
 		nested := b.Nested && key == state.ImageKeySandbox
-		_, hash, err := ExpandTemplateNested(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), nested)
+		_, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			continue
 		}

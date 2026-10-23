@@ -159,6 +159,11 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 		Version:      cli.Version(),
 		HostPubkey:   pub,
 		BaseVhdxPath: baseVhdxPath(env),
+		// The BUILD HOST's own egress proxy: the template VM has no gateway yet,
+		// so on a proxy-only host (a nested build) its cloud-init cannot reach
+		// apt/npm without this. "" on a host with direct egress.
+		BuildProxy:   app.BuildHostProxy(),
+		BuildProxyCA: app.BuildHostProxyCA(),
 		Status:       func(line string) { env.Console.Info("%s", line) },
 	}
 }

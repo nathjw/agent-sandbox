@@ -235,8 +235,18 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 		return fmt.Errorf("detached netplan apply: %w", err)
 	}
 	// route-settle poll: the expected static IPs must be present (bounded
-	// ~60 s). Gateway waits for privnet + egress; sandbox for privnet.
-	deadline := time.Now().Add(60 * time.Second)
+	// ~120 s). Gateway waits for privnet + egress; sandbox for privnet.
+	//
+	// WAIT ONLY — deliberately no re-apply. `netplan apply` is DETACHED (a
+	// synchronous apply tears down the SSH control channel it rides), so its
+	// completion is unordered with respect to this poll: a `set-name:`
+	// interface is RENAMED mid-apply, and the address is legitimately absent
+	// during that window. Re-issuing the apply to "hurry it along" makes it
+	// WORSE — each new apply restarts the rename and the address never
+	// stabilises (observed live: two re-applies, then a 90 s timeout with the
+	// link still empty). Waiting converges; the apply's own units are
+	// declarative and finish on their own.
+	deadline := time.Now().Add(120 * time.Second)
 	var wants []string
 	if s == gatewaySide {
 		wants = []string{c.GatewayIP + "/24", "192.168.64." + itoa2(c.Octet) + "/24"}
@@ -253,7 +263,8 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("netplan apply did not settle: %v missing after 60 s", wants)
+			diag, _ := run(ctx, []string{"bash", "-lc", "ip -br addr; echo ---; ip route; echo ---; systemctl is-system-running"}, 10*time.Second)
+			return fmt.Errorf("netplan apply did not settle: %v missing after 120 s (link state: %s)", wants, diag.Stdout)
 		}
 		select {
 		case <-ctx.Done():
