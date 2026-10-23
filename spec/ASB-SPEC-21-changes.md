@@ -1241,3 +1241,58 @@ exits immediately at no cost). The collector reads no secret material.
 
 Specs amended: §21 (this entry), §06 template contract (collector + upgrade pin).
 
+
+### Nested sandboxes (a sandbox that hosts sandboxes)
+
+Enables running `asb` INSIDE an asb sandbox, so an agent can develop and test
+asb itself on the same platform the product targets.
+
+**Nested virtualization.** `asb new --nested` → `virt.VMSpec.NestedVirt`:
+- Hyper-V: `Set-VMProcessor -ExposeVirtualizationExtensions $true` while the VM
+  is Off, plus `Set-VMNetworkAdapter -MacAddressSpoofing On` on every adapter.
+  Spoofing is not optional: nested guests' frames cross two virtual switches and
+  the outer switch drops any source MAC that is not the adapter's own, so a VM
+  with extensions but no spoofing boots KVM and then has dead networking. The
+  host must have VT-x/EPT, Windows 10/Server 2016+, VM config version ≥ 8.0, and
+  **dynamic memory off** (incompatible with nested virt).
+- libvirt: nothing to toggle — `<cpu mode='host-passthrough'/>` already carries
+  VMX/SVM when the host exposes them. What changes is MAC pinning (clean-traffic
+  anti-spoof), which nested traffic would look like an attack against.
+
+`Provider.NestedVirtSupported` gates it: a host that cannot expose the
+extensions FAILS the create loudly instead of booting a guest whose inner
+hypervisor will never start. The request persists in `state.Config.Nested`, so
+`delete`→`new` keeps the sandbox nested.
+
+**Nested egress chaining.** A sandbox's own egress is its gateway proxy, so a
+gateway created inside a sandbox must chain outward:
+- `detectNestedEgress` — `ASB_PARENT_PROXY`, else the host's proxy environment,
+  else `/etc/environment` (where create bakes it). Empty on a normal host.
+- gateway `/etc/squid/parent.conf` (baked as a comments-only placeholder) gains
+  `cache_peer <parent> parent 3128 0 no-query default` +
+  `never_direct allow all`. `never_direct` is load-bearing: without it squid
+  silently falls back to a direct dial, which on a proxy-only host is a
+  blackhole that reads as an allowlist denial. The include carries NO access
+  policy — `allowlist.conf` ends in `deny all` and squid evaluates `http_access`
+  before peer selection, so chaining cannot widen the reachable set.
+- the inner gateway trusts the outer CA (`TrustUpstreamCA`): it is a TLS client
+  of the outer MITM proxy, which mints each origin cert from that CA.
+- dnsmasq forwarders become overridable
+  (`RenderDNSAllowlistWithUpstreams`): `1.1.1.1`/`8.8.8.8` are unreachable
+  inside a sandbox; forwarding there would NXDOMAIN every allowlisted name.
+  An empty override falls back to the defaults rather than emitting an include
+  with no `server=` lines.
+
+**Nested guest toolchain.** The sandbox template carries a `{{ASB_NESTED_PKGS}}`
+token resolved by the BUILD (`asb build --nested`), not the renderer. It is a
+build option, not a provider choice; resolution happens before the content hash,
+so flipping the flag changes the hash and forces the rebuild a different guest
+body requires — `asb new --nested` rebuilds automatically. A lean template stays
+~1 GB lighter. runcmd adds the `libvirt,kvm` group membership and the
+`/var/lib/libvirt/asb/**` dir-pool layout `install.sh` creates on a bare host.
+
+Regression tests: nested token gating + hash change; parent-include shape (and
+that it carries no `acl`/`http_access`); DNS upstream override + empty-override
+fallback; nested-egress detection (env / file / explicit DNS); Hyper-V 11th
+argument and the fail-loud unsupported path. `tplcheck` renders BOTH nested
+shapes for both providers. Pinned template hashes re-derived deliberately.

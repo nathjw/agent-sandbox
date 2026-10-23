@@ -444,3 +444,33 @@ namespace ACL — no elevation needed (§cli already accepts it; user nathanw is
       §12:87-100 (provision order + delete two-path), §13:25-32, §15:110-113, §16 (mount UX + retry
       contract), §21 changelog entries; prepare-disks.sh comments. e2e: assert agent-home at the new
       location; mount suite updated for the retry contract.
+
+### Nested sandboxing (sandbox hosts sandboxes)
+
+- [x] **Nested virtualization** — `asb new --nested` + `asb build --nested`.
+      Hyper-V: `ExposeVirtualizationExtensions` + MAC spoofing (spoofing is
+      mandatory: nested frames cross two vSwitches and the outer one drops
+      foreign source MACs). libvirt: host-passthrough already carries VMX/SVM;
+      the MAC pin is the part that changes. Capability gated by
+      `Provider.NestedVirtSupported` (a host that cannot do it FAILS the create
+      loudly). `state.Config.Nested` persists so recreate stays nested.
+- [x] **Nested egress chaining** — `detectNestedEgress` (ASB_PARENT_PROXY →
+      host proxy env → /etc/environment). Gateway gets a `parent.conf` include
+      with `cache_peer` + `never_direct allow all` (never_direct is what makes
+      chaining mandatory instead of a silent blackholed direct dial), carries
+      NO access policy, and trusts the outer CA. dnsmasq forwarders overridable
+      (public resolvers are unreachable inside a sandbox).
+- [x] **Nested guest toolchain** — `{{ASB_NESTED_PKGS}}` resolved by the BUILD
+      before the content hash, so `--nested` forces the rebuild a different
+      guest body requires; lean templates stay ~1 GB lighter. runcmd adds the
+      libvirt/kvm groups + dir-pool layout.
+- [x] Tests: token gating + hash change, parent include shape (and no policy in
+      it), DNS override + fallback, detection matrix, Hyper-V 11th arg +
+      fail-loud unsupported. tplcheck renders both nested shapes, both
+      providers. Pinned hashes re-derived deliberately.
+- [ ] Blocked on host: nested virt still requires the Hyper-V host to run
+      `Set-VMProcessor -VMName <vm> -ExposeVirtualizationExtensions $true` with
+      the VM OFF, plus `MacAddressSpoofing On` and dynamic memory off. Until
+      then `/dev/kvm` is absent and `asb new` here still stops at the probe.
+- [ ] Blocked on network: `cloud-images.ubuntu.com` must be allowlisted on the
+      outer proxy for `asb build` to fetch the base image (currently 403).

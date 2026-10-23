@@ -290,6 +290,48 @@ Contract/e2e runs on the VM follow the Ubuntu sections above.
   cloud-init fragments bake `net.ifnames=0` at template build. If guest
   networking breaks after fragment changes, REBUILD templates.
 
+## 6b. Nested sandboxes (running asb inside a sandbox)
+
+An asb sandbox can itself be a host: `asb new --nested` gives the guest
+hardware virtualization extensions plus MAC spoofing, so it can run `asb
+build` + `asb new` and test asb on the same platform the product targets.
+
+**Host prerequisites (the inner hypervisor cannot work without these):**
+
+- **Hyper-V host:** VT-x/EPT, Windows 10/Server 2016+, VM config version >= 8.0.
+  The guest VM must be **OFF** for the processor change:
+  `Set-VMProcessor -VMName <vm> -ExposeVirtualizationExtensions $true`.
+  Dynamic memory must be **off** (`Set-VMMemory -VMName <vm>
+  -DynamicMemoryEnabled $false`) — it is incompatible with nested virt.
+  Networking needs MAC spoofing (`Get-VMNetworkAdapter -VMName <vm> |
+  Set-VMNetworkAdapter -MacAddressSpoofing On`); asb sets this itself on the
+  sandboxes it creates with `--nested`, but an operator-managed host VM needs it
+  set by hand.
+- **libvirt host:** `/dev/kvm` must exist and be usable; nested guests inherit
+  VMX/SVM through host-passthrough.
+
+Verify inside the sandbox: `grep -cE 'vmx|svm' /proc/cpuinfo` > 0 and
+`sudo kvm-ok` passes.
+
+**Egress.** A sandbox has no direct route out — its only path is its gateway
+proxy. A gateway created inside a sandbox therefore CHAINS to that proxy, which
+asb detects automatically from the guest's own proxy environment (override with
+`ASB_PARENT_PROXY`, `ASB_PARENT_PROXY_CA`, `ASB_PARENT_DNS`). Two consequences
+worth knowing:
+
+- The host's allowlist is the outer bound: an inner sandbox can reach a host
+  only if BOTH allowlists permit it. `cloud-images.ubuntu.com` must be on the
+  outer host's allowlist or `asb build` cannot fetch the base image.
+- The inner gateway must trust the outer CA (asb installs it) because the inner
+  squid is a TLS client of the outer MITM proxy.
+
+**Sizing.** The sandbox defaults (8 CPU / 16 GiB / 50 GB) do not fit inside a
+typical dev VM; pass explicit flags, e.g.
+`asb new --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
+A nested sandbox needs the KVM/libvirt toolchain baked into the template:
+`asb build --nested` (or just `asb new --nested`, which rebuilds the template
+when the content hash says it lacks the toolchain).
+
 ## 7. Common failure signatures
 
 | Symptom | Cause | Fix |
