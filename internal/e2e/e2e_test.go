@@ -31,6 +31,7 @@ func (f *fakeProvider) MgmtNetworkName() string   { return "fake-mgmt" }
 func (f *fakeProvider) PrivateNetworkName(id string) string {
 	return "fake-priv-" + id
 }
+func (f *fakeProvider) NestedVirtSupported(context.Context) (bool, error) { return false, nil }
 func (f *fakeProvider) Probe(ctx context.Context) error {
 	return errors.New("fake: not exercised")
 }

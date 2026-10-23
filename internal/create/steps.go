@@ -295,12 +295,39 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 	// DNS gate include: the SAME merged entry set
 	// rendered for dnsmasq — HTTP and DNS policy cannot drift apart. Pushed
 	// BEFORE readiness so the sandbox's first resolution already runs gated.
-	dnsBody, err := c.Gateway.RenderDNSAllowlist(entries)
-	if err != nil {
-		return fmt.Errorf("dns allowlist render: %w", err)
+	// A NESTED sandbox cannot reach the public resolvers (its own host's egress
+	// is a proxy), so the forwarders are overridden to the ones this host
+	// actually provides.
+	var dnsBody string
+	if len(c.dnsUpstreams) > 0 {
+		dnsBody, err = c.Gateway.RenderDNSAllowlistWithUpstreams(entries, c.dnsUpstreams)
+		if err != nil {
+			return fmt.Errorf("dns allowlist render: %w", err)
+		}
+	} else {
+		dnsBody, err = c.Gateway.RenderDNSAllowlist(entries)
+		if err != nil {
+			return fmt.Errorf("dns allowlist render: %w", err)
+		}
 	}
 	if err := c.Gateway.PushDNSAllowlist(ctx, dnsBody); err != nil {
 		return fmt.Errorf("dns allowlist push: %w", err)
+	}
+	// nested egress chaining: this gateway forwards to the host's upstream
+	// proxy. Order matters — the CA must be trusted BEFORE the parent include
+	// goes live (squid restart on the CA install would otherwise start
+	// chaining with an untrusted upstream), and the parent include is pushed
+	// after the allowlist so the policy is already in force.
+	if len(c.upstreamCA) > 0 {
+		if err := c.Gateway.TrustUpstreamCA(ctx, c.upstreamCA); err != nil {
+			return fmt.Errorf("trust upstream CA: %w", err)
+		}
+	}
+	if c.parentProxyHost != "" {
+		parentBody := c.Gateway.RenderParentInclude(c.parentProxyHost, c.parentProxyPort)
+		if err := c.Gateway.PushParentInclude(ctx, parentBody); err != nil {
+			return fmt.Errorf("parent-proxy push: %w", err)
+		}
 	}
 	// the warm-refresh allowlist gate is stamped by the CLI wiring (which
 	// owns the state assembly): the create push IS the first push, so the

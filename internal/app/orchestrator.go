@@ -219,6 +219,17 @@ func (g *createGatewayDeps) RenderDNSAllowlist(entries []string) (string, error)
 	return gateway.RenderDNSAllowlist(entries)
 }
 
+// RenderDNSAllowlistWithUpstreams renders the DNS gate against explicit
+// forwarders (nested sandboxes: the public resolvers are unreachable).
+func (g *createGatewayDeps) RenderDNSAllowlistWithUpstreams(entries []string, upstreams []string) (string, error) {
+	return gateway.RenderDNSAllowlistWithUpstreams(entries, upstreams)
+}
+
+// RenderParentInclude renders the squid parent-proxy include.
+func (g *createGatewayDeps) RenderParentInclude(host string, port int) string {
+	return gateway.RenderParentInclude(gateway.ParentProxy{Host: host, Port: port})
+}
+
 func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingSource, sandboxIP string) (string, []string, error) {
 	src := make([]gateway.SecretSource, 0, len(bindings))
 	for _, b := range bindings {
@@ -236,6 +247,16 @@ func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingS
 
 func (g *createGatewayDeps) PushAllowlistInclude(ctx context.Context, body string) error {
 	return g.o.gwAdapter.PushAllowlistInclude(ctx, body)
+}
+
+// PushParentInclude deploys /etc/squid/parent.conf (nested egress chaining).
+func (g *createGatewayDeps) PushParentInclude(ctx context.Context, body string) error {
+	return g.o.gwAdapter.PushParentInclude(ctx, body)
+}
+
+// TrustUpstreamCA installs the outer gateway's CA (nested only).
+func (g *createGatewayDeps) TrustUpstreamCA(ctx context.Context, pem []byte) error {
+	return g.o.gwAdapter.TrustUpstreamCA(ctx, pem)
 }
 
 // PushDNSAllowlist pushes the dnsmasq include (the DNS gate).

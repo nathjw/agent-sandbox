@@ -36,10 +36,10 @@ func capturePath(t *testing.T, name string) string {
 	return filepath.Join(t.TempDir(), name)
 }
 
-// TestCreateVMCloneArgumentShape pins the 10-arg create-vm.ps1 contract:
+// TestCreateVMCloneArgumentShape pins the 11-arg create-vm.ps1 contract:
 // name, differencing=true, parent, disk path, size, memory, cpus,
-// NICs[0]=mgmt, NICs[1]=private, NICs[2:] comma-joined ("" when none) —
-// exactly the arg order vmfactory.Clone emits.
+// NICs[0]=mgmt, NICs[1]=private, NICs[2:] comma-joined ("" when none),
+// nested-virt — exactly the arg order vmfactory.Clone emits.
 func TestCreateVMCloneArgumentShape(t *testing.T) {
 	reset := SetRunnerBinaryForTests(stubBinary(t))
 	t.Cleanup(reset)
@@ -79,9 +79,82 @@ func TestCreateVMCloneArgumentShape(t *testing.T) {
 		Escape("Default Switch"),
 		Escape("asb-priv-x"),
 		Escape("asb-egress"),
+		Escape("false"), // $11 NestedVirt: off by default
 	}, "\n")
 	if got := strings.ReplaceAll(string(raw), "\r\n", "\n"); got != want {
 		t.Errorf("create-vm args mismatch:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestCreateVMCloneNestedArgShape pins the nested-virt argument: the 11th
+// positional is "true" exactly when the spec asks for nested virtualization.
+// The script is the only place the Hyper-V processor/NIC toggles are authored,
+// so this test is what keeps the flag from silently defaulting off.
+func TestCreateVMCloneNestedArgShape(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	wireTestScripts(t)
+	capPath := capturePath(t, "args")
+	t.Setenv("HYPERV_TEST_ARGS", capPath)
+
+	s := NewService(NewRunner())
+	if err := s.CreateVM(context.Background(), virt.VMSpec{
+		Name:           "asb-sbx-x-abc123",
+		DiskPath:       `C:\sb\default\sandbox.vhdx`,
+		SourceDisk:     `C:\tpl\asb-sbx-template-abc.vhdx`,
+		SourceDiskSize: 15 << 30,
+		MemoryBytes:    16 << 30,
+		CPUs:           8,
+		NICs: []virt.NICSpec{
+			{Network: "Default Switch"},
+			{Network: "asb-priv-x"},
+		},
+		NestedVirt: true,
+	}); err != nil {
+		t.Fatalf("CreateVM: %v", err)
+	}
+	raw, rerr := os.ReadFile(capPath)
+	if rerr != nil {
+		t.Fatalf("stub did not capture args: %v", rerr)
+	}
+	args := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if len(args) < 11 {
+		t.Fatalf("create-vm got %d args, want 11: %q", len(args), args)
+	}
+	if args[10] != "true" {
+		t.Errorf("nested-virt arg (%d) = %q, want \"true\"", 11, args[10])
+	}
+}
+
+// TestCreateVMNestedUnsupportedFailsLoud pins the failure mode: a host that
+// cannot expose virtualization extensions must REFUSE the create rather than
+// boot a guest whose inner hypervisor will never start. A silent downgrade
+// would surface much later, as a mystery inside the sandbox.
+func TestCreateVMNestedUnsupportedFailsLoud(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	wireTestScripts(t)
+	t.Setenv("HYPERV_TEST_NO_NESTED", "1")
+
+	s := NewService(NewRunner())
+	err := s.CreateVM(context.Background(), virt.VMSpec{
+		Name:           "asb-sbx-x-abc123",
+		DiskPath:       `C:\sb\default\sandbox.vhdx`,
+		SourceDisk:     `C:\tpl\asb-sbx-template-abc.vhdx`,
+		SourceDiskSize: 15 << 30,
+		MemoryBytes:    16 << 30,
+		CPUs:           8,
+		NICs: []virt.NICSpec{
+			{Network: "Default Switch"},
+			{Network: "asb-priv-x"},
+		},
+		NestedVirt: true,
+	})
+	if err == nil {
+		t.Fatal("CreateVM with NestedVirt on an unsupported host: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "cannot expose it") {
+		t.Errorf("error should name the unsupported capability, got: %v", err)
 	}
 }
 

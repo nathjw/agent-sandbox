@@ -98,6 +98,18 @@ type Context struct {
 	allowlistEntries    []string
 	secretSources       []SecretBindingSource
 	gatewayMAC          string
+	// parentProxy is the upstream proxy this sandbox's gateway chains to
+	// (nested sandboxes only; "" = direct). A sandbox running INSIDE another
+	// sandbox has no direct egress, so its gateway must chain outward.
+	parentProxyHost string
+	parentProxyPort int
+	// upstreamCA is the outer gateway's CA PEM (nested only): the inner
+	// gateway acts as a TLS client to the outer proxy, which mints certs from
+	// that CA, so the inner gateway must trust it.
+	upstreamCA []byte
+	// dnsUpstreams overrides the gateway dnsmasq's forwarders (nested only —
+	// the public resolvers are unreachable from inside a sandbox).
+	dnsUpstreams []string
 }
 
 // VMNames seeds state.vms.
@@ -180,10 +192,23 @@ type ExecResult struct {
 type GatewayDeps interface {
 	RenderAllowlist(entries []string) (string, error)
 	RenderDNSAllowlist(entries []string) (string, error)
+	// RenderDNSAllowlistWithUpstreams renders the DNS gate against explicit
+	// forwarders (nested sandboxes cannot reach the public resolvers).
+	RenderDNSAllowlistWithUpstreams(entries []string, upstreams []string) (string, error)
 	RenderSecretInclude(bindings []SecretBindingSource, sandboxIP string) (string, []string, error)
+	// RenderParentInclude renders the squid parent-proxy include ("" host =
+	// comments-only body that dials origins directly).
+	RenderParentInclude(host string, port int) string
 	PushAllowlistInclude(ctx context.Context, body string) error
 	PushDNSAllowlist(ctx context.Context, body string) error
 	PushSecretInclude(ctx context.Context, body string) error
+	// PushParentInclude deploys /etc/squid/parent.conf (validate-swap-
+	// reconfigure, same discipline as the other includes).
+	PushParentInclude(ctx context.Context, body string) error
+	// TrustUpstreamCA installs the outer gateway's CA in the gateway VM's
+	// trust store (nested only: the inner squid is a TLS client of the outer
+	// proxy, which mints certs from that CA).
+	TrustUpstreamCA(ctx context.Context, pem []byte) error
 	ReadinessProbe(ctx context.Context) error
 	InstallCA(ctx context.Context) error
 	InstallSandboxCA(ctx context.Context) error
@@ -298,6 +323,17 @@ var stepDescriptions = map[string]string{
 
 // SetAllowlist stamps the merged allowlist entries (wiring).
 func (c *Context) SetAllowlist(entries []string) { c.allowlistEntries = entries }
+
+// SetNestedEgress stamps the nested-egress chain (wiring): the upstream proxy
+// this gateway forwards to, the CA that proxy mints with, and the DNS
+// resolvers reachable from this host. All three are empty/zero for a normal
+// (host-level) sandbox, which dials origins directly.
+func (c *Context) SetNestedEgress(proxyHost string, proxyPort int, upstreamCA []byte, dnsUpstreams []string) {
+	c.parentProxyHost = proxyHost
+	c.parentProxyPort = proxyPort
+	c.upstreamCA = upstreamCA
+	c.dnsUpstreams = dnsUpstreams
+}
 
 // SetSecrets stamps the merged secret sources (wiring).
 func (c *Context) SetSecrets(src []SecretBindingSource) { c.secretSources = src }

@@ -25,6 +25,7 @@ type GatewayAdapter struct {
 const (
 	squidAllowlistPath   = "/etc/squid/allowlist.conf"
 	squidSecretPath      = "/etc/squid/secret.conf"
+	squidParentPath      = "/etc/squid/parent.conf"
 	dnsmasqDNSAllowlist  = "/etc/dnsmasq.d/asb-allowlist.conf"
 	caPemPath            = "/etc/squid/ssl_cert/asb-ca.pem"
 	proxyPort            = "3128"
@@ -94,6 +95,38 @@ func (g *GatewayAdapter) PushAllowlistInclude(ctx context.Context, body string) 
 // PushSecretInclude: mode 0600 root:proxy (secret bytes inline).
 func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) error {
 	return g.pushInclude(ctx, body, squidSecretPath, "0600", "root:proxy", true)
+}
+
+// PushParentInclude deploys the nested-egress parent-proxy include. Same
+// staged-swap discipline as the other includes: the candidate is parsed by a
+// temp-config `squid -k parse` before it can become live, so a malformed
+// cache_peer line never lands on a running gateway.
+func (g *GatewayAdapter) PushParentInclude(ctx context.Context, body string) error {
+	return g.pushInclude(ctx, body, squidParentPath, "0644", "root:root", false)
+}
+
+// TrustUpstreamCA installs the outer gateway's CA into this VM's system trust
+// store. Nested only: the inner squid is a TLS CLIENT of the outer proxy, and
+// that proxy mints each origin's certificate from its own CA. Without this the
+// inner squid's cache_peer fetch fails at certificate verification for every
+// origin (a confusing "all allowlisted sites suddenly broken" symptom).
+func (g *GatewayAdapter) TrustUpstreamCA(ctx context.Context, pem []byte) error {
+	if len(pem) == 0 {
+		return nil
+	}
+	const dst = "/usr/local/share/ca-certificates/asb-upstream-ca.crt"
+	if err := g.Guest.pushText(ctx, pem, dst, "0644", "root:root"); err != nil {
+		return fmt.Errorf("push upstream CA: %w", err)
+	}
+	script := "update-ca-certificates >/dev/null && systemctl restart squid.service && sleep 1 && systemctl is-active --quiet squid.service"
+	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("trust-upstream-ca", script), 120*time.Second)
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return fmt.Errorf("trust upstream CA (exit %d): %s", exit, stderr)
+	}
+	return nil
 }
 
 // PushDNSAllowlist pushes the dnsmasq include (the DNS gate): the same

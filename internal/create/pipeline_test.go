@@ -92,6 +92,22 @@ func (g *fakeGateway) RenderDNSAllowlist(entries []string) (string, error) {
 	g.f.log("render-dns-allowlist")
 	return "dns-allowlist-body", nil
 }
+func (g *fakeGateway) RenderDNSAllowlistWithUpstreams(entries []string, upstreams []string) (string, error) {
+	g.f.log("render-dns-allowlist-upstreams")
+	return "dns-allowlist-body", nil
+}
+func (g *fakeGateway) RenderParentInclude(host string, port int) string {
+	g.f.log("render-parent")
+	return "parent-body"
+}
+func (g *fakeGateway) PushParentInclude(ctx context.Context, body string) error {
+	g.f.log("push-parent")
+	return nil
+}
+func (g *fakeGateway) TrustUpstreamCA(ctx context.Context, pem []byte) error {
+	g.f.log("trust-upstream-ca")
+	return nil
+}
 func (g *fakeGateway) RenderSecretInclude(b []SecretBindingSource, ip string) (string, []string, error) {
 	g.f.log("render-secrets")
 	return "secret-body", nil, nil

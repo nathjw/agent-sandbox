@@ -26,6 +26,12 @@ const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 // reports loudly (never silently empty).
 const ProviderToken = "{{ASB_PROVIDER}}"
 
+// NestedPackagesToken marks where a build-option-gated package block belongs.
+// The BUILDER resolves it (a build flag, not a provider choice); Render
+// treats a survivor as an error so a caller that forgot the expansion cannot
+// ship a literal `{{ASB_NESTED_PKGS}}` YAML key.
+const NestedPackagesToken = "{{ASB_NESTED_PKGS}}"
+
 // Expand replaces every {{include:<path>}} directive with the file's content
 // re-indented by the directive's leading whitespace:
 // indent re-applied to every non-empty line; empty source lines stay truly
@@ -111,6 +117,13 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	// cannot ship with a provider-agnostic guest agent.
 	if strings.Contains(rendered, ProviderToken) {
 		return "", fmt.Errorf("rendered template still contains %s", ProviderToken)
+	}
+	// The nested-package token is resolved by the BUILDER (it is a build
+	// option, not a provider choice). A survivor means the caller used the
+	// plain Render path, which cannot know the flag — fail loudly rather than
+	// shipping `{{ASB_NESTED_PKGS}}` as a YAML key.
+	if strings.Contains(rendered, NestedPackagesToken) {
+		return "", fmt.Errorf("rendered template still contains %s", NestedPackagesToken)
 	}
 	return rendered, nil
 }

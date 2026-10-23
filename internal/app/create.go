@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"asb/internal/config"
@@ -72,6 +73,15 @@ type CreateInput struct {
 	// (--diag-capture, default true): captures land on the persistent
 	// workspace disk (/data/logs/diag) and survive delete/recreate.
 	DiagCapture bool
+	// Nested arms nested virtualization for this sandbox (--nested): the
+	// guest gets hardware virtualization extensions plus NIC MAC spoofing, so
+	// it can run its own hypervisor and host sandboxes of its own.
+	//
+	// Persisted in config (Config.Nested) so a recreate keeps the capability:
+	// a recreated sandbox that silently lost nested virt would fail at the
+	// guest's first `asb new`, which is exactly the confusing failure this
+	// feature exists to make explicit.
+	Nested bool
 }
 
 // PreFlight implements the create preflight: guards 7/8/9 + adoption decision.
@@ -220,6 +230,25 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	c.SetAllowlist(entries)
 	c.SetSecrets(secretSrc)
+
+	// Nested egress: when this host is ITSELF a sandbox, its own egress is a
+	// proxy, so the gateway we create here must chain to it (otherwise the
+	// inner sandbox boots with no working internet). On a normal host the
+	// detection is empty and behaviour is unchanged.
+	if ne := detectNestedEgress(); ne.Enabled() {
+		var caPEM []byte
+		if ne.UpstreamCAPath != "" {
+			if b, err := os.ReadFile(ne.UpstreamCAPath); err == nil {
+				caPEM = b
+			} else if o.Console != nil {
+				o.Console.Warn("nested egress: upstream CA %s unreadable (%v) — inner gateway will not trust the outer proxy's minted certs", ne.UpstreamCAPath, err)
+			}
+		}
+		c.SetNestedEgress(ne.ParentHost, ne.ParentPort, caPEM, ne.DNSUpstreams)
+		if o.Console != nil {
+			o.Console.Info("nested egress: chaining through %s:%d (dns upstream: %s)", ne.ParentHost, ne.ParentPort, strings.Join(ne.DNSUpstreams, ", "))
+		}
+	}
 
 	// bind guest adapters to the fresh names + stamp the run-scoped adapters
 	o.multi.SetVMNames(names.SandboxVM, names.GatewayVM)

@@ -87,6 +87,28 @@ type VMSpec struct {
 	// re-parametrising, so the Hyper-V backend treats this as the
 	// caller-side budget only.
 	StartTimeout time.Duration
+	// NestedVirt exposes hardware virtualization extensions to the guest so
+	// it can run its own hypervisor (a sandbox that hosts sandboxes). Both
+	// backends implement it: Hyper-V via Set-VMProcessor
+	// -ExposeVirtualizationExtensions, libvirt via the host's own nested
+	// support (the domain already asks for host-passthrough, which carries
+	// the VMX/SVM CPUID bits through when the host exposes them).
+	//
+	// Enabling it also enables NIC MAC spoofing on the management adapter:
+	// nested guests' frames traverse two virtual switches, and without
+	// spoofing the outer switch drops any source MAC that is not the
+	// adapter's own. The two settings are inseparable in practice — a VM with
+	// extensions but no spoofing boots KVM and then has dead networking.
+	//
+	// A guest that asks for nested virt must have FIXED memory (dynamic
+	// memory is incompatible with nested virtualization on Hyper-V); callers
+	// pass MemoryBytes and both backends disable dynamic memory.
+	//
+	// A backend that cannot honour the request fails the create (see
+	// Provider.NestedVirtSupported) rather than silently booting a guest
+	// whose inner hypervisor will not start — a silent downgrade turns a
+	// clear error into a mystery at the first `asb new` inside the sandbox.
+	NestedVirt bool
 }
 
 // NetworkPlan is the host-side network stack one sandbox needs.
@@ -247,6 +269,12 @@ type Provider interface {
 	// The backend owns the name — callers never hardcode either. Static per
 	// backend; no spawn.
 	MgmtNetworkName() string
+	// NestedVirtSupported reports whether this host can expose hardware
+	// virtualization to the guests it creates (Hyper-V: the host OS supports
+	// ExposeVirtualizationExtensions AND the host CPU has VT-x/EPT; libvirt:
+	// /dev/kvm exists and the host CPU exposes vmx/svm). A create that asked
+	// for NestedVirt must fail loudly when this is false.
+	NestedVirtSupported(ctx context.Context) (bool, error)
 	// PrivateNetworkName renders the per-sandbox private-network name (the
 	// NIC[1] attach target AND the state record's VSwitch): libvirt
 	// isolated networks are asb-priv-<id> (the prefix its roleForNetwork

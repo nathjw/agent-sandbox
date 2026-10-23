@@ -35,6 +35,13 @@ func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
 type BuildOptions struct {
 	Force  bool
 	Images []string // keys; nil = both
+	// Nested bakes the nested-sandbox toolchain into the sandbox template:
+	// the KVM/libvirt userspace + group membership a sandbox needs to run
+	// `asb` itself. Off by default — the packages are ~1 GB of disk and
+	// useless on a sandbox that only hosts agents. A template built with
+	// Nested=false cannot be used as a nested host, so the flag is part of
+	// the template's identity (it changes the content hash).
+	Nested bool
 }
 
 // Build runs the template build sequence per selected image.
@@ -75,7 +82,14 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		if !ok {
 			return nil, fmt.Errorf("unknown image key %q (valid: sandbox, gateway)", key)
 		}
-		rendered, hash, err := ExpandTemplate(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID())
+		// Nested toolchain: the sandbox template carries a {{ASB_NESTED_PKGS}}
+		// token where the KVM/libvirt package block belongs. A nested build
+		// expands it; a normal build drops it to nothing. Resolution happens
+		// BEFORE the content hash, so --nested is part of the template's
+		// identity: flipping the flag changes the hash and forces the rebuild
+		// the different guest contents require.
+		nested := opts.Nested && key == state.ImageKeySandbox
+		rendered, hash, err := ExpandTemplateNested(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested)
 		if err != nil {
 			return nil, err
 		}
@@ -258,9 +272,12 @@ func (b *Builder) TemplateHashes() map[string]string {
 		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
 		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 	} {
-		if _, hash, err := ExpandTemplate(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID()); err == nil {
-			out[key] = hash
+		nested := b.Nested && key == state.ImageKeySandbox
+		_, hash, err := ExpandTemplateNested(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), nested)
+		if err != nil {
+			continue
 		}
+		out[key] = hash
 	}
 	return out
 }

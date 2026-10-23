@@ -64,6 +64,15 @@ func main() {
 		_ = os.WriteFile(p, []byte(body), 0o644)
 	}
 	switch {
+	case strings.Contains(body, "ExposeVirtualizationExtensions"):
+		// Capability probe (NestedVirtSupported): the stub host DOES support
+		// nested virt unless HYPERV_TEST_NO_NESTED is set, which lets tests
+		// exercise the fail-loud path.
+		if os.Getenv("HYPERV_TEST_NO_NESTED") != "" {
+			os.Stdout.WriteString("no\n")
+		} else {
+			os.Stdout.WriteString("yes\n")
+		}
 	case strings.Contains(body, "Write-Output $_.Name"):
 		if p, ok := os.LookupEnv("HYPERV_TEST_VMS"); ok {
 			if b, err := os.ReadFile(p); err == nil {

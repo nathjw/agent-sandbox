@@ -52,6 +52,9 @@ type Builder struct {
 	// Status (optional) receives one progress line per base-image step
 	// (download %, convert, verify). Nil = silent.
 	Status func(string)
+	// Nested mirrors BuildOptions.Nested for the TemplateHashes() path (the
+	// build-if-changed gate must hash the SAME body a build would produce).
+	Nested bool
 }
 
 // ProviderID resolves the backend identifier for the two-stage render
@@ -127,11 +130,19 @@ func TemplateDir(diskRoot string) string {
 // expand includes → substitute pubkey → hash. An empty providerID leaves the
 // token in place: the include then fails to resolve and Render fails loudly.
 func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string) (rendered string, hash string, err error) {
+	return ExpandTemplateNested(artifactsFS, imageKey, templateFile, hostPubkey, providerID, false)
+}
+
+// ExpandTemplateNested is ExpandTemplate with the nested-package decision made
+// explicit. The token is resolved BEFORE Render so Render's unresolved-token
+// guard still catches a caller that forgot to expand it.
+func ExpandTemplateNested(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string, nested bool) (rendered string, hash string, err error) {
 	raw, err := fs.ReadFile(artifactsFS, templateFile)
 	if err != nil {
 		return "", "", fmt.Errorf("load template %s: %w", templateFile, err)
 	}
-	rendered, err = artifacts.Render(artifacts.SubstituteProvider(string(raw), providerID), hostPubkey, artifactsFS)
+	body := expandNestedToken(artifacts.SubstituteProvider(string(raw), providerID), nested)
+	rendered, err = artifacts.Render(body, hostPubkey, artifactsFS)
 	if err != nil {
 		return "", "", fmt.Errorf("render %s: %w", templateFile, err)
 	}

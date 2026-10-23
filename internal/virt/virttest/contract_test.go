@@ -51,6 +51,7 @@ func (f *fakeBackend) MgmtNetworkName() string   { return "fake-mgmt" }
 func (f *fakeBackend) PrivateNetworkName(id string) string {
 	return "fake-priv-" + id
 }
+func (f *fakeBackend) NestedVirtSupported(context.Context) (bool, error) { return false, nil }
 func (f *fakeBackend) Probe(ctx context.Context) error {
 	return nil
 }

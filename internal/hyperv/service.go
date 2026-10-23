@@ -66,6 +66,26 @@ func (s *Service) MgmtNetworkName() string { return "Default Switch" }
 // asb-net-<id>. The single source of truth for the prefix.
 func (s *Service) PrivateNetworkName(id string) string { return "asb-net-" + id }
 
+// NestedVirtSupported reports whether this host can expose hardware
+// virtualization to a guest (virt.Provider contract).
+//
+// It asks Windows itself rather than matching OS version strings: the
+// ExposeVirtualizationExtensions parameter appears on Set-VMProcessor only on
+// hosts that support nested virt (Windows 10/Server 2016+ on VT-x+EPT
+// hardware), so its presence is the capability test. Host CPU exposure
+// (vmx/svm) is implied — Hyper-V cannot run at all without it.
+func (s *Service) NestedVirtSupported(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	script := "if ((Get-Command Set-VMProcessor -ErrorAction SilentlyContinue) -and " +
+		"((Get-Command Set-VMProcessor).Parameters.Keys -contains 'ExposeVirtualizationExtensions')) { 'yes' } else { 'no' }"
+	out, err := s.runner.Run(ctx, script)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "yes", nil
+}
+
 // mapVMState maps Get-VM State (Running/Off/Paused/Saved) → display.
 func mapVMState(raw string) virt.VMState {
 	switch strings.TrimSpace(raw) {

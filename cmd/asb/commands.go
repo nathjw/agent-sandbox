@@ -67,6 +67,7 @@ basename is used. --profile and --agent are required.`,
 	f.String("disk", "", "sandbox disk override (e.g. 80G)")
 	f.String("workspace-disk", "", "workspace disk override (e.g. 60G)")
 	f.Bool("diag-capture", true, "capture guest diagnostics to /data/logs/diag (survives recreate; --diag-capture=false disables)")
+	f.Bool("nested", false, "expose hardware virtualization to this sandbox so it can run its own hypervisor (nested sandboxes); requires host-level nested virt")
 	c.RunE = runVerb(verbNew)
 	return c
 }
@@ -80,6 +81,7 @@ func newBuildCmd() *cobra.Command {
 	f := c.Flags()
 	f.Bool("force", false, "rebuild even when the content hash is unchanged")
 	f.String("images", "", "comma-separated subset of template keys to build (default: all)")
+	f.Bool("nested", false, "bake the nested-sandbox toolchain (KVM/libvirt userspace) into the sandbox template")
 	c.RunE = runVerb(verbBuild)
 	return c
 }

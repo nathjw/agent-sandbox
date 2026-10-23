@@ -62,9 +62,15 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
+	nested, _ := f.GetBool("nested")
 	// templates step pre-work: build-if-changed (elevated)
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
+	factory.Nested = nested
+	// A nested sandbox needs a template built WITH the nested toolchain. The
+	// build-if-changed gate hashes the requested body, so a --nested create
+	// against a lean template rebuilds it automatically (and a subsequent
+	// plain create rebuilds back) — no manual `asb build --nested` step.
 	if err := ensureTemplates(ctxOf(), factory, env); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -93,6 +99,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 			HostPath:          hostPath,
 			GitIdentity:       create.GitIdentity{Name: ident.Name, Email: ident.Email},
 			DiagCapture:       diagCapture,
+			Nested:            nested,
 		})
 		return err
 	})

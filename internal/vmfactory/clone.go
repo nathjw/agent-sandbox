@@ -21,6 +21,10 @@ type CloneSpec struct {
 	CPUs         int64
 	PrivateSw    string
 	ExtraSwitch  []string // gateway: ["asb-egress"]
+	// Nested exposes hardware virtualization extensions to this guest and
+	// enables NIC MAC spoofing (both backends honour it; see
+	// virt.VMSpec.NestedVirt).
+	Nested bool
 }
 
 // CreateVMOptions passes the Default-Switch name + workspace disk attach for
@@ -51,6 +55,7 @@ func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOption
 		MemoryBytes:    spec.MemoryBytes,
 		CPUs:           spec.CPUs,
 		NICs:           nics,
+		NestedVirt:     spec.Nested,
 	})
 	if err != nil {
 		return fmt.Errorf("clone %s: %w", spec.VmName, err)

@@ -151,6 +151,44 @@ func (s *Service) MgmtNetworkName() string { return mgmtNetworkName }
 // role. One constant, two uses: the prefix cannot drift from the bucketing.
 func (s *Service) PrivateNetworkName(id string) string { return privNetworkPrefix + id }
 
+// NestedVirtSupported reports whether this host can expose hardware
+// virtualization to a guest (virt.Provider contract).
+//
+// The libvirt backend does not toggle anything to enable it: the domain XML
+// already requests <cpu mode='host-passthrough'/>, so the guest sees VMX/SVM
+// exactly when the host CPU exposes it, and the guest's own kvm module loads
+// when the host's /dev/kvm exists. "Supported" therefore reduces to the same
+// two facts Probe already checks — the host has KVM and a vendor virt flag.
+// Probing it here (rather than assuming) keeps the failure message specific:
+// a create with --nested on a host without nested virt says so up front
+// instead of failing at the guest's first `modprobe kvm_intel`.
+func (s *Service) NestedVirtSupported(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// Probe first: a host without KVM cannot host nested guests at all, and
+	// Probe's message is the actionable one (libvirt group, /dev/kvm, ...).
+	if err := s.Probe(ctx); err != nil {
+		return false, err
+	}
+	// Read the host CPU flags. Either vendor flag means the CPU itself can
+	// virtualize; the guest inherits it via host-passthrough.
+	raw, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return false, fmt.Errorf("read /proc/cpuinfo: %w", err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, "flags") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if f == "vmx" || f == "svm" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // Probe is the availability probe (a failed
 // probe → exit 4 at the CLI layer). THREE checks, each failing loudly with
 // an actionable message naming qemu:///system + the failed check:

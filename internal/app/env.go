@@ -340,6 +340,9 @@ func (f failingProvider) MgmtNetworkName() string { return "Default Switch" }
 func (f failingProvider) PrivateNetworkName(id string) string {
 	return "asb-net-" + id
 }
+func (f failingProvider) NestedVirtSupported(context.Context) (bool, error) {
+	return false, f.err
+}
 
 // ID "" keeps the {{ASB_PROVIDER}} token unresolved → Render fails loudly if
 // a template render is ever attempted without a provider.

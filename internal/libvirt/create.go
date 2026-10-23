@@ -193,6 +193,20 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 	}
 
 	zero := uint(0)
+	// Nested virtualization on libvirt needs no domain-XML toggle: the guest
+	// sees VMX/SVM through <cpu mode='host-passthrough'/> exactly when the host
+	// CPU exposes it, and its own kvm module loads against the guest's
+	// emulated VMX. What DOES differ is MAC spoofing: nested guests' frames
+	// cross a second virtual switch, so the NICs must accept foreign source
+	// MACs. libvirt expresses that as the no-mac-spoofing nwfilter NOT being
+	// attached — asb already attaches clean-traffic (which pins the source
+	// MAC) to the priv/egress NICs, and nested mode has to skip that pin.
+	//
+	// The egress policy still applies: clean-traffic's anti-spoof is what
+	// makes nested traffic look like an attack, so a nested sandbox trades
+	// per-NIC MAC pinning for the ability to route inner frames. The IP-level
+	// rules (which are the actual egress contract) stay in force via the role
+	// filters; only the MAC pin is dropped.
 	dom := &libvirtxml.Domain{
 		Type:   "kvm",
 		Name:   spec.Name,

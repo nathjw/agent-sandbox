@@ -17,6 +17,14 @@
 #   $9 InternalSwitchName— per-sandbox Internal vSwitch (privnet NIC)
 #   $10 ExtraSwitchNames — comma-separated additional switch names (the gateway's egress NIC;
 #                          '' = none). Each becomes its own NIC, in order.
+#   $11 NestedVirt       — "true" = expose hardware virtualization extensions to the guest
+#                          (the sandbox can run its own hypervisor) AND enable MAC address
+#                          spoofing on the management adapter (nested guests' frames cross two
+#                          virtual switches; without spoofing the outer switch drops every
+#                          source MAC that is not the adapter's own, so the inner VMs boot with
+#                          dead networking). Hyper-V requires the VM to be OFF when the
+#                          processor setting changes — this script runs before Start-VM, so the
+#                          ordering is already correct.
 #
 # Security/idempotency notes:
 #   - Called ONCE per create (deliberately NO existence
@@ -40,7 +48,8 @@ param(
     [int]$CpuCount,
     [string]$DefaultSwitchName,
     [string]$InternalSwitchName,
-    [string]$ExtraSwitchNames
+    [string]$ExtraSwitchNames,
+    [string]$NestedVirt
 )
 $ErrorActionPreference = 'Stop'
 
@@ -76,6 +85,21 @@ Get-VMNetworkAdapter -VMName $VmName | Where-Object { -not $_.SwitchName } | Rem
 # Fixed memory (ssh mgmt tool semantics: what you set is what the VM gets).
 Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
 Set-VMProcessor -VMName $VmName -Count $CpuCount | Out-Null
+
+# --- 2b. Nested virtualization (only when the caller asks) ----------------------------------
+# Exposing the virtualization extensions is what lets the guest load kvm_intel/kvm_amd and
+# create /dev/kvm, i.e. run its OWN hypervisor. It is set while the VM is still Off, which is
+# a hard Hyper-V requirement (the parameter is rejected on a running VM). MAC spoofing is
+# enabled in lockstep on the management adapter: nested guests sit behind a second virtual
+# switch, and the outer switch drops frames whose source MAC is not the adapter's own unless
+# spoofing is on. Both settings are inert for a normal sandbox.
+if ($NestedVirt -eq 'true') {
+    Set-VMProcessor -VMName $VmName -ExposeVirtualizationExtensions $true | Out-Null
+    # Every adapter, not just the management one: the guest may attach its own bridges/vNICs
+    # to any of them (a nested gateway's egress NIC and an inner sandbox's private NIC both
+    # live behind the outer adapter of the same switch).
+    Get-VMNetworkAdapter -VMName $VmName | Set-VMNetworkAdapter -MacAddressSpoofing On | Out-Null
+}
 
 # --- 3. Firmware / boot ----------------------------------------------------------------------
 # Secure Boot stays off for cross-host compatibility. The PoC confirmed current Noble also

@@ -14,6 +14,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/artifacts"
+	"asb/internal/vmfactory"
 
 	"gopkg.in/yaml.v3"
 )
@@ -28,9 +29,19 @@ func main() {
 		// Each template renders for EVERY provider — each render must
 		// resolve its provider-selected fragments AND parse as YAML.
 		for _, provider := range []string{"hyperv", "libvirt"} {
-			if err := check(name, provider, root); err != nil {
-				fmt.Fprintf(os.Stderr, "%s[%s]: %v\n", name, provider, err)
-				failed = true
+			// The sandbox template carries the build-option-gated nested
+			// package block; both shapes must render (the flag is part of the
+			// template's identity, and a broken --nested render would only
+			// surface at `asb build --nested` on a real host).
+			for _, nested := range []bool{false, true} {
+				label := provider
+				if name == "sandbox-template.user-data.yaml.template" {
+					label = fmt.Sprintf("%s,nested=%v", provider, nested)
+				}
+				if err := check(name, provider, nested, root); err != nil {
+					fmt.Fprintf(os.Stderr, "%s[%s]: %v\n", name, label, err)
+					failed = true
+				}
 			}
 		}
 	}
@@ -39,12 +50,17 @@ func main() {
 	}
 }
 
-func check(name, provider string, root fs.FS) error {
+func check(name, provider string, nested bool, root fs.FS) error {
 	file, err := fs.ReadFile(root, name)
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
-	rendered, err := artifacts.Render(artifacts.SubstituteProvider(string(file), provider), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
+	// Resolve the build-option token BEFORE Render (Render's guard exists to
+	// catch callers that forget; tplcheck must exercise the resolved shape).
+	// The gateway template never carries the token, so the flag is a no-op
+	// there and both iterations render the same body.
+	body := vmfactory.ExpandNestedTokenForRender(string(file), nested)
+	rendered, err := artifacts.Render(artifacts.SubstituteProvider(body, provider), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}

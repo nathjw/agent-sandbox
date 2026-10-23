@@ -46,6 +46,10 @@ type Config struct {
 	ProfileName     string `json:"profileName"`
 	Sizing          Sizing `json:"sizing"`
 	ConsolePassword string `json:"consolePassword"`
+	// Nested records the --nested capability request. It survives
+	// delete→new (like the rest of Config) so a recreate keeps the nested
+	// virtualization setting instead of silently downgrading the sandbox.
+	Nested bool `json:"nested,omitempty"`
 }
 
 // WorkspaceDisk is the persistent data disk — survives (unless --delete-disk).

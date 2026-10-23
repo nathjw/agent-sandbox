@@ -172,6 +172,20 @@ write_files:
       # request — the re-check is what blocks domain-fronting.
       include /etc/squid/allowlist.conf
 
+      # --- Parent proxy (nested egress chaining) -------------------------------
+      # Empty placeholder on a normal (host-level) sandbox: nothing chains, squid
+      # dials origins directly. `asb new --nested` on a host whose own egress is
+      # already a proxy pushes a rendered include here with
+      #   cache_peer <outer-proxy> parent 3128 0 no-query default
+      #   never_direct allow all
+      # so this gateway becomes a child of the outer proxy: inner sandboxes keep
+      # their own allowlist enforcement (this include runs AFTER
+      # allowlist.conf's http_access deny all, so the policy is still
+      # this gateway's), and requests chain outward instead of being dropped by
+      # the outer deny. A squid include must parse even when empty — comments
+      # only.
+      include /etc/squid/parent.conf
+
       # --- Secret injection (rendered 0600 include — secrets) -------
       include /etc/squid/secret.conf
 
@@ -278,6 +292,19 @@ write_files:
     content: |
       # asb generated secret include — empty placeholder until
       # the secret pusher pushes the per-sandbox bindings on first vm new.
+
+  # Parent-proxy include placeholder — comments only, so a normal sandbox's
+  # squid parses it and dials origins directly. A nested sandbox
+  # (`asb new --nested`) has its gateway push a real cache_peer/never_direct
+  # body here (create step gateway-proxy), chaining this gateway to the host's
+  # own upstream proxy. Must exist even when empty: squid.conf's `include`
+  # line is unconditional.
+  - path: /etc/squid/parent.conf
+    permissions: "0o644"
+    owner: root:root
+    content: |
+      # asb parent-proxy include — empty unless this sandbox is nested
+      # (its egress chains to the host's upstream proxy).
 
   # Static host-services name: Squid resolves host.agent-sbx.internal to the CLI-owned,
   # never-drifting egress host vNIC (glibc consults /etc/hosts before DNS). Baked here because

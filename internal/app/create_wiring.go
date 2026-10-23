@@ -167,6 +167,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		MemoryBytes:  cx.sizing.MemoryBytes,
 		CPUs:         cx.sizing.CPUs,
 		PrivateSw:    cx.names.PrivateSw,
+		Nested:       cx.input.Nested,
 	}, vmfactory.CreateVMOptions{
 		DefaultSwitch:     cx.o.Hyperv.MgmtNetworkName(),
 		WorkspaceDiskPath: diskPath,
@@ -321,6 +322,10 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			adopted.Config.Sizing.DiskBytes = sizing.DiskBytes
 			adopted.Config.Sizing.WorkspaceDiskBytes = sizing.WorkspaceDiskBytes
 		}
+		// --nested is a capability request, not a sizing value: an explicit
+		// flag wins, otherwise the persisted value carries over (so a plain
+		// recreate keeps a nested sandbox nested).
+		adopted.Config.Nested = adopted.Config.Nested || in.Nested
 		// the workspace-disk record must exist for delete --delete-disk + list
 		// (the clone step stamps it; older adopted states may lack it)
 		if adopted.WorkspaceDisk == nil {
@@ -372,6 +377,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 				WorkspaceDiskBytes: sizing.WorkspaceDiskBytes,
 			},
 			ConsolePassword: consolePassword,
+			Nested:          in.Nested,
 		},
 		Security: state.Security{
 			CAFingerprint:  ca.Fingerprint(),

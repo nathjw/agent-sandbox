@@ -61,12 +61,21 @@ func (s *Service) createTemplateVM(ctx context.Context, spec virt.VMSpec) error 
 	return err
 }
 
-// createCloneVM runs create-vm.ps1 (10-arg contract): differencing VHDX
+// createCloneVM runs create-vm.ps1 (11-arg contract): differencing VHDX
 // (size ≥ parent max enforced by the script), Time Sync on, Start + bounded
-// wait-Running.
+// wait-Running, optional nested virtualization.
 func (s *Service) createCloneVM(ctx context.Context, spec virt.VMSpec) error {
 	if len(spec.NICs) < 2 {
 		return fmt.Errorf("create-vm %s: spec needs at least [management, private] NICs, got %d", spec.Name, len(spec.NICs))
+	}
+	if spec.NestedVirt {
+		ok, err := s.NestedVirtSupported(ctx)
+		if err != nil {
+			return fmt.Errorf("create-vm %s: nested-virt capability probe: %w", spec.Name, err)
+		}
+		if !ok {
+			return fmt.Errorf("create-vm %s: nested virtualization requested but this Hyper-V host cannot expose it (Set-VMProcessor -ExposeVirtualizationExtensions unavailable) — update Windows or use a host with VT-x/EPT", spec.Name)
+		}
 	}
 	script, err := artifacts.Script("scripts/hyperv/create-vm.ps1")
 	if err != nil {
@@ -83,6 +92,7 @@ func (s *Service) createCloneVM(ctx context.Context, spec virt.VMSpec) error {
 		spec.NICs[0].Network,
 		spec.NICs[1].Network,
 		networksCSV(spec.NICs[2:]),
+		strconv.FormatBool(spec.NestedVirt),
 	)
 	return err
 }

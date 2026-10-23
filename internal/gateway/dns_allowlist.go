@@ -13,6 +13,28 @@ import (
 // the gateway vNIC IP never changes).
 var DNSUpstreams = []string{"1.1.1.1", "8.8.8.8"}
 
+// RenderDNSAllowlistWithUpstreams renders the DNS gate against an explicit
+// upstream set. A nested sandbox's gateway cannot reach the public resolvers
+// directly (its own egress is the outer proxy/NAT), so the caller passes the
+// resolvers that host actually provides — typically the outer gateway's
+// resolver. "" entries are dropped; an empty result falls back to
+// DNSUpstreams so a misconfiguration degrades to the documented default
+// rather than emitting a dnsmasq include with no server= lines (which would
+// NXDOMAIN every allowlisted name).
+func RenderDNSAllowlistWithUpstreams(entries []string, upstreams []string) (string, error) {
+	ups := make([]string, 0, len(upstreams))
+	for _, u := range upstreams {
+		u = strings.TrimSpace(u)
+		if u != "" {
+			ups = append(ups, u)
+		}
+	}
+	if len(ups) == 0 {
+		ups = DNSUpstreams
+	}
+	return renderDNSAllowlist(entries, ups)
+}
+
 // RenderDNSAllowlist renders the deterministic dnsmasq include (the DNS
 // gate): the sandbox resolver (gateway dnsmasq :53) must NOT forward
 // arbitrary names upstream — an unfiltered recursive-resolution channel
@@ -54,6 +76,12 @@ var DNSUpstreams = []string{"1.1.1.1", "8.8.8.8"}
 //     validateNoDohDoT): allowing them here or in the HTTP allowlist would
 //     hand the arbitrary-resolution channel back over HTTPS.
 func RenderDNSAllowlist(entries []string) (string, error) {
+	return renderDNSAllowlist(entries, DNSUpstreams)
+}
+
+// renderDNSAllowlist is the shared body: the upstream set is the only
+// difference between the default and the explicit-upstreams entry points.
+func renderDNSAllowlist(entries []string, upstreams []string) (string, error) {
 	if err := validateNoDohDoT(entries); err != nil {
 		return "", err
 	}
@@ -128,12 +156,12 @@ func RenderDNSAllowlist(entries []string) (string, error) {
 	sb.WriteString("address=/#/\n")
 	sb.WriteString("log-queries\n")
 	for _, w := range keptWild {
-		for _, u := range DNSUpstreams {
+		for _, u := range upstreams {
 			sb.WriteString(fmt.Sprintf("server=/.%s/%s\n", w, u))
 		}
 	}
 	for _, d := range keptExact {
-		for _, u := range DNSUpstreams {
+		for _, u := range upstreams {
 			sb.WriteString(fmt.Sprintf("server=/%s/%s\n", d, u))
 		}
 	}

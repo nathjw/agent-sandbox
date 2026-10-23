@@ -37,7 +37,8 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 	images, _ := f.GetString("images")
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
-	opts := vmfactory.BuildOptions{Force: force}
+	nested, _ := cmd.Flags().GetBool("nested")
+	opts := vmfactory.BuildOptions{Force: force, Nested: nested}
 	if images != "" {
 		opts.Images = splitComma(images)
 	}
