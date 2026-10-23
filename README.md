@@ -56,6 +56,51 @@ lives under `~/.asb/` (override with `ASB_STATE_ROOT`). On Linux, disk bytes (ba
 image, template and clone disks, workspace disks) live in the `/var/lib/libvirt/asb`
 dir pool the installer creates — `~/.asb` keeps state, secrets, and the CA.
 
+### Nested sandboxes
+
+A sandbox can itself be a host: `asb new --nested` exposes hardware
+virtualization to the guest (plus NIC MAC spoofing — nested frames cross two
+virtual switches) and bakes the KVM/libvirt userspace into the template, so
+`asb` runs inside the sandbox and creates sandboxes of its own. Useful for
+developing and testing asb on the platform it targets.
+
+Host prerequisites, which asb cannot set for you:
+
+- **Hyper-V:** VT-x/EPT, Windows 10 / Server 2016+, VM config version ≥ 8.0, and
+  the guest VM must be **off** for `Set-VMProcessor -VMName <vm>
+  -ExposeVirtualizationExtensions $true`. Dynamic memory must be off (it is
+  incompatible with nested virt) and the host VM's adapters need
+  `Set-VMNetworkAdapter -MacAddressSpoofing On` so inner guests' MACs survive
+  the outer switch.
+- **libvirt:** `/dev/kvm` must exist and the host CPU must expose `vmx`/`svm`;
+  nested guests inherit them via `host-passthrough`.
+
+Verify inside the sandbox: `grep -cE 'vmx|svm' /proc/cpuinfo` > 0,
+`ls -l /dev/kvm`, `command -v virsh qemu-img`, `sudo virsh -c qemu:///system uri`.
+
+Nested egress chains automatically. A sandbox has no direct route out — its only
+path is its gateway proxy — so a gateway created inside a sandbox forwards to the
+sandbox's own upstream proxy (`cache_peer` + `never_direct`) and trusts its CA.
+Detection reads `ASB_PARENT_PROXY`, then the host's proxy environment, then
+`/etc/environment`; override with `ASB_PARENT_PROXY`,
+`ASB_PARENT_PROXY_CA`, `ASB_PARENT_DNS`. Two consequences worth knowing:
+
+- Policy is the **intersection** of both allowlists, so chaining can never widen
+  what a sandbox reaches. A host the outer proxy blocks stays blocked.
+- `asb build` inside a nested sandbox goes through that sandbox's gateway, so
+  `cloud-images.ubuntu.com` must be allowed there too (it ships in the default
+  seed for exactly this reason).
+
+Nested builds are slow by nature — the inner template is a full cloud-init
+install running two virtualization layers deep; budget ~25 minutes.
+
+```bash
+asb new --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G
+```
+
+Sizing matters: the sandbox defaults (8 CPU / 16 GiB / 50 GB) assume a real
+host, so pass explicit flags when the outer machine is itself a VM.
+
 ## Install
 
 ### Windows (Hyper-V)
@@ -143,8 +188,8 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 
 | Command | What it does |
 |---|---|
-| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics) |
-| `asb build [--force] [--images k,k]` | Build base image + templates (idempotent; content-hash gated) |
+| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own) |
+| `asb build [--force] [--images k,k] [--nested]` | Build base image + templates (idempotent; content-hash gated). `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
