@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"asb/internal/agents"
@@ -644,18 +643,39 @@ func (r *RunFlow) provisionAgentForRun(ctx context.Context, st *state.State, ws 
 	}
 	// install + health in ONE exec (warm-run performance: one SSH round-trip;
 	// the manifest's install is idempotent + self-gating via its own `||`).
-	parts := make([]string, 0, 2)
-	if manifest.Install != "" {
-		parts = append(parts, "({ "+guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Install+"; } || exit 41)")
-	}
-	parts = append(parts, "({ "+guest.ProxyAwarePrefix(st.VMS.Gateway.IP)+" "+manifest.Health+"; } || exit 42)")
-	inner := strings.Join(parts, "\n")
-	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(inner), 10*time.Minute)
-	if err != nil {
-		return fmt.Errorf("agent install/health: %w", err)
+	//
+	// ONE bounded retry on an INSTALL failure (exit 41): the agent installers
+	// fetch large binaries through the gateway proxy, and a truncated fetch is
+	// transient. opencode's postinstall downloads a platform binary via
+	// `npm install --ignore-scripts` into a temp prefix and copies it into
+	// place — a cut mid-download fails the whole install, and the identical
+	// run then succeeds (observed live: first `asb run` failed, the second
+	// passed untouched). The install step is idempotent, so retrying is safe.
+	// A HEALTH failure (42) is NOT retried: that is a real, deterministic
+	// problem (binary missing/unusable), and retrying only hides it.
+	inner := agentInstallHealthScript(guest.ProxyAwarePrefix(st.VMS.Gateway.IP), manifest.Install, manifest.Health)
+	var res int
+	var hErrOut string
+	const installAttempts = 2
+	for attempt := 1; attempt <= installAttempts; attempt++ {
+		var execErr error
+		res, _, hErrOut, execErr = sb.execRoot(ctx, guest.DirectAgentArgs(inner), 10*time.Minute)
+		if execErr != nil {
+			return fmt.Errorf("agent install/health: %w", execErr)
+		}
+		if res != 41 || attempt == installAttempts {
+			break
+		}
+		Logf("agent=%s install failed (transient download?), retrying %d/%d: %s", agent, attempt+1, installAttempts, firstLine(hErrOut))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * 3 * time.Second):
+		}
 	}
 	if res == 41 {
-		return fmt.Errorf("agent '%s' install failed (exit 41)", agent)
+		return fmt.Errorf("agent '%s' install failed (exit 41 after %d attempts): %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",
+			agent, installAttempts, hErrOut)
 	}
 	if res != 0 {
 		return fmt.Errorf("agent '%s' failed its health check: %s. If it was installed from a download host, that host may not be in the profile's networkAllow.",

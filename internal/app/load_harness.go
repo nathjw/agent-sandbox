@@ -395,7 +395,11 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 		return nil
 	}
 	pfx := guest.ProxyAwarePrefix(st.VMS.Gateway.IP)
-	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs("({ "+pfx+" "+manifest.Install+"; } || exit 41)"), 10*time.Minute)
+	// Brace group, not a subshell: `({ cmd; } || exit 41)` lets `exit` terminate
+	// only the subshell, so the sentinel never reaches the caller's status
+	// (harmless while this is the only line, but the wrong shape to spread).
+	installScript := "{ " + pfx + " " + manifest.Install + "; } || exit 41"
+	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), 10*time.Minute)
 	if err != nil {
 		return fmt.Errorf("harness install: %w", err)
 	}
