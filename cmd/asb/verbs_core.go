@@ -120,7 +120,13 @@ func verbNew(cmd *cobra.Command, args []string) int {
 // sequence. Status lines route through Console.Info → the active task.
 func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.Env) error {
 	_, err := runTemplateTask(env, func() (map[string]string, error) {
-		return factory.BuildWithGuests(ctx, vmfactory.BuildOptions{}, &app.TemplateGuestDeps{Env: env})
+		// Nested MUST ride the build options, not just factory.Nested:
+		// TemplateHashes() (the build-if-changed gate) and Build() are separate
+		// consumers, and only Build() expands {{ASB_NESTED_PKGS}}. Passing
+		// BuildOptions{} here made `asb new --nested` hash the nested body but
+		// BUILD the lean one, so the template lacked the toolchain while the
+		// gate believed it was current.
+		return factory.BuildWithGuests(ctx, vmfactory.BuildOptions{Nested: factory.Nested}, &app.TemplateGuestDeps{Env: env})
 	})
 	return err
 }

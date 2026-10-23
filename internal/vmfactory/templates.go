@@ -153,7 +153,15 @@ func ExpandTemplateNested(artifactsFS fs.FS, imageKey, templateFile, hostPubkey,
 // WriteSeedISO writes the cidata ISO: user-data + meta-data,
 // Rock Ridge names (plain 8.3 exposes user_dat — NoCloud cannot read it).
 // iso9660.File reads from host paths, so the payloads stage to temp files.
+// seedCaptureForTests observes the rendered seed body (tests only; nil in
+// production). The body is staged to a temp file and removed, so a caller that
+// wants to assert on it cannot read the ISO back.
+var seedCaptureForTests func(string)
+
 func WriteSeedISO(isoPath, liveName, userData string) error {
+	if seedCaptureForTests != nil {
+		seedCaptureForTests(userData)
+	}
 	meta := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", liveName, liveName)
 	dir := filepath.Dir(isoPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

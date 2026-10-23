@@ -88,7 +88,13 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		// BEFORE the content hash, so --nested is part of the template's
 		// identity: flipping the flag changes the hash and forces the rebuild
 		// the different guest contents require.
-		nested := opts.Nested && key == state.ImageKeySandbox
+		// ONE source of truth: opts.Nested OR b.Nested. b.Nested is what
+		// TemplateHashes() (the build-if-changed gate) reads, so a caller that
+		// set the field but passed empty options would otherwise hash the nested
+		// body and build the lean one — the template then lacks the toolchain
+		// while the gate believes it is current. Accepting either makes that
+		// mismatch impossible.
+		nested := (opts.Nested || b.Nested) && key == state.ImageKeySandbox
 		rendered, hash, err := ExpandTemplateNested(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested)
 		if err != nil {
 			return nil, err
