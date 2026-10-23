@@ -230,28 +230,48 @@ func runLifecycle(h *e2e.Harness) {
 // runSecrets covers the e2e secrets suite (running pair required — the
 // shared fixture provides it).
 func runSecrets(h *e2e.Harness) {
-	// add presets (stdin)
-	add := h.Run("sec-add-claude", "", "secret", "add", "claude")
+	// add presets (stdin). Explicit scopes: the harness spawns asb with no
+	// workDir, so the bare (current-sandbox) form has no sandbox to infer.
+	// Global = every sandbox; the fixture sandbox gets its own override.
+	add := h.Run("sec-add-claude", "", "secret", "add", "global", "claude")
 	if add.Exit != 0 {
 		// stdin path: feed via echo
-		add = runWithStdin(h, "sec-add-claude-stdin", "sk-ant-e2e-test-value\n", "secret", "add", "claude")
+		add = runWithStdin(h, "sec-add-claude-stdin", "sk-ant-e2e-test-value\n", "secret", "add", "global", "claude")
 	}
-	h.ExpectExit(add, 0, "secret add claude")
-	add = runWithStdin(h, "sec-add-gh", "ghp_e2e_test_token_value\n", "secret", "add", "gh")
-	h.ExpectExit(add, 0, "secret add gh")
+	h.ExpectExit(add, 0, "secret add global claude")
+	add = runWithStdin(h, "sec-add-gh", "ghp_e2e_test_token_value\n", "secret", "add", "global", "gh")
+	h.ExpectExit(add, 0, "secret add global gh")
+	// local override: a different gh PAT for the fixture sandbox
+	local := runWithStdin(h, "sec-add-gh-local", "ghp_e2e_personal_token\n", "secret", "add", h.FixtureID, "gh")
+	h.ExpectExit(local, 0, "secret add <id> gh")
+	// the effective view labels each binding's source; the local gh wins
+	eff := h.Run("sec-list-effective", "", "secret", "list", h.FixtureID)
+	h.ExpectExit(eff, 0, "secret list <id>")
+	h.ExpectOut(eff, "(sandbox)", "effective list labels the local source")
+	if strings.Contains(eff.Stdout, "(global)\n") {
+		h.Failf("local gh must shadow the global gh in the effective view")
+	}
+	// global-only view shows the global scope and no source labels
+	glob := h.Run("sec-list-global", "", "secret", "list", "global")
+	h.ExpectExit(glob, 0, "secret list global")
+	h.ExpectOut(glob, "github-token", "global list names")
+	if strings.Contains(glob.Stdout, "(sandbox)") {
+		h.Failf("global-only list must not label sandbox bindings")
+	}
 	// list: metadata only, never values
-	lst := h.Run("sec-list", "", "secret", "list")
+	lst := h.Run("sec-list", "", "secret", "list", h.FixtureID)
 	h.ExpectExit(lst, 0, "secret list")
 	h.ExpectOut(lst, "github-token", "secret list names")
-	if strings.Contains(lst.Stdout, "ghp_e2e_test_token_value") || strings.Contains(lst.Stdout, "sk-ant-e2e-test-value") {
+	if strings.Contains(lst.Stdout, "ghp_e2e_test_token_value") || strings.Contains(lst.Stdout, "ghp_e2e_personal_token") || strings.Contains(lst.Stdout, "sk-ant-e2e-test-value") {
 		h.Failf("secret list LEAKED a value")
 	}
 	// list --json: binding metadata shape
-	lj := runWithStdin(h, "sec-list-json", "", "secret", "list", "--json")
+	lj := runWithStdin(h, "sec-list-json", "", "secret", "list", h.FixtureID, "--json")
 	h.ExpectExit(lj, 0, "secret list --json")
 	var doc struct {
-		Scope   string `json:"scope"`
-		Secrets []struct {
+		Scope     string `json:"scope"`
+		Effective bool   `json:"effective"`
+		Secrets   []struct {
 			LogicalName string           `json:"logicalName"`
 			Bindings    []map[string]any `json:"bindings"`
 		} `json:"secrets"`
@@ -259,6 +279,9 @@ func runSecrets(h *e2e.Harness) {
 	if err := json.Unmarshal([]byte(lj.Stdout), &doc); err != nil {
 		h.Failf("secret list --json parse: %v", err)
 	} else {
+		if !doc.Effective {
+			h.Failf("secret list --json effective = false for a sandbox view")
+		}
 		for _, s := range doc.Secrets {
 			if s.LogicalName == "github-token" && len(s.Bindings) != 3 {
 				h.Failf("gh preset bindings = %d, want 3", len(s.Bindings))

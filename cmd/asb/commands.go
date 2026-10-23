@@ -645,14 +645,21 @@ func newSecretCmd() *cobra.Command {
 		RunE:  parentRun,
 	}
 	add := &cobra.Command{
-		Use:   "add claude|gh | <scope> <name>",
+		Use:   "add gh|claude | add global gh|claude | add <id> gh|claude | add <scope> <name>",
 		Short: "store a secret (value read from stdin; never argv)",
-		Long: `Store a secret in the DPAPI-encrypted store. The value is read from
-stdin (piped or prompted).
+		Long: `Store a secret in the encrypted store. The value is read from stdin
+(piped or prompted).
 
-Presets (global scope):
-  asb secret add claude      ANTHROPIC_AUTH_TOKEN → api.anthropic.com
-  asb secret add gh          GITHUB_PAT → github.com
+Presets — the bare form targets the CURRENT sandbox (local-only); pass a
+scope to target global (every sandbox) or another sandbox:
+  asb secret add gh                 this sandbox only (overrides the global gh)
+  asb secret add global gh          every sandbox (the shared default)
+  asb secret add mybox gh           sandbox 'mybox' only
+  asb secret add claude             this sandbox (ANTHROPIC_AUTH_TOKEN → api.anthropic.com)
+  asb secret add global claude      every sandbox
+
+Scopes: global (all sandboxes) or a sandbox id. A sandbox-scoped secret
+overrides the global secret of the same name for that sandbox only.
 
 Generic form:
   asb secret add <scope> <name> --host <h> [--port <n>] [--header <h>]
@@ -671,14 +678,24 @@ Generic form:
 	list := &cobra.Command{
 		Use:   "list [<scope>]",
 		Short: "list secrets + bindings (metadata only; values never print)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `List secret names + binding metadata (values never print).
+
+With no argument, prints the EFFECTIVE view for the current sandbox (global
+overlaid by its local secrets, each binding labelled with its source). Run
+outside a sandbox directory (or pass 'global') for the global scope only.
+Pass a sandbox id for that sandbox's effective view.`,
+		Args: cobra.MaximumNArgs(1),
 	}
 	list.Flags().Bool("json", false, "machine-readable output")
 	list.RunE = runVerb(verbSecretList)
 	rm := &cobra.Command{
-		Use:   "remove <scope> <name>",
+		Use:   "remove gh|claude | remove global gh|claude | remove <scope> <name>",
 		Short: "remove a secret",
-		Args:  cobra.ExactArgs(2),
+		Long: `Remove a secret. The bare preset form removes the CURRENT sandbox's
+local preset; pass 'global' or a sandbox id to target another scope. A preset
+token maps to its stored name (gh → github-token, claude →
+anthropic-auth-token).`,
+		Args: cobra.ArbitraryArgs,
 	}
 	rm.RunE = runVerb(verbSecretRemove)
 	c.AddCommand(add, list, rm)

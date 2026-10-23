@@ -18,7 +18,7 @@ asb resize   [<id>] [--cpus N] [--memory <s>] [--disk <s>] [--workspace-disk <s>
 asb shell|code|exec|ssh   (§verbs-core)
 asb gateway logs
 asb sync     push|pull [<id>] [-w <name>] [--force] [--full]
-asb secret   add|list|remove (§secrets; presets add claude|add gh)
+asb secret   add|list|remove (§secrets; presets: bare form = current sandbox, `global` = every sandbox)
 asb config   set|show|pull|remove (§26 centralized config repo; gate-free)
 asb mount|unmount  (§verbs-mount)
 asb version        (fang also provides --version/-v, `completion`, hidden `man`)

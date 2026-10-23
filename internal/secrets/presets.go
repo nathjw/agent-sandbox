@@ -5,7 +5,9 @@ import (
 )
 
 // Presets: claude = 1 binding; gh = 3 bindings from ONE value.
-// Both write to the GLOBAL scope only (they have no scope argument).
+// A preset is written into ANY scope: the bare form (`asb secret add gh`)
+// targets the CURRENT sandbox (local-only, overriding the global secret);
+// `asb secret add global gh` targets the global scope (every sandbox).
 
 // PresetClaude returns the anthropic binding (Authorization, bearer).
 func PresetClaude() (logical string, bindings []state.BindingRecord) {
@@ -45,18 +47,34 @@ func PresetGH() (logical string, bindings []state.BindingRecord) {
 	}
 }
 
+// PresetFor resolves a preset name to its logical name + bindings; ok=false
+// for an unknown name (the caller keeps the generic <scope> <name> form).
+func PresetFor(name string) (logical string, bindings []state.BindingRecord, ok bool) {
+	switch name {
+	case "claude":
+		logical, bindings = PresetClaude()
+		return logical, bindings, true
+	case "gh":
+		logical, bindings = PresetGH()
+		return logical, bindings, true
+	}
+	return "", nil, false
+}
+
+// BindingKey is the merge identity of one binding triple.
+func BindingKey(b state.BindingRecord) string {
+	return b.LogicalName + "|" + b.TargetHostPattern + "|" + b.HeaderName
+}
+
 // MergeBindings merges sandbox-over-global per triple
 // (LogicalName, TargetHostPattern, HeaderName).
 func MergeBindings(sandbox, global []state.BindingRecord) []state.BindingRecord {
-	key := func(b state.BindingRecord) string {
-		return b.LogicalName + "|" + b.TargetHostPattern + "|" + b.HeaderName
-	}
 	out := map[string]state.BindingRecord{}
 	for _, b := range global {
-		out[key(b)] = b
+		out[BindingKey(b)] = b
 	}
 	for _, b := range sandbox {
-		out[key(b)] = b // sandbox wins per triple
+		out[BindingKey(b)] = b // sandbox wins per triple
 	}
 	merged := make([]state.BindingRecord, 0, len(out))
 	for _, b := range out {
@@ -64,6 +82,20 @@ func MergeBindings(sandbox, global []state.BindingRecord) []state.BindingRecord 
 	}
 	sortBindings(merged)
 	return merged
+}
+
+// MergeBindingsSource is MergeBindings plus the winning source per binding
+// ("sandbox" when the triple comes from the sandbox set, else "global") —
+// the effective-view labelling for `secret list`.
+func MergeBindingsSource(sandbox, global []state.BindingRecord) ([]state.BindingRecord, map[string]string) {
+	src := map[string]string{}
+	for _, b := range global {
+		src[BindingKey(b)] = "global"
+	}
+	for _, b := range sandbox {
+		src[BindingKey(b)] = "sandbox"
+	}
+	return MergeBindings(sandbox, global), src
 }
 
 // FilterForProfile drops github-token when the profile has

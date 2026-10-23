@@ -32,18 +32,31 @@ store key). Snapshot: `state.security.secretBindings`. Store metadata: sidecar
 `~/.asb/secrets/<scope>/<logical>.json` (the binding list for that logical name, written by
 `secret add` alongside the `.bin` value file) — `secret remove` deletes BOTH files.
 
-Preset scope: `vm secret add claude` / `add gh` write to the GLOBAL scope only (they have no
-scope argument; the printed hint says "applies to every sandbox"). A per-sandbox anthropic or
-github binding can be made with the generic form (`vm secret add <id> my-claude --host …`).
+Preset scope: the BARE preset form (`asb secret add gh` / `add claude`) targets the
+CURRENT sandbox — a local secret that overrides the global one for that sandbox only.
+`asb secret add global gh` writes the GLOBAL scope (every sandbox), and
+`asb secret add <id> gh` targets another sandbox. This exists so one machine can hold
+different credentials for different sandboxes: e.g. an organisation PAT in the global gh
+and a personal PAT in a sandbox's gh (fine-grained PATs cannot span both). The local
+value wins for the same `(LogicalName, TargetHostPattern, HeaderName)` triple; a sandbox
+with no local secret falls back to the global value.
 
 ## Presets
 
 | Command | Logical | Bindings |
 |---|---|---|
-| `vm secret add claude` (global scope only) | `anthropic-auth-token` | api.anthropic.com, `Authorization`, bearer |
-| `vm secret add gh` (global scope only) | `github-token` | 3 bindings from ONE value: api.github.com (`Authorization: token <pat>`); github.com + codeload.github.com (`Authorization: Basic base64(x-access-token:<pat>)`) |
-| `vm secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme …] [--username <u>]` | custom | |
-| `vm secret add <scope> <name> --service <name>` | custom | resolves the service from the sandbox profile's ports.json to `host.agent-sbx.internal:<port>`; profile-declared services bind with explicit `--host/--port` |
+| `asb secret add gh` (current sandbox — local override) | `github-token` | 3 bindings from ONE value: api.github.com (`Authorization: token <pat>`); github.com + codeload.github.com (`Authorization: Basic base64(x-access-token:<pat>)`) |
+| `asb secret add global gh` (every sandbox) | `github-token` | same 3 bindings |
+| `asb secret add claude` (current sandbox — local override) | `anthropic-auth-token` | api.anthropic.com, `Authorization`, bearer |
+| `asb secret add global claude` (every sandbox) | `anthropic-auth-token` | same |
+| `asb secret add <id> gh\|claude` | preset logical | that sandbox's local override |
+| `asb secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme …] [--username <u>]` | custom | |
+| `asb secret add <scope> <name> --service <name>` | custom | resolves the service from the sandbox profile's ports.json to `host.agent-sbx.internal:<port>`; profile-declared services bind with explicit `--host/--port` |
+
+A bare preset form requires the cwd basename to be an existing sandbox (a typo'd cwd must
+not create an orphan scope); elsewhere pass a scope explicitly. `--host`/`--service` means
+the generic form, so a custom secret literally named `gh` stays reachable. A preset token
+in `remove` maps to its stored logical name (`gh` → `github-token`).
 
 ## Merge & profile filter
 
@@ -66,7 +79,6 @@ host temp) → `squid -k parse` → swap → reconfigure. Sandbox source IP scop
 
 ## UX
 
-- `add`: value rides STDIN — piped stdin is read directly; on a TTY a plain (non-hidden) bufio prompt is used (no term.ReadPassword dependency); never argv; prints a hint
-  ("applies to every sandbox on next run/new").
-- `list [<scope>] [--json]`: names + binding metadata only.
-- `remove <scope> <name>`: deletes the value file + any binding metadata.
+- `add`: value rides STDIN — piped stdin is read directly; on a TTY a plain (non-hidden) bufio prompt is used (no term.ReadPassword dependency); never argv. The success line names the scope and its precedence ("stored for sandbox 'X' (overrides the global secret)" / "stored globally (every sandbox uses it unless a sandbox overrides it)").
+- `list [<scope>] [--json]`: names + binding metadata only. With no argument, the EFFECTIVE view for the current sandbox (global overlaid by local, each binding labelled `(global)`/`(sandbox)`); outside a sandbox directory, or with `global`, the global scope only. `--json` carries `effective` + a per-binding `source`.
+- `remove gh|claude | remove global gh|claude | remove <scope> <name>`: deletes the value file + any binding metadata; the bare preset form targets the current sandbox's local secret.

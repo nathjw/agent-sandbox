@@ -1,4 +1,17 @@
-// Verbs: asb secret add/list/remove (credential store + gateway injection bindings).
+// Verbs: asb secret add/list/remove (credential store + gateway injection
+// bindings).
+//
+// SCOPE MODEL: a secret lives in exactly one scope — `global` (every sandbox)
+// or a sandbox id (that sandbox only). The effective set for a sandbox is
+// {global bindings} overlaid by {sandbox bindings} per
+// (logicalName, targetHostPattern, headerName) triple, and the VALUE lookup is
+// sandbox-first — so a locally stored preset overrides the global one.
+//
+// Preset forms (`claude`, `gh`):
+//
+//	asb secret add gh                 → the CURRENT sandbox (cwd basename)
+//	asb secret add global gh          → the global scope
+//	asb secret add <id> gh            → that sandbox
 package main
 
 import (
@@ -6,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"asb/internal/cli"
@@ -23,34 +37,38 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
 	f := cmd.Flags()
-	if len(args) == 0 || (args[0] != "claude" && args[0] != "gh" && len(args) < 2) {
-		// generic form needs <scope> <name>; presets need only the preset name
-		c.WriteError("usage: asb secret add claude|gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
+	if len(args) == 0 {
+		c.WriteError("usage: asb secret add gh|claude | add global gh | add <id> gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
 	}
-	// presets: global scope only
-	switch args[0] {
-	case "claude", "gh":
-		value, err := readSecretValue()
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitUsage
+	// Preset forms: the preset name alone targets the CURRENT sandbox; a
+	// scope token before it targets that scope (global or a sandbox id).
+	// A --host/--service flag means the caller wants the generic form, so a
+	// preset-named logical stays literal (custom secret named "gh").
+	host, _ := f.GetString("host")
+	svcName, _ := f.GetString("service")
+	if host == "" && svcName == "" {
+		if name := args[0]; len(args) == 1 && isPreset(name) {
+			scope, ok := localScope(c)
+			if !ok {
+				return cli.ExitFailure
+			}
+			return addPreset(c, store, scope, name)
 		}
-		var logical string
-		var bindings []state.BindingRecord
-		if args[0] == "claude" {
-			logical, bindings = secrets.PresetClaude()
-		} else {
-			logical, bindings = secrets.PresetGH()
+		if len(args) == 2 && isPreset(args[1]) {
+			scope := scopeToken(args[0])
+			if err := secrets.ValidateScope(scope); err != nil {
+				c.WriteError("%v", err)
+				return cli.ExitUsage
+			}
+			return addPreset(c, store, scope, args[1])
 		}
-		if err := store.Set(secrets.GlobalScope, logical, secrets.NewSecret(value), bindings); err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		c.Success("secret '%s' stored (applies to every sandbox on next run/new)", logical)
-		return cli.ExitOK
 	}
-	// generic form
+	// generic form: add <scope> <name> --host/--service
+	if len(args) < 2 {
+		c.WriteError("usage: asb secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
+		return cli.ExitUsage
+	}
 	scope := args[0]
 	logical := args[1]
 	// Fail early with a good CLI error (the store would reject these too —
@@ -64,8 +82,6 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	host, _ := f.GetString("host")
-	svcName, _ := f.GetString("service")
 	if host == "" && svcName == "" {
 		c.WriteError("--host or --service is required (or use the claude/gh presets)")
 		return cli.ExitUsage
@@ -97,10 +113,6 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 			}
 		}
 		host = gateway.HostServicesHostname
-	}
-	if host == "" {
-		c.WriteError("--host is required (or use the claude/gh presets)")
-		return cli.ExitUsage
 	}
 	// The target rides UNQUOTED into `acl … dstdomain <target>` —
 	// the same injection vector as the header name, so validate through the
@@ -155,8 +167,60 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("secret '%s' stored in scope '%s' (takes effect on next run/new)", logical, scope)
+	c.Success("secret '%s' stored in %s (takes effect on next run/new)", logical, describeScope(scope))
 	return cli.ExitOK
+}
+
+// isPreset reports whether name is a built-in preset.
+func isPreset(name string) bool {
+	_, _, ok := secrets.PresetFor(name)
+	return ok
+}
+
+// addPreset stores a preset's value + bindings in one scope.
+func addPreset(c *cli.Console, store *secrets.Store, scope, preset string) int {
+	logical, bindings, ok := secrets.PresetFor(preset)
+	if !ok {
+		c.WriteError("unknown preset %q", preset)
+		return cli.ExitUsage
+	}
+	value, err := readSecretValue()
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
+	}
+	if err := store.Set(scope, logical, secrets.NewSecret(value), bindings); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if scope == secrets.GlobalScope {
+		c.Success("secret '%s' stored globally (every sandbox uses it unless a sandbox overrides it)", logical)
+	} else {
+		c.Success("secret '%s' stored for sandbox '%s' (overrides the global secret for this sandbox)", logical, scope)
+	}
+	return cli.ExitOK
+}
+
+// localScope resolves the current sandbox id (cwd basename) and requires a
+// state record — a typo'd cwd must not silently create an orphan secret scope.
+func localScope(c *cli.Console) (string, bool) {
+	id, err := cli.ResolveID("")
+	if err != nil {
+		c.WriteError("%v (or pass the scope explicitly: asb secret add <id> <preset> | add global <preset>)", err)
+		return "", false
+	}
+	if !state.NewStore(env.SandboxDir(id)).Exists() {
+		c.WriteError("no sandbox state for '%s': run from the sandbox's directory, pass its id (asb secret add %s <preset>), or store globally (asb secret add global <preset>)", id, id)
+		return "", false
+	}
+	return id, true
+}
+
+func describeScope(scope string) string {
+	if scope == secrets.GlobalScope {
+		return "the global scope (every sandbox)"
+	}
+	return "sandbox '" + scope + "'"
 }
 
 // ---- asb secret list / remove ----
@@ -164,11 +228,23 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 func verbSecretList(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
-	scope := scopeOf(args)
-	bindings, err := store.List(scope)
+	scope, effective, err := listScope(args)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
+	}
+	var bindings []state.BindingRecord
+	sources := map[string]string{}
+	if effective {
+		globalList, _ := store.List(secrets.GlobalScope)
+		sandboxList, _ := store.List(scope)
+		bindings, sources = secrets.MergeBindingsSource(sandboxList, globalList)
+	} else {
+		bindings, err = store.List(scope)
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
 	}
 	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
 		type jsonBinding struct {
@@ -176,12 +252,13 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 			HeaderName        string `json:"headerName"`
 			Scheme            string `json:"scheme"`
 			BasicUsername     string `json:"basicUsername,omitempty"`
+			Source            string `json:"source,omitempty"`
 		}
 		type jsonSecret struct {
 			LogicalName string        `json:"logicalName"`
 			Bindings    []jsonBinding `json:"bindings"`
 		}
-		out := map[string]any{"scope": scope, "secrets": []jsonSecret{}}
+		out := map[string]any{"scope": displayScope(scope, effective), "effective": effective, "secrets": []jsonSecret{}}
 		// pointers SLICE: build the full list first, then store the deref'd
 		// values — appending *js before Bindings is filled produced
 		// `bindings: null` for every secret (the e2e
@@ -195,9 +272,13 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 				seen[b.LogicalName] = js
 				order = append(order, js)
 			}
+			src := ""
+			if effective {
+				src = sources[secrets.BindingKey(b)]
+			}
 			js.Bindings = append(js.Bindings, jsonBinding{
 				TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
-				Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+				Scheme: b.Scheme, BasicUsername: b.BasicUsername, Source: src,
 			})
 		}
 		secretList := make([]jsonSecret, 0, len(order))
@@ -209,50 +290,111 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 		return cli.ExitOK
 	}
 	byLogical := map[string][]state.BindingRecord{}
+	names := make([]string, 0)
 	for _, b := range bindings {
+		if _, ok := byLogical[b.LogicalName]; !ok {
+			names = append(names, b.LogicalName)
+		}
 		byLogical[b.LogicalName] = append(byLogical[b.LogicalName], b)
 	}
-	if len(byLogical) == 0 {
-		c.WriteLine("no secrets in scope '%s' (add with 'asb secret add <scope> <name> ...')", scopeToken(scope))
+	sort.Strings(names)
+	if len(names) == 0 {
+		if effective {
+			c.WriteLine("no secrets apply to sandbox '%s' (global + local are both empty)", scope)
+		} else {
+			c.WriteLine("no secrets in %s", describeScope(scope))
+		}
 		return cli.ExitOK
 	}
-	for name, bs := range byLogical {
+	for _, name := range names {
+		bs := byLogical[name]
 		c.WriteLine("%s (%d bindings)", name, len(bs))
 		for _, b := range bs {
-			c.WriteLine("  %s → %s [%s]", b.HeaderName, b.TargetHostPattern, b.Scheme)
+			suffix := ""
+			if effective {
+				suffix = " (" + sources[secrets.BindingKey(b)] + ")"
+			}
+			c.WriteLine("  %s → %s [%s]%s", b.HeaderName, b.TargetHostPattern, b.Scheme, suffix)
 		}
 	}
 	return cli.ExitOK
 }
 
+// listScope resolves the view: no positional = the EFFECTIVE view for the
+// current sandbox when one exists (global overlaid by local), else the global
+// scope. "global" = global only; a sandbox id = that sandbox's effective view.
+func listScope(args []string) (scope string, effective bool, err error) {
+	if len(args) == 0 {
+		if id, rerr := cli.ResolveID(""); rerr == nil && state.NewStore(env.SandboxDir(id)).Exists() {
+			return id, true, nil
+		}
+		return secrets.GlobalScope, false, nil
+	}
+	token := args[0]
+	if token == "global" {
+		return secrets.GlobalScope, false, nil
+	}
+	if err := secrets.ValidateScope(token); err != nil {
+		return "", false, err
+	}
+	if !state.NewStore(env.SandboxDir(token)).Exists() {
+		return "", false, fmt.Errorf("no sandbox state for '%s' (list global for the global scope)", token)
+	}
+	return token, true, nil
+}
+
+// displayScope is the JSON scope label (the resolved sandbox id for the
+// effective view, "global" for the global-only view).
+func displayScope(scope string, effective bool) string {
+	if effective {
+		return scope
+	}
+	return "global"
+}
+
 func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
-	scope, name := args[0], args[1]
+	var scope, name string
+	switch len(args) {
+	case 1:
+		// `remove gh` → the current sandbox's local preset
+		if !isPreset(args[0]) {
+			c.WriteError("usage: asb secret remove gh|claude | remove global gh|claude | remove <scope> <name>")
+			return cli.ExitUsage
+		}
+		s, ok := localScope(c)
+		if !ok {
+			return cli.ExitFailure
+		}
+		scope, name = s, args[0]
+	case 2:
+		scope, name = scopeToken(args[0]), args[1]
+	default:
+		c.WriteError("usage: asb secret remove gh|claude | remove global gh|claude | remove <scope> <name>")
+		return cli.ExitUsage
+	}
 	// same guards as add: a hostile scope/name is a delete primitive
-	if err := secrets.ValidateScope(scopeToken(scope)); err != nil {
+	if err := secrets.ValidateScope(scope); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
+	}
+	// A preset token names the preset's logical secret (its store key), so
+	// `remove gh` removes github-token rather than a secret literally named
+	// "gh".
+	if logical, _, ok := secrets.PresetFor(name); ok {
+		name = logical
 	}
 	if err := secrets.ValidateLogicalName(name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	if err := store.Remove(scopeToken(scope), name); err != nil {
+	if err := store.Remove(scope, name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("secret '%s' removed from %s", name, scope)
+	c.Success("secret '%s' removed from %s", name, describeScope(scope))
 	return cli.ExitOK
-}
-
-// scopeOf: the first positional names the scope unless it is a preset name
-// (global scope default).
-func scopeOf(args []string) string {
-	if len(args) > 0 && args[0] != "global" && args[0] != "claude" && args[0] != "gh" {
-		return args[0]
-	}
-	return secrets.GlobalScope
 }
 
 func scopeToken(s string) string {

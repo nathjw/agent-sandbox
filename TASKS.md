@@ -2,6 +2,34 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-23 — secret scopes: preset bare form is sandbox-local, global is explicit
+
+User-driven limitation: `asb secret add gh` only wrote the GLOBAL scope, so a
+machine could not hold an organisation PAT and a personal PAT (fine-grained PATs
+cannot span both).
+
+- [x] Scope model made explicit and breaking (no backward compat, as requested):
+      bare `asb secret add gh|claude` = the CURRENT sandbox (cwd basename; requires
+      an existing state record — a typo'd cwd must not create an orphan scope);
+      `add global gh` = the global scope (every sandbox); `add <id> gh` = that
+      sandbox. Local wins per `(logicalName, targetHostPattern, headerName)` triple;
+      a sandbox with no local secret falls back to the global value (the store's
+      merge + sandbox-first value lookup already had this precedence — only the
+      `add` scope selection was wrong).
+- [x] `secret list` now defaults to the EFFECTIVE view for the current sandbox
+      (global overlaid by local, each binding labelled `(global)`/`(sandbox)`);
+      `list global` = global only; `list <id>` = that sandbox's effective view.
+      `--json` carries `effective` + per-binding `source`.
+- [x] `secret remove` accepts the bare preset form (`remove gh` → current sandbox,
+      mapping the token to `github-token`), `remove global gh`, `<scope> <name>`.
+- [x] Custom secrets literally named `gh`/`claude` stay reachable: `--host`/`--service`
+      selects the generic form; a preset token only resolves without them.
+- [x] Tests: scope resolution (bare/global/explicit, no-state refusal), local-vs-global
+      effective view, remove-by-preset, generic-name collision; the DPAPI-only
+      value-precedence test now runs on Linux too (age) with the org-PAT/personal-PAT
+      scenario. e2e secrets suite updated to explicit scopes + source labels.
+- [x] Specs §14 (scope/precedence/presets/UX), §17 CLI line; README quick start + table.
+
 ## 2026-10-22 — host-restart wedge (kernel upgrade outran the KVP daemon) + baked guest diagnostics
 
 - [x] **Root cause (reproduced live)**: the guest's apt periodic unattended upgrades

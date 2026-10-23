@@ -1,8 +1,9 @@
-//go:build windows
+//go:build windows || linux
 
 package app
 
 import (
+	"runtime"
 	"testing"
 
 	"asb/internal/config"
@@ -19,6 +20,13 @@ import (
 // create-path twin shares the same order via the same fix.
 func TestMergedSecretsSandboxValueOverridesGlobal(t *testing.T) {
 	root := t.TempDir()
+	if runtime.GOOS == "linux" {
+		// firstrun does this in production; the age store fails loudly
+		// without the keyfile.
+		if _, err := secrets.EnsureAgeKey(root); err != nil {
+			t.Fatalf("EnsureAgeKey: %v", err)
+		}
+	}
 	store := secrets.NewStore(root)
 	binding := state.BindingRecord{
 		LogicalName: "gh-token", HeaderName: "Authorization",
@@ -65,6 +73,46 @@ func TestMergedSecretsSandboxValueOverridesGlobal(t *testing.T) {
 		if s.Binding.LogicalName == "gh-token" && s.Value != "GLOBALVAL" {
 			t.Errorf("fallback value = %q, want GLOBALVAL", s.Value)
 		}
+	}
+}
+
+// The user's driving case: one global PAT (org repos) and a per-sandbox PAT
+// (personal repos) for the same logical name. The effective set must render
+// the LOCAL value for that sandbox and the GLOBAL value for another.
+func TestMergedSecretsOrgGlobalPersonalLocal(t *testing.T) {
+	root := t.TempDir()
+	if runtime.GOOS == "linux" {
+		if _, err := secrets.EnsureAgeKey(root); err != nil {
+			t.Fatalf("EnsureAgeKey: %v", err)
+		}
+	}
+	store := secrets.NewStore(root)
+	_, bindings := secrets.PresetGH()
+	if err := store.Set(secrets.GlobalScope, "github-token", secrets.NewSecret("ORG_PAT"), bindings); err != nil {
+		t.Skipf("crypto unavailable: %v", err)
+	}
+	if err := store.Set("personal", "github-token", secrets.NewSecret("PERSONAL_PAT"), bindings); err != nil {
+		t.Fatal(err)
+	}
+	r := &RunFlow{Env: &Env{StateRoot: root}, Console: &fakeConsoleI{}}
+	profile := &config.Profile{InjectGitCredentials: true}
+	valueFor := func(sandbox string) string {
+		src, _, err := r.mergedSecrets(&state.State{ID: sandbox}, profile)
+		if err != nil {
+			t.Fatalf("mergedSecrets(%s): %v", sandbox, err)
+		}
+		for _, s := range src {
+			if s.Binding.LogicalName == "github-token" && s.Binding.TargetHostPattern == "api.github.com" {
+				return s.Value
+			}
+		}
+		return "<absent>"
+	}
+	if got := valueFor("personal"); got != "PERSONAL_PAT" {
+		t.Errorf("personal sandbox value = %q, want PERSONAL_PAT", got)
+	}
+	if got := valueFor("other"); got != "ORG_PAT" {
+		t.Errorf("other sandbox value = %q, want ORG_PAT (global fallback)", got)
 	}
 }
 

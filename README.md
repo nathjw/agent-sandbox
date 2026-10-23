@@ -103,7 +103,8 @@ applies. Verify with `asb version`.
 asb new                       # sandbox "myslice" (cwd basename) — requires a profile + agent:
 asb new --profile default --agent claude
 asb build                     # one-time: base image + VM templates (idempotent)
-asb secret add claude         # store ANTHROPIC_AUTH_TOKEN on the host (DPAPI/age)
+asb secret add global claude  # store ANTHROPIC_AUTH_TOKEN for every sandbox (DPAPI/age)
+asb secret add gh             # GITHUB_PAT for THIS sandbox (overrides the global gh)
 asb run                       # boot the VM pair + launch Claude Code in the workspace
 asb run --agent codex         # one-off: a different agent for this run
 asb sync push                 # push host repo state into the VM (git bundles)
@@ -154,7 +155,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb ssh [--write]` | Print (or upsert) the SSH config block for the sandbox VM |
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
-| `asb secret add\|list\|remove` | DPAPI/age credential store + gateway injection bindings (values never on argv, never printed) |
+| `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox; `list` shows the effective view with each binding's source |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |
