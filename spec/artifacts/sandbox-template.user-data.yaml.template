@@ -310,14 +310,16 @@ write_files:
       [Unit]
       Description=asb guest diagnostic capture (wedge forensics on /data)
       After=local-fs.target
-      ConditionPathIsMountPoint=/data
-
+      # NO ConditionPathIsMountPoint here: a fresh clone's workspace disk is
+      # attached+formatted+mounted by the CREATE pipeline minutes after boot, so
+      # a start-condition would latch the boot capture "skipped" for that tick.
+      # The script owns the wait/skip decision (it exits 0 when /data is absent).
       [Service]
       Type=oneshot
       Nice=10
       IOSchedulingClass=idle
       ExecStart=/usr/local/sbin/asb-diag-capture.sh
-      TimeoutStartSec=120
+      TimeoutStartSec=180
   - path: /etc/systemd/system/asb-diag-capture.timer
     permissions: "0644"
     owner: root:root

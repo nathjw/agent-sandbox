@@ -2,6 +2,33 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-23 — diag collector skipped its boot capture (start-condition latched on an unmounted /data)
+
+Live health check of a freshly recreated sandbox (template rebuilt from the fixed
+tree) found the collector **never captured that boot**:
+`asb-diag-capture.service was skipped because of an unmet condition check
+(ConditionPathIsMountPoint=/data)` at the 45 s boot tick, with `/data` only mounted
+at 02:51 (the create pipeline attaches/formats/mounts the workspace disk minutes
+after boot; the disk was visible at 02:48 but unmounted until then). The next
+15-minute tick then carried on normally — the boot evidence was simply lost.
+
+- [x] **Fix**: the service no longer carries `ConditionPathIsMountPoint=/data` (a
+      start condition latches ONCE and never re-evaluates as satisfied); the
+      script owns the wait/skip decision (bounded 120 s `mountpoint` wait, exit 0
+      when `/data` is absent) and `TimeoutStartSec` raised to 180 s.
+- [x] **Regression test**: `TestSandboxTemplateBakesDiagCapture` now fails if the
+      rendered service regains the condition, and asserts the script's own
+      `mountpoint -q /data` wait.
+- [x] Live-verified in the recreated sandbox: unit runs with no condition
+      (`Result=success`, `ExecMainStatus=0`) and the capture's `boot_id` matches
+      the current boot.
+- [x] Pinned template hashes re-derived (both providers); tplcheck OK; gate green.
+- [x] Health check also confirmed the other fixes live: kernel 6.8.0-147 with
+      matching cloud-tools + KVP `NRestarts=0`/`Result=success`; `20auto-upgrades`
+      both `"0"` (no pending kernel upgrades); rustup 1.29.0 / rustc 1.99.1 /
+      go1.27.1 from the immutable archive pin; secret scopes (global vs local,
+      local wins per sandbox) verified with the real binary.
+
 ## 2026-10-23 — template build broken by a mutable Rust download URL (pinned hash drift)
 
 Host `asb build` failed inside the sandbox template's cloud-init: `sh: 1:

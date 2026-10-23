@@ -55,6 +55,20 @@ func TestSandboxTemplateBakesDiagCapture(t *testing.T) {
 	if !strings.Contains(rendered, "systemctl enable asb-diag-capture.timer") {
 		t.Error("timer not armed in runcmd")
 	}
+	// CRITICAL: the service must NOT carry ConditionPathIsMountPoint=/data.
+	// A fresh clone's workspace disk is attached by the create pipeline
+	// minutes AFTER boot, so the condition latches the boot capture as
+	// "skipped" for that tick — exactly the case the collector exists for
+	// (2026-10-23 live check: the recreated sandbox's boot capture was
+	// skipped). The script owns the wait/skip decision instead.
+	if strings.Contains(rendered, "ConditionPathIsMountPoint=/data") {
+		t.Errorf("service must not gate on /data being mounted at start: the create pipeline mounts it minutes after boot (the boot capture would latch skipped)")
+	}
+	// The script's bounded wait covers the fstab race.
+	scriptBody, _ := fs.ReadFile(root, "scripts/guest/diag-capture.sh")
+	if !strings.Contains(string(scriptBody), "mountpoint -q /data") {
+		t.Error("collector must wait for /data itself")
+	}
 	// Periodic guest upgrades are OFF (the kernel-drift root cause).
 	if !strings.Contains(rendered, `APT::Periodic::Unattended-Upgrade "0"`) {
 		t.Error("unattended upgrades not disabled")

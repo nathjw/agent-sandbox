@@ -1146,6 +1146,40 @@ content hashes re-derived for both providers.
 
 Specs amended: §21 (this entry); §06 toolchain-pin contract.
 
+## 2026-10-23 (fix) — diag collector lost its boot capture: start-condition latched on an unmounted /data
+
+A health check of a freshly recreated sandbox (template rebuilt from the fixed tree)
+found the collector never captured that boot:
+
+```
+asb-diag-capture.service - asb guest diagnostic capture ... was skipped because of an
+unmet condition check (ConditionPathIsMountPoint=/data).
+```
+
+Timeline in the guest: disk visible at 02:48, unit tick at 02:49:16 (skipped),
+`/data` mounted at 02:51:07 by the create pipeline, next tick at 03:04 then worked
+normally. The workspace disk is attached + formatted + mounted by `asb new` minutes
+after boot, so on a FRESH CLONE `/data` is genuinely absent when the timer first
+fires — and a systemd start condition is evaluated once and latched: the unit stays
+"skipped" for that tick, never re-checked when the mount arrives. The one capture
+that matters most (the boot state) was therefore lost on every fresh clone. (On a
+HOST RESTART the disk is already attached and fstab mounts it early, so the boot
+tick worked there — which is why the earlier wedge run captured fine.)
+
+Fix: the packaged unit no longer carries `ConditionPathIsMountPoint=/data`; the
+collector script owns the decision (bounded 120 s `mountpoint -q /data` wait, exit 0
+when absent) and the unit's `TimeoutStartSec` rose to 180 s to cover it. The timer
+itself still fires at boot and every 15 min, so a clone whose disk arrives late gets
+its evidence from the next tick.
+
+Regression: `TestSandboxTemplateBakesDiagCapture` fails if the rendered service
+regains the start condition, and asserts the script's own `/data` wait. Pinned
+template hashes re-derived for both providers. Live-verified in the recreated
+sandbox: `Result=success`, `ExecMainStatus=0`, and the capture's `boot_id` matches
+the running boot.
+
+Specs amended: §21 (this entry); §06 collector contract.
+
 ## 2026-10-22 (fix) — sandbox unreachable after a host restart: guest self-upgrade booted a kernel with no KVP daemon
 
 Reported intermittently: `asb run` after a host restart failed with `no mgmt IP ...

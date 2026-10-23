@@ -78,6 +78,11 @@ Bakes (the template is the source of truth; summary):
   persistent workspace disk, so a wedged guest's evidence survives delete/recreate.
   Bounded + rotated (`KEEP=144`) + skipped on a nearly-full `/data`; atomic publish.
   Per-sandbox switch `ENABLED` (`asb new --diag-capture=false`); reads no secrets.
+  The service deliberately has NO `ConditionPathIsMountPoint=/data`: on a fresh
+  clone the create pipeline mounts the workspace disk minutes after boot, and a
+  systemd start condition is evaluated once and latched — it would eat the boot
+  capture (§21 2026-10-23). The script waits (bounded 120 s) and exits 0 when
+  `/data` is absent.
 - Periodic guest upgrades are DISABLED (`20auto-upgrades` both `"0"`): freshness is
   hash-driven; a self-upgrading guest booted a kernel without cloud-tools and wedged
   the KVP/IP channel (§21 2026-10-22).

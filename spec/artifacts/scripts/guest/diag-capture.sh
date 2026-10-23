@@ -21,11 +21,13 @@ KEEP=144
 [ -r "$CONF" ] && . "$CONF"
 [ "${ENABLED:-1}" = "1" ] || exit 0
 
-# /data is a separate disk (LABEL=asb-data, nofail): wait for its mount so a
-# boot-time capture lands on the persistent disk, never the rootfs. The
-# service unit also carries ConditionPathIsMountPoint=/data; this loop covers
-# the early-boot race where the timer fires before the mount settles.
-for _ in $(seq 1 60); do
+# /data is a separate disk (LABEL=asb-data, nofail). On a HOST RESTART the
+# disk is already attached and fstab mounts it early, so the boot capture
+# lands on the persistent disk. On a FRESH CLONE the create pipeline attaches
+# and mounts it minutes after boot — the unit no longer carries a start
+# condition (that latched it "skipped"), so this bounded wait covers the
+# fstab race and the script exits 0 to let the next timer tick capture.
+for _ in $(seq 1 120); do
   mountpoint -q /data && break
   sleep 1
 done
