@@ -20,6 +20,7 @@ import (
 	"asb/internal/state"
 	"asb/internal/virt"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 )
 
@@ -77,19 +78,35 @@ func verbShow(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	// The state load is instant; the VM snapshot is the slow part (one
+	// provider spawn, ~3 s on Hyper-V pwsh, longer on a cold libvirt). The
+	// spinner is quiet: `asb show` writes its payload to stdout, so the
+	// progress line must not interleave with it on a pipe.
+	var st *state.State
+	var view showView
+	err = c.TaskQuiet(fmt.Sprintf("Reading sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		t.Line("loading state record")
+		var err error
+		st, err = state.NewStore(env.SandboxDir(id)).Load()
+		if err != nil {
+			return err
+		}
+		t.Line("querying VM runtime")
+		view = buildShowView(id, st)
+		t.Line("collecting secrets + workspaces")
+		return nil
+	})
 	if err != nil {
 		// Exists() passed but the file is unreadable (corrupt, no .bak) —
 		// surface the "no state" contract, not a nil-deref panic
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
-	view := buildShowView(id, st)
 	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
 		fmt.Fprintln(c.Out, jsonOut(view))
 		return cli.ExitOK
 	}
-	fmt.Fprint(c.Out, renderShow(view))
+	fmt.Fprint(c.Out, renderShow(view, c.NoColor || !cli.IsTTY(c.Out)))
 	// drift advisories (read-only, never fatal) — same set `status` reports
 	for _, w := range app.DriftAdvisories(ctxOf(), env, st) {
 		c.WriteWarning("%s", w)
@@ -199,14 +216,149 @@ func effectiveSecretLabels(id string) []string {
 	return out
 }
 
-// renderShow lays the view out as indented key/value blocks: identity,
-// network + VMs, sizing, security, then the collections.
-func renderShow(v showView) string {
+// showStyles is the styled palette. Plain output never touches it, so the
+// piped/e2e layout stays byte-stable.
+type showStyles struct {
+	title   lipgloss.Style
+	accent  lipgloss.Style
+	dim     lipgloss.Style
+	value   lipgloss.Style
+	ok      lipgloss.Style
+	warn    lipgloss.Style
+	bad     lipgloss.Style
+	section lipgloss.Style
+}
+
+func newShowStyles() showStyles {
+	return showStyles{
+		title:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(lipgloss.Color("#2D7DD2")).Padding(0, 2),
+		accent:  lipgloss.NewStyle().Foreground(lipgloss.Color("39")),
+		dim:     lipgloss.NewStyle().Foreground(lipgloss.Color("245")),
+		value:   lipgloss.NewStyle().Foreground(lipgloss.Color("252")),
+		ok:      lipgloss.NewStyle().Foreground(lipgloss.Color("46")),
+		warn:    lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
+		bad:     lipgloss.NewStyle().Foreground(lipgloss.Color("196")),
+		section: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39")),
+	}
+}
+
+// stateStyle colors a VM power state: green Running, amber Unknown (the
+// "could not ask the runtime" case), dim Stopped/Saved/Paused (a quiesced
+// sandbox is normal, not a failure), red only an unrecognized state.
+func (s showStyles) stateStyle(st string) lipgloss.Style {
+	switch st {
+	case string(virt.StateRunning):
+		return s.ok
+	case string(virt.StateUnknown):
+		return s.warn
+	case string(virt.StateStopped), string(virt.StateSaved), string(virt.StatePaused):
+		return s.dim
+	default:
+		return s.bad
+	}
+}
+
+// statusStyle colors the sandbox record status: Ready is green, a failed
+// provisioning is red, anything in flight is amber.
+func (s showStyles) statusStyle(st string) lipgloss.Style {
+	switch st {
+	case state.StatusReady:
+		return s.ok
+	case state.StatusProvisioningFailed:
+		return s.bad
+	default:
+		return s.warn
+	}
+}
+
+// renderShow lays the view out as sectioned blocks: a title strip, then
+// identity / network (+ a VM table) / storage / security / workspaces /
+// gateway services. plain=true reproduces the flat key/value layout (no
+// colors, no rules) so pipes and the e2e harness keep a stable shape.
+func renderShow(v showView, plain bool) string {
+	if plain {
+		return renderShowPlain(v)
+	}
+	s := newShowStyles()
+	var b strings.Builder
+
+	b.WriteString("\n  " + s.title.Render("asb — sandbox '"+v.ID+"'") + "  " + s.statusStyle(v.Status).Render("● "+v.Status) + "\n")
+
+	section := func(name string) {
+		b.WriteString("\n  " + s.section.Render(name) + "\n")
+		b.WriteString("  " + s.dim.Render(strings.Repeat("─", 54)) + "\n")
+	}
+	kv := func(k, val string) {
+		b.WriteString("  " + s.accent.Width(12).Render(k) + " " + s.value.Render(val) + "\n")
+	}
+
+	section("IDENTITY")
+	kv("profile", orDash(v.Profile))
+	kv("agent", orDash(v.Agent))
+	kv("created", showTime(v.CreatedAt))
+	kv("updated", showTime(v.UpdatedAt))
+	kv("nested", yesNo(v.Nested))
+
+	section("NETWORK")
+	kv("subnet", v.Network.Subnet)
+	kv("switch", v.Network.Switch)
+	kv("egress", v.Network.Egress)
+	b.WriteString("\n")
+	b.WriteString("  " + s.dim.Render(fmt.Sprintf("  %-9s %-24s %-15s %s", "ROLE", "VM", "ADDRESS", "STATE")) + "\n")
+	for _, row := range []struct {
+		role string
+		vm   showVM
+	}{
+		{"sandbox", v.VMs.Sandbox}, {"gateway", v.VMs.Gateway},
+	} {
+		b.WriteString("  " + fmt.Sprintf("  %-9s %-24s %-15s %s",
+			row.role, row.vm.Name, row.vm.IP, s.stateStyle(row.vm.State).Render(row.vm.State)) + "\n")
+	}
+
+	section("STORAGE")
+	kv("sizing", fmt.Sprintf("%d cpus  ·  %s memory  ·  %s disk", v.Sizing.CPUs,
+		sizeText(v.Sizing.MemoryBytes), sizeText(v.Sizing.DiskBytes)))
+	if v.WorkspaceDisk != nil {
+		kv("workspace", fmt.Sprintf("%s  ·  %s", sizeText(v.WorkspaceDisk.SizeBytes), v.WorkspaceDisk.Path))
+	}
+
+	section("SECURITY")
+	kv("ca", orDash(v.CAFingerprint))
+	kv("secrets", joinOrNone(v.Secrets))
+
+	if len(v.Workspaces) > 0 {
+		section("WORKSPACES")
+		b.WriteString("  " + s.dim.Render(fmt.Sprintf("  %-10s %-24s %s", "NAME", "AGENT", "HOST PATH")) + "\n")
+		for _, w := range v.Workspaces {
+			host := "-"
+			if w.HostPath != nil {
+				host = *w.HostPath
+			}
+			b.WriteString("  " + fmt.Sprintf("  %-10s %-24s %s", w.Name, agentsCell(w), host) + "\n")
+		}
+	}
+	if len(v.HostServices) > 0 || len(v.Harnesses) > 0 {
+		section("GATEWAY SERVICES")
+		for _, hs := range v.HostServices {
+			b.WriteString("  " + fmt.Sprintf("  %-10s port %d", hs.Name, hs.Port) + "\n")
+		}
+		if len(v.Harnesses) > 0 {
+			b.WriteString("  " + s.dim.Render("  harnesses  ") + s.value.Render(strings.Join(v.Harnesses, ", ")) + "\n")
+		}
+	}
+	b.WriteString("\n  " + s.dim.Render("state file   "+state.NewStore(env.SandboxDir(v.ID)).Path()) + "\n")
+	return b.String()
+}
+
+// renderShowPlain is the flat layout: one key/value column, collections as
+// indented lists, no color or rules. This is what pipes and the e2e harness
+// see — it must stay byte-stable.
+func renderShowPlain(v showView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Sandbox '%s'  (%s)\n\n", v.ID, v.Status)
 	kv := func(k, val string) { fmt.Fprintf(&b, "  %-14s %s\n", k, val) }
 
-	kv("profile", v.Profile)
+	kv("profile", orDash(v.Profile))
 	kv("agent", orDash(v.Agent))
 	kv("created", showTime(v.CreatedAt))
 	kv("updated", showTime(v.UpdatedAt))
@@ -240,8 +392,8 @@ func renderShow(v showView) string {
 	}
 	if len(v.HostServices) > 0 {
 		b.WriteString("\n  host services\n")
-		for _, s := range v.HostServices {
-			fmt.Fprintf(&b, "    %-10s port %d\n", s.Name, s.Port)
+		for _, hs := range v.HostServices {
+			fmt.Fprintf(&b, "    %-10s port %d\n", hs.Name, hs.Port)
 		}
 	}
 	if len(v.Harnesses) > 0 {

@@ -13,6 +13,8 @@ import (
 	"asb/internal/cli"
 	"asb/internal/secrets"
 	"asb/internal/state"
+
+	"charm.land/lipgloss/v2"
 )
 
 // showState is the fixture: a fully-populated record (both VMs, a nested
@@ -156,7 +158,7 @@ func TestShowViewWithoutVMs(t *testing.T) {
 	if v.Network.Subnet != "-" {
 		t.Errorf("subnet = %q, want -", v.Network.Subnet)
 	}
-	out := renderShow(v)
+	out := renderShow(v, true)
 	if !strings.Contains(out, "Sandbox 'half'  (ProvisioningFailed)") {
 		t.Errorf("renderShow missing the identity line:\n%s", out)
 	}
@@ -263,6 +265,70 @@ func TestShowTextRender(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// The styled layout (a color tty) groups the record into titled sections
+// with a VM table; the plain layout stays flat and rule-free.
+func TestShowStyledSections(t *testing.T) {
+	v := buildShowViewForTest(t, "demo")
+	styled := renderShow(v, false)
+	for _, want := range []string{
+		"asb — sandbox 'demo'", "● Ready",
+		"IDENTITY", "NETWORK", "STORAGE", "SECURITY", "WORKSPACES", "GATEWAY SERVICES",
+		"ROLE", "ADDRESS", "STATE",
+		"8 cpus  ·  16G memory  ·  50G disk",
+		"state file",
+	} {
+		if !strings.Contains(styled, want) {
+			t.Errorf("styled output missing %q:\n%s", want, styled)
+		}
+	}
+	// the plain path must NOT carry the section titles (byte-stable pipes)
+	plain := renderShow(v, true)
+	for _, unwanted := range []string{"IDENTITY", "GATEWAY SERVICES", "─"} {
+		if strings.Contains(plain, unwanted) {
+			t.Errorf("plain output must not carry %q:\n%s", unwanted, plain)
+		}
+	}
+	// both renderers must carry the same facts
+	for _, fact := range []string{"asb-demo-sbx-a1b2", "10.42.7.10", "9f2c1a", "/home/me/myrepo"} {
+		if !strings.Contains(styled, fact) || !strings.Contains(plain, fact) {
+			t.Errorf("fact %q missing from one renderer", fact)
+		}
+	}
+}
+
+// buildShowViewForTest seeds + loads the fixture and assembles its view.
+func buildShowViewForTest(t *testing.T, id string) showView {
+	t.Helper()
+	e := testEnv(t)
+	withEnv(t, e)
+	if err := state.NewStore(e.SandboxDir(id)).Save(showState(id)); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := state.NewStore(e.SandboxDir(id)).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buildShowView(id, loaded)
+}
+
+// stateStyle maps power states onto the palette: Running green, Unknown
+// amber (couldn't ask), quiesced states dim (normal), anything else red.
+func TestShowStateStyle(t *testing.T) {
+	s := newShowStyles()
+	for _, tc := range []struct {
+		state string
+		want  lipgloss.Style
+	}{
+		{"Running", s.ok}, {"Unknown", s.warn},
+		{"Stopped", s.dim}, {"Saved", s.dim}, {"Paused", s.dim},
+		{"Bogus", s.bad},
+	} {
+		if got := s.stateStyle(tc.state); got.GetForeground() != tc.want.GetForeground() {
+			t.Errorf("stateStyle(%q) foreground = %v, want %v", tc.state, got.GetForeground(), tc.want.GetForeground())
 		}
 	}
 }

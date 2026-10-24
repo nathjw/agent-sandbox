@@ -36,6 +36,10 @@ type TaskHandle struct {
 	ch       chan taskMsg // nil = plain mode (direct console lines)
 	console  *Console
 	lastEmit time.Time // plain-mode progress throttle
+	// quiet suppresses plain-mode status lines entirely (the TUI spinner
+	// still shows them). Debug mode keeps echoing: --debug's whole point is
+	// the full step history.
+	quiet bool
 }
 
 // Line reports a mid-flight status line. Lines carrying a percent pattern
@@ -51,6 +55,9 @@ func (t *TaskHandle) Line(format string, args ...any) {
 		return
 	}
 	if !t.send(taskMsg{line: msg}) { // plain mode or TUI gone: direct print
+		if t.quiet {
+			return
+		}
 		t.console.Info("%s", msg)
 	}
 }
@@ -60,7 +67,7 @@ func (t *TaskHandle) Progress(pct float64, text string) {
 	pct = min(max(pct, 0), 1)
 	t.mu.Lock()
 	plain := t.ch == nil
-	emit := plain && time.Since(t.lastEmit) >= 2*time.Second
+	emit := plain && !t.quiet && time.Since(t.lastEmit) >= 2*time.Second
 	if emit {
 		t.lastEmit = time.Now()
 	}
@@ -96,9 +103,27 @@ func (t *TaskHandle) send(m taskMsg) bool {
 // active, console writes (Info/Warn/Step) route into the task view as status
 // lines. fn's error is returned unchanged; fn runs exactly once.
 func (c *Console) Task(label string, fn func(t *TaskHandle) error) error {
+	return c.task(label, false, fn)
+}
+
+// TaskQuiet is Task without the plain-mode status lines: a piped invocation
+// still runs fn, but only the spinner (on a tty) reports progress. The verb's
+// own stdout stays clean, so `asb show | less` is not interleaved with
+// "loading …" chatter. --debug still echoes (its contract is the history).
+func (c *Console) TaskQuiet(label string, fn func(t *TaskHandle) error) error {
+	return c.task(label, true, fn)
+}
+
+func (c *Console) task(label string, quiet bool, fn func(t *TaskHandle) error) error {
+	// --debug always echoes (its contract is the full step history), so it
+	// overrides quiet. A non-tty stderr has no spinner, so quiet suppresses
+	// the plain lines there — the verb's own stdout stays clean.
 	if c.debug || !isTTYWriter(c.Err) {
-		c.Info("%s", label)
-		return fn(&TaskHandle{console: c, lastEmit: time.Now().Add(-2 * time.Second)})
+		echo := c.debug || !quiet
+		if echo {
+			c.Info("%s", label)
+		}
+		return fn(&TaskHandle{console: c, lastEmit: time.Now().Add(-2 * time.Second), quiet: !echo})
 	}
 
 	ch := make(chan taskMsg, 128)
@@ -124,7 +149,9 @@ func (c *Console) Task(label string, fn func(t *TaskHandle) error) error {
 
 	if _, err := p.Run(); err != nil {
 		// TUI itself failed (rare): degrade to plain output.
-		c.Info("%s", label)
+		if !quiet {
+			c.Info("%s", label)
+		}
 		return <-errCh
 	}
 	// always leave a blank line after the task's final frame so the next

@@ -169,3 +169,65 @@ func TestRenderBannerPlain(t *testing.T) {
 		}
 	}
 }
+
+// TestTaskQuietPlainMode pins the quiet contract: a non-tty (piped) run
+// suppresses the label AND the status lines, so the verb's own stdout is the
+// only thing on the pipe. The work still runs exactly once.
+func TestTaskQuietPlainMode(t *testing.T) {
+	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
+	ran := 0
+	err := c.TaskQuiet("Reading sandbox 'x'", func(th *TaskHandle) error {
+		ran++
+		th.Line("loading state record")
+		th.Line("querying VM runtime")
+		th.Progress(0.5, "halfway")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("task failed: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("work ran %d times, want 1", ran)
+	}
+	if got := c.Out.(*strings.Builder).String(); got != "" {
+		t.Fatalf("quiet plain mode wrote to stdout: %q", got)
+	}
+	if got := c.Err.(*strings.Builder).String(); got != "" {
+		t.Fatalf("quiet plain mode wrote to stderr: %q", got)
+	}
+}
+
+// TestTaskQuietDebugEchoes pins the override: --debug's contract is the full
+// step history, so it echoes even through TaskQuiet.
+func TestTaskQuietDebugEchoes(t *testing.T) {
+	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
+	c.SetDebug(true)
+	err := c.TaskQuiet("Reading sandbox 'x'", func(th *TaskHandle) error {
+		th.Line("loading state record")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("task failed: %v", err)
+	}
+	out := c.Out.(*strings.Builder).String()
+	if !strings.Contains(out, "Reading sandbox 'x'") || !strings.Contains(out, "loading state record") {
+		t.Fatalf("debug echo lost lines:\n%s", out)
+	}
+}
+
+// TestTaskKeepsPlainLines pins that the NON-quiet Task still prints its label
+// and status lines on a pipe (the long-operation contract other verbs rely on).
+func TestTaskKeepsPlainLines(t *testing.T) {
+	c := &Console{Out: &strings.Builder{}, Err: &strings.Builder{}, NoColor: true}
+	err := c.Task("Creating sandbox 'x'", func(th *TaskHandle) error {
+		th.Line("step one")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("task failed: %v", err)
+	}
+	out := c.Out.(*strings.Builder).String()
+	if !strings.Contains(out, "Creating sandbox 'x'") || !strings.Contains(out, "step one") {
+		t.Fatalf("plain task lost lines:\n%s", out)
+	}
+}

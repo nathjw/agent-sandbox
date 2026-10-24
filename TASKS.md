@@ -26,10 +26,23 @@ from the file.
       into `asb resize` (uneven byte counts fall back to raw bytes).
 - [x] Secret names only — never values; the merge is the same
       global-overlaid-by-sandbox view `secret list` shows.
+- [x] **Sectioned layout on a color tty** (lipgloss v2): a title strip with the
+      record status, then IDENTITY / NETWORK (with a ROLE|VM|ADDRESS|STATE
+      table) / STORAGE / SECURITY / WORKSPACES / GATEWAY SERVICES blocks.
+      Power states are color-coded — Running green, Unknown amber (the runtime
+      could not answer), Stopped/Saved/Paused dim (a quiesced sandbox is normal),
+      anything else red. Pipes and `NO_COLOR` keep the flat key/value layout
+      byte-stable.
+- [x] **Spinner while the VM snapshot loads**: `Console.TaskQuiet` runs the
+      same bubbletea mini-TUI (MiniDot spinner + rolling status lines) without
+      the plain-mode status chatter, so `asb show | less` and
+      `asb show --json | jq` stay pure payload while a tty gets the animation.
+      `--debug` still echoes the full step history (its contract).
 - [x] Tests: view assembly from a full record, the no-VMs (ProvisioningFailed)
       degrade path, effective-secret labels (global + sandbox + global-only),
-      `sizeText` round-trip cases, JSON shape, text render, unknown-id exit 1,
-      and the gate-free + arg-count assertions.
+      `sizeText` round-trip cases, JSON shape, both renderers (styled sections
+      + byte-stable plain), `stateStyle` mapping, unknown-id exit 1, gate-free +
+      arg-count assertions, and the TaskQuiet plain/debug contracts.
 - [x] Docs: README command table, spec §17 tree + gating note.
 
 ## 2026-10-23 — diag collector skipped its boot capture (start-condition latched on an unmounted /data)
