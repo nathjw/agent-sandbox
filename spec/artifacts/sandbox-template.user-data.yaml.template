@@ -128,6 +128,17 @@ write_files:
       # (/usr/share/dotnet, symlinked to /usr/local/bin/dotnet). Both are genuine constants.
       export DOTNET_ROOT=/usr/share/dotnet
       export PATH="$PATH:/home/agent/.dotnet/tools"
+      # Telemetry OFF for every session in the sandbox. The .NET SDK ships telemetry on
+      # by default and posts to dc.services.visualstudio.com (Azure Monitor), which the
+      # egress policy never allows: every `dotnet build` then logs a blocked-egress line
+      # at the gateway and pays a connect timeout. Opting out is the fix, NOT widening the
+      # allowlist — telemetry endpoints must stay unlistable, same as DoH/DoT.
+      # DOTNET_NOLOGO also suppresses the first-run telemetry notice on stderr.
+      # POWERSHELL_TELEMETRY_OPTOUT covers pwsh (installed as a dotnet global tool), which
+      # reports to the same Application Insights endpoint.
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1
+      export DOTNET_NOLOGO=1
+      export POWERSHELL_TELEMETRY_OPTOUT=1
       # Go + Rust toolchains (installed in runcmd to /usr/local): /usr/local/bin
       # already carries the go/gofmt + cargo/rustc/rustup shims, but the
       # build-caches must live under the AGENT's home so workspaces stay
@@ -173,14 +184,21 @@ write_files:
   # is pam_env's own, NOT shell — `VAR DEFAULT=value`, no `export`, no expansion. DEFAULT
   # rather than OVERRIDE so a value already set in the caller's environment still wins.
   #
-  # Only the two CA hints live here. PATH can't (pam_env cannot expand $PATH), and the
-  # token placeholders / DOTNET_ROOT / SQL_* vars stay login-shell-only — no established
-  # non-interactive consumer, so widening them is a separate call.
+  # The CA hints and the telemetry suppressions live here. PATH can't (pam_env cannot
+  # expand $PATH), and the token placeholders / DOTNET_ROOT / SQL_* vars stay
+  # login-shell-only — no established non-interactive consumer, so widening them is a
+  # separate call. The telemetry trio is the exception: its purpose is suppression, not
+  # a value a consumer reads, and `sshd` runs a bare `ssh asb-xyz dotnet build` via
+  # `$SHELL -c` (NON-login), which never sources /etc/profile.d — so without the pam_env
+  # copy that shape alone would still post to dc.services.visualstudio.com.
   - path: /etc/security/pam_env.conf
     append: true
     content: |
       NODE_EXTRA_CA_CERTS DEFAULT=/usr/local/share/ca-certificates/asb-ca.crt
       UV_SYSTEM_CERTS DEFAULT=1
+      DOTNET_CLI_TELEMETRY_OPTOUT DEFAULT=1
+      DOTNET_NOLOGO DEFAULT=1
+      POWERSHELL_TELEMETRY_OPTOUT DEFAULT=1
   # Samba config baked into the template (and therefore every clone). The [data] share
   # exports the persistent workspace disk (/data) read-write to the `agent` user only;
   # guest access is off and a password is required (set per-sandbox by `vm mount` via
@@ -393,8 +411,12 @@ runcmd:
   - "bash -c 'set -o pipefail; curl -fsSL https://deb.nodesource.com/setup_22.x | bash -'"
   - 'DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs'
 
-  # .NET SDK 10.0 — official dotnet-install.sh.
-  - "bash -c 'set -o pipefail; curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --install-dir /usr/share/dotnet'"
+  # .NET SDK 10.0 — official dotnet-install.sh. The installer sends its own
+  # one-shot telemetry entry on success (same dc.services.visualstudio.com sink
+  # the CLI uses), so the opt-out rides the install command itself — asb-env.sh
+  # exists by this point, but the install is a root runcmd (no login shell) and
+  # would otherwise be the one telemetry-sending step left in the bake.
+  - "bash -c 'set -o pipefail; curl -fsSL https://dot.net/v1/dotnet-install.sh | DOTNET_CLI_TELEMETRY_OPTOUT=1 bash -s -- --channel 10.0 --install-dir /usr/share/dotnet'"
   - 'ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet'
 
   # Grpc.Tools arm64 protoc workaround. Grpc.Tools bundles a broken protoc for
