@@ -142,7 +142,7 @@ func stripIncludedArtifact(t *testing.T, root fs.FS, tpl, rendered, path string)
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "9157e2b14a76fa865ba1dc7463d905dfcf06b05a6c399d58b2eca38f24bd68ac",
+		state.ImageKeySandbox: "31129003c29624aa90287a04edb0c7c0b77b6dc03def22fb30ec373b60197f49",
 		state.ImageKeyGateway: "31338410019c44b64e7c5396a88ed224781ff317e743dca9ae544d6f7cf9e9c0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
@@ -178,7 +178,7 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "27f065fb64db64800614783309ec55a8fe669151552df743c1c281529af280b4",
+		state.ImageKeySandbox: "1ef94a31b68a066825ffd57bb24af1928aef40ddc7c032d3e71891f02a7bcca8",
 		state.ImageKeyGateway: "e99fc14eb86a892839d5b991c360560965820efbb14fff927dbaed4f8353adf0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")

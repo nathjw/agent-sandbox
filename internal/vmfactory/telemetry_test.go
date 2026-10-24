@@ -34,10 +34,12 @@ func TestDotnetTelemetrySuppressedAtEveryLayer(t *testing.T) {
 			"export DOTNET_CLI_TELEMETRY_OPTOUT=1",
 			"export DOTNET_NOLOGO=1",
 			"export POWERSHELL_TELEMETRY_OPTOUT=1",
+			"export DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
 			// non-login sessions (pam_env syntax: VAR DEFAULT=value, no export)
 			"DOTNET_CLI_TELEMETRY_OPTOUT DEFAULT=1",
 			"DOTNET_NOLOGO DEFAULT=1",
 			"POWERSHELL_TELEMETRY_OPTOUT DEFAULT=1",
+			"DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE DEFAULT=1",
 			// the installer's own entry, on the install command line
 			"DOTNET_CLI_TELEMETRY_OPTOUT=1 bash -s --",
 		} {

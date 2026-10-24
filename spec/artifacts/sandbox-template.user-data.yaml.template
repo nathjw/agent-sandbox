@@ -139,6 +139,12 @@ write_files:
       export DOTNET_CLI_TELEMETRY_OPTOUT=1
       export DOTNET_NOLOGO=1
       export POWERSHELL_TELEMETRY_OPTOUT=1
+      # Same class of noise, different sink: on build/pack/publish/restore/run/test the
+      # SDK fires a BACKGROUND download of workload advertising manifests (dotnetcli.blob.
+      # core.windows.net, also not allowlisted) — at most once a day, silently swallowed
+      # when the command ends first, but it still costs a blocked connect. Disable the
+      # notification fetch; `dotnet workload install` itself still queries manifests.
+      export DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1
       # Go + Rust toolchains (installed in runcmd to /usr/local): /usr/local/bin
       # already carries the go/gofmt + cargo/rustc/rustup shims, but the
       # build-caches must live under the AGENT's home so workspaces stay
@@ -199,6 +205,7 @@ write_files:
       DOTNET_CLI_TELEMETRY_OPTOUT DEFAULT=1
       DOTNET_NOLOGO DEFAULT=1
       POWERSHELL_TELEMETRY_OPTOUT DEFAULT=1
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE DEFAULT=1
   # Samba config baked into the template (and therefore every clone). The [data] share
   # exports the persistent workspace disk (/data) read-write to the `agent` user only;
   # guest access is off and a password is required (set per-sandbox by `vm mount` via
