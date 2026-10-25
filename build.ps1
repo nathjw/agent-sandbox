@@ -15,6 +15,11 @@ $short = ""
 try { $short = (git rev-parse --short HEAD) 2>$null } catch {}
 if ($short) {
     $version = "0.0.0-dev+$short"
+    # Uncommitted (or untracked) sources compile into the binary, so the
+    # commit alone would overstate what is running.
+    try {
+        if (git status --porcelain 2>$null) { $version += "-dirty" }
+    } catch {}
 } else {
     Write-Warning "no git commit available - stamping $version"
 }

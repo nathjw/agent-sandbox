@@ -17,6 +17,11 @@ command -v go >/dev/null 2>&1 || die "Go is required; install the version specif
 version="0.0.0-dev"
 if short="$(git rev-parse --short HEAD 2>/dev/null)" && [ -n "$short" ]; then
     version+="+$short"
+    # Uncommitted (or untracked) sources compile into the binary, so the
+    # commit alone would overstate what is running.
+    if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then
+        version+="-dirty"
+    fi
 else
     echo "build.sh: warning: no git commit available — stamping $version" >&2
 fi
