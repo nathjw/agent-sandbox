@@ -125,28 +125,50 @@ const SeededManifest = `{
 }
 `
 
-// opencodeStateLink is the bash helper the opencode run shape defines
-// before linking rootfs dirs into persistent agent-home state. For a
-// (path, target) pair: a real directory at the path is copied into an
-// empty target, or left on the persistent side alone when the target
-// already has content (no merge — and no silent clobber either way); the
-// original is then ALWAYS moved to a timestamped $ocst/rootfs-backup-*
-// dir, never removed — the copy runs silent under 2>/dev/null, so a
-// failed copy must leave the original recoverable, and ln cannot replace
-// a real directory. A symlink or absent path passes through untouched to
-// the trailing ln -sfnT (replace / create). $ocst must be set by the
-// caller; the run shape sets it first. A const so tests can source it
-// verbatim.
-const opencodeStateLink = `oclink() { p="$1"; t="$2"; if [ -d "$p" ] && [ ! -L "$p" ]; then if [ -z "$(ls -A "$t" 2>/dev/null)" ]; then cp -a "$p/." "$t/" 2>/dev/null; fi; mv "$p" "$ocst/rootfs-backup-$(date +%s)-$(basename "$t")" 2>/dev/null; fi; ln -sfnT "$t" "$p"; }`
+// opencodeXDGHelper scopes opencode's four XDG bases to ONE command. opencode
+// resolves <base>/opencode for each, so config, data (the session DB), state
+// (the background-service record) and cache all live under this workspace's
+// agent home on /data. The assignment is a command prefix — never exported
+// into the agent's shell — so tooling the agent runs keeps its own dirs.
+const opencodeXDGHelper = `ocxdg() { XDG_CONFIG_HOME="$ocst/config" XDG_DATA_HOME="$ocst/data" XDG_STATE_HOME="$ocst/state" XDG_CACHE_HOME="$ocst/cache" "$@"; }`
 
-// opencodeRunShape is the opencode run line, composed from consts so the
-// helper stays testable on its own: persistent state dirs under the
-// workspace agent home, the oclink helper, the three links (config, data,
-// state — ~/.cache/opencode is deliberately left on the rootfs: caches are
-// regenerable and persisting them would bloat the workspace), then the
-// seed copies - which write through the fresh links into persistent
-// storage - and the exec. Single-line, like the other seeded run shapes.
-const opencodeRunShape = "ocst=\"{agentHome}/opencode-state\"; mkdir -p \"$ocst/config\" \"$ocst/data\" \"$ocst/state\" \"$HOME/.config\" \"$HOME/.local/share\" \"$HOME/.local/state\"; " + opencodeStateLink + "; oclink \"$HOME/.config/opencode\" \"$ocst/config\"; oclink \"$HOME/.local/share/opencode\" \"$ocst/data\"; oclink \"$HOME/.local/state/opencode\" \"$ocst/state\"; cp -f {agentHome}/opencode.json ~/.config/opencode/opencode.json 2>/dev/null; cp -f {agentHome}/cli.json ~/.config/opencode/cli.json 2>/dev/null; mkdir -p ~/.config/opencode/plugins; cp -rf {agentHome}/plugins/. ~/.config/opencode/plugins/ 2>/dev/null; opencode {args}"
+// opencodeMigrateHelper moves a pre-XDG layout (files directly under
+// <kind>/) into <kind>/opencode/. Idempotent: the opencode/ subdir itself is
+// skipped, and a name already present in the new location is left alone (an
+// interrupted migration never loses the copy that landed).
+const opencodeMigrateHelper = `ocmig() { d="$ocst/$1"; t="$d/opencode"; for f in "$d"/*; do [ -e "$f" ] || continue; [ "$f" = "$t" ] && continue; [ -e "$t/$(basename "$f")" ] && continue; mv -f "$f" "$t/" 2>/dev/null; done; }`
+
+// opencodePortHelper picks this workspace's managed-service port. opencode v2
+// hardcodes ONE background-service port (49374) for the whole user, so two
+// workspaces' services cannot both bind it: the loser dies with "Managed
+// service port ... already in use" and the surviving TUI is left pointing at a
+// dead server. A per-workspace port removes the collision. A live service
+// recorded for THIS workspace keeps its port (never move a running server);
+// otherwise the first free port at or above the derived base wins (bounded
+// scan, so a foreign listener shifts us instead of failing the launch).
+const opencodePortHelper = `ocport() { p="$1"; if [ -f "$ocst/state/opencode/service.json" ]; then pid=$(grep -o '"pid"[[:space:]]*:[[:space:]]*[0-9]*' "$ocst/state/opencode/service.json" | grep -o '[0-9]*$' | head -1); if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then printf '%s\n' "$p"; return; fi; fi; i=0; while [ "$i" -lt 100 ]; do q=$((p + i)); if ! ss -ltnH "sport = :$q" 2>/dev/null | grep -q .; then printf '%s\n' "$q"; return; fi; i=$((i + 1)); done; printf '%s\n' "$p"; }`
+
+// opencodeRunShape is the opencode run line, composed from consts so each
+// helper stays testable on its own. Per-workspace isolation comes from the
+// XDG bases (no ~/.config/opencode symlink anywhere: a shared $HOME path was
+// the concurrency bug — whichever workspace launched last re-pointed the link
+// out from under every running session), the migration of the pre-XDG layout,
+// the seed copies into the XDG config dir, the per-workspace service port, and
+// a graceful service stop on exit (a SIGKILL leaves the SQLite WAL
+// un-checkpointed, and a hard VM teardown would then lose the session).
+// Single-line, like the other seeded run shapes.
+const opencodeRunShape = `ocst="{agentHome}/opencode-state"; ` + opencodeXDGHelper +
+	`; mkdir -p "$ocst/config/opencode" "$ocst/data/opencode" "$ocst/state/opencode" "$ocst/cache/opencode"; ` +
+	opencodeMigrateHelper + `; ocmig config; ocmig data; ocmig state; ocmig cache; ` +
+	`cp -f {agentHome}/opencode.json {agentHome}/cli.json {agentHome}/AGENTS.md "$ocst/config/opencode/" 2>/dev/null; ` +
+	`mkdir -p "$ocst/config/opencode/plugins"; cp -rf {agentHome}/plugins/. "$ocst/config/opencode/plugins/" 2>/dev/null; ` +
+	opencodePortHelper + `; ` +
+	`h=$(printf '%s' "$ocst" | cksum 2>/dev/null | cut -d' ' -f1); case "$h" in ''|*[!0-9]*) h=0;; esac; ` +
+	`want=$(ocport $((20000 + h % 10000))); ` +
+	`cur=$(grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' "$ocst/config/opencode/service.json" 2>/dev/null | grep -o '[0-9]*$' | head -1); ` +
+	`[ "$cur" = "$want" ] || ocxdg opencode service set port "$want" >/dev/null 2>&1; ` +
+	`ocxdg opencode {args}; rc=$?; ` +
+	`ocxdg opencode service stop >/dev/null 2>&1; exit $rc`
 
 // opencodeManifest is the EXACT opencode agent.json content: the run shape
 // is composed from consts and quoted here — it carries shell double quotes
@@ -167,18 +189,16 @@ var opencodeManifest = `{
 // sandbox agent user must not need sudo to install its agents).
 //
 // opencode persists its state into {agentHome}/opencode-state on the
-// workspace disk: the run shape links ~/.config/opencode,
-// ~/.local/share/opencode, and ~/.local/state/opencode into it, so config,
-// data, and state survive sandbox recreation (opencode-state/ lives under
-// the per-agent home on the workspace disk, which the delete→new recreate
-// keeps). The seed-file copies run AFTER the links and so write into
-// persistent storage. ~/.cache/opencode is deliberately not linked: caches are
-// regenerable and persisting them would bloat the workspace. When a real
-// rootfs directory stands where a link must go, its contents are copied
-// into the persistent target and the original is moved to a timestamped
-// rootfs-backup-* dir — never removed, because the copy is silent under
-// 2>/dev/null and a failed copy must leave the original recoverable (see
-// opencodeStateLink).
+// workspace disk: the run shape points opencode's four XDG bases at
+// <state>/config, <state>/data, <state>/state, and <state>/cache (opencode
+// appends /opencode to each), so config, the session DB, the background
+// service record, and caches survive sandbox recreation (opencode-state/ lives
+// under the per-agent home on the workspace disk, which the delete→new
+// recreate keeps). Nothing is linked through $HOME: every workspace's session
+// is fully independent, which is what lets several workspaces run opencode at
+// once (opencode's single fixed background-service port is also moved
+// per-workspace — see opencodePortHelper). A pre-XDG layout is migrated in
+// place on first launch (opencodeMigrateHelper).
 var SeededManifests = map[string]string{
 	"claude": SeededManifest,
 	"codex": `{

@@ -3,6 +3,7 @@ package agents
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,7 +123,7 @@ func TestSeededManifestExact(t *testing.T) {
 	}
 }
 
-func TestOpencodeRunShapeStateLinking(t *testing.T) {
+func TestOpencodeRunShapeIsolation(t *testing.T) {
 	raw, ok := SeedAgent("opencode")
 	if !ok {
 		t.Fatal("opencode not seeded")
@@ -137,36 +138,49 @@ func TestOpencodeRunShapeStateLinking(t *testing.T) {
 	run := m.Run
 	for _, want := range []string{
 		`ocst="{agentHome}/opencode-state"`, // state root on the workspace disk
-		"oclink() {",                        // the helper, defined inline
-		`oclink "$HOME/.config/opencode" "$ocst/config"`,
-		`oclink "$HOME/.local/share/opencode" "$ocst/data"`,
-		`oclink "$HOME/.local/state/opencode" "$ocst/state"`,
-		"rootfs-backup-",                // backup-not-destroy discipline
-		`mv "$p" "$ocst/rootfs-backup-`, // move aside, never rm
-		`cp -f {agentHome}/opencode.json ~/.config/opencode/opencode.json 2>/dev/null`,
-		`cp -f {agentHome}/cli.json ~/.config/opencode/cli.json 2>/dev/null`,
-		`cp -rf {agentHome}/plugins/. ~/.config/opencode/plugins/ 2>/dev/null`,
+		// the four XDG bases, scoped to the command
+		`XDG_CONFIG_HOME="$ocst/config"`, `XDG_DATA_HOME="$ocst/data"`,
+		`XDG_STATE_HOME="$ocst/state"`, `XDG_CACHE_HOME="$ocst/cache"`,
+		// one dir per base, matching opencode's <base>/opencode convention
+		`"$ocst/config/opencode"`, `"$ocst/data/opencode"`,
+		`"$ocst/state/opencode"`, `"$ocst/cache/opencode"`,
+		// pre-XDG layout migration, called for every base
+		"ocmig() {", "ocmig config; ocmig data; ocmig state; ocmig cache;",
+		// seeds land in the XDG config dir
+		`cp -f {agentHome}/opencode.json {agentHome}/cli.json {agentHome}/AGENTS.md "$ocst/config/opencode/"`,
+		`cp -rf {agentHome}/plugins/. "$ocst/config/opencode/plugins/"`,
+		// per-workspace background-service port + graceful stop
+		"ocport() {", "service set port", "service stop",
 	} {
 		if !strings.Contains(run, want) {
 			t.Errorf("opencode run shape missing %q:\n%s", want, run)
 		}
 	}
-	if strings.Contains(run, "cache") {
-		t.Errorf("opencode run shape must not touch ~/.cache (regenerable):\n%s", run)
+	// THE regression guard: a shared $HOME path is what let one workspace's
+	// launch re-point another workspace's running session at a different
+	// state dir (and what collided on opencode's single service port).
+	if strings.Contains(run, "$HOME") || strings.Contains(run, "~/.config") {
+		t.Errorf("opencode run shape must not touch $HOME (shared across workspaces):\n%s", run)
 	}
-	// the helper must precede its first use, and the seed copies must come
-	// after the links - they write through them into persistent storage
-	helper := strings.Index(run, "oclink() {")
-	firstCall := strings.Index(run, `oclink "$HOME`)
+	if strings.Contains(run, "oclink") || strings.Contains(run, "ln -s") {
+		t.Errorf("opencode run shape must not symlink shared paths:\n%s", run)
+	}
+	// ordering: helpers precede use, the exec precedes the stop, and the
+	// stop is the LAST action (the WAL checkpoint must run after the TUI)
+	helper := strings.Index(run, "ocmig() {")
+	firstMig := strings.Index(run, "ocmig config")
 	seeds := strings.Index(run, `cp -f {agentHome}/opencode.json`)
-	if helper < 0 || firstCall < 0 || seeds < 0 || helper > firstCall || firstCall > seeds {
-		t.Errorf("opencode run shape ordering broken (helper=%d firstCall=%d seeds=%d):\n%s",
-			helper, firstCall, seeds, run)
+	exec := strings.Index(run, "ocxdg opencode {args}")
+	stop := strings.Index(run, "ocxdg opencode service stop")
+	if helper < 0 || firstMig < 0 || seeds < 0 || exec < 0 || stop < 0 ||
+		helper > firstMig || firstMig > seeds || seeds > exec || exec > stop {
+		t.Errorf("opencode run shape ordering broken (helper=%d firstMig=%d seeds=%d exec=%d stop=%d):\n%s",
+			helper, firstMig, seeds, exec, stop, run)
 	}
-	if !strings.HasSuffix(run, "opencode {args}") {
-		t.Errorf("opencode run shape must end with the exec token, got:\n%s", run)
+	if !strings.HasSuffix(run, "exit $rc") {
+		t.Errorf("opencode run shape must end by propagating the agent's exit code, got:\n%s", run)
 	}
-	// the manifest must stay parseable with the helper spliced in: the run
+	// the manifest must stay parseable with the helpers spliced in: the run
 	// shape carries shell double quotes, JSON-escaped in the seed
 	var back Manifest
 	if err := json.Unmarshal([]byte(raw), &back); err != nil || back.Run != opencodeRunShape {
@@ -203,28 +217,20 @@ func wslPath(p string) string {
 	return "/mnt/" + strings.ToLower(vol[:1]) + p[len(vol):]
 }
 
-// TestOpencodeStateLinkBash exercises opencodeStateLink verbatim under a
-// real bash (the bug class this helper guards against shipped in the wild
-// in a hand-rolled manifest: cp into the target without moving the real
-// dir aside, so ln could not replace it and run-1 state was stranded).
-// Skips when no usable bash is found or when the host cannot create
-// symlinks at all (git-bash falls back to emulated links via
-// winsymlinks:native, which still pass [ -L ] and readlink).
-func TestOpencodeStateLinkBash(t *testing.T) {
-	bash := findBash()
+// bashHost resolves a usable bash for the behavioral helper tests plus the
+// path spelling that bash needs (WSL translates /tmp/... to /mnt/c/...).
+// "" bash = skip; ok=false = skip with the probe verdict.
+func bashHost(t *testing.T) (bash, flavor string, ok bool) {
+	t.Helper()
+	bash = findBash()
 	if bash == "" {
 		t.Skip("no bash on PATH or in the standard git-bash locations")
 	}
-	// One probe, three answers: the bash flavor, whether the toolbox
-	// commands exist, and whether a symlink created by ln -sfnT to an
-	// existing target is [ -L ]-true and readable through. /usr/bin is
-	// pinned first — a native Windows coreutils on PATH shadows MSYS's ln.
-	probe := `export PATH=/usr/bin:/bin:$PATH; export MSYS=winsymlinks:native
-u=$(uname -s 2>/dev/null); d=$(mktemp -d) || { echo "PROBE no"; exit 0; }
-mkdir -p "$d/t"; echo x > "$d/t/f"
-ln -sfnT "$d/t" "$d/l" 2>/dev/null
-if [ -L "$d/l" ] && [ "$(cat "$d/l/f")" = x ]; then s=ok; else s=no; fi
-rm -rf "$d"; echo "$u $s"`
+	probe := `export PATH=/usr/bin:/bin:$PATH
+d=$(mktemp -d) || { echo "PROBE no"; exit 0; }
+mkdir -p "$d/t" && echo x > "$d/t/f"
+if [ "$(cat "$d/t/f")" = x ] && command -v cksum >/dev/null 2>&1; then s=ok; else s=no; fi
+rm -rf "$d"; echo "$(uname -s 2>/dev/null) $s"`
 	out, err := exec.Command(bash, "-c", probe).Output()
 	probeOut := strings.TrimSpace(string(out))
 	if err != nil {
@@ -232,64 +238,97 @@ rm -rf "$d"; echo "$u $s"`
 	}
 	fields := strings.Fields(probeOut)
 	if len(fields) < 2 || fields[len(fields)-1] != "ok" {
-		t.Skipf("host bash cannot create working symlinks (probe: %s)", probeOut)
+		t.Skipf("host bash lacks the helper prerequisites (probe: %s)", probeOut)
 	}
-	flavor := fields[0]
+	return bash, fields[0], true
+}
 
-	// Each case gets its own sandbox: fake $HOME, persistent state root,
-	// and the helper sourced verbatim from the const. OC_CASE picks the
-	// body; assertions run in-bash so symlink checks are judged by the
-	// same layer that created the links.
+// bashRoot translates a t.TempDir path into the spelling the resolved bash
+// flavor understands ("" = cannot).
+func bashRoot(t *testing.T, flavor, root string) string {
+	t.Helper()
+	root = filepath.ToSlash(root)
+	if runtime.GOOS != "windows" {
+		return root
+	}
+	switch {
+	case strings.Contains(flavor, "MINGW"),
+		strings.Contains(flavor, "MSYS"),
+		strings.Contains(flavor, "CYGWIN"):
+		return root // drive-letter paths are valid MSYS paths as-is
+	case strings.HasPrefix(flavor, "Linux"): // WSL bash
+		if p := wslPath(root); p != "" {
+			return p
+		}
+		t.Skipf("cannot translate temp dir for WSL bash (flavor %s)", flavor)
+	}
+	t.Skipf("unrecognized bash flavor: %s", flavor)
+	return ""
+}
+
+// runBashScript feeds one script to bash on stdin (env vars ride OC_*).
+func runBashScript(t *testing.T, bash string, env []string, script string) {
+	t.Helper()
+	var stderr bytes.Buffer
+	cmd := exec.Command(bash, "-s")
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdin = strings.NewReader(script)
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("script failed: %v\nstderr:\n%s", err, stderr.String())
+	}
+}
+
+// TestOpencodeMigrateBash exercises opencodeMigrateHelper verbatim under a real
+// bash: the pre-XDG layout (files directly under <kind>/) must land in
+// <kind>/opencode/, idempotently, without clobbering a name that already
+// arrived in the new location.
+func TestOpencodeMigrateBash(t *testing.T) {
+	bash, flavor, _ := bashHost(t)
+
+	// one fresh root per case: the cases assert on an EMPTY new layout, so a
+	// shared root would leak the previous case's files into the next
 	script := func(root string) string {
-		return `export PATH=/usr/bin:/bin:$PATH; export MSYS=winsymlinks:native
+		return `export PATH=/usr/bin:/bin:$PATH
 set -u
 fail() { echo "FAIL[$OC_CASE]: $2" >&2; exit 1; }
 root=` + strconv.Quote(root) + `
-export HOME="$root/home"
 ocst="$root/state"
-` + opencodeStateLink + `
-# The run shape mkdirs the persistent roots and the $HOME parents before
-# oclink; mirror that exactly. MSYS emulates links with the target stored
-# in POSIX form, so readlink may spell the target normalized - accept both
-# spellings via linktarget (a no-op where cygpath is absent).
-mkdir -p "$ocst/config" "$ocst/data" "$ocst/state" "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" || fail setup mkdir
-linktarget() { cygpath -u "$1" 2>/dev/null || echo "$1"; }
+` + opencodeMigrateHelper + `
+mkdir -p "$ocst/config/opencode" "$ocst/data/opencode" "$ocst/state/opencode" "$ocst/cache/opencode" || fail setup mkdir
 case "$OC_CASE" in
 migrate)
-	mkdir -p "$HOME/.config/opencode"; echo tok > "$HOME/.config/opencode/auth.json"
-	oclink "$HOME/.config/opencode" "$ocst/config" || fail migrate oclink
-	[ "$(cat "$ocst/config/auth.json")" = tok ] || fail migrate "contents not migrated to target"
-	[ -L "$HOME/.config/opencode" ] || fail migrate "original path is not a symlink after migration"
-	[ "$(cat "$HOME/.config/opencode/auth.json")" = tok ] || fail migrate "symlink does not resolve into the persistent target"
-	[ "$(readlink "$HOME/.config/opencode")" = "$(linktarget "$ocst/config")" ] || fail migrate "symlink does not point at the target"
-	n=$(ls -d "$ocst"/rootfs-backup-* 2>/dev/null | wc -l); [ "$n" -eq 1 ] || fail migrate "expected 1 rootfs-backup-*, got $n"
-	[ -f "$ocst"/rootfs-backup-*/auth.json ] || fail migrate "original contents not preserved in the backup"
-	[ "$(cat "$ocst"/rootfs-backup-*/auth.json)" = tok ] || fail migrate "backup contents corrupted"
+	echo cfg > "$ocst/config/opencode.json"
+	echo db > "$ocst/data/opencode.db"
+	echo st > "$ocst/state/model.json"
+	mkdir -p "$ocst/data/log"; echo lg > "$ocst/data/log/opencode.log"
+	ocmig config; ocmig data; ocmig state; ocmig cache || fail migrate helper
+	[ "$(cat "$ocst/config/opencode/opencode.json")" = cfg ] || fail migrate "config file not migrated"
+	[ "$(cat "$ocst/data/opencode/opencode.db")" = db ] || fail migrate "db not migrated"
+	[ "$(cat "$ocst/data/opencode/log/opencode.log")" = lg ] || fail migrate "data subdir not migrated"
+	[ "$(cat "$ocst/state/opencode/model.json")" = st ] || fail migrate "state file not migrated"
+	[ ! -e "$ocst/config/opencode.json" ] || fail migrate "legacy config left behind"
+	[ -d "$ocst/config/opencode" ] || fail migrate "new config dir gone"
 	;;
 repeat)
-	echo tok > "$ocst/config/auth.json"
-	ln -sfnT "$ocst/config" "$HOME/.config/opencode" || fail repeat "setup ln"
-	oclink "$HOME/.config/opencode" "$ocst/config" || fail repeat "first oclink"
-	oclink "$HOME/.config/opencode" "$ocst/config" || fail repeat "second oclink"
-	[ -L "$HOME/.config/opencode" ] || fail repeat "symlink not intact after repeat"
-	[ "$(readlink "$HOME/.config/opencode")" = "$(linktarget "$ocst/config")" ] || fail repeat "symlink retargeted"
-	n=$(ls -d "$ocst"/rootfs-backup-* 2>/dev/null | wc -l); [ "$n" -eq 0 ] || fail repeat "repeat run created $n backup(s)"
-	[ "$(cat "$ocst/config/auth.json")" = tok ] || fail repeat "target contents disturbed"
+	echo cfg > "$ocst/config/opencode.json"
+	ocmig config; ocmig config; ocmig config || fail repeat helper
+	[ "$(cat "$ocst/config/opencode/opencode.json")" = cfg ] || fail repeat "contents lost"
+	[ ! -e "$ocst/config/opencode.json" ] || fail repeat "legacy file re-appeared"
+	[ "$(ls "$ocst/config/opencode/opencode.json" | wc -l)" = 1 ] || fail repeat "duplicate copy"
 	;;
-nonempty)
-	mkdir -p "$HOME/.config/opencode"; echo stale > "$HOME/.config/opencode/auth.json"
-	echo fresh > "$ocst/config/seed.json"
-	oclink "$HOME/.config/opencode" "$ocst/config" || fail nonempty oclink
-	[ "$(cat "$ocst/config/seed.json")" = fresh ] || fail nonempty "target contents disturbed"
-	[ ! -e "$ocst/config/auth.json" ] || fail nonempty "real dir was merged into the non-empty target"
-	[ -L "$HOME/.config/opencode" ] || fail nonempty "symlink missing after oclink"
-	[ -f "$ocst"/rootfs-backup-*/auth.json ] || fail nonempty "original not preserved in a backup"
+conflict)
+	echo legacy > "$ocst/config/opencode.json"
+	echo new > "$ocst/config/opencode/opencode.json"
+	ocmig config || fail conflict helper
+	[ "$(cat "$ocst/config/opencode/opencode.json")" = new ] || fail conflict "new copy clobbered"
+	[ "$(cat "$ocst/config/opencode.json")" = legacy ] || fail conflict "legacy file removed on conflict"
 	;;
-absent)
-	[ ! -e "$HOME/.config/opencode" ] || fail absent "setup: path already exists"
-	oclink "$HOME/.config/opencode" "$ocst/config" || fail absent oclink
-	[ -L "$HOME/.config/opencode" ] || fail absent "symlink not created for absent path"
-	n=$(ls -d "$ocst"/rootfs-backup-* 2>/dev/null | wc -l); [ "$n" -eq 0 ] || fail absent "backup created for absent path"
+fresh)
+	echo new > "$ocst/config/opencode/opencode.json"
+	ocmig config || fail fresh helper
+	[ "$(cat "$ocst/config/opencode/opencode.json")" = new ] || fail fresh "fresh layout disturbed"
+	[ "$(ls -A "$ocst/config" | wc -l)" = 1 ] || fail fresh "fresh layout gained entries"
 	;;
 *)
 	fail setup "unknown OC_CASE: $OC_CASE"
@@ -297,32 +336,63 @@ absent)
 esac`
 	}
 
-	for _, tc := range []string{"migrate", "repeat", "nonempty", "absent"} {
+	for _, tc := range []string{"migrate", "repeat", "conflict", "fresh"} {
 		t.Run(tc, func(t *testing.T) {
-			root := filepath.ToSlash(t.TempDir())
-			if runtime.GOOS == "windows" {
-				switch {
-				case strings.Contains(flavor, "MINGW"),
-					strings.Contains(flavor, "MSYS"),
-					strings.Contains(flavor, "CYGWIN"):
-					// drive-letter paths are valid MSYS paths as-is
-				case strings.HasPrefix(flavor, "Linux"): // WSL bash
-					root = wslPath(root)
-					if root == "" {
-						t.Skipf("cannot translate temp dir for WSL bash (flavor %s)", flavor)
-					}
-				default:
-					t.Skipf("unrecognized bash flavor: %s", flavor)
-				}
-			}
-			var stderr bytes.Buffer
-			cmd := exec.Command(bash, "-s")
-			cmd.Env = append(os.Environ(), "OC_CASE="+tc)
-			cmd.Stdin = strings.NewReader(script(root))
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("case %s failed: %v\nstderr:\n%s", tc, err, stderr.String())
-			}
+			runBashScript(t, bash, []string{"OC_CASE=" + tc}, script(bashRoot(t, flavor, t.TempDir())))
+		})
+	}
+}
+
+// TestOpencodePortBash exercises opencodePortHelper verbatim: the derived port
+// is kept when free, shifted when a foreign listener holds it, and NEVER moved
+// while this workspace's own service is alive (moving it would stop the server
+// under a running TUI).
+func TestOpencodePortBash(t *testing.T) {
+	bash, flavor, _ := bashHost(t)
+	if _, err := exec.LookPath("ss"); err != nil {
+		t.Skip("ss (iproute2) not available: the port helper's probe cannot be exercised here")
+	}
+	// a live listener stands in for a foreign service
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot bind a probe listener: %v", err)
+	}
+	defer ln.Close()
+	busyPort := ln.Addr().(*net.TCPAddr).Port
+
+	script := func(root string) string {
+		return `export PATH=/usr/bin:/bin:$PATH
+set -u
+fail() { echo "FAIL[$OC_CASE]: $2" >&2; exit 1; }
+root=` + strconv.Quote(root) + `
+ocst="$root/state"
+mkdir -p "$ocst/state/opencode" "$ocst/config/opencode" || fail setup mkdir
+` + opencodePortHelper + `
+case "$OC_CASE" in
+free)
+	p=$(ocport 25000) || fail free helper
+	[ "$p" = 25000 ] || fail free "free base moved: $p"
+	;;
+busy)
+	p=$(ocport "$OC_BUSY") || fail busy helper
+	[ "$p" -gt "$OC_BUSY" ] || fail busy "busy base not shifted: $p (busy $OC_BUSY)"
+	;;
+ours)
+	echo "{\"pid\": $$}" > "$ocst/state/opencode/service.json"
+	p=$(ocport "$OC_BUSY") || fail ours helper
+	[ "$p" = "$OC_BUSY" ] || fail ours "live service port moved: $p (busy $OC_BUSY)"
+	;;
+*)
+	fail setup "unknown OC_CASE: $OC_CASE"
+	;;
+esac`
+	}
+
+	for _, tc := range []string{"free", "busy", "ours"} {
+		t.Run(tc, func(t *testing.T) {
+			runBashScript(t, bash,
+				[]string{"OC_CASE=" + tc, "OC_BUSY=" + strconv.Itoa(busyPort)},
+				script(bashRoot(t, flavor, t.TempDir())))
 		})
 	}
 }

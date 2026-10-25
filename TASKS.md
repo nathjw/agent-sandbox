@@ -2,6 +2,52 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-25 — opencode: per-workspace isolation (concurrent workspaces)
+
+Symptom: opening opencode in a second workspace killed the first workspace's
+session. Two independent shared surfaces under the agent user's `$HOME`:
+
+- The seeded run shape linked `~/.config/opencode`, `~/.local/share/opencode`,
+  `~/.local/state/opencode`, `~/.cache/opencode` into the *current* workspace's
+  `agent-home/.../opencode-state`, so each launch re-pointed those links out
+  from under every running session (visible in the log as
+  `inotify_add_watch on '/home/agent/.config/opencode' failed: Not a directory`,
+  plus the surviving TUI resolving another workspace's DB).
+- opencode v2 hardcodes ONE managed background-service port (49374) per user.
+  The second workspace's `serve --service` died with `Managed service port
+  49374 ... already in use`, leaving that workspace's TUI without a server
+  (live evidence: one service listening, the other pid dead).
+
+- [x] Run shape now exports the four XDG bases (`XDG_CONFIG_HOME`,
+      `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) per opencode
+      process, pointed at `agent-home/opencode/opencode-state/{config,data,
+      state,cache}` (opencode appends `/opencode`). No `$HOME` path is read or
+      written, so workspaces cannot see each other.
+- [x] Per-workspace managed-service port: derived from the state path
+      (`cksum` → 20000-29999, below the ephemeral range), shifted past a
+      foreign listener (`ss -ltnH`), and never moved while this workspace's own
+      service is alive; persisted with `opencode service set port` only when it
+      changes.
+- [x] Graceful `opencode service stop` on exit (kept from the earlier fix: a
+      SIGKILL leaves the SQLite WAL un-checkpointed and a hard VM teardown
+      loses the session).
+- [x] One-time migration of the pre-XDG layout (files directly under
+      `<kind>/`) into `<kind>/opencode/`, idempotent and non-clobbering, so
+      existing sessions survive the upgrade.
+- [x] Cache now persists under `/data` too (opencode's downloaded-version
+      cache no longer re-fetches after `delete` + `new`).
+- [x] Tests: seed-shape invariants (no `$HOME`, no symlinks, helper ordering,
+      exec-before-stop, exit-code propagation), bash behavioral cases for the
+      migration helper (migrate/repeat/conflict/fresh) and the port helper
+      (free/busy/ours with a real bound listener). Verified the REAL rendered
+      shape end to end in a sandbox: two workspaces concurrently, distinct
+      ports, distinct config/DB paths, `--version` still works, no lingering
+      services.
+- [x] Config repo (`agent-sandbox-config`): `agents/opencode` and
+      `agents/octopusopencode` carry the identical shape.
+- [ ] Restart any opencode session started before this change: the first
+      launch migrates its state and the old `$HOME` links become inert.
+
 ## 2026-10-25 — Direct (non-proxy) egress: `directAllow`
 
 The proxy is HTTP/HTTPS only, so SSH (and every other non-HTTP endpoint) was

@@ -233,6 +233,13 @@ state), and the first use of an agent on a workspace provisions it (config
 seed + install + health, stamped — later runs skip straight to launch).
 `asb workspace list` and `asb list --json` show the full agent set.
 
+Homes are per workspace, so agents in different workspaces never share state:
+each `asb run` can be open in its own terminal and they do not interfere (the
+seeded opencode shape points all four XDG bases — config, data, state, cache —
+into the workspace's own home, and gives each workspace its own background
+service port). Everything lands under `/data`, so sessions survive
+`asb delete` + `asb new`.
+
 ## Configuration
 
 Two independent, user-owned concepts — neither has defaults beyond the first-install seeds:
