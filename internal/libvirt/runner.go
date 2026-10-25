@@ -212,3 +212,14 @@ func isNotRunning(err error) bool {
 func isAlreadyActive(err error) bool {
 	return strings.Contains(errText(err), "already active")
 }
+
+// isAlreadyRunning reports the benign `virsh start` failure on a domain that
+// is already up (a concurrent start won the race): the launch is a no-op and
+// the wait that follows still proves the state. The match stays DOMAIN-
+// specific on purpose — a broad "already active" would also match a network
+// failure and swallow a real launch error into the budget again. Every OTHER
+// start failure is the caller's to surface.
+func isAlreadyRunning(err error) bool {
+	t := errText(err)
+	return strings.Contains(t, "already running") || strings.Contains(t, "domain is already active")
+}

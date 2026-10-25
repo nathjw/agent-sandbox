@@ -56,6 +56,9 @@ func (f *fakeProvider) CreateVM(ctx context.Context, spec virt.VMSpec) error {
 func (f *fakeProvider) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	return errors.New("fake: not exercised")
 }
+func (f *fakeProvider) EnsureNetworksActive(ctx context.Context, plan virt.NetworkPlan) error {
+	return errors.New("fake: not exercised")
+}
 func (f *fakeProvider) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	return errors.New("fake: not exercised")
 }

@@ -64,6 +64,9 @@ func (f *fakeBackend) ApplySizing(ctx context.Context, vm string, cpus, memoryBy
 func (f *fakeBackend) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	return errors.New("fake: not exercised by the suite")
 }
+func (f *fakeBackend) EnsureNetworksActive(ctx context.Context, plan virt.NetworkPlan) error {
+	return errors.New("fake: not exercised by the suite")
+}
 func (f *fakeBackend) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPlan) error {
 	return errors.New("fake: not exercised by the suite")
 }

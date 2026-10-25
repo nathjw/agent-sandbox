@@ -941,3 +941,85 @@ func TestScopedVarNaming(t *testing.T) {
 		t.Error("different subcommands must map to different vars")
 	}
 }
+
+// EnsureNetworksActive is the START path's gate: one net-start per plane in
+// shared-first order, an already-active network is the benign no-op, and a
+// missing definition fails loudly instead of being silently skipped.
+func TestEnsureNetworksActive(t *testing.T) {
+	t.Run("all planes started in order", func(t *testing.T) {
+		s := stubService(t)
+		logPath := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", logPath)
+		if err := s.EnsureNetworksActive(context.Background(), testPlan()); err != nil {
+			t.Fatalf("EnsureNetworksActive: %v", err)
+		}
+		lines := readLog(t, logPath)
+		want := []string{" net-start asb-mgmt", " net-start asb-egress", " net-start asb-priv-7"}
+		if len(lines) != len(want) {
+			t.Fatalf("invocations = %v, want %v", lines, want)
+		}
+		for i := range want {
+			if !strings.HasSuffix(lines[i], want[i]) {
+				t.Errorf("invocation[%d] = %q, want suffix %q", i, lines[i], want[i])
+			}
+		}
+	})
+
+	t.Run("already active is benign and does not stop the rest", func(t *testing.T) {
+		s := stubService(t)
+		logPath := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", logPath)
+		t.Setenv("LIBVIRT_TEST_FAIL_NTH", "1")
+		t.Setenv("LIBVIRT_TEST_ERRMSG", "error: network 'asb-mgmt' is already active")
+		if err := s.EnsureNetworksActive(context.Background(), testPlan()); err != nil {
+			t.Fatalf("an already-active network must be a no-op, got %v", err)
+		}
+		if lines := readLog(t, logPath); len(lines) != 3 {
+			t.Errorf("every plane must still be attempted: %v", lines)
+		}
+	})
+
+	t.Run("undefined network fails loudly", func(t *testing.T) {
+		s := stubService(t)
+		logPath := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", logPath)
+		t.Setenv("LIBVIRT_TEST_FAIL_NTH", "3")
+		t.Setenv("LIBVIRT_TEST_ERRMSG", "error: failed to get network 'asb-priv-7'")
+		err := s.EnsureNetworksActive(context.Background(), testPlan())
+		if err == nil || !strings.Contains(err.Error(), "not defined") || !strings.Contains(err.Error(), "asb-priv-7") {
+			t.Fatalf("want a loud not-defined error naming the network, got %v", err)
+		}
+		if lines := readLog(t, logPath); len(lines) != 3 {
+			t.Errorf("the failure must be the LAST attempt (no retries): %v", lines)
+		}
+	})
+
+	t.Run("real start failure surfaces with the plane role", func(t *testing.T) {
+		s := stubService(t)
+		logPath := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", logPath)
+		t.Setenv("LIBVIRT_TEST_FAIL_NTH", "2")
+		t.Setenv("LIBVIRT_TEST_ERRMSG", "error: internal error: bridge virbr3 already exists")
+		err := s.EnsureNetworksActive(context.Background(), testPlan())
+		if err == nil || !strings.Contains(err.Error(), "asb-egress") || !strings.Contains(err.Error(), "egress network") {
+			t.Fatalf("want a loud egress failure, got %v", err)
+		}
+		if lines := readLog(t, logPath); len(lines) != 2 {
+			t.Errorf("fail fast: no further plane may be started: %v", lines)
+		}
+	})
+
+	t.Run("empty plan names are skipped", func(t *testing.T) {
+		s := stubService(t)
+		logPath := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", logPath)
+		if err := s.EnsureNetworksActive(context.Background(), virt.NetworkPlan{PrivateNetwork: "asb-priv-7"}); err != nil {
+			t.Fatalf("EnsureNetworksActive: %v", err)
+		}
+		lines := readLog(t, logPath)
+		if len(lines) != 2 || !strings.HasSuffix(lines[0], " net-start asb-mgmt") ||
+			!strings.HasSuffix(lines[1], " net-start asb-priv-7") {
+			t.Errorf("invocations = %v, want mgmt then private only", lines)
+		}
+	})
+}

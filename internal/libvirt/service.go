@@ -473,14 +473,19 @@ func parseStatusLeases(data []byte) map[string]string {
 	return res
 }
 
-// StartVM starts + bounded-waits Running (300 s). A start
-// failure on a MISSING domain fails fast (no budget burn); any other start
-// failure (already active, transient) falls through to the wait, which
-// either observes running or reports the last observed state — the hyperv
-// script has the same shape (Start-VM then a bounded poll).
+// StartVM starts + bounded-waits Running (300 s). The LAUNCH failure is
+// surfaced immediately: only "already running" (a concurrent start won the
+// race) falls through to the wait. Everything else — a missing domain, a
+// missing binary, a definition virsh refuses — returns the virsh error
+// instead of hiding it behind the budget and a "did not reach running"
+// timeout. The wait still covers a launch that succeeded but whose guest
+// never reaches running.
 func (s *Service) StartVM(ctx context.Context, name string) error {
-	if _, err := s.runner.Run(ctx, "start", name); err != nil && isNotFound(err) {
-		return fmt.Errorf("VM %q not found (virsh start): %s", name, err)
+	if _, err := s.runner.Run(ctx, "start", name); err != nil && !isAlreadyRunning(err) {
+		if isNotFound(err) {
+			return fmt.Errorf("VM %q not found (virsh start): %s", name, err)
+		}
+		return fmt.Errorf("start %s: %w", name, err)
 	}
 	return s.waitVMRunning(ctx, name, s.startBudget)
 }

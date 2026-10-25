@@ -140,8 +140,8 @@ func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
 	return err
 }
 
-// Start implements vm start (unelevated): gateway first, clock push,
-// warnings, drift advisories.
+// Start implements vm start (unelevated): networks active, gateway first,
+// clock push, warnings, drift advisories.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// preflight already opened by the caller (RunInteractive) when it
 	// loaded state; Start only re-opens when invoked standalone (vm start).
@@ -154,6 +154,18 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	}
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
+	}
+	// Networks BEFORE any VM start: the per-sandbox private network is
+	// deliberately not autostarted, so a host reboot leaves it inactive
+	// while its definition survives — attaching a VM to it would fail the
+	// launch. Create activates the stack once; every later start
+	// reactivates it (idempotent, a no-op on a live stack).
+	r.stepTimed("network", "Activating networks ("+st.VMS.VSwitch+")")
+	if err := r.SubStep("start", "network", "networks active (management, egress, private)", func() error {
+		return r.Hyperv.EnsureNetworksActive(ctx, networkPlanForState(st))
+	}); err != nil {
+		r.endStep()
+		return st, err
 	}
 	// (Host NAT reconcile lives in the explicit `asb host natfix` verb: the
 	// reconcile is a host-churn repair, not a per-run step — it would spawn
@@ -352,6 +364,19 @@ func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
 		HostIP:           "192.168.64.1",
 		HostServicePorts: ports,
 		GatewayEgressIP:  network.EgressIP(st.VMS.CIDROctet),
+	}
+}
+
+// networkPlanForState rebuilds the provider-neutral network plan from the
+// persisted state — the same names/IPs the create pipeline ensured. The
+// private plane is the state record's VSwitch (the backend's own naming was
+// rendered into it at create time).
+func networkPlanForState(st *state.State) virt.NetworkPlan {
+	return virt.NetworkPlan{
+		PrivateNetwork: st.VMS.VSwitch,
+		EgressNetwork:  "asb-egress",
+		EgressCIDR:     "192.168.64.0/24",
+		HostIP:         "192.168.64.1",
 	}
 }
 

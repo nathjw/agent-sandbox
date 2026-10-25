@@ -248,3 +248,59 @@ func TestProviderOwnedNames(t *testing.T) {
 		t.Errorf("PrivateNetworkName(sbx1) = %q, want %q", got, want)
 	}
 }
+
+// TestStartVMScriptBody pins the fail-fast shape: the launch runs under
+// ErrorAction Stop so a Start-VM failure aborts instead of falling through
+// to the 300 s poll, and the only tolerated failure is the already-running
+// race (narrowly matched — a broad "already" would swallow real errors).
+func TestStartVMScriptBody(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	bodyPath := capturePath(t, "body")
+	t.Setenv("HYPERV_TEST_BODY", bodyPath)
+
+	s := NewService(NewRunner())
+	if err := s.StartVM(context.Background(), "asb-sbx-x-abc"); err != nil {
+		t.Fatalf("StartVM: %v", err)
+	}
+	raw, rerr := os.ReadFile(bodyPath)
+	if rerr != nil {
+		t.Fatalf("stub did not capture body: %v", rerr)
+	}
+	body := string(raw)
+	for _, want := range []string{
+		"$ErrorActionPreference='Stop'",
+		"Get-VM -Name 'asb-sbx-x-abc'",
+		"Start-VM -Name 'asb-sbx-x-abc'",
+		`-notmatch 'already (in the running state|running)'`,
+		"AddSeconds(300)",
+		"did not reach Running within 300 s",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("StartVM body missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// EnsureNetworksActive is the contract's no-op on Hyper-V: a vSwitch has no
+// activation state, so the gate must not spawn PowerShell at all.
+func TestEnsureNetworksActiveNoSpawn(t *testing.T) {
+	reset := SetRunnerBinaryForTests(stubBinary(t))
+	t.Cleanup(reset)
+	bodyPath := capturePath(t, "body")
+	t.Setenv("HYPERV_TEST_BODY", bodyPath)
+
+	s := NewService(NewRunner())
+	plan := virt.NetworkPlan{
+		PrivateNetwork: "asb-net-sbx",
+		EgressNetwork:  "asb-egress",
+		EgressCIDR:     "192.168.64.0/24",
+		HostIP:         "192.168.64.1",
+	}
+	if err := s.EnsureNetworksActive(context.Background(), plan); err != nil {
+		t.Fatalf("EnsureNetworksActive: %v", err)
+	}
+	if _, err := os.Stat(bodyPath); !os.IsNotExist(err) {
+		t.Errorf("EnsureNetworksActive must not spawn (vSwitches persist): %v", err)
+	}
+}

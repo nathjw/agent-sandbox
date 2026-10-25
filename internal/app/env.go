@@ -317,6 +317,9 @@ func (f failingProvider) CreateVM(context.Context, virt.VMSpec) error { return f
 func (f failingProvider) EnsureNetwork(context.Context, virt.NetworkPlan) error {
 	return f.err
 }
+func (f failingProvider) EnsureNetworksActive(context.Context, virt.NetworkPlan) error {
+	return f.err
+}
 func (f failingProvider) ReconcileHostNetwork(context.Context, virt.NetworkPlan) error {
 	return f.err
 }

@@ -243,6 +243,17 @@ type Provider interface {
 	// EnsureNetwork creates-if-absent the plan's networks + the host-side
 	// NAT stack.
 	EnsureNetwork(ctx context.Context, plan NetworkPlan) error
+	// EnsureNetworksActive activates the plan's networks when the backend
+	// has an active/inactive network state — the start path's gate, run
+	// BEFORE any VM start. libvirt definitions survive a host reboot but
+	// their live state does not, and the per-sandbox private network is
+	// deliberately not autostarted, so a cold start after a reboot must
+	// reactivate them or the launch fails on a dead bridge. CONTRACT:
+	// idempotent (an already-active network is a no-op) and
+	// definition-free (a network that is not DEFINED is an error — create
+	// owns definition). Backends whose networks have no activation state
+	// (Hyper-V vSwitches persist across reboots) return nil.
+	EnsureNetworksActive(ctx context.Context, plan NetworkPlan) error
 	// ReconcileHostNetwork repairs the shared host egress stack after host
 	// churn (static vNIC IP re-assert, colliding NAT removal, prefix
 	// re-bind). A clean no-op on a healthy stack.

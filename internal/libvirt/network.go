@@ -83,6 +83,37 @@ func (s *Service) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) erro
 	return s.ensurePlanNetworks(ctx, plan)
 }
 
+// EnsureNetworksActive starts the plan's networks when they are not already
+// active (virt.Provider contract): one `net-start` per plane, and an
+// already-active network answers "already active" — the benign no-op. This
+// is the start path's gate, so it stays narrow: NO drift repair, no
+// define/autostart legs (EnsureNetwork owns those). A network whose
+// definition is gone fails loudly — definition is create's job.
+// Order: shared planes first (mgmt, egress), then the private network the
+// pair attaches to; empty plan names are skipped.
+func (s *Service) EnsureNetworksActive(ctx context.Context, plan virt.NetworkPlan) error {
+	planes := []struct{ role, name string }{
+		{"management", mgmtNetworkName},
+		{"egress", strings.TrimSpace(plan.EgressNetwork)},
+		{"private", strings.TrimSpace(plan.PrivateNetwork)},
+	}
+	for _, p := range planes {
+		if p.name == "" {
+			continue
+		}
+		if _, err := s.runner.Run(ctx, "net-start", p.name); err != nil {
+			if isAlreadyActive(err) {
+				continue
+			}
+			if isNotFound(err) {
+				return fmt.Errorf("%s network %q is not defined: %w", p.role, p.name, err)
+			}
+			return fmt.Errorf("net-start %s (%s network): %w", p.name, p.role, err)
+		}
+	}
+	return nil
+}
+
 // ReconcileHostNetwork re-asserts the plan's network definitions exist,
 // carry OUR XML, and are started — the drift-repair leg of the hyperv
 // reconcile-host-nat.ps1 port. On libvirt there is NO host vNIC and NO NAT

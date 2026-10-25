@@ -190,10 +190,14 @@ func (s *Service) Probe(ctx context.Context) error {
 	return nil
 }
 
-// StartVM waits Running (300 s).
+// StartVM waits Running (300 s). A LAUNCH failure aborts immediately with
+// the Start-VM error — the poll never runs, so a genuine failure is not
+// hidden behind a five-minute "did not reach Running" timeout. An
+// already-running VM (a concurrent start won the race) is tolerated: the
+// start is a no-op and the poll that follows proves the state.
 func (s *Service) StartVM(ctx context.Context, name string) error {
-	script := fmt.Sprintf("Start-VM -Name %s; $deadline = (Get-Date).AddSeconds(300); while ((Get-VM -Name %s).State -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Running') { throw 'VM did not reach Running within 300 s' }",
-		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
+	script := fmt.Sprintf("$ErrorActionPreference='Stop'; $vm = Get-VM -Name %s; if ($vm.State -ne 'Running') { try { Start-VM -Name %s | Out-Null } catch { if ($_.Exception.Message -notmatch 'already (in the running state|running)') { throw } } }; $deadline = (Get-Date).AddSeconds(300); while ((Get-VM -Name %s).State -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }; if ((Get-VM -Name %s).State -ne 'Running') { throw 'VM did not reach Running within 300 s' }",
+		psSingleQuote(name), psSingleQuote(name), psSingleQuote(name), psSingleQuote(name))
 	_, err := s.runner.Run(ctx, script)
 	return err
 }
@@ -242,6 +246,14 @@ func (s *Service) EnsureNetwork(ctx context.Context, plan virt.NetworkPlan) erro
 	}
 	_, err = s.runner.Run(ctx, script, plan.PrivateNetwork, plan.EgressNetwork, plan.HostIP, plan.EgressCIDR, natNetworkName)
 	return err
+}
+
+// EnsureNetworksActive is a no-op on Hyper-V: a vSwitch has no
+// active/inactive state and persists across a host reboot, so there is
+// nothing to reactivate before a start (virt.Provider contract). The
+// objects EnsureNetwork left behind are the same ones a start attaches to.
+func (s *Service) EnsureNetworksActive(ctx context.Context, plan virt.NetworkPlan) error {
+	return nil
 }
 
 // ReconcileHostNetwork runs reconcile-host-nat.ps1 (4 args — egress switch

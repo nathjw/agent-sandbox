@@ -301,12 +301,18 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	return nil
 }
 
-// growGuestDisks completes a resize: start both VMs, run the idempotent
-// prepare-disks pass on the sandbox, stop again. The gateway must be up for
-// the sandbox's SSH channel (privnet DNS/gateway route). Grow-only, so this
-// also covers the root disk when --disk changed.
+// growGuestDisks completes a resize: activate the networks, start both VMs,
+// run the idempotent prepare-disks pass on the sandbox, stop again. The
+// gateway must be up for the sandbox's SSH channel (privnet DNS/gateway
+// route). Grow-only, so this also covers the root disk when --disk changed.
 func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 	svc := env.VMRuntime()
+	// The networks must be live before either VM starts (the private
+	// network is not autostarted — a resize after a host reboot would
+	// otherwise fail the launch on a dead bridge).
+	if err := svc.EnsureNetworksActive(ctx, networkPlanForState(st)); err != nil {
+		return fmt.Errorf("activate networks: %w", err)
+	}
 	if err := svc.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
 		return fmt.Errorf("start gateway: %w", err)
 	}

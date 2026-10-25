@@ -636,6 +636,58 @@ func TestStartVM(t *testing.T) {
 	}
 }
 
+// StartVM surfaces a LAUNCH failure immediately — the virsh error, not a
+// five-minute "did not reach running" timeout that hides it. An
+// already-running domain (a concurrent start won the race) is the one benign
+// failure: the wait that follows still proves the state.
+func TestStartVMLaunchFailureFailsFast(t *testing.T) {
+	s := stubService(t)
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "state.txt", "shut off\n"))
+	t.Setenv("LIBVIRT_TEST_FAIL", "start")
+	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: Failed to start domain 'asb-sbx-x': internal error: unable to execute QEMU command 'blockdev-add': Permission denied")
+
+	err := s.StartVM(context.Background(), "asb-sbx-x")
+	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
+		t.Fatalf("the launch error must surface verbatim, got %v", err)
+	}
+	if lines := readLog(t, logPath); len(lines) != 1 {
+		t.Errorf("fail fast: the launch error must not fall through to a domstate poll, got %v", lines)
+	}
+
+	// A network-flavoured "already active" inside a start failure must NOT be
+	// read as "VM already running" — that would swallow the launch error into
+	// the budget, the very bug this path fixes.
+	netLog := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", netLog)
+	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: Failed to start domain 'asb-sbx-x': network 'asb-priv-x' is already active")
+	if err := s.StartVM(context.Background(), "asb-sbx-x"); err == nil || !strings.Contains(err.Error(), "asb-priv-x") {
+		t.Fatalf("a network-flavoured start failure must surface, got %v", err)
+	}
+	if lines := readLog(t, netLog); len(lines) != 1 {
+		t.Errorf("fail fast: no domstate poll on a network-flavoured start failure, got %v", lines)
+	}
+
+	// An already-running domain is benign: the start is a no-op and the wait
+	// confirms the state.
+	for _, wording := range []string{
+		"error: Domain 'asb-sbx-x' is already running",
+		"error: Domain is already active",
+	} {
+		happyLog := stubLog(t)
+		t.Setenv("LIBVIRT_TEST_LOG", happyLog)
+		t.Setenv("LIBVIRT_TEST_DOMSTATE", stubFile(t, "state-running.txt", "running\n"))
+		t.Setenv("LIBVIRT_TEST_ERRMSG", wording)
+		if err := s.StartVM(context.Background(), "asb-sbx-x"); err != nil {
+			t.Errorf("already running (%q) must be tolerated, got %v", wording, err)
+		}
+		if lines := readLog(t, happyLog); len(lines) != 2 || !strings.HasSuffix(lines[1], " domstate asb-sbx-x") {
+			t.Errorf("already running (%q): want start then the running wait, got %v", wording, lines)
+		}
+	}
+}
+
 // StartVM budget: a domain that never reaches running errors naming the
 // last observation (shrunk budget keeps this hermetic).
 func TestStartVMBudgetExhausted(t *testing.T) {
