@@ -42,6 +42,7 @@ type showView struct {
 	Secrets       []string            `json:"secrets"`
 	Workspaces    []listWorkspace     `json:"workspaces"`
 	HostServices  []state.HostService `json:"hostServices"`
+	DirectRules   []state.DirectRule  `json:"directRules"`
 	Harnesses     []string            `json:"harnesses"`
 }
 
@@ -129,10 +130,14 @@ func buildShowView(id string, st *state.State) showView {
 		Secrets:       effectiveSecretLabels(id),
 		Workspaces:    make([]listWorkspace, 0, len(st.Workspaces)),
 		HostServices:  st.HostServices,
+		DirectRules:   st.DirectRules,
 		Harnesses:     make([]string, 0, len(st.Harnesses)),
 	}
 	if v.HostServices == nil {
 		v.HostServices = []state.HostService{}
+	}
+	if v.DirectRules == nil {
+		v.DirectRules = []state.DirectRule{}
 	}
 	if st.WorkspaceDisk != nil {
 		v.WorkspaceDisk = &showWorkspaceDisk{
@@ -325,6 +330,7 @@ func renderShow(v showView, plain bool) string {
 	section("SECURITY")
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", joinOrNone(v.Secrets))
+	kv("direct egress", directEgressCell(v.DirectRules))
 
 	if len(v.Workspaces) > 0 {
 		section("WORKSPACES")
@@ -379,6 +385,7 @@ func renderShowPlain(v showView) string {
 	b.WriteString("\n")
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", joinOrNone(v.Secrets))
+	kv("direct egress", directEgressCell(v.DirectRules))
 
 	if len(v.Workspaces) > 0 {
 		b.WriteString("\n  workspaces\n")
@@ -404,6 +411,30 @@ func renderShowPlain(v showView) string {
 	}
 	fmt.Fprintf(&b, "\n  state file     %s\n", state.NewStore(env.SandboxDir(v.ID)).Path())
 	return b.String()
+}
+
+// directEgressCell renders the direct-egress pairs (the non-proxy surface):
+// one ip:port per pair, or a "none (proxy only)" marker when the profile
+// declares no direct targets. Grouped per IP so a target with several ports
+// reads as one entry.
+func directEgressCell(rules []state.DirectRule) string {
+	if len(rules) == 0 {
+		return "none (proxy only)"
+	}
+	byIP := map[string][]string{}
+	ips := make([]string, 0, len(rules))
+	for _, r := range rules {
+		if _, seen := byIP[r.IP]; !seen {
+			ips = append(ips, r.IP)
+		}
+		byIP[r.IP] = append(byIP[r.IP], strconv.Itoa(r.Port))
+	}
+	sort.Strings(ips)
+	parts := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		parts = append(parts, ip+":"+strings.Join(byIP[ip], ","))
+	}
+	return strings.Join(parts, "  ")
 }
 
 // agentsCell renders the view's agent set the same way `workspace list`

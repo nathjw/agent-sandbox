@@ -85,7 +85,10 @@ type listEntry struct {
 	Network      string            `json:"network"`
 	Workspaces   []listWorkspace   `json:"workspaces"`
 	HostServices []map[string]any  `json:"hostServices"`
-	Sizing       state.Sizing      `json:"sizing"`
+	// DirectRules is the applied direct-egress set (non-proxy ip:port pairs);
+	// empty = proxy-only posture.
+	DirectRules []state.DirectRule `json:"directRules"`
+	Sizing      state.Sizing       `json:"sizing"`
 }
 
 type listWorkspace struct {
@@ -154,6 +157,11 @@ func verbList(cmd *cobra.Command, args []string) int {
 		}
 		for _, s := range st.HostServices {
 			e.HostServices = append(e.HostServices, map[string]any{"name": s.Name, "port": s.Port})
+		}
+		if st.DirectRules != nil {
+			e.DirectRules = st.DirectRules
+		} else {
+			e.DirectRules = []state.DirectRule{}
 		}
 		entries = append(entries, e)
 	}

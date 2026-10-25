@@ -46,6 +46,10 @@ func showState(id string) *state.State {
 		},
 		Security:     state.Security{CAFingerprint: "9f2c1a", CAMaterialHash: "x"},
 		HostServices: []state.HostService{{Name: "dsh", Port: 8080}},
+		DirectRules: []state.DirectRule{
+			{IP: "192.168.1.50", Port: 22},
+			{IP: "192.168.1.50", Port: 2222},
+		},
 		Workspaces: []state.Workspace{
 			{
 				Name: "default", InVmPath: "/data/workspace/default", HostPath: &hostPath,
@@ -132,6 +136,31 @@ func TestShowViewCarriesTheRecord(t *testing.T) {
 	}
 	if len(v.Harnesses) != 1 || v.Harnesses[0] != "dsh" {
 		t.Errorf("harnesses = %v, want [dsh]", v.Harnesses)
+	}
+	if len(v.DirectRules) != 2 || v.DirectRules[0].IP != "192.168.1.50" {
+		t.Errorf("direct rules = %+v, want the record's pairs", v.DirectRules)
+	}
+}
+
+// directEgressCell groups ports per IP and marks the proxy-only posture.
+func TestDirectEgressCell(t *testing.T) {
+	cases := []struct {
+		in   []state.DirectRule
+		want string
+	}{
+		{nil, "none (proxy only)"},
+		{[]state.DirectRule{}, "none (proxy only)"},
+		{[]state.DirectRule{{IP: "192.168.1.50", Port: 22}}, "192.168.1.50:22"},
+		{[]state.DirectRule{
+			{IP: "192.168.1.51", Port: 23},
+			{IP: "192.168.1.50", Port: 2222},
+			{IP: "192.168.1.50", Port: 22},
+		}, "192.168.1.50:2222,22  192.168.1.51:23"},
+	}
+	for _, c := range cases {
+		if got := directEgressCell(c.in); got != c.want {
+			t.Errorf("directEgressCell(%+v) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

@@ -233,3 +233,66 @@ func hostGit(repo string, args ...string) {
 	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 	_ = cmd.Run()
 }
+
+// ---- direct-egress targets (host-side raw TCP listeners) ----
+
+// hostLANIP returns the host's own address on a network the sandbox can reach
+// directly: the first global-unicast IPv4 outside the sandbox private network
+// (10.42.0.0/16) and the shared egress network (192.168.64.0/24) — the two
+// ranges the directAllow loader refuses. "" = no such address (the caller
+// SKIPs the direct-egress section).
+func hostLANIP() string {
+	_, privnet, _ := net.ParseCIDR("10.42.0.0/16")
+	_, egress, _ := net.ParseCIDR("192.168.64.0/24")
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		// a DOWN interface's addresses are not in the local route table, so a
+		// listener would never receive the NAT'd flow
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, aerr := iface.Addrs()
+		if aerr != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipnet.IP.To4()
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+				continue
+			}
+			if privnet.Contains(ip) || egress.Contains(ip) {
+				continue
+			}
+			return ip.String()
+		}
+	}
+	return ""
+}
+
+// startTCPListener starts a raw TCP accept loop on ALL interfaces (the
+// sandbox's NAT'd flow arrives on the host's LAN address, never loopback) and
+// returns "host:port" plus its stop function. Accepted connections are closed
+// immediately — the probes only need the handshake.
+func startTCPListener() (string, func()) {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return "", func() {}
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return ln.Addr().String(), func() { _ = ln.Close() }
+}

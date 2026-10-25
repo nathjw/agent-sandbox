@@ -13,7 +13,7 @@ import (
 )
 
 // runNetwork covers the e2e network suite: gateway + allowlist + hostServices
-// + the default-deny DNS gate.
+// + the default-deny DNS gate + direct (non-proxy) egress.
 func runNetwork(h *e2e.Harness) {
 	// --- vm status: readiness checks pass (incl. the DNS-gate pair) ---
 	st := h.Run("network-status", "", "status", h.FixtureID)
@@ -102,6 +102,81 @@ func runNetwork(h *e2e.Harness) {
 	h.ExpectExit(h.Run("network-hostservices-remove", "", "run", h.FixtureID, "--", "--version"), 0, "run (hostServices removed)")
 	curl = h.ExecIn(fmt.Sprintf("curl -sS -o /dev/null -w %%{http_code} --max-time 15 http://host.agent-sbx.internal:%d/", port))
 	h.ExpectOut(curl, "403", "undeclared host service → 403")
+
+	runDirectEgress(h, portsPath)
+}
+
+// runDirectEgress covers the non-HTTP egress surface end to end: a declared
+// (ip, port) is reachable from the sandbox WITHOUT the proxy, an undeclared
+// port on the same IP is dropped by the NIC ACL, and removing the declaration
+// on a warm run re-applies the ACL (the delta path, no recreate).
+//
+// The target is the HOST's own LAN address (the sandbox's traffic is NAT'd to
+// it, so a host listener is the only target every stack has). Hosts with no
+// address outside the sandbox networks SKIP the section with a reason rather
+// than failing: the property under test needs a real off-subnet target.
+func runDirectEgress(h *e2e.Harness, portsPath string) {
+	hostIP := hostLANIP()
+	if hostIP == "" {
+		fmt.Fprintf(os.Stderr, "\ndirect-egress: SKIP (no host address outside 10.42.0.0/16 and 192.168.64.0/24)\n")
+		return
+	}
+	// Two raw TCP listeners: the DECLARED one must be reachable, the
+	// UNDECLARED one must not (a live listener proves the ACL — not a closed
+	// port — is what refuses the connection).
+	declaredAddr, stopDeclared := startTCPListener()
+	defer stopDeclared()
+	undeclaredAddr, stopUndeclared := startTCPListener()
+	defer stopUndeclared()
+	if declaredAddr == "" || undeclaredAddr == "" {
+		h.Failf("direct-egress: could not start the host TCP listeners")
+		return
+	}
+	declaredPort, undeclaredPort := portOf(declaredAddr), portOf(undeclaredAddr)
+
+	writeJSON(portsPath, map[string]any{
+		"hostServices": []any{},
+		"networkAllow": map[string]any{},
+		"directAllow": []any{
+			map[string]any{"ip": hostIP, "ports": []int{declaredPort}},
+		},
+	})
+	// the directAllow pre-check applies the firewall delta on a warm run
+	// (elevated; the harness runs elevated)
+	h.ExpectExit(h.Run("network-direct-run", "", "run", h.FixtureID, "--", "--version"), 0, "run (directAllow applied, elevated)")
+
+	// declared pair: connect succeeds (bash /dev/tcp — nc is not guaranteed)
+	ok := h.ExecIn(fmt.Sprintf("bash -c 'timeout 10 bash -c \"echo > /dev/tcp/%s/%d\" && echo REACHED || echo BLOCKED'", hostIP, declaredPort))
+	h.ExpectOut(ok, "REACHED", "declared direct target reachable")
+
+	// undeclared port on the SAME ip: dropped (the listener is live)
+	no := h.ExecIn(fmt.Sprintf("bash -c 'timeout 10 bash -c \"echo > /dev/tcp/%s/%d\" && echo REACHED || echo BLOCKED'", hostIP, undeclaredPort))
+	h.ExpectOut(no, "BLOCKED", "undeclared port on a declared ip is blocked")
+
+	// the proxy-only posture still holds: no HTTP allowlist entries means
+	// the same host is denied through the proxy (direct egress did not widen
+	// the proxy path)
+	directCurl := h.ExecIn(fmt.Sprintf("curl -sS -o /dev/null -w %%{http_code} --max-time 15 http://%s:%d/", hostIP, declaredPort))
+	h.ExpectOut(directCurl, "403", "direct target is still not proxy-allowlisted")
+
+	// remove the declaration → the next warm run must CLOSE the ACL again
+	writeJSON(portsPath, map[string]any{"hostServices": []any{}, "networkAllow": map[string]any{}})
+	h.ExpectExit(h.Run("network-direct-remove", "", "run", h.FixtureID, "--", "--version"), 0, "run (directAllow removed)")
+	gone := h.ExecIn(fmt.Sprintf("bash -c 'timeout 10 bash -c \"echo > /dev/tcp/%s/%d\" && echo REACHED || echo BLOCKED'", hostIP, declaredPort))
+	h.ExpectOut(gone, "BLOCKED", "removed direct target is blocked again")
+
+	// the persisted record tracks the applied set (proxy-only after removal)
+	var st struct {
+		DirectRules []struct {
+			IP   string `json:"ip"`
+			Port int    `json:"port"`
+		} `json:"directRules"`
+	}
+	if err := json.Unmarshal(h.StateJSON(), &st); err != nil {
+		h.Failf("direct-egress: state.json unparseable: %v", err)
+	} else if len(st.DirectRules) != 0 {
+		h.Failf("direct-egress: removed set still stamped in state (%+v)", st.DirectRules)
+	}
 }
 
 // runSync covers the e2e sync suite.
