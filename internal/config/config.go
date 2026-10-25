@@ -18,6 +18,11 @@ type Profile struct {
 	Name         string
 	HostServices []HostService
 	NetworkAllow map[string][]string
+	// DirectAllow is the non-HTTP egress surface: (ip, ports) pairs the
+	// sandbox reaches WITHOUT the proxy, enforced by the hypervisor ACL on
+	// its private NIC. Empty = no direct egress (the proxy is the only way
+	// out), which is the default posture.
+	DirectAllow []DirectTarget
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
 }
@@ -47,6 +52,7 @@ func Load(stateRoot, name string) (*Profile, error) {
 	var doc struct {
 		HostServices []HostService       `json:"hostServices"`
 		NetworkAllow map[string][]string `json:"networkAllow"`
+		DirectAllow  []DirectTarget      `json:"directAllow"`
 	}
 	if err := json.Unmarshal(portsRaw, &doc); err != nil {
 		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
@@ -63,6 +69,11 @@ func Load(stateRoot, name string) (*Profile, error) {
 	} else {
 		p.HostServices = []HostService{}
 	}
+	direct, err := ValidateDirectAllow(doc.DirectAllow)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
+	}
+	p.DirectAllow = direct
 
 	// profile.json manifest (injectGitCredentials; absent file = false)
 	mRaw, err := os.ReadFile(filepath.Join(dir, "profile.json"))
