@@ -106,12 +106,8 @@ host, so pass explicit flags when the outer machine is itself a VM.
 ### Windows (Hyper-V)
 
 ```powershell
-# Release build (no admin needed; installs to %LOCALAPPDATA%\asb\bin + user PATH)
-irm https://raw.githubusercontent.com/agent-sandbox/asb/main/install.ps1 | iex
-
-# From a repo checkout (builds bin\asb.exe on the spot if missing)
 git clone <repo> && cd asb
-.\install.ps1 -Local
+.\install.ps1        # builds bin\asb.exe when missing/stale; installs to %LOCALAPPDATA%\asb\bin
 ```
 
 `.\uninstall.ps1` removes the binary and PATH entry (host state under `~/.asb/` is kept).
@@ -119,25 +115,17 @@ git clone <repo> && cd asb
 ### Linux (KVM + libvirt; Ubuntu 22.04 / 24.04)
 
 ```bash
-# From a repo checkout (builds bin/asb on the spot if missing):
 git clone <repo> && cd asb
-./install.sh -local
-
-# Build explicitly, with the same options as build.ps1:
-./build.sh                         # bin/asb + bin/asb-e2e, git-stamped dev version
-./build.sh -release -version 1.2.3  # trim paths and strip debug symbols
-./build.sh -test                   # run unit tests before building
-sudo ./install.sh bin/asb          # or any downloaded linux/amd64 binary path
-
-# Cross-compiling from Windows:
-#   GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb
+./install.sh         # apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
 ```
 
-`install.sh -local` (also `--local`) uses this checkout regardless of your current
-directory and runs `build.sh` as your regular user when `bin/asb` is missing. Go
-must satisfy the version in `go.mod` to build; an existing binary needs no Go
-toolchain. You can run the installer directly (privileged steps use `sudo`) or
-with `sudo`; both provision your regular account.
+Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
+when `bin/asb` is missing or older than the sources) and install that binary. There is
+no download path and no version option — the binary always reports
+`0.0.0-dev+<git short SHA>`. Go must satisfy the version in `go.mod` whenever a build
+runs; an up-to-date `bin/asb` is installed as-is. On Linux you can run the installer
+directly (privileged steps use `sudo`) or with `sudo`; both provision your regular
+account.
 
 `install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
@@ -315,11 +303,16 @@ transport, not what the target proxies.
 ## Development
 
 ```powershell
-.\build.ps1                 # dev build  -> bin\asb.exe + bin\asb-e2e.exe
-.\build.ps1 -Test           # run the unit suite first
-.\build.ps1 -Release        # trimmed, stamped release build
-go test ./...               # unit + integration
+.\build.ps1                 # dev build -> bin\asb.exe + bin\asb-e2e.exe
+go test ./... -count=1      # unit + integration
 ```
+
+```bash
+./build.sh                  # same on Linux -> bin/asb + bin/asb-e2e
+```
+
+Both build scripts take no options: the version is always
+`0.0.0-dev+<git short SHA>`, so a binary is traceable to the commit it came from.
 
 The repo is **spec-driven**: `spec/` holds the full build specification (start at
 `spec/ASB-SPEC-00-overview.md`), including the constants table, host layout, network

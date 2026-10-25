@@ -4,16 +4,14 @@
 # Idempotent: every step is safe to re-run. Run it from your regular account
 # (privileged steps go through sudo; everything is provisioned for YOU):
 #
-#   sudo ./install.sh <path-to-asb>
-#   ./install.sh -local              # use bin/asb; build it when missing
+#   ./install.sh
 #
-# <path-to-asb> is a prebuilt linux/amd64 asb binary. Build one from a repo
-# checkout:
-#   go build -o bin/asb ./cmd/asb                              (on the Linux host)
-#   GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb     (from Windows)
-# or download one from https://github.com/agent-sandbox/asb/releases.
+# Installs THIS checkout: bin/asb, built by build.sh when it is missing or
+# older than the sources, into ~/.local/bin/asb. There is no download path and
+# no version option — the binary always reports 0.0.0-dev+<git short SHA>.
 #
 # What it does, in order:
+#   0. builds bin/asb (as the invoking user) when it is missing or stale
 #   1. verifies the host is Ubuntu (the installer is apt-based)
 #   2. apt-installs qemu-system-x86 libvirt-daemon-system virtinst qemu-utils
 #      openssh-client git age
@@ -27,7 +25,7 @@
 #   6. defines + starts + autostarts the 'asb' dir pool (virsh, qemu:///system)
 #   7. teaches the virt-aa-helper AppArmor profile the pool paths (skipped
 #      when AppArmor is absent or disabled)
-#   8. installs the binary to ~/.local/bin/asb
+#   8. installs the built binary to ~/.local/bin/asb
 #   9. warns when no global git identity is set (asb new/sync derive the
 #      sandbox's git identity from it and degrade silently without one)
 #
@@ -46,51 +44,10 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
-usage() {
-    cat <<'EOF'
-Usage: ./install.sh -local
-       ./install.sh <path-to-asb>
+[ "$#" -eq 0 ] || die "install.sh takes no arguments"
 
-  -local, --local  Install bin/asb from this checkout; run build.sh when missing
-  -h, --help      Show this help
-
-Installs KVM/libvirt prerequisites and ~/.local/bin/asb. Privileged steps
-use sudo; running the whole installer with sudo also provisions your user.
-EOF
-}
-
-BIN_SRC=""
-LOCAL=0
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        -local|--local|-Local)
-            [ -z "$BIN_SRC" ] || die "-local cannot be combined with a binary path"
-            LOCAL=1
-            ;;
-        -h|--help) usage; exit 0 ;;
-        -*) die "unknown option: $1 (see --help)" ;;
-        *)
-            [ "$LOCAL" -eq 0 ] || die "-local cannot be combined with a binary path"
-            [ -z "$BIN_SRC" ] || die "expected one binary path (see --help)"
-            BIN_SRC="$1"
-            ;;
-    esac
-    shift
-done
-
-# Fail fast on a missing binary argument — before any system mutation.
-if [ "$LOCAL" -eq 0 ]; then
-    [ -n "$BIN_SRC" ] || die "no asb binary given. Usage: ./install.sh -local
-  or: sudo ./install.sh <path-to-asb>
-
-  Build one from a repo checkout:
-    ./build.sh                                                 (on this Linux host)
-    GOOS=linux GOARCH=amd64 go build -o bin/asb ./cmd/asb        (cross-compiling from Windows)
-  or download a release binary from https://github.com/agent-sandbox/asb/releases
-  and pass its path here."
-    [ -f "$BIN_SRC" ] || die "asb binary not found: $BIN_SRC"
-fi
+BIN_SRC="$SCRIPT_DIR/bin/asb"
 
 # The installer provisions for the INVOKING user (pool ownership, groups,
 # binary install). A root login shell hides who that is — refuse.
@@ -99,7 +56,7 @@ if [ "$(id -u)" -eq 0 ]; then
         die "running as root without sudo: this installer must know which user to provision
   for (pool ownership, groups, binary install). Run it from your regular account:
 
-    sudo ./install.sh <path-to-asb>"
+    ./install.sh"
     fi
     INVOKING_USER="$SUDO_USER"
     run_root() { "$@"; }
@@ -116,13 +73,25 @@ fi
 USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
 [ -n "$USER_HOME" ] || die "cannot resolve the home directory of user '$INVOKING_USER'"
 
-if [ "$LOCAL" -eq 1 ]; then
-    BIN_SRC="$SCRIPT_DIR/bin/asb"
-    if [ ! -f "$BIN_SRC" ]; then
-        step "bin/asb missing — building local binaries as '$INVOKING_USER'"
-        run_user "$SCRIPT_DIR/build.sh"
-    fi
-    [ -f "$BIN_SRC" ] || die "local build did not produce $BIN_SRC"
+# bin/asb is the only install source. Rebuild when it is missing or older than
+# anything that ends up in the binary (sources + embedded spec/artifacts).
+bin_is_stale() {
+    [ -f "$BIN_SRC" ] || return 0
+    local newer
+    newer="$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" "$SCRIPT_DIR/spec" \
+                  "$SCRIPT_DIR/go.mod" "$SCRIPT_DIR/go.sum" \
+                  -newer "$BIN_SRC" -print -quit 2>/dev/null || true)"
+    [ -z "$newer" ] || return 0
+    newer="$(find "$SCRIPT_DIR" -maxdepth 1 -type f -name '*.go' \
+                  -newer "$BIN_SRC" -print -quit 2>/dev/null || true)"
+    [ -z "$newer" ] || return 0
+    return 1
+}
+
+if bin_is_stale; then
+    step "building bin/asb as '$INVOKING_USER'"
+    run_user "$SCRIPT_DIR/build.sh"
+    [ -f "$BIN_SRC" ] || die "build.sh did not produce $BIN_SRC"
 fi
 
 groups_added=0

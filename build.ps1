@@ -1,42 +1,35 @@
-# build.ps1 — build the asb CLI (repo root).
-# Usage:
-#   .\build.ps1              # dev build  -> .\bin\asb.exe (version 0.0.0-dev)
-#   .\build.ps1 -Version 1.2.3
-#   .\build.ps1 -Release     # -trimpath -ldflags "-s -w", stamped version
-param(
-    [string]$Version = "",
-    [switch]$Release,
-    [switch]$Test    # run the unit suite before building
-)
+# build.ps1 — build the asb CLI and e2e harness from this checkout.
+#
+#   .\build.ps1
+#
+# No options: the version is always 0.0.0-dev+<git short SHA> and the binaries
+# land in bin\.
 $ErrorActionPreference = 'Stop'
+
+if (-not $PSScriptRoot) { throw "run build.ps1 from a checkout: .\build.ps1" }
+if ($args.Count -gt 0) { throw "build.ps1 takes no arguments" }
 Set-Location $PSScriptRoot
 
-if ($Test) {
-    go test ./...
-    if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+$version = "0.0.0-dev"
+$short = ""
+try { $short = (git rev-parse --short HEAD) 2>$null } catch {}
+if ($short) {
+    $version = "0.0.0-dev+$short"
+} else {
+    Write-Warning "no git commit available - stamping $version"
 }
 
-$stamp = ""
-if (-not $Version) {
-    # derive a dev version from git when none is given (0.0.0-dev+<short>)
-    $short = ""
-    try { $short = (git rev-parse --short HEAD) 2>$null } catch {}
-    $Version = if ($short) { "0.0.0-dev+$short" } else { "0.0.0-dev" }
-}
-$stamp = "-X asb/internal/cli.versionOverride=$Version"
+$outDir = Join-Path $PSScriptRoot 'bin'
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$asbExe = Join-Path $outDir 'asb.exe'
+$e2eExe = Join-Path $outDir 'asb-e2e.exe'
+$ldflags = "-X asb/internal/cli.versionOverride=$version"
 
-$ldflags = $stamp
-$extra = @()
-if ($Release) {
-    $extra = @("-trimpath")
-    $ldflags = "$stamp -s -w"
-}
-
-New-Item -ItemType Directory -Force -Path .\bin | Out-Null
-go build @extra -ldflags $ldflags -o .\bin\asb.exe ./cmd/asb
-if ($LASTEXITCODE -ne 0) { throw "build failed" }
-go build @extra -ldflags $ldflags -o .\bin\asb-e2e.exe ./cmd/asb-e2e
+go build -ldflags $ldflags -o $asbExe ./cmd/asb
+if ($LASTEXITCODE -ne 0) { throw "asb build failed" }
+go build -ldflags $ldflags -o $e2eExe ./cmd/asb-e2e
 if ($LASTEXITCODE -ne 0) { throw "asb-e2e build failed" }
 
-Write-Host "built .\bin\asb.exe + .\bin\asb-e2e.exe"
-& .\bin\asb.exe version
+Write-Host "built bin\asb.exe + bin\asb-e2e.exe ($version)"
+& $asbExe version
+if ($LASTEXITCODE -ne 0) { throw "bin\asb.exe did not answer 'asb version'" }
