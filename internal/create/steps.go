@@ -67,7 +67,22 @@ func stepNetwork(ctx context.Context, c *Context) error {
 		return fmt.Errorf("reconcile host NAT: %w", err)
 	}
 	c.HostServices = c.Input.Profile.HostServices
+	// direct (non-proxy) egress rides the profile snapshot too: one pair per
+	// (ip, port), rendered by the firewall step on the sandbox private NIC
+	c.directRules = flattenDirectTargets(c.Input.Profile.DirectAllow)
 	return nil
+}
+
+// flattenDirectTargets turns the profile's validated targets into the
+// per-pair rows the firewall renders.
+func flattenDirectTargets(targets []DirectTargetRef) []DirectRuleRef {
+	out := make([]DirectRuleRef, 0, len(targets))
+	for _, t := range targets {
+		for _, p := range t.Ports {
+			out = append(out, DirectRuleRef{IP: t.IP, Port: p})
+		}
+	}
+	return out
 }
 
 func networkSubnet(octet int) string { return fmt.Sprintf("10.42.%d.0/24", octet) }
@@ -435,13 +450,14 @@ func stepBootstrap(ctx context.Context, c *Context) error {
 }
 
 // stepFirewall: the whole composition in one apply-firewall.ps1
-// invocation; host-service ports ride the profile snapshot.
+// invocation; host-service ports and direct-egress pairs ride the profile
+// snapshot.
 func stepFirewall(ctx context.Context, c *Context) error {
 	ports := make([]int, 0, len(c.HostServices))
 	for _, s := range c.HostServices {
 		ports = append(ports, s.Port)
 	}
-	return c.Hyperv.ApplyFirewall(ctx, ports)
+	return c.Hyperv.ApplyFirewall(ctx, ports, c.directRules)
 }
 
 // stepWorkspace: disk prep → authorized_keys + ssh config → resolve

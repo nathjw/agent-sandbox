@@ -324,26 +324,34 @@ func (r *RunFlow) loadState(id string) (*state.State, error) {
 func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
 
 // hostServicesPreCheck: resolved set ≠ persisted → unelevated
-// hard-stop (exit 5 at CLI) / elevated apply + continue.
+// hard-stop (exit 5 at CLI) / elevated apply + continue. The direct-egress
+// set is part of the SAME firewall composition (the sandbox private NIC), so
+// both deltas ride one re-apply: a changed `directAllow` must not wait for a
+// recreate, and a hostServices-only re-apply must not silently drop the
+// direct rules.
 func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, profile *config.Profile) error {
 	resolved := resolveHostServices(profile)
-	if sameServices(resolved, st.HostServices) {
+	resolvedDirect := directRulesSnapshot(profile.DirectAllow)
+	servicesSame := sameServices(resolved, st.HostServices)
+	directSame := sameDirectRules(resolvedDirect, st.DirectRules)
+	if servicesSame && directSame {
 		return nil
 	}
 	if !Elevated() {
 		// exported type: the CLI layer type-asserts *ElevationRequired for
 		// the pinned exit 5 — an unexported type would make the assert
 		// always-false and the path dead
-		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices changed — re-run elevated: asb run %s", st.ID)}
+		return &ElevationRequired{Remediation: fmt.Sprintf("hostServices or directAllow changed — re-run elevated: asb run %s", st.ID)}
 	}
 	ports := make([]int, 0, len(resolved))
 	for _, s := range resolved {
 		ports = append(ports, s.Port)
 	}
-	if err := r.Hyperv.ApplyEgressPolicy(ctx, egressSpecForReapply(st, ports)); err != nil {
+	if err := r.Hyperv.ApplyEgressPolicy(ctx, egressSpecForReapply(st, ports, resolvedDirect)); err != nil {
 		return err
 	}
 	st.HostServices = resolved
+	st.DirectRules = resolvedDirect
 	return state.NewStore(r.Env.SandboxDir(st.ID)).Save(st)
 }
 
@@ -353,7 +361,11 @@ func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, pro
 // is sourced from the state record's CIDROctet via network.EgressIP (the
 // same constant the netplan push rendered at create time): libvirt pins
 // clean-traffic to it; Hyper-V ignores the field.
-func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
+func egressSpecForReapply(st *state.State, ports []int, direct []state.DirectRule) virt.EgressSpec {
+	rules := make([]virt.DirectRule, 0, len(direct))
+	for _, d := range direct {
+		rules = append(rules, virt.DirectRule{IP: d.IP, Port: d.Port})
+	}
 	return virt.EgressSpec{
 		SandboxVM:        st.VMS.Sandbox.Name,
 		GatewayVM:        st.VMS.Gateway.Name,
@@ -363,6 +375,7 @@ func egressSpecForReapply(st *state.State, ports []int) virt.EgressSpec {
 		EgressCIDR:       "192.168.64.0/24",
 		HostIP:           "192.168.64.1",
 		HostServicePorts: ports,
+		DirectRules:      rules,
 		GatewayEgressIP:  network.EgressIP(st.VMS.CIDROctet),
 	}
 }

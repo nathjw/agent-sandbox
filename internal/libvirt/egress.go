@@ -50,9 +50,16 @@ import (
 // libvirt stock filters (auto-installed by every libvirt ≥ 0.8.1).
 const (
 	filterPrivSandbox = "asb-priv-sandbox" // S1 - sandbox priv NIC
-	filterMgmt        = "asb-mgmt"         // S2/S3 - BOTH mgmt NICs
-	filterEgressGW    = "asb-egress-gw"    // S4 - gateway egress NIC, no host services
-	filterEgressGWHS  = "asb-egress-gw-hs" // S4 variant WITH host-service carve-outs
+	// filterPrivSandboxDirect is S1 WITH the direct-egress carve-outs
+	// (profile `directAllow`). A second name for the same reason the S4
+	// host-service variant has one: one shared filter's rules apply to EVERY
+	// NIC that references it, and the DIRECT_IP/DIRECT_PORT parameters cannot
+	// be passed empty. The rule's VALUES ride parameters, so a profile change
+	// re-attaches without touching other sandboxes' effective policy.
+	filterPrivSandboxDirect = "asb-priv-sandbox-direct"
+	filterMgmt              = "asb-mgmt"         // S2/S3 - BOTH mgmt NICs
+	filterEgressGW          = "asb-egress-gw"    // S4 - gateway egress NIC, no host services
+	filterEgressGWHS        = "asb-egress-gw-hs" // S4 variant WITH host-service carve-outs
 
 	filterCleanTraffic = "clean-traffic"
 	filterAllowARP     = "allow-arp"
@@ -82,10 +89,14 @@ const (
 // host-service carve-outs (100+) precede the /24 deny
 // (500) - "evaluated BEFORE the /24 deny".
 const (
-	prioSandboxProxyOut   = 100
-	prioSandboxDNSOut     = 101
-	prioSandboxProxyIn    = 102
-	prioSandboxDNSIn      = 103
+	prioSandboxProxyOut = 100
+	prioSandboxDNSOut   = 101
+	prioSandboxProxyIn  = 102
+	prioSandboxDNSIn    = 103
+	// direct-egress carve-outs sit above the deny-all foundation and below
+	// nothing else: the proxy/DNS rules are the only other allows.
+	prioSandboxDirectOut  = 110
+	prioSandboxDirectIn   = 310
 	prioEgressCarveOut    = 100
 	prioEgressPrefixDeny  = 500
 	prioEgressInternetOut = 510
@@ -150,51 +161,77 @@ func ref(filter string) libvirtxml.NWFilterEntry {
 // clean-traffic is chained (not referenced from the domain) so the IP
 // parameter propagates to its no-ip-spoofing/no-arp-spoofing building
 // blocks; the IPv6 drop is explicit.
-func buildPrivSandboxFilterXML() (string, error) {
-	f := &libvirtxml.NWFilter{
-		Name:  filterPrivSandbox,
-		Chain: "root",
-		Entries: []libvirtxml.NWFilterEntry{
-			ref(filterCleanTraffic),
-			// guest → gateway proxy (NEW + ESTABLISHED out; the stateful
-			// mirror libvirt generates for this rule also admits the
-			// replies, but the explicit inbound rules below carry the
-			// policy on their own and mirror the ps1 sketch verbatim)
-			rule("accept", "out", prioSandboxProxyOut, &libvirtxml.NWFilterRule{
-				TCP: &libvirtxml.NWFilterRuleTCP{
-					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("GATEWAY_IP")},
-					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(proxyPort)},
-				},
-			}),
-			rule("accept", "out", prioSandboxDNSOut, &libvirtxml.NWFilterRule{
-				UDP: &libvirtxml.NWFilterRuleUDP{
-					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("GATEWAY_IP")},
-					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(dnsPort)},
-				},
-			}),
-			// replies (ps1 section 1 -Stateful implies): only flows the guest
-			// initiated can be ESTABLISHED - the gateway cannot push
-			// unsolicited traffic in through these
-			rule("accept", "in", prioSandboxProxyIn, &libvirtxml.NWFilterRule{
-				TCP: &libvirtxml.NWFilterRuleTCP{
-					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{SrcIPAddr: ipVar("GATEWAY_IP"), State: strField("ESTABLISHED")},
-					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: uint16Field(proxyPort)},
-				},
-			}),
-			rule("accept", "in", prioSandboxDNSIn, &libvirtxml.NWFilterRule{
-				UDP: &libvirtxml.NWFilterRuleUDP{
-					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{SrcIPAddr: ipVar("GATEWAY_IP"), State: strField("ESTABLISHED")},
-					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: uint16Field(dnsPort)},
-				},
-			}),
-			// the deny-all foundation, last ("drop all inout")
-			rule("drop", "inout", prioDropAll, &libvirtxml.NWFilterRule{All: &libvirtxml.NWFilterRuleAll{}}),
-			rule("drop", "inout", prioDropIPv6, &libvirtxml.NWFilterRule{AllIPv6: &libvirtxml.NWFilterRuleAllIPv6{}}),
-		},
+// direct=true authors the direct-egress carve-outs (profile `directAllow`):
+// ONE rule element whose two list variables share iterator @1, so libvirt
+// instantiates one rule per (ip, port) PAIR - independent iterators would
+// build the cross product (every address on every port).
+func buildPrivSandboxFilterXML(direct bool) (string, error) {
+	name := filterPrivSandbox
+	if direct {
+		name = filterPrivSandboxDirect
 	}
+	entries := []libvirtxml.NWFilterEntry{
+		ref(filterCleanTraffic),
+		// guest → gateway proxy (NEW + ESTABLISHED out; the stateful
+		// mirror libvirt generates for this rule also admits the
+		// replies, but the explicit inbound rules below carry the
+		// policy on their own and mirror the ps1 sketch verbatim)
+		rule("accept", "out", prioSandboxProxyOut, &libvirtxml.NWFilterRule{
+			TCP: &libvirtxml.NWFilterRuleTCP{
+				NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("GATEWAY_IP")},
+				NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(proxyPort)},
+			},
+		}),
+		rule("accept", "out", prioSandboxDNSOut, &libvirtxml.NWFilterRule{
+			UDP: &libvirtxml.NWFilterRuleUDP{
+				NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("GATEWAY_IP")},
+				NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: uint16Field(dnsPort)},
+			},
+		}),
+		// replies (ps1 section 1 -Stateful implies): only flows the guest
+		// initiated can be ESTABLISHED - the gateway cannot push
+		// unsolicited traffic in through these
+		rule("accept", "in", prioSandboxProxyIn, &libvirtxml.NWFilterRule{
+			TCP: &libvirtxml.NWFilterRuleTCP{
+				NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{SrcIPAddr: ipVar("GATEWAY_IP"), State: strField("ESTABLISHED")},
+				NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: uint16Field(proxyPort)},
+			},
+		}),
+		rule("accept", "in", prioSandboxDNSIn, &libvirtxml.NWFilterRule{
+			UDP: &libvirtxml.NWFilterRuleUDP{
+				NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{SrcIPAddr: ipVar("GATEWAY_IP"), State: strField("ESTABLISHED")},
+				NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: uint16Field(dnsPort)},
+			},
+		}),
+	}
+	if direct {
+		// zipped lists: @1 on BOTH variables pairs element i of DIRECT_IP
+		// with element i of DIRECT_PORT. The reply leg mirrors the
+		// ps1's -Stateful implication (src is the target, ESTABLISHED only).
+		entries = append(entries,
+			rule("accept", "out", prioSandboxDirectOut, &libvirtxml.NWFilterRule{
+				TCP: &libvirtxml.NWFilterRuleTCP{
+					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{DstIPAddr: ipVar("DIRECT_IP[@1]")},
+					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{DstPortStart: ipVar("DIRECT_PORT[@1]")},
+				},
+			}),
+			rule("accept", "in", prioSandboxDirectIn, &libvirtxml.NWFilterRule{
+				TCP: &libvirtxml.NWFilterRuleTCP{
+					NWFilterRuleCommonIP:   libvirtxml.NWFilterRuleCommonIP{SrcIPAddr: ipVar("DIRECT_IP[@1]"), State: strField("ESTABLISHED")},
+					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: ipVar("DIRECT_PORT[@1]")},
+				},
+			}),
+		)
+	}
+	entries = append(entries,
+		// the deny-all foundation, last ("drop all inout")
+		rule("drop", "inout", prioDropAll, &libvirtxml.NWFilterRule{All: &libvirtxml.NWFilterRuleAll{}}),
+		rule("drop", "inout", prioDropIPv6, &libvirtxml.NWFilterRule{AllIPv6: &libvirtxml.NWFilterRuleAllIPv6{}}),
+	)
+	f := &libvirtxml.NWFilter{Name: name, Chain: "root", Entries: entries}
 	xml, err := f.Marshal()
 	if err != nil {
-		return "", fmt.Errorf("author %s filter XML: %w", filterPrivSandbox, err)
+		return "", fmt.Errorf("author %s filter XML: %w", name, err)
 	}
 	return xml, nil
 }
@@ -400,6 +437,15 @@ func validateEgressSpec(spec virt.EgressSpec) error {
 			return fmt.Errorf("HostServicePorts contains %d - TCP ports are 1-65535", p)
 		}
 	}
+	for _, r := range spec.DirectRules {
+		ip := net.ParseIP(strings.TrimSpace(r.IP))
+		if ip == nil || ip.To4() == nil {
+			return fmt.Errorf("DirectRules ip %q is not an IPv4 address", r.IP)
+		}
+		if r.Port <= 0 || r.Port > 65535 {
+			return fmt.Errorf("DirectRules %s port %d is out of range 1-65535", r.IP, r.Port)
+		}
+	}
 	return nil
 }
 
@@ -555,7 +601,8 @@ func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) e
 		name string
 		xml  string
 	}{
-		{filterPrivSandbox, mustFilterXML("priv-sandbox", buildPrivSandboxFilterXML)},
+		{filterPrivSandbox, mustFilterXML("priv-sandbox", func() (string, error) { return buildPrivSandboxFilterXML(false) })},
+		{filterPrivSandboxDirect, mustFilterXML("priv-sandbox-direct", func() (string, error) { return buildPrivSandboxFilterXML(true) })},
 		{filterMgmt, mustFilterXML("mgmt", buildMgmtFilterXML)},
 		{filterEgressGW, mustFilterXML("egress-gw", func() (string, error) { return buildEgressGWFilterXML(false, cleanEgress) })},
 		{filterEgressGWHS, mustFilterXML("egress-gw-hs", func() (string, error) { return buildEgressGWFilterXML(true, cleanEgress) })},
@@ -653,14 +700,29 @@ func planNicUpdates(spec virt.EgressSpec, sandboxPrivIP, egressNet, egressMask s
 	}
 
 	sandboxDoc, gatewayDoc := docs[spec.SandboxVM], docs[spec.GatewayVM]
+	// The sandbox priv NIC switches to the direct variant iff the profile
+	// declares direct targets. Values ride repeated parameters (one
+	// DIRECT_IP per DIRECT_PORT, same order) - the filter's @1 iterator
+	// zips them into one rule per pair.
+	privFilter := filterPrivSandbox
+	privParams := []libvirtxml.DomainInterfaceFilterParam{
+		param("GATEWAY_IP", strings.TrimSpace(spec.GatewayPrivIP)),
+		param("IP", sandboxPrivIP),
+	}
+	if len(spec.DirectRules) > 0 {
+		privFilter = filterPrivSandboxDirect
+		for _, r := range spec.DirectRules {
+			privParams = append(privParams, param("DIRECT_IP", strings.TrimSpace(r.IP)))
+		}
+		for _, r := range spec.DirectRules {
+			privParams = append(privParams, param("DIRECT_PORT", strconv.Itoa(r.Port)))
+		}
+	}
 	return []nicUpdate{
 		{
-			vm: spec.SandboxVM, network: spec.PrivateNetwork, filter: filterPrivSandbox,
-			params: []libvirtxml.DomainInterfaceFilterParam{
-				param("GATEWAY_IP", strings.TrimSpace(spec.GatewayPrivIP)),
-				param("IP", sandboxPrivIP),
-			},
-			mac: macFor(spec.SandboxVM, spec.PrivateNetwork, sandboxDoc),
+			vm: spec.SandboxVM, network: spec.PrivateNetwork, filter: privFilter,
+			params: privParams,
+			mac:    macFor(spec.SandboxVM, spec.PrivateNetwork, sandboxDoc),
 		},
 		{
 			vm: spec.SandboxVM, network: mgmtNetworkName, filter: filterMgmt,

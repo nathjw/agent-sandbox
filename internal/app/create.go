@@ -58,6 +58,16 @@ func toServiceRefs(in []config.HostService) []create.HostServiceRef {
 	return out
 }
 
+// toDirectTargetRefs maps the profile's validated direct targets to the
+// create pipeline's shape.
+func toDirectTargetRefs(in []config.DirectTarget) []create.DirectTargetRef {
+	out := make([]create.DirectTargetRef, 0, len(in))
+	for _, t := range in {
+		out = append(out, create.DirectTargetRef{IP: t.IP, Ports: append([]int(nil), t.Ports...)})
+	}
+	return out
+}
+
 // CreateInput is the CLI-resolved input for vm new.
 type CreateInput struct {
 	ID                string
@@ -138,8 +148,24 @@ func (o *CreateOrchestrator) loadState(id string) (*state.State, error) {
 	return store.Load()
 }
 
+// validateDirectEgressPlacement refuses the combinations that cannot work.
+// A nested sandbox's only path out is its gateway, which chains to the outer
+// proxy (never_direct); a direct TCP flow would cross the OUTER sandbox's
+// private NIC, which admits only the outer gateway's proxy and DNS ports — the
+// packets die two layers up with no in-guest diagnostic, so this fails at
+// create instead of blackholing at run time.
+func validateDirectEgressPlacement(nested bool, profile *config.Profile) error {
+	if profile == nil || len(profile.DirectAllow) == 0 || !nested {
+		return nil
+	}
+	return fmt.Errorf("profile %q declares directAllow, which a nested sandbox cannot reach: an inner sandbox's only egress is its gateway's proxy chain, and the outer sandbox's private NIC admits nothing else. Use the proxy path (networkAllow) inside nested sandboxes, or create this sandbox on the host", profile.Name)
+}
+
 // Run executes the whole create flow (preflight + pipeline + tail).
 func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.State, error) {
+	if err := validateDirectEgressPlacement(in.Nested, in.Profile); err != nil {
+		return nil, err
+	}
 	adopted, suffix, sizing, err := o.PreFlight(ctx, in)
 	if err != nil {
 		return nil, err
@@ -204,6 +230,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 				Name:                 in.Profile.Name,
 				InjectGitCredentials: in.Profile.InjectGitCredentials,
 				HostServices:         toServiceRefs(in.Profile.HostServices),
+				DirectAllow:          toDirectTargetRefs(in.Profile.DirectAllow),
 			},
 			Agent:             in.Agent,
 			CPUsFlag:          in.CPUsFlag,

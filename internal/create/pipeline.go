@@ -54,12 +54,21 @@ type ProfileManifest struct {
 	InjectGitCredentials bool
 	HostServices         []HostServiceRef
 	NetworkAllow         map[string][]string
+	// DirectAllow is the profile's non-HTTP egress surface (ip + TCP ports),
+	// already validated and normalised by the config loader.
+	DirectAllow []DirectTargetRef
 }
 
 // HostServiceRef mirrors config.HostService (name+port).
 type HostServiceRef struct {
 	Name string
 	Port int
+}
+
+// DirectTargetRef mirrors config.DirectTarget (ip + ports).
+type DirectTargetRef struct {
+	IP    string
+	Ports []int
 }
 
 // GitIdentity: host git config → persisted → interactive.
@@ -96,6 +105,7 @@ type Context struct {
 	// stamped by the wiring for the step implementations:
 	SandboxTemplateHash string // refresh.templateImageHash source
 	allowlistEntries    []string
+	directRules         []DirectRuleRef
 	secretSources       []SecretBindingSource
 	gatewayMAC          string
 	// parentProxy is the upstream proxy this sandbox's gateway chains to
@@ -155,7 +165,7 @@ type HypervDeps interface {
 	ReconcileHostNAT(ctx context.Context, egressSwitch, hostIP, cidr string) error
 	CloneSandbox(ctx context.Context) error
 	CloneGateway(ctx context.Context) error
-	ApplyFirewall(ctx context.Context, ports []int) error
+	ApplyFirewall(ctx context.Context, ports []int, direct []DirectRuleRef) error
 	WaitVMRunning(ctx context.Context, vm string) error
 	GetNicMac(ctx context.Context, vm, sw string) (string, error)
 	GetVMIP(ctx context.Context, vm string) (string, error)
@@ -184,6 +194,12 @@ type ExecResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+}
+
+// DirectRuleRef is one flattened (ip, port) direct-egress pair.
+type DirectRuleRef struct {
+	IP   string
+	Port int
 }
 
 // GatewayDeps configures the gateway VM. PushDNSAllowlist is the

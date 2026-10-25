@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"asb/internal/config"
+	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/state"
+	"asb/internal/virt"
 )
 
 // Small host-side helpers shared by the flows.
@@ -98,6 +100,58 @@ func sameServices(a, b []state.HostService) bool {
 	}
 	for _, s := range b {
 		if !ma[key(s)] {
+			return false
+		}
+	}
+	return true
+}
+
+// directRules flattens config targets into the neutral (ip, port) pairs the
+// provider contract carries.
+func directRules(targets []config.DirectTarget) []virt.DirectRule {
+	out := make([]virt.DirectRule, 0, len(targets))
+	for _, t := range targets {
+		for _, p := range t.Ports {
+			out = append(out, virt.DirectRule{IP: t.IP, Port: p})
+		}
+	}
+	return out
+}
+
+// directRulesFromRefs flattens the create pipeline's pairs into the
+// provider contract's shape.
+func directRulesFromRefs(refs []create.DirectRuleRef) []virt.DirectRule {
+	out := make([]virt.DirectRule, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, virt.DirectRule{IP: r.IP, Port: r.Port})
+	}
+	return out
+}
+
+// directRulesSnapshot maps the profile's direct targets to the persisted
+// state shape (the warm-run re-apply baseline; an empty stamp would make
+// every first `vm run` see a delta).
+func directRulesSnapshot(targets []config.DirectTarget) []state.DirectRule {
+	rules := directRules(targets)
+	out := make([]state.DirectRule, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, state.DirectRule{IP: r.IP, Port: r.Port})
+	}
+	return out
+}
+
+// sameDirectRules compares resolved vs persisted (order-insensitive on ip+port).
+func sameDirectRules(a, b []state.DirectRule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(r state.DirectRule) string { return r.IP + ":" + itoa(r.Port) }
+	ma := map[string]bool{}
+	for _, r := range a {
+		ma[key(r)] = true
+	}
+	for _, r := range b {
+		if !ma[key(r)] {
 			return false
 		}
 	}

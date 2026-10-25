@@ -75,6 +75,39 @@ const goldenPrivSandbox = `<filter name="asb-priv-sandbox" chain="root">
   </rule>
 </filter>`
 
+// goldenPrivSandboxDirect is S1 WITH the direct-egress carve-outs: the proxy
+// and DNS rules unchanged, then the zipped-list direct pair (out + its
+// ESTABLISHED reply leg), then the deny-all foundation. The @1 iterator on
+// BOTH variables is what makes libvirt pair ip[i] with port[i] instead of
+// building the cross product.
+const goldenPrivSandboxDirect = `<filter name="asb-priv-sandbox-direct" chain="root">
+  <filterref filter="clean-traffic"></filterref>
+  <rule action="accept" direction="out" priority="100">
+    <tcp dstipaddr="$GATEWAY_IP" dstportstart="3128"></tcp>
+  </rule>
+  <rule action="accept" direction="out" priority="101">
+    <udp dstipaddr="$GATEWAY_IP" dstportstart="53"></udp>
+  </rule>
+  <rule action="accept" direction="in" priority="102">
+    <tcp srcipaddr="$GATEWAY_IP" state="ESTABLISHED" srcportstart="3128"></tcp>
+  </rule>
+  <rule action="accept" direction="in" priority="103">
+    <udp srcipaddr="$GATEWAY_IP" state="ESTABLISHED" srcportstart="53"></udp>
+  </rule>
+  <rule action="accept" direction="out" priority="110">
+    <tcp dstipaddr="$DIRECT_IP[@1]" dstportstart="$DIRECT_PORT[@1]"></tcp>
+  </rule>
+  <rule action="accept" direction="in" priority="310">
+    <tcp srcipaddr="$DIRECT_IP[@1]" state="ESTABLISHED" srcportstart="$DIRECT_PORT[@1]"></tcp>
+  </rule>
+  <rule action="drop" direction="inout" priority="600">
+    <all></all>
+  </rule>
+  <rule action="drop" direction="inout" priority="601">
+    <all-ipv6></all-ipv6>
+  </rule>
+</filter>`
+
 // goldenMgmt is S2/S3 (buildMgmtFilterXML): L2 accepts (no clean-traffic -
 // DHCP NIC), DHCP-broadcast-out only, the established reply legs the ps1's
 // stateful inbound rules imply, in-all, drop-out-all, v6 dropped.
@@ -179,7 +212,8 @@ func TestGoldenFilterXML(t *testing.T) {
 		xml  string
 		want string
 	}{
-		"priv-sandbox":   {mustFilterXML("priv-sandbox", buildPrivSandboxFilterXML), goldenPrivSandbox},
+		"priv-sandbox":   {mustFilterXML("priv-sandbox", func() (string, error) { return buildPrivSandboxFilterXML(false) }), goldenPrivSandbox},
+		"priv-direct":    {mustFilterXML("priv-direct", func() (string, error) { return buildPrivSandboxFilterXML(true) }), goldenPrivSandboxDirect},
 		"mgmt":           {mustFilterXML("mgmt", buildMgmtFilterXML), goldenMgmt},
 		"egress-base":    {mustFilterXML("egress-base", func() (string, error) { return buildEgressGWFilterXML(false, true) }), goldenEgressBase},
 		"egress-hs":      {mustFilterXML("egress-hs", func() (string, error) { return buildEgressGWFilterXML(true, true) }), goldenEgressHS},
@@ -396,6 +430,50 @@ func TestPlanNicUpdates(t *testing.T) {
 	}
 }
 
+// TestPlanNicUpdatesDirect: a profile with direct targets switches the
+// sandbox priv NIC to the direct filter variant and carries the pairs as
+// PARALLEL lists (all DIRECT_IP values, then all DIRECT_PORT values in the
+// same order) - the filter's @1 iterator zips them into one rule per pair.
+// Without targets the base filter and no DIRECT_* parameters ride.
+func TestPlanNicUpdatesDirect(t *testing.T) {
+	spec := egressSpec()
+	spec.DirectRules = []virt.DirectRule{
+		{IP: "192.168.1.50", Port: 22},
+		{IP: "192.168.1.50", Port: 2222},
+		{IP: "192.168.1.51", Port: 22},
+	}
+	got := planNicUpdates(spec, "10.42.7.10", "192.168.64.0", "24", nil)
+	priv := got[0]
+	if priv.filter != filterPrivSandboxDirect {
+		t.Errorf("filter = %s, want %s", priv.filter, filterPrivSandboxDirect)
+	}
+	params := map[string][]string{}
+	for _, p := range priv.params {
+		params[p.Name] = append(params[p.Name], p.Value)
+	}
+	if strings.Join(params["GATEWAY_IP"], ",") != "10.42.7.2" || strings.Join(params["IP"], ",") != "10.42.7.10" {
+		t.Errorf("gateway/self parameters changed: %v", params)
+	}
+	if got := strings.Join(params["DIRECT_IP"], ","); got != "192.168.1.50,192.168.1.50,192.168.1.51" {
+		t.Errorf("DIRECT_IP = %q (order must mirror DIRECT_PORT)", got)
+	}
+	if got := strings.Join(params["DIRECT_PORT"], ","); got != "22,2222,22" {
+		t.Errorf("DIRECT_PORT = %q (index i must pair with DIRECT_IP[i])", got)
+	}
+
+	// no targets → base variant, no DIRECT_* parameters
+	spec.DirectRules = nil
+	got = planNicUpdates(spec, "10.42.7.10", "192.168.64.0", "24", nil)
+	if got[0].filter != filterPrivSandbox {
+		t.Errorf("empty directAllow: filter = %s, want %s", got[0].filter, filterPrivSandbox)
+	}
+	for _, p := range got[0].params {
+		if strings.HasPrefix(p.Name, "DIRECT_") {
+			t.Errorf("empty directAllow must not carry %s", p.Name)
+		}
+	}
+}
+
 // domainDumpXML is the canned dumpxml for both VMs: explicit (foreign) MACs
 // prove the XML-wins precedence end to end.
 const domainDumpXML = `<domain type='kvm'><name>%s</name><devices>` +
@@ -447,11 +525,12 @@ func logCounts(t *testing.T, lines []string) (defines, updates, probes, states, 
 	return
 }
 
-// TestApplyEgressPolicySequence pins the load-bearing mechanics: ALL four
-// filter defines precede ANY update-device (an unknown filterref fails the
-// device update), five NICs updated (the ps1's four sections + the gateway
-// priv anti-spoof), --config --live for running domains, and NEVER an
-// iptables/ebtables invocation (nwfilter only).
+// TestApplyEgressPolicySequence pins the load-bearing mechanics: ALL five
+// filter defines (the four role filters + the direct-egress S1 variant)
+// precede ANY update-device (an unknown filterref fails the device update),
+// five NICs updated (the ps1's four sections + the gateway priv anti-spoof),
+// --config --live for running domains, and NEVER an iptables/ebtables
+// invocation (nwfilter only).
 func TestApplyEgressPolicySequence(t *testing.T) {
 	s := stubService(t)
 	logPath := stubEgressEnv(t, "running")
@@ -464,14 +543,14 @@ func TestApplyEgressPolicySequence(t *testing.T) {
 	if len(iptables) > 0 {
 		t.Errorf("global firewall mutation attempted: %v (nwfilter only)", iptables)
 	}
-	if defines != 4 {
-		t.Errorf("expected 4 nwfilter-define (priv-sandbox, mgmt, egress-gw, egress-gw-hs), got %d: %v", defines, lines)
+	if defines != 5 {
+		t.Errorf("expected 5 nwfilter-define (priv-sandbox, priv-sandbox-direct, mgmt, egress-gw, egress-gw-hs), got %d: %v", defines, lines)
 	}
 	if updates != 5 {
 		t.Errorf("expected 5 update-device (sandbox priv/mgmt + gw mgmt/priv/egress), got %d: %v", updates, lines)
 	}
-	if probes != 4 || states != 2 || dumps != 2 {
-		t.Errorf("expected 4 uuid probes + 2 domstate + 2 dumpxml, got %d/%d/%d: %v", probes, states, dumps, lines)
+	if probes != 5 || states != 2 || dumps != 2 {
+		t.Errorf("expected 5 uuid probes + 2 domstate + 2 dumpxml, got %d/%d/%d: %v", probes, states, dumps, lines)
 	}
 	// sequencing: every define precedes every update
 	lastDefine, firstUpdate := -1, len(lines)
@@ -589,7 +668,7 @@ func TestApplyEgressPolicyFirstErrorBestEffort(t *testing.T) {
 	// only the device updates fail
 	t.Setenv("LIBVIRT_TEST_FAIL", "update-device")
 	t.Setenv("LIBVIRT_TEST_ERRMSG", "error: update-device failed: some virsh stderr")
-	for _, name := range []string{filterPrivSandbox, filterMgmt, filterEgressGW, filterEgressGWHS} {
+	for _, name := range []string{filterPrivSandbox, filterPrivSandboxDirect, filterMgmt, filterEgressGW, filterEgressGWHS} {
 		t.Setenv(stubScopedEnv("nwfilter-dumpxml", name), stubFile(t, "filter-"+name+".xml",
 			"<filter name='"+name+"' chain='root'><uuid>11111111-2222-3333-4444-555555555555</uuid></filter>"))
 	}
@@ -656,7 +735,7 @@ func TestApplyEgressPolicyIdempotentUUIDCarry(t *testing.T) {
 	}
 	// now the filters exist: every nwfilter-dumpxml probe succeeds with a
 	// canned definition carrying a UUID
-	for _, name := range []string{filterPrivSandbox, filterMgmt, filterEgressGW, filterEgressGWHS} {
+	for _, name := range []string{filterPrivSandbox, filterPrivSandboxDirect, filterMgmt, filterEgressGW, filterEgressGWHS} {
 		t.Setenv(stubScopedEnv("nwfilter-dumpxml", name), stubFile(t, "filter-"+name+".xml",
 			"<filter name='"+name+"' chain='root'><uuid>11111111-2222-3333-4444-555555555555</uuid></filter>"))
 	}
@@ -679,8 +758,8 @@ func TestApplyEgressPolicyIdempotentUUIDCarry(t *testing.T) {
 			t.Errorf("define at %d without a preceding uuid probe: %v", i, lines)
 		}
 	}
-	if defines != 4 || probes != 4 {
-		t.Errorf("re-apply must probe+define all four filters, got probes=%d defines=%d: %v", probes, defines, lines)
+	if defines != 5 || probes != 5 {
+		t.Errorf("re-apply must probe+define all five filters, got probes=%d defines=%d: %v", probes, defines, lines)
 	}
 }
 

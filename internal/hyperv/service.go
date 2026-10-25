@@ -8,6 +8,7 @@ package hyperv
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -267,7 +268,7 @@ func (s *Service) ReconcileHostNetwork(ctx context.Context, plan virt.NetworkPla
 	return err
 }
 
-// ApplyEgressPolicy runs apply-firewall.ps1 (8 args): the
+// ApplyEgressPolicy runs apply-firewall.ps1 (9 args): the
 // four rule sections of the egress contract rendered
 // as extended port ACLs. The policy is contract; this rendering is Hyper-V's.
 func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
@@ -283,8 +284,16 @@ func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) e
 		}
 		csv = strings.Join(parts, ",")
 	}
+	// Direct (non-proxy) egress: ip:port pairs, one ACL rule each. The
+	// script validates the shape and refuses a malformed token rather than
+	// applying a partial policy.
+	direct := make([]string, 0, len(spec.DirectRules))
+	for _, r := range spec.DirectRules {
+		direct = append(direct, net.JoinHostPort(r.IP, strconv.Itoa(r.Port)))
+	}
 	_, err = s.runner.Run(ctx, script, spec.SandboxVM, spec.GatewayVM, spec.PrivateNetwork,
-		spec.GatewayPrivIP, spec.EgressNetwork, spec.EgressCIDR, spec.HostIP, csv)
+		spec.GatewayPrivIP, spec.EgressNetwork, spec.EgressCIDR, spec.HostIP, csv,
+		strings.Join(direct, ","))
 	return err
 }
 

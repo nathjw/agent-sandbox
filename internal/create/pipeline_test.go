@@ -3,6 +3,7 @@ package create
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,10 @@ func (h *fakeHyperv) ReconcileHostNAT(ctx context.Context, a, b, c string) error
 }
 func (h *fakeHyperv) CloneSandbox(ctx context.Context) error { h.f.log("clone-sbx"); return nil }
 func (h *fakeHyperv) CloneGateway(ctx context.Context) error { h.f.log("clone-gw"); return nil }
-func (h *fakeHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
+func (h *fakeHyperv) ApplyFirewall(ctx context.Context, ports []int, direct []DirectRuleRef) error {
+	for _, d := range direct {
+		h.f.log("firewall-direct:" + d.IP + ":" + strconv.Itoa(d.Port))
+	}
 	h.f.log("firewall")
 	return nil
 }

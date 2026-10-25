@@ -75,6 +75,9 @@ func Parse(raw []byte) (*State, error) {
 	if st.HostServices == nil {
 		st.HostServices = []HostService{}
 	}
+	if st.DirectRules == nil {
+		st.DirectRules = []DirectRule{}
+	}
 	if st.Workspaces == nil {
 		st.Workspaces = []Workspace{}
 	}

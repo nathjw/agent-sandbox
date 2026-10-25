@@ -26,7 +26,7 @@ func TestCreateWiringEgressSpecCarriesGatewayEgressIP(t *testing.T) {
 		EgressSw:  "asb-egress",
 	}
 	cx := c2(o, names, 7, vmfactory.Sizing{}, nil)
-	spec := (&createHyperv{o: o, cx: cx}).egressSpec([]int{4000, 8443})
+	spec := (&createHyperv{o: o, cx: cx}).egressSpec([]int{4000, 8443}, []create.DirectRuleRef{{IP: "192.168.1.50", Port: 22}})
 
 	if spec.GatewayEgressIP != "192.168.64.7" {
 		t.Errorf("GatewayEgressIP = %q, want 192.168.64.7 (network.EgressIP of octet 7)", spec.GatewayEgressIP)
@@ -40,6 +40,9 @@ func TestCreateWiringEgressSpecCarriesGatewayEgressIP(t *testing.T) {
 	}
 	if len(spec.HostServicePorts) != 2 || spec.HostServicePorts[0] != 4000 {
 		t.Errorf("ports not carried: %v", spec.HostServicePorts)
+	}
+	if len(spec.DirectRules) != 1 || spec.DirectRules[0].IP != "192.168.1.50" || spec.DirectRules[0].Port != 22 {
+		t.Errorf("direct rules not carried: %+v", spec.DirectRules)
 	}
 }
 
@@ -55,7 +58,7 @@ func TestEgressSpecForReapplyCarriesGatewayEgressIP(t *testing.T) {
 			CIDROctet: 5,
 		},
 	}
-	spec := egressSpecForReapply(st, []int{3000})
+	spec := egressSpecForReapply(st, []int{3000}, nil)
 
 	if spec.GatewayEgressIP != "192.168.64.5" {
 		t.Errorf("GatewayEgressIP = %q, want 192.168.64.5 (network.EgressIP of CIDROctet 5)", spec.GatewayEgressIP)
@@ -75,10 +78,10 @@ func TestEgressSpecForReapplyCarriesGatewayEgressIP(t *testing.T) {
 func TestEgressSpecCreateAndReapplyAgree(t *testing.T) {
 	o := &CreateOrchestrator{Env: nil}
 	names := create.VMNames{SandboxVM: "sbx", GatewayVM: "gw", PrivateSw: "asb-net-x", EgressSw: "asb-egress"}
-	createSpec := (&createHyperv{o: o, cx: c2(o, names, 3, vmfactory.Sizing{}, nil)}).egressSpec(nil)
+	createSpec := (&createHyperv{o: o, cx: c2(o, names, 3, vmfactory.Sizing{}, nil)}).egressSpec(nil, nil)
 	reapplySpec := egressSpecForReapply(&state.State{
 		VMS: &state.VMS{Gateway: state.VMRef{IP: "10.42.3.2"}, VSwitch: "asb-net-x", CIDROctet: 3},
-	}, nil)
+	}, nil, nil)
 
 	if createSpec.EgressCIDR != reapplySpec.EgressCIDR ||
 		createSpec.HostIP != reapplySpec.HostIP ||

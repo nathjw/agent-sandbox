@@ -144,6 +144,13 @@ type EgressSpec struct {
 	// HostServicePorts are the host services reachable from the egress
 	// network (TCP to HostIP); empty = none.
 	HostServicePorts []int
+	// DirectRules are the (ip, port) pairs the SANDBOX may reach directly,
+	// outside the proxy: the hypervisor admits exactly these TCP flows on
+	// the sandbox's private NIC and drops everything else. Empty = the
+	// proxy-only posture (the default). Targets are validated at config
+	// load (IPv4 unicast, not in the private/egress subnets, port not
+	// reserved), so the backends render without re-deciding policy.
+	DirectRules []DirectRule
 	// GatewayEgressIP is the gateway's static IP ON the shared egress
 	// network (192.168.64.<octet> via the pipeline's CIDROctet) - the
 	// per-NIC identity for backends that pin anti-spoof to the statically
@@ -156,6 +163,13 @@ type EgressSpec struct {
 	// argument (additive field, both backends compile unchanged in
 	// behaviour).
 	GatewayEgressIP string
+}
+
+// DirectRule is one direct-egress (ip, port) pair the sandbox may reach
+// outside the proxy (the non-HTTP surface: SSH and friends). Ports are TCP.
+type DirectRule struct {
+	IP   string
+	Port int
 }
 
 // DiskInfo is one virtual disk's facts.

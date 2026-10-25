@@ -75,15 +75,15 @@ func (h *createHyperv) ReconcileHostNAT(ctx context.Context, egressSw, hostIP, c
 }
 func (h *createHyperv) CloneSandbox(ctx context.Context) error { return h.cx.cloneSandbox(ctx) }
 func (h *createHyperv) CloneGateway(ctx context.Context) error { return h.cx.cloneGateway(ctx) }
-func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int) error {
-	return h.o.hyperv.ApplyEgressPolicy(ctx, h.egressSpec(ports))
+func (h *createHyperv) ApplyFirewall(ctx context.Context, ports []int, direct []create.DirectRuleRef) error {
+	return h.o.hyperv.ApplyEgressPolicy(ctx, h.egressSpec(ports, direct))
 }
 
 // egressSpec builds the egress contract input from the clone context. The
 // gateway's EGRESS IP rides GatewayEgressIP (network.EgressIP of the
 // allocated CIDR octet - the same constant the egress netplan push renders):
 // the libvirt backend pins clean-traffic to it; Hyper-V ignores the field.
-func (h *createHyperv) egressSpec(ports []int) virt.EgressSpec {
+func (h *createHyperv) egressSpec(ports []int, direct []create.DirectRuleRef) virt.EgressSpec {
 	return virt.EgressSpec{
 		SandboxVM:        h.cx.names.SandboxVM,
 		GatewayVM:        h.cx.names.GatewayVM,
@@ -93,6 +93,7 @@ func (h *createHyperv) egressSpec(ports []int) virt.EgressSpec {
 		EgressCIDR:       "192.168.64.0/24",
 		HostIP:           "192.168.64.1",
 		HostServicePorts: ports,
+		DirectRules:      directRulesFromRefs(direct),
 		GatewayEgressIP:  network.EgressIP(h.cx.octet),
 	}
 }
@@ -405,6 +406,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		// hash gates the warm-run git-identity re-push (an empty stamp
 		// would force the re-apply on first run).
 		HostServices: hostServicesSnapshot(in.Profile.HostServices),
+		DirectRules:  directRulesSnapshot(in.Profile.DirectAllow),
 		Workspaces: []state.Workspace{{
 			Name:     "default",
 			InVmPath: "/data/workspace/default",

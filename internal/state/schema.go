@@ -64,6 +64,15 @@ type HostService struct {
 	Port int    `json:"port"`
 }
 
+// DirectRule is a profile-derived direct-egress snapshot: one (ip, port)
+// pair the sandbox may reach WITHOUT the proxy (the non-HTTP surface - SSH
+// and friends). The hypervisor ACL on the sandbox's private NIC admits
+// exactly these pairs; the persisted set is the warm-run re-apply baseline.
+type DirectRule struct {
+	IP   string `json:"ip"`
+	Port int    `json:"port"`
+}
+
 // Security is secret/CA material — survives the recreate path.
 type Security struct {
 	CAFingerprint  string          `json:"caFingerprint"`
@@ -189,8 +198,12 @@ type State struct {
 	WorkspaceDisk *WorkspaceDisk `json:"workspaceDisk,omitempty"`
 	Security      Security       `json:"security"`
 	HostServices  []HostService  `json:"hostServices"`
-	Refresh       Refresh        `json:"refresh"`
-	Workspaces    []Workspace    `json:"workspaces"`
+	// DirectRules is the applied direct-egress set (profile `directAllow`):
+	// the warm-run pre-check compares the resolved profile against it and
+	// re-applies the firewall on a delta. Empty = proxy-only posture.
+	DirectRules []DirectRule `json:"directRules"`
+	Refresh     Refresh      `json:"refresh"`
+	Workspaces  []Workspace  `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM
 	// NAME at the successful install+health moment. Mirrors the per-agent
 	// install stamp (Workspace.Agents): the load flow skips reinstall while the
