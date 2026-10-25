@@ -31,10 +31,14 @@ arguments (verified on real pwsh).
 | gateway | 2 | `Default Switch` | 3: address-free mgmt lockdown |
 | gateway | 3 | `asb-egress` | 4: egress lockdown + host-service ports |
 
-## The four sections (`apply-firewall.ps1 <SandboxVm> <GatewayVm> <PrivateSwitch> <GatewayIp> <EgressSwitch> <EgressPrefix> <HostIp> <HostServiceTcpPortsCsv>`)
+## The four sections (`apply-firewall.ps1 <SandboxVm> <GatewayVm> <PrivateSwitch> <GatewayIp> <EgressSwitch> <EgressPrefix> <HostIp> <HostServiceTcpPortsCsv> <DirectTcpCsv>`)
 
 1. **Sandbox privnet**: Deny In+Out @1 (foundation); Allow Outbound TCP→`<gw>:3128` Stateful
-   @100 (proxy); Allow Outbound UDP→`<gw>:53` Stateful @101 (DNS).
+   @100 (proxy); Allow Outbound UDP→`<gw>:53` Stateful @101 (DNS); then one Stateful
+   Allow Outbound TCP→`<ip>:<port>` per `DirectTcpCsv` token @102.. (`''` = proxy-only
+   posture). Direct rules are the non-HTTP surface — SSH and friends — validated at profile
+   load (IPv4 unicast literal, port 1–65535, not 53/3128, not inside the private or egress
+   subnet); the script re-validates each token and throws before touching the NIC.
 2. **Sandbox mgmt** (Default Switch): IN Allow ANY @100 (below the stateful pair so flow state
    is created); IN UDP Stateful @101; IN TCP Stateful @102 (one address-free pair covers SSH 22
    / SMB 445); OUT Deny catch-all @1 (closes the proxy-bypass path — a guest-sourced packet can
@@ -54,7 +58,9 @@ arguments (verified on real pwsh).
 ## Apply points
 
 - Create step `firewall`: the full composition, once.
-- hostServices change in the profile: re-run the whole script (elevated; idempotent
-  clear-then-add per section makes this a clean no-op apart from the new port list).
+- hostServices OR directAllow change in the profile: re-run the whole script (elevated;
+  idempotent clear-then-add per section makes this a clean no-op apart from the new rule
+  set). The warm-run pre-check compares BOTH resolved sets against the persisted
+  `state.directRules` / `state.hostServices` snapshots and re-applies on either delta.
 - There is NO warm-path reconcile: every address in the rule set is a CLI-owned constant;
   nothing drifts.

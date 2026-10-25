@@ -3,6 +3,46 @@
 Format: `## [date] <title>` then bullet list of exact changes (spec §, artifact, old→new).
 Every future spec edit appends here — this is what keeps changes simple and complete.
 
+## 2026-10-25 — Direct (non-proxy) egress: `directAllow` ip:port targets (§04/§05/§07/§13)
+
+- Finding: the gateway is an HTTP/HTTPS proxy, so SSH, SMB, database protocols and every
+  other non-HTTP endpoint were unreachable from a sandbox by construction — the proxy has
+  no raw-TCP/SOCKS surface and the sandbox private NIC admits only `<gw>:3128`/`<gw>:53`.
+  The gateway data path already forwards + MASQUERADEs anything the NIC lets through, so
+  the ACL was the only missing piece.
+- Profile `ports.json` gains `directAllow: [{ip, ports:[…]}]` (`internal/config`): IPv4
+  unicast literals only (no hostnames/CIDR/IPv6), TCP ports 1–65535, 53 and 3128 refused,
+  targets inside `10.42.0.0/16` or `192.168.64.0/24` refused (gateway control plane /
+  peer egress addresses; the host stays a `hostServices` target). Duplicate IPs merge;
+  output sorted (numeric IP, then port) so the re-apply gate is deterministic.
+- `apply-firewall.ps1` §1 gains positional `$9 DirectTcpCsv` (`ip:port,…`): one Stateful
+  Allow Outbound TCP per pair @102.., above the deny-all foundation @1. The script parses
+  and validates every token BEFORE clearing the NIC (a malformed token throws with the
+  live ACL untouched). §05 signature + §1 updated.
+- libvirt peer (`internal/libvirt/egress.go`): new `asb-priv-sandbox-direct` S1 variant
+  (the `asb-egress-gw-hs` presence-variant pattern) with one zipped-list rule element —
+  `dstipaddr=$DIRECT_IP[@1] dstportstart=$DIRECT_PORT[@1]` (same iterator = pair i with
+  i, not the cross product) plus its `ESTABLISHED` reply leg @310; repeated
+  `DIRECT_IP`/`DIRECT_PORT` filterref parameters. Base `asb-priv-sandbox` unchanged.
+- `virt.EgressSpec.DirectRules []DirectRule{IP,Port}` (provider-neutral); both backends
+  render it. `state.directRules` persists the applied set (null→empty guard).
+- Warm run: `hostServicesPreCheck` now compares BOTH resolved sets and re-applies the
+  whole composition on either delta (elevated; the remediation text names both).
+- `asb show` (security section + `--json`) and `asb list --json` surface the applied set;
+  `asb show` renders `none (proxy only)` when empty.
+- Nested: `CreateOrchestrator.Run` refuses `--nested` + `directAllow` up front — an inner
+  sandbox's only path is its gateway's proxy chain, and the OUTER sandbox's private NIC
+  admits nothing else, so the flow would die two layers up with no in-guest diagnostic.
+- Credentials are deliberately out of scope: asb does not seed keys into the sandbox.
+- §13 documents the section (shape, validation, warm-run delta, nested refusal, credentials
+  out of scope) and its "no direct host services" bullet now points at `directAllow`.
+- Tests: config parse/validate/merge matrix; Hyper-V 9-arg argv shape (incl. empty CSVs);
+  libvirt goldens for both S1 variants + zipped-parameter plan + the extra define/probe
+  counts; create firewall step; app comparators/snapshots; show/list rendering; nested
+  refusal. e2e `network` suite gains a direct-egress section (declared pair reachable,
+  undeclared port on the same IP dropped, proxy still 403s the host, removal on a warm
+  run closes the ACL) — SKIPped on hosts with no off-subnet address.
+
 ## 2026-10-08 — Host-side egress diagnostics (cross-host failure: two LAN NICs, same L2)
 
 - Finding (second host, two physical NICs on the same switch): the gateway had NO internet

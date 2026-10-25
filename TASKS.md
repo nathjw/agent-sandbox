@@ -2,6 +2,41 @@
 
 Build order follows spec/README (17 shell + 01 constants → 02 → 09 → 03 → 04/05 → 06/07/08 → 10 → 11 → 12 → 13/14 → 15/16). Each item: code + tests land together; commit as you go.
 
+## 2026-10-25 — Direct (non-proxy) egress: `directAllow`
+
+The proxy is HTTP/HTTPS only, so SSH (and every other non-HTTP endpoint) was
+unreachable from a sandbox by construction. The gateway data path already
+forwards + MASQUERADEs anything the sandbox private NIC admits, so the ACL was
+the only missing piece.
+
+- [x] Profile `directAllow: [{ip, ports:[…]}]` (`internal/config`): IPv4
+      unicast literals only, TCP 1–65535, refuses 53/3128 and anything inside
+      `10.42.0.0/16` / `192.168.64.0/24` (gateway control plane + peer egress
+      addresses); duplicate IPs merge; deterministic sort (numeric IP, port).
+- [x] Hyper-V §1 (`apply-firewall.ps1`): 9th positional `DirectTcpCsv`, one
+      Stateful Allow Outbound TCP per pair @102.. above the deny-all @1; tokens
+      validated BEFORE the NIC is cleared (a malformed token leaves the live
+      ACL untouched).
+- [x] libvirt peer: `asb-priv-sandbox-direct` S1 variant with the zipped-list
+      rule (`$DIRECT_IP[@1]` + `$DIRECT_PORT[@1]`, same iterator = pair i with
+      i) + its ESTABLISHED reply leg; repeated filterref parameters. Base
+      filter unchanged.
+- [x] `virt.EgressSpec.DirectRules` + `state.directRules` (null→empty); create
+      renders the set, warm run compares profile vs persisted and re-applies
+      the whole composition on either delta (elevated).
+- [x] Surfaces: `asb show` security section + `--json`, `asb list --json`.
+- [x] Nested + `directAllow` refused at create (an inner sandbox's only path is
+      its gateway's proxy chain; the outer NIC admits nothing else).
+- [x] Credentials deliberately out of scope (per-sandbox human step).
+- [x] Tests: config matrix; Hyper-V 9-arg argv (incl. empty CSVs); libvirt
+      goldens + plan + define/probe counts; create firewall step; app
+      comparators; show/list render; nested refusal. e2e `network` suite gains
+      a direct-egress section (declared pair reachable, undeclared port on the
+      same IP dropped, proxy still 403s the host, removal closes the ACL),
+      SKIPped when the host has no off-subnet address.
+- [ ] Not covered by e2e here: the second host IP leg (declared port on an
+      undeclared IP) needs a two-address host.
+
 ## 2026-10-23 — `asb show` (the full per-sandbox record in one view)
 
 Sandbox details were spread across `status` (live readiness), `list --json`

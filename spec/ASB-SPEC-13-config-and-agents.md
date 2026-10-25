@@ -49,7 +49,10 @@ the workspace's agent home on provision):
   ],
   "networkAllow": {
     "team-apis": ["api.example.com", "api.example.com:8443"]   // group key = LABEL ONLY
-  }
+  },
+  "directAllow": [
+    {"ip": "192.168.1.50", "ports": [22, 2223]}   // NON-proxy: hypervisor ACL (TCP only)
+  ]
 }
 ```
 
@@ -68,13 +71,39 @@ MCP catalogs, tool docs (§23 pins the exact body).
   allowlist entry and the gateway's egress lockdown carries the per-port hop to `192.168.64.1`.
   Credential injection is port-scoped (`vm secret add … --service <name>`).
 - Names unique; ports unique. `name` is a label (diagnostics + secret binding), not DNS.
-- There are NO direct (tcp/udp) host services: raw guest→host sockets are not supported.
-  Anything that can't traverse the proxy runs INSIDE the sandbox (e.g. the baked SQL Server
+- There are NO direct host services: `hostServices` is gateway-path only. Non-HTTP egress is
+  a separate profile section, `directAllow` (below), and its targets may not be the host's
+  egress address (`192.168.64.0/24`) or anything in the private network (`10.42.0.0/16`) —
+  the loader refuses both and points at `hostServices`. Anything that can't traverse the
+  proxy and isn't a declared direct target runs INSIDE the sandbox (e.g. the baked SQL Server
   container) — not on the host.
 - NO_PROXY is the fixed `localhost,127.0.0.1` (the `direct.` hostname does not exist).
 - Changes take effect next `vm run`: the hostServices pre-check (§warm-run step 2.5) compares
   the resolved set to the persisted one and re-runs `apply-firewall.ps1` (elevated) before the
   VMs start; the allowlist include is re-pushed every run.
+
+## directAllow semantics (non-proxy egress)
+
+The proxy is HTTP/HTTPS only, so SSH and every other non-HTTP endpoint need their own path.
+`directAllow` is a LIST of `{ip, ports}` targets; the hypervisor ACL on the sandbox's private
+NIC admits exactly those `(ip, port)` TCP pairs (stateful — replies return) and still drops
+everything else, so root in the guest cannot widen it. The gateway already forwards and
+MASQUERADEs the flow, so no gateway config changes: the target sees the host's address.
+
+- `ip`: IPv4 unicast literal ONLY (no hostname, no CIDR, no IPv6, no loopback/link-local/
+  multicast/broadcast).
+- `ports`: TCP 1–65535, at least one. `53` and `3128` are refused (the DNS gate REJECTs
+  forwarded port 53; 3128 is the proxy's own port).
+- Targets inside `10.42.0.0/16` or `192.168.64.0/24` are refused (gateway control plane and
+  peer gateways' egress addresses).
+- Duplicate IPs merge their port sets; output is sorted (numeric IP, then port) so the
+  warm-run re-apply gate is deterministic. Absent/empty = the proxy-only posture.
+- Changes take effect next `vm run` through the SAME pre-check as `hostServices` (both sets
+  are compared; either delta re-runs the whole composition, elevated).
+- Credentials are NOT part of this: asb seeds no keys into the sandbox. Authorize a
+  sandbox-generated key on the target as a separate, per-sandbox step.
+- Nested sandboxes cannot use it (their only path is the outer proxy chain); `vm new
+  --nested` refuses a profile carrying `directAllow`.
 
 ## profile.json (manifest)
 

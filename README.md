@@ -238,9 +238,10 @@ seed + install + health, stamped — later runs skip straight to launch).
 Two independent, user-owned concepts — neither has defaults beyond the first-install seeds:
 
 - **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway**: the egress allowlist
-  (`networkAllow` groups, port-scoped), and gateway-path host services. The seeded
+  (`networkAllow` groups, port-scoped), gateway-path host services, and the direct
+  (non-proxy) egress set (`directAllow`). The seeded
   `default` profile allows a broad toolchain set (Anthropic, GitHub, npm, PyPI, apt, NuGet,
-  Docker registries, VS Code update channels, …).
+  Docker registries, VS Code update channels, …) and no direct egress.
 - **Agents** (`~/.asb/agents/<name>/`) shape the **workspace**: an `agent.json` manifest
   (`install` / `run` / `health` commands with `{agentHome}`, `{workspace}`, `{args}`
   tokens) plus a `config/` directory seeded into the workspace's agent home. First run
@@ -257,6 +258,52 @@ and `harnesses/` folders at its root — every command then re-checks it (cheap
 asb config set owner/repo     # GitHub shorthand; full URLs + local paths work
 asb config show / pull / remove
 ```
+
+### Direct (non-HTTP) egress
+
+The proxy is an HTTP/HTTPS proxy: it cannot carry SSH, SMB, a database protocol, or
+anything else that does not speak HTTP `CONNECT`. Those destinations are reachable only
+through `directAllow` — a per-profile list of host IPs and the TCP ports allowed on each:
+
+```json
+{
+  "networkAllow": { "github": ["github.com"] },
+  "directAllow": [
+    { "ip": "192.168.1.50", "ports": [22, 23] },
+    { "ip": "192.168.1.51", "ports": [22] }
+  ]
+}
+```
+
+The hypervisor ACL on the sandbox's private NIC admits exactly those `(ip, port)` pairs
+(stateful, so replies return) and still drops everything else — root in the guest cannot
+widen it. The gateway already forwards and NATs the traffic, so the target sees the
+**host's** address, not the sandbox's, and DNS is untouched: targets are IP literals, so
+no name ever needs to resolve in the sandbox.
+
+Rules the loader enforces (loud errors, no silent narrowing):
+
+- IPv4 unicast literals only — no hostnames, no CIDR, no IPv6.
+- Ports 1–65535, TCP only; `53` and `3128` are refused (the DNS gate REJECTs forwarded
+  port 53, and 3128 is the proxy's own port).
+- Targets inside `10.42.0.0/16` (the private sandbox network) or `192.168.64.0/24` (the
+  shared egress network) are refused: the gateway's control plane and other sandboxes'
+  egress addresses are not sandbox-reachable. Reach the **host** with `hostServices`.
+- Changing the set is picked up on the next `asb run` (elevated re-apply, same path as a
+  `hostServices` change) — no recreate needed.
+
+Two things this deliberately does not do:
+
+- **Credentials.** asb does not seed keys into the sandbox. Generate a keypair in the
+  sandbox and authorize it on the target (or add the key to the workspace disk) as a
+  separate, per-sandbox step.
+- **Nested sandboxes.** An inner sandbox's direct egress crosses the *outer* sandbox's
+  private NIC, which only admits the outer gateway's proxy and DNS ports. Direct targets
+  are a host-level feature; use the proxy path for nested work.
+
+Note that allowing port 22 to a host also lets the agent open SSH tunnels through it
+(`ssh -L`/`-D`) wherever the target itself can reach — the port lock constrains the
+transport, not what the target proxies.
 
 ## Development
 

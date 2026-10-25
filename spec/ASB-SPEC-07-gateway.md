@@ -1,5 +1,15 @@
 # ASB-SPEC-07: Gateway (Squid, allowlist, secrets, CA, DNS, readiness)
 
+## Scope: HTTP(S) only
+
+The proxy is a forward HTTP/HTTPS proxy — it carries no SOCKS, no raw TCP, and no
+`CONNECT`-to-non-HTTP (every connection is `ssl_bump bump all`; a spliced SSH tunnel would
+reopen the byte channel the allowlist exists to close). Non-HTTP egress (SSH, SMB, a
+database protocol) is therefore NOT a gateway feature: it is `directAllow` in the profile,
+enforced by the hypervisor ACL on the sandbox private NIC (§hyperv-firewall), with the
+gateway forwarding the flow. The two surfaces are independent — a direct target does not
+widen the proxy allowlist, and the DNS gate is untouched (direct targets are IP literals).
+
 ## Squid (baked by the gateway template; §cloud-init-templates)
 
 Contract-critical bits (all in the template):

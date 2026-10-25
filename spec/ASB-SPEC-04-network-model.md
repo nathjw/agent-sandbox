@@ -15,7 +15,10 @@
 ```
 
 The sandbox has TWO NICs; the gateway has THREE. All sandbox egress not destined for the gateway
-is dropped at the hypervisor (§hyperv-firewall). The gateway's egress NIC rides the CLI-owned
+is dropped at the hypervisor (§hyperv-firewall) — except the profile's `directAllow` targets,
+which the sandbox private NIC admits as per-(ip, port) TCP allows. Those flows ride the same
+gateway FORWARD/MASQUERADE path as the proxy's own upstream traffic (the gateway sees them as
+ordinary forwarded packets; the DNS REJECT for forwarded port 53 stays). The gateway's egress NIC rides the CLI-owned
 Internal vSwitch `asb-egress` + `New-NetNat` path, whose static host vNIC IP (`192.168.64.1`)
 never drifts. Gateway egress IP `192.168.64.<N>` (N = the sandbox's octet).
 
