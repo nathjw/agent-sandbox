@@ -122,10 +122,10 @@ git clone <repo> && cd asb
 Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
 when `bin/asb` is missing or older than the sources) and install that binary. There is
 no download path and no version option — the binary reports
-`0.0.0-dev+<git short SHA>`, plus `-dirty` when the tree has uncommitted or untracked
-changes. Go must satisfy the version in `go.mod` whenever a build runs; an up-to-date
-`bin/asb` is installed as-is. On Linux you can run the installer directly (privileged
-steps use `sudo`) or with `sudo`; both provision your regular account.
+`0.0.0-dev+<git short SHA>`, plus `-dirty-<fingerprint>` when the tree has uncommitted
+or untracked changes. Go must satisfy the version in `go.mod` whenever a build runs; an
+up-to-date `bin/asb` is installed as-is. On Linux you can run the installer directly
+(privileged steps use `sudo`) or with `sudo`; both provision your regular account.
 
 `install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
@@ -311,9 +311,11 @@ go test ./... -count=1      # unit + integration
 ./build.sh                  # same on Linux -> bin/asb + bin/asb-e2e
 ```
 
-Both build scripts take no options: the version is always
-`0.0.0-dev+<git short SHA>` (with `-dirty` appended when the working tree has
-uncommitted or untracked changes), so a binary is traceable to the state it came from.
+Both build scripts take no options: the version is `0.0.0-dev+<git short SHA>`,
+plus `-dirty-<fingerprint>` when the working tree has uncommitted or untracked changes.
+The fingerprint hashes the diff against HEAD and the blobs of untracked files, so the
+same dirty state always produces the same suffix, staging order is irrelevant, and any
+single edit produces a different one.
 
 The repo is **spec-driven**: `spec/` holds the full build specification (start at
 `spec/ASB-SPEC-00-overview.md`), including the constants table, host layout, network

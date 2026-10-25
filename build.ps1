@@ -2,13 +2,32 @@
 #
 #   .\build.ps1
 #
-# No options: the version is always 0.0.0-dev+<git short SHA> and the binaries
-# land in bin\.
+# No options: the version is always 0.0.0-dev+<git short SHA>, plus
+# -dirty-<fingerprint> when the working tree has uncommitted or untracked
+# changes. The binaries land in bin\.
 $ErrorActionPreference = 'Stop'
 
 if (-not $PSScriptRoot) { throw "run build.ps1 from a checkout: .\build.ps1" }
 if ($args.Count -gt 0) { throw "build.ps1 takes no arguments" }
 Set-Location $PSScriptRoot
+
+# Fingerprint of the dirty state: the diff against HEAD plus the blobs of
+# untracked (non-ignored) files, hashed by git itself. Staging, rebuilds and
+# platforms therefore agree on the same state, and any single edit changes it.
+function Get-DirtyFingerprint {
+    $diffHash = @(git diff HEAD --binary --no-color --no-ext-diff --no-textconv 2>$null |
+        git hash-object --stdin)[0]
+    $manifest = @(foreach ($f in (git ls-files --others --exclude-standard)) {
+        $blob = ""
+        try { $blob = (git hash-object -- $f) } catch {}
+        "$blob $f"
+    })
+    $text = "$diffHash"
+    if ($manifest.Count -gt 0) { $text += "`n" + ($manifest -join "`n") }
+    $hash = @($text | git hash-object --stdin)[0]
+    if (-not $hash) { return "unknown" }
+    return $hash.Substring(0, [Math]::Min(12, $hash.Length))
+}
 
 $version = "0.0.0-dev"
 $short = ""
@@ -18,7 +37,9 @@ if ($short) {
     # Uncommitted (or untracked) sources compile into the binary, so the
     # commit alone would overstate what is running.
     try {
-        if (git status --porcelain 2>$null) { $version += "-dirty" }
+        if (git status --porcelain 2>$null) {
+            $version += "-dirty-" + (Get-DirtyFingerprint)
+        }
     } catch {}
 } else {
     Write-Warning "no git commit available - stamping $version"
