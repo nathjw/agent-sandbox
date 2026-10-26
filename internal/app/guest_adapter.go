@@ -36,8 +36,14 @@ type GuestAdapter struct {
 func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 	host := vmName + dnsSuffix()
 	if g.ResolveIP != nil {
-		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
+		ip, err := g.ResolveIP(vmName)
+		if err == nil && ip != "" {
 			host = ip
+		} else {
+			// The name fallback is only meaningful where the provider has a
+			// management DNS domain (Hyper-V); on an IP-only backend the dial
+			// below fails with a resolver error, and THIS line is the reason.
+			Logf("dial %s: no provider IP (ip=%q err=%v) — falling back to the DNS name", vmName, ip, err)
 		}
 	}
 	return host, net.JoinHostPort(host, "22")

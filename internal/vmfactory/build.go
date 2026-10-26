@@ -18,8 +18,6 @@ var imageTemplates = map[string]string{
 	state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 }
 
-
-
 // imageSizing maps image key → template sizing. Every sandbox distro uses the
 // sandbox baseline, raised to the distro's floor when its base image is larger
 // (a differencing template cannot be smaller than its parent); only the gateway
@@ -253,9 +251,18 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 		return fmt.Errorf("build-template %s: %w", key, err)
 	}
 	// ssh-wait (InsecureIgnoreHostKey scoped to this connection;
-	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet)
+	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet).
+	// ONE recreate retry: a first boot that never leases an address (device/DHCP
+	// race on a slow or nested host) is not worth failing a 15-minute build
+	// over. The second failure is the one reported, with the provider's view of
+	// the guest attached by the guest deps.
 	if err := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err != nil {
-		return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w", err))
+		if rerr := b.recreateForRetry(ctx, liveName, spec); rerr != nil {
+			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w (recreate retry failed: %v)", err, rerr))
+		}
+		if err2 := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err2 != nil {
+			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait (after one recreate): %w", err2))
+		}
 	}
 	// cloud-init wait
 	clean, degraded, diag, err := b.SSHKey.WaitCloudInit(ctx, liveName, 1800*time.Second)
@@ -292,6 +299,19 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 		BaseImageHash:  base.SHA256,
 	})
 	return nil
+}
+
+// recreateForRetry destroys a template VM that never came up and creates it
+// again from the SAME spec (same seed ISO, same fresh-suffix name): the
+// retry must not re-render or re-acquire anything, only re-run the boot.
+func (b *Builder) recreateForRetry(ctx context.Context, liveName string, spec virt.VMSpec) error {
+	if err := b.Hyperv.DestroyVM(ctx, liveName); err != nil {
+		return err
+	}
+	if err := RemoveFile(TemplateDir(b.DiskRoot), liveName+".vhdx"); err != nil {
+		return err
+	}
+	return b.Hyperv.CreateVM(ctx, spec)
 }
 
 // failTemplate raises TemplateBuildFailed after best-effort cleanup:
