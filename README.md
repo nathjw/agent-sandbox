@@ -116,7 +116,7 @@ git clone <repo> && cd asb
 
 ```bash
 git clone <repo> && cd asb
-./install.sh         # apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
+./install.sh         # missing apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
 ```
 
 Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
@@ -126,13 +126,16 @@ no download path and no version option — the binary reports
 or untracked changes. Go must satisfy the version in `go.mod` whenever a build runs; an
 up-to-date `bin/asb` is installed as-is. On Linux you can run the installer directly
 (privileged steps use `sudo`) or with `sudo`; both provision your regular account.
+`build.sh` never needs `sudo`; a fully provisioned host (with the kvm/libvirt groups
+active) re-runs `install.sh` without a sudo prompt — package, group, pool, virsh and
+AppArmor steps are skipped when already in place.
 
-`install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
-libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
-`kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates + defines + starts +
-autostarts the `/var/lib/libvirt/asb` dir pool (base/, sandboxes/.templates/,
-workspaces/), teaches the virt-aa-helper AppArmor profile the pool paths, and installs
-the binary to `~/.local/bin/asb`. It also warns when no global git identity is set —
+`install.sh` is idempotent (safe to re-run). It installs only the missing packages from
+`qemu-system-x86 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds
+your user to the `kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates +
+defines + starts + autostarts the `/var/lib/libvirt/asb` dir pool (base/,
+sandboxes/.templates/, workspaces/), teaches the virt-aa-helper AppArmor profile the
+pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no global git identity is set —
 `asb new`/`asb sync` derive the sandbox's git identity from it.
 
 **Re-login after the first run**: new group memberships (and a just-created
