@@ -76,7 +76,7 @@ func agentInnerFor(env *Env, ws *state.Workspace, agent string, args []string) (
 // the workspace). It is the single-terminal answer to "run the agent and also
 // shell in": one ssh PTY, two tabs, no second terminal. An existing session is
 // reattached (and any missing window recreated), so detaching with Ctrl-b d
-// keeps the pair alive for the next `asb run --tabs`. A sandbox whose template
+// keeps the pair alive for the next `asb run`. A sandbox whose template
 // predates tmux falls back to the plain single-session launch with a warning.
 func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot) int {
 	agentInner, err := agentInnerFor(env, ws, agent, args)

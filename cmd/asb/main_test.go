@@ -87,10 +87,15 @@ func TestIDAndForwardedStripsForwardedArgs(t *testing.T) {
 // --name; a silently dropped positional would fall back to the cwd
 // basename). The cobra NoArgs validator answers BEFORE RunE — the positional path wins
 // over the missing --profile/--agent error (both exit 2).
-// `run --tabs` is the tmux-tabs opt-in; the flag must stay registered.
-func TestRunCmdHasTabsFlag(t *testing.T) {
-	if newRunCmd().Flags().Lookup("tabs") == nil {
-		t.Fatal("run command is missing --tabs")
+// Tabs are the default; --no-tabs is the opt-out and the old opt-in flag is
+// gone (an unknown --tabs must not silently mean anything else).
+func TestRunCmdHasNoTabsFlag(t *testing.T) {
+	c := newRunCmd()
+	if c.Flags().Lookup("no-tabs") == nil {
+		t.Fatal("run command is missing --no-tabs")
+	}
+	if c.Flags().Lookup("tabs") != nil {
+		t.Fatal("run command still exposes --tabs; tabs are the default")
 	}
 }
 

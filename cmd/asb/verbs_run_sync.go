@@ -3,12 +3,14 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/state"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 )
 
@@ -64,7 +66,12 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// the SAME resolution RunInteractive used (the flow provisioned this
 	// agent): the override wins; "" rides the workspace default
 	agent := app.EffectiveAgent(ws, agentOverride)
-	if tabs, _ := cmd.Flags().GetBool("tabs"); tabs {
+	// Tabs are the default on an interactive terminal. Pipes (the e2e
+	// harness, redirected output) keep the plain agent launch: tmux needs a
+	// client terminal, and a non-TTY attach would fail after all the setup.
+	noTabs, _ := cmd.Flags().GetBool("no-tabs")
+	interactive := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+	if !noTabs && interactive {
 		c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
 		return app.LaunchAgentTabs(env, st, ws, agent, fwd, flow.Snap)
 	}
