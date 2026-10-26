@@ -120,12 +120,13 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	}
 	meta["snapshot"] = snap
 
-	// The bundle must carry a CLONEABLE ref set: the branch (so HEAD
-	// resolves on clone) + the WIP snapshot ref + HEAD.
-	args := []string{"-C", hostPath, "bundle", "create", tmp}
-	if br := meta["branch"]; br != "" && br != "HEAD" {
-		args = append(args, br)
-	}
+	// The bundle must carry a CLONEABLE ref set: EVERY local branch (so the
+	// guest can switch to any of them without a network fetch), tags, the WIP
+	// snapshot ref, and HEAD (a detached HEAD has no branch). A bare
+	// `<branch> <head>` ref list made a ref-subset clone: only the host's
+	// current branch landed in the guest, so switching to another branch
+	// required a `git pull` through the gateway first.
+	args := []string{"-C", hostPath, "bundle", "create", tmp, "--branches", "--tags"}
 	if meta["head"] != "" {
 		args = append(args, meta["head"])
 	}
@@ -134,8 +135,8 @@ func exportHostBundle(hostPath string) (bundlePath string, meta map[string]strin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		// no WIP: bundle just the head
-		args = []string{"-C", hostPath, "bundle", "create", tmp, meta["head"]}
+		// no WIP: bundle every branch + the head
+		args = []string{"-C", hostPath, "bundle", "create", tmp, "--branches", "--tags", meta["head"]}
 		cmd2 := exec.Command("git", args...)
 		cmd2.Stderr = &stderr
 		if err2 := cmd2.Run(); err2 != nil {

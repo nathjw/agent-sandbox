@@ -43,6 +43,46 @@ func TestExportHostBundleSnapshotsWithoutGitConfig(t *testing.T) {
 	}
 }
 
+// The bundle must carry every local branch + tag, not just the checked-out
+// one: a fresh workspace can then switch to any branch without a `git pull`
+// through the gateway first. Regression: the old ref-subset bundle
+// (<branch> <head>) left the guest with only the host's current branch.
+func TestExportHostBundleCarriesAllBranches(t *testing.T) {
+	gitBin(t)
+	host := t.TempDir()
+	run(t, host, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(host, "a.txt"), []byte("a\n"), 0o644)
+	run(t, host, "add", "-A")
+	run(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+	run(t, host, "tag", "v1")
+	run(t, host, "checkout", "-qb", "feature")
+	os.WriteFile(filepath.Join(host, "b.txt"), []byte("b\n"), 0o644)
+	run(t, host, "add", "-A")
+	run(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "feature")
+
+	bundle, _, err := exportHostBundle(host)
+	if err != nil {
+		t.Fatalf("exportHostBundle: %v", err)
+	}
+	defer os.Remove(bundle)
+	clone := filepath.Join(t.TempDir(), "clone")
+	run(t, filepath.Dir(clone), "clone", "-q", bundle, clone)
+	// origin/main must resolve with NO network fetch
+	if out, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "refs/remotes/origin/main").Output(); err != nil {
+		t.Fatalf("origin/main missing from bundle clone: %v: %s", err, out)
+	}
+	// the switch itself must work offline
+	if out, err := exec.Command("git", "-C", clone, "switch", "main").CombinedOutput(); err != nil {
+		t.Fatalf("switch main: %v: %s", err, out)
+	}
+	if got := gitOutDir(clone, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Errorf("HEAD = %q, want main", got)
+	}
+	if out, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "refs/tags/v1").Output(); err != nil {
+		t.Errorf("tag v1 missing from bundle clone: %v: %s", err, out)
+	}
+}
+
 // exportHostBundle must FAIL LOUDLY when the snapshot commit fails (a
 // silent snapshot="" would surface later as a misleading
 // guest install error). A repo with a broken HEAD (unborn branch) cannot
