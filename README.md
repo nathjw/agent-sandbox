@@ -344,12 +344,18 @@ distro are left alone.
 just that one plus the shared gateway template. `asb new` builds the profile's distro
 on demand, so a Kali profile works without a separate build step.
 
-Distro differences live in `spec/artifacts/cloud-init/`: the `packages.sandbox.<distro>.<provider>.yaml`,
-`runcmd.sandbox.<distro>.<provider>.yaml` and `toolchain.<distro>.yaml` fragments. Kali
-takes its Hyper-V daemon from Debian's `hyperv-daemons`, and its vendor apt suites from
-Debian `bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no
-`kali` suite). Everything else — netplan, the egress guard, diagnostics, agent homes —
-is shared.
+Distro differences live in `spec/artifacts/cloud-init/`: the
+`packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`,
+`toolchain.<distro>.yaml` and `write-files.distro.<distro>.yaml` fragments. Kali takes
+its Hyper-V daemon from Debian's `hyperv-daemons`, its vendor apt suites from Debian
+`bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no `kali`
+suite), and its own apt sources from `kali.download` — one host that serves both the
+cloud image and the `kali-rolling` repository, instead of the `http.kali.org` mirror
+redirector. Everything else — netplan, the egress guard, diagnostics, agent homes — is
+shared.
+
+A Kali build needs `kali.download` reachable from the build host (and, in a sandboxed
+build host, allow-listed). Ubuntu builds need only the usual toolchain set.
 
 ### Direct (non-HTTP) egress
 

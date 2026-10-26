@@ -68,6 +68,7 @@ packages:
   # ASB-SPEC §sandbox-config because it must carry this sandbox's gateway IP.
   - htpdate
 write_files:
+  {{include:cloud-init/write-files.distro.{{ASB_DISTRO}}.yaml}}
   {{ASB_BUILD_PROXY}}
   {{ASB_BUILD_PROXY_CA}}
   # --- Clone-stable networking (ASB PoC findings; see §vm-factory template-build) ----------

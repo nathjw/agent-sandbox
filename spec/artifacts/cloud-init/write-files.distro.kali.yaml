@@ -1,0 +1,12 @@
+# Pin Kali's apt sources to kali.download (Kali's official CDN, which serves
+# both the cloud images and the kali-rolling repository) instead of the
+# http.kali.org mirror redirector: a sandboxed BUILD HOST then needs exactly
+# one Kali host allow-listed, and no third-party mirror has to be reachable.
+# This must land in write_files: cloud-init's `package_update: true` runs
+# apt-get update BEFORE runcmd, so a blocked mirror would fail the build
+# before any runcmd could rewrite the list.
+- path: /etc/apt/sources.list
+  permissions: "0644"
+  owner: root:root
+  content: |
+    deb https://kali.download/kali kali-rolling main contrib non-free non-free-firmware

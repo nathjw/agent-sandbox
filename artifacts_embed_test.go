@@ -30,6 +30,8 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"cloud-init/runcmd.sandbox.kali.libvirt.yaml",
 		"cloud-init/runcmd.gateway.hyperv.yaml",
 		"cloud-init/runcmd.gateway.libvirt.yaml",
+		"cloud-init/write-files.distro.ubuntu.yaml",
+		"cloud-init/write-files.distro.kali.yaml",
 		"cloud-init/toolchain.ubuntu.yaml",
 		"cloud-init/toolchain.kali.yaml",
 		"scripts/guest/apply-egress-masquerade.sh",
