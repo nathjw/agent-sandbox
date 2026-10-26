@@ -18,18 +18,15 @@ var imageTemplates = map[string]string{
 	state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 }
 
-// imageBaseNames maps image key → VM base name.
-var imageBaseNames = map[string]string{
-	state.ImageKeySandbox: TemplateSandboxBaseName,
-	state.ImageKeyGateway: TemplateGatewayBaseName,
-}
 
-// imageSizing maps image key → template sizing.
+
+// imageSizing maps image key → template sizing. Every sandbox distro uses the
+// sandbox baseline; only the gateway differs.
 func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
-	if key == state.ImageKeySandbox {
-		return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	if key == state.ImageKeyGateway {
+		return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
 	}
-	return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
 }
 
 // BuildOptions control one vm build.
@@ -56,13 +53,28 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
 	}
-	base, _, err := b.EnsureBaseImage(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("base image: %w", err)
-	}
 	keys := opts.Images
 	if len(keys) == 0 {
 		keys = []string{state.ImageKeySandbox, state.ImageKeyGateway}
+	}
+	// Resolve each selected key's distro, then ensure ONE base per distro: the
+	// gateway and Ubuntu sandbox share the Ubuntu base; a Kali sandbox acquires
+	// its own. Bases are acquired before any template work so a failed download
+	// never leaves a half-built template behind.
+	bases := map[string]BaseImage{} // distro id → base
+	for _, key := range keys {
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		if _, done := bases[d.ID]; done {
+			continue
+		}
+		base, _, err := b.EnsureBaseImage(ctx, d)
+		if err != nil {
+			return nil, fmt.Errorf("%s base image: %w", d.ID, err)
+		}
+		bases[d.ID] = base
 	}
 	bi, err := LoadBuildInfo(b.StateRoot)
 	if err != nil {
@@ -83,10 +95,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	}
 	hashes := map[string]string{}
 	for _, key := range keys {
-		tplFile, ok := imageTemplates[key]
+		tplFile, ok := templateFileFor(key)
 		if !ok {
-			return nil, fmt.Errorf("unknown image key %q (valid: sandbox, gateway)", key)
+			return nil, fmt.Errorf("unknown image key %q (valid: %s)", key, strings.Join(KnownImageKeys(), ", "))
 		}
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		base := bases[d.ID]
 		// Nested toolchain: the sandbox template carries a {{ASB_NESTED_PKGS}}
 		// token where the KVM/libvirt package block belongs. A nested build
 		// expands it; a normal build drops it to nothing. Resolution happens
@@ -103,7 +120,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		// Build-host egress proxy: "" on a host with direct egress (renders
 		// nothing); set when this host itself egresses through a proxy (a nested
 		// build), so the TEMPLATE VM's cloud-init can reach apt/npm at all.
-		rendered, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
+		rendered, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), d.ID, nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			return nil, err
 		}
@@ -121,10 +138,16 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 			return nil, err
 		}
 	}
-	// Record the upstream observation so the run-time advisory can tell
-	// "templates are behind the published image" without another fetch.
-	if base.SHA256 != "" {
-		bi.Remote = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: time.Now().UTC()}
+	// Record each distro's upstream observation so the run-time advisory can
+	// tell "templates are behind the published image" without another fetch.
+	for _, base := range bases {
+		if base.SHA256 == "" {
+			continue
+		}
+		if bi.Remote == nil {
+			bi.Remote = map[string]*state.RemoteImageInfo{}
+		}
+		bi.Remote[base.Distro] = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: time.Now().UTC()}
 	}
 	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
 		return nil, err
@@ -140,10 +163,16 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	// hard disk file").
 	_ = b.SweepTemplates(ctx, bi)
 	// Base sweep LAST: once superseded templates are gone, a base no surviving
-	// template parents is unreachable and can be removed. keepPath is the base
-	// this build resolved (an acquisition that produced no template — a failed
-	// build — must not be swept out from under the next attempt).
-	_ = b.SweepBaseImages(ctx, bi, base.Path)
+	// template parents is unreachable and can be removed. The keep set is every
+	// base this build resolved (an acquisition that produced no template — a
+	// failed build — must not be swept out from under the next attempt).
+	keep := make([]string, 0, len(bases))
+	for _, base := range bases {
+		if base.Path != "" {
+			keep = append(keep, base.Path)
+		}
+	}
+	_ = b.SweepBaseImages(ctx, bi, keep...)
 	return hashes, nil
 }
 
@@ -189,7 +218,11 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 
 // buildOne builds ONE template (render → … → stop + build-info).
 func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base BaseImage, bi *state.BuildInfo) error {
-	liveName := imageBaseNames[key] + "-" + NewSuffix()
+	baseName, ok := TemplateBaseNameFor(key)
+	if !ok {
+		return fmt.Errorf("no template base name for image key %q", key)
+	}
+	liveName := baseName + "-" + NewSuffix()
 	tplDir := TemplateDir(b.DiskRoot)
 	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
 	isoPath := filepath.Join(tplDir, liveName+"-seed.iso")
@@ -320,16 +353,25 @@ func remove(p string) error {
 	return err
 }
 
-// TemplateHashes returns the current content hashes for both image keys
-// (computed at call time from the embedded templates + wired pubkey).
-func (b *Builder) TemplateHashes() map[string]string {
+// TemplateHashes returns the current content hashes for the given image keys
+// (computed at call time from the embedded templates + wired pubkey). No keys
+// = gateway + every supported distro's sandbox template.
+func (b *Builder) TemplateHashes(keys ...string) map[string]string {
+	if len(keys) == 0 {
+		keys = KnownImageKeys()
+	}
 	out := map[string]string{}
-	for key, file := range map[string]string{
-		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
-		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
-	} {
-		nested := b.Nested && key == state.ImageKeySandbox
-		_, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
+	for _, key := range keys {
+		file, ok := templateFileFor(key)
+		if !ok {
+			continue
+		}
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			continue
+		}
+		nested := b.Nested && key != state.ImageKeyGateway
+		_, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), d.ID, nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			continue
 		}

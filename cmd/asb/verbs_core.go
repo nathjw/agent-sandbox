@@ -71,7 +71,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 	// build-if-changed gate hashes the requested body, so a --nested create
 	// against a lean template rebuilds it automatically (and a subsequent
 	// plain create rebuilds back) — no manual `asb build --nested` step.
-	if err := ensureTemplates(ctxOf(), factory, env); err != nil {
+	if err := ensureTemplates(ctxOf(), factory, env, profile.Distro.ID); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
@@ -118,7 +118,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 // task TUI (spinner + progress for download/convert; plain lines otherwise),
 // with the live guest channel wired for the ssh-wait/cloud-init/finalize
 // sequence. Status lines route through Console.Info → the active task.
-func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.Env) error {
+func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.Env, distroID string) error {
 	_, err := runTemplateTask(env, func() (map[string]string, error) {
 		// Nested MUST ride the build options, not just factory.Nested:
 		// TemplateHashes() (the build-if-changed gate) and Build() are separate
@@ -126,7 +126,13 @@ func ensureTemplates(ctx context.Context, factory *vmfactory.Builder, env *app.E
 		// BuildOptions{} here made `asb new --nested` hash the nested body but
 		// BUILD the lean one, so the template lacked the toolchain while the
 		// gate believed it was current.
-		return factory.BuildWithGuests(ctx, vmfactory.BuildOptions{Nested: factory.Nested}, &app.TemplateGuestDeps{Env: env})
+		//
+		// The profile's distro selects the sandbox template to build; the
+		// gateway template is shared (Ubuntu) and built alongside it.
+		return factory.BuildWithGuests(ctx, vmfactory.BuildOptions{
+			Images: []string{vmfactory.SandboxImageKey(distroID), state.ImageKeyGateway},
+			Nested: factory.Nested,
+		}, &app.TemplateGuestDeps{Env: env})
 	})
 	return err
 }

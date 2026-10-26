@@ -132,7 +132,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 	}
 	for _, vmName := range names {
 		stale := false
-		for _, base := range imageBaseNames {
+		for _, base := range templateBaseNames() {
 			if strings.HasPrefix(vmName, base+"-") {
 				stale = true
 				break
@@ -186,7 +186,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 // still depend on them; this sweep is what reclaims them once the last
 // referencing template is gone.
 //
-// keepPath is an extra base to protect (the one this build resolved: an
+// keepPaths are extra bases to protect (the ones this build resolved: an
 // acquisition whose template build then failed must survive for the retry).
 // bi is the caller's post-sweep build-info view.
 //
@@ -196,7 +196,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 //
 // Fail-safe direction, same as SweepTemplates: if the parent scan cannot run,
 // nothing is deleted.
-func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keepPath string) error {
+func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keepPaths ...string) error {
 	baseDir := filepath.Join(b.DiskRoot, "base")
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
@@ -218,8 +218,10 @@ func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keep
 		}
 	}
 	protected := map[string]bool{}
-	if keepPath != "" {
-		protected[strings.ToLower(keepPath)] = true
+	for _, keep := range keepPaths {
+		if keep != "" {
+			protected[strings.ToLower(keep)] = true
+		}
 	}
 	if len(tpls) > 0 {
 		infos, err := b.Hyperv.DiskInfo(ctx, tpls...)
@@ -266,5 +268,5 @@ func SweepAfterDelete(ctx context.Context, b *Builder) {
 	_ = b.SweepTemplates(ctx, nil)
 	// the template sweep may have released the last template parenting an old
 	// base: reclaim it in the same pass
-	_ = b.SweepBaseImages(ctx, nil, "")
+	_ = b.SweepBaseImages(ctx, nil)
 }

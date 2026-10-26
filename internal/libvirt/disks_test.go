@@ -61,8 +61,10 @@ func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
 	src := filepath.Join(dir, "noble-server-cloudimg-amd64.img")
 	dst := filepath.Join(dir, "base", "noble.qcow2")
 
+	// a qcow2 source (the magic is what selects the plain-copy path)
 	content := make([]byte, 64<<10)
-	for i := range content {
+	copy(content, []byte{'Q', 'F', 'I', 0xfb})
+	for i := 4; i < len(content); i++ {
 		content[i] = byte(i*7 + i>>9)
 	}
 	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
@@ -99,6 +101,44 @@ func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
 		t.Errorf("base disk must be marked read-only (0444), got %v", fi.Mode().Perm())
 	}
 	// Windows: clear the read-only bit again so TempDir cleanup can remove it.
+	if err := os.Chmod(dst, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPrepareBaseDiskConvertsRawSource: a non-qcow2 source (Kali's raw
+// disk.raw) goes through `qemu-img convert -O qcow2` — a plain copy would
+// materialise every zero byte of a 12 GiB raw disk — and the result is marked
+// read-only like the copy path.
+func TestPrepareBaseDiskConvertsRawSource(t *testing.T) {
+	s := stubService(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "kali.disk.raw")
+	dst := filepath.Join(dir, "base", "kali.qcow2")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// raw: no qcow2 magic
+	if err := os.WriteFile(src, []byte{0xeb, 0x63, 0x90, 0x00, 0, 0, 0, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_TOUCH_DST", "1")
+	if err := s.PrepareBaseDisk(context.Background(), src, dst); err != nil {
+		t.Fatalf("PrepareBaseDisk: %v", err)
+	}
+	lines := readLog(t, logPath)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "convert -O qcow2 ") {
+		t.Fatalf("want one qemu-img convert invocation, got %v", lines)
+	}
+	fi, err := os.Stat(dst)
+	if err != nil {
+		t.Fatalf("dst missing: %v", err)
+	}
+	if fi.Mode().Perm() != 0o444 {
+		t.Errorf("converted base disk must be read-only (0444), got %v", fi.Mode().Perm())
+	}
 	if err := os.Chmod(dst, 0o644); err != nil {
 		t.Fatal(err)
 	}

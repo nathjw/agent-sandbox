@@ -24,18 +24,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"asb/internal/distro"
 )
-
-// BaseImageSourceURL is the Noble cloud image (qcow2 despite the .img suffix).
-// The `current/` path is a symlink to the newest dated build, so this URL
-// always names the newest published image.
-const BaseImageSourceURL = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
-
-// BaseImageSumsURL is the published checksum list for the same directory.
-const BaseImageSumsURL = "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"
-
-// baseImageSourceName is the entry looked up in SHA256SUMS.
-const baseImageSourceName = "noble-server-cloudimg-amd64.img"
 
 // BaseImage is one acquired base disk: the converted image plus the upstream
 // digest of the source it was built from ("" when the sidecar is missing, as
@@ -43,33 +34,38 @@ const baseImageSourceName = "noble-server-cloudimg-amd64.img"
 type BaseImage struct {
 	Path   string
 	SHA256 string
+	// Distro is the guest distribution this base was acquired for.
+	Distro string
 }
 
-// BaseNameForDigest is the content-addressed base disk file name: the digest's
-// first 12 hex chars keep several generations side by side, so acquiring a new
-// image never touches the file an existing template parents.
-func BaseNameForDigest(sha string) string {
+// BaseNameForDigest is the content-addressed base disk file name for a distro:
+// the digest's first 12 hex chars keep several generations side by side, so
+// acquiring a new image never touches the file an existing template parents.
+func BaseNameForDigest(d distro.Distro, sha string) string {
 	short := sha
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	return strings.TrimSuffix(BaseImageName, ".vhdx") + "-" + short + ".vhdx"
+	return d.Stem + "-" + short + ".vhdx"
 }
 
 // BasePathForDigest is the content-addressed base disk path under diskRoot.
-func BasePathForDigest(diskRoot, sha string) string {
-	return filepath.Join(diskRoot, "base", BaseNameForDigest(sha))
+func BasePathForDigest(diskRoot string, d distro.Distro, sha string) string {
+	return filepath.Join(diskRoot, "base", BaseNameForDigest(d, sha))
 }
 
-// LocalBases lists every acquired base disk under diskRoot with the digest its
-// sidecar records ("" when the sidecar is absent). Newest first by mtime, so an
-// offline build picks the most recently acquired image.
-func LocalBases(diskRoot string) []BaseImage {
+// LocalBases lists the acquired base disks of ONE distro under diskRoot with
+// the digest each sidecar records ("" when the sidecar is absent). Newest first
+// by mtime, so an offline build picks the most recently acquired image.
+// Distro separation matters: an offline Ubuntu build must never fall back to a
+// Kali disk.
+func LocalBases(diskRoot string, d distro.Distro) []BaseImage {
 	dir := filepath.Join(diskRoot, "base")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
+	prefix := d.Stem + "-"
 	type stamped struct {
 		img BaseImage
 		mod time.Time
@@ -80,12 +76,15 @@ func LocalBases(diskRoot string) []BaseImage {
 		if en.IsDir() || !strings.HasSuffix(name, ".vhdx") || strings.HasSuffix(name, ".tmp") {
 			continue
 		}
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
 		p := filepath.Join(dir, name)
 		fi, err := en.Info()
 		if err != nil {
 			continue
 		}
-		found = append(found, stamped{BaseImage{Path: p, SHA256: readBaseSidecar(p)}, fi.ModTime()})
+		found = append(found, stamped{BaseImage{Path: p, SHA256: readBaseSidecar(p), Distro: d.ID}, fi.ModTime()})
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
 	out := make([]BaseImage, 0, len(found))
@@ -131,7 +130,7 @@ var baseHTTPClient = &http.Client{
 // still honoured and is never renamed — Hyper-V parents are recorded by path.
 //
 // Returns the base to build from, and whether this call acquired it.
-func (b *Builder) EnsureBaseImage(ctx context.Context) (BaseImage, bool, error) {
+func (b *Builder) EnsureBaseImage(ctx context.Context, d distro.Distro) (BaseImage, bool, error) {
 	status := b.Status
 	if status == nil {
 		status = func(string) {}
@@ -141,61 +140,91 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (BaseImage, bool, error) 
 		return BaseImage{}, false, err
 	}
 
-	status("fetching " + BaseImageSumsURL)
-	want, fetchErr := fetchRemoteBaseSHA256(ctx)
+	status("fetching " + d.ImageBaseURL + "SHA256SUMS")
+	want, srcName, fetchErr := FetchRemoteBase(ctx, d)
 	if fetchErr != nil {
-		if local := LocalBases(b.DiskRoot); len(local) > 0 {
-			status(fmt.Sprintf("upstream base-image check failed (%v) — building from the newest local image %s", fetchErr, filepath.Base(local[0].Path)))
+		if local := LocalBases(b.DiskRoot, d); len(local) > 0 {
+			status(fmt.Sprintf("upstream %s check failed (%v) — building from the newest local image %s", d.ID, fetchErr, filepath.Base(local[0].Path)))
 			return local[0], false, nil
 		}
-		return BaseImage{}, false, fmt.Errorf("checksum list: %w", fetchErr)
+		return BaseImage{}, false, fmt.Errorf("%s checksum list: %w", d.ID, fetchErr)
 	}
 	// A local base already holding the published digest: nothing to fetch.
-	for _, local := range LocalBases(b.DiskRoot) {
+	for _, local := range LocalBases(b.DiskRoot, d) {
 		if strings.EqualFold(local.SHA256, want) {
-			status("base image is current (" + shortDigest(want) + ")")
+			status(d.ID + " base image is current (" + shortDigest(want) + ")")
 			return local, false, nil
 		}
 	}
 
 	// fail fast BEFORE the long download: the converter is a one-time host
-	// prerequisite and there is no point fetching 600 MB for a
+	// prerequisite and there is no point fetching a base image for a
 	// conversion that cannot run.
 	if _, err := exec.LookPath("qemu-img"); err != nil {
 		return BaseImage{}, false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
 	}
 
 	// Stage under the digest so a partial download for one image never blocks
-	// or corrupts another; .part keeps a failed transfer resumable.
-	imgPath := filepath.Join(baseDir, strings.TrimSuffix(BaseNameForDigest(want), ".vhdx")+".img")
-	if !fileExists(imgPath) {
-		status("downloading a newly published base image (" + shortDigest(want) + ")")
-		if err := downloadResumable(ctx, BaseImageSourceURL, imgPath, status); err != nil {
+	// or corrupts another; .part keeps a failed transfer resumable. Kali's
+	// image ships as a tar.xz wrapper, so the staged file is the archive and
+	// the disk image is extracted out of it.
+	stageStem := filepath.Join(baseDir, strings.TrimSuffix(BaseNameForDigest(d, want), ".vhdx"))
+	imgPath := stageStem + ".img"
+	if d.Archive != "" {
+		archivePath := stageStem + "." + d.Archive
+		if !fileExists(archivePath) {
+			status("downloading a newly published " + d.Name + " base image (" + shortDigest(want) + ")")
+			if err := downloadResumable(ctx, d.ImageURL(srcName), archivePath, status); err != nil {
+				return BaseImage{}, false, fmt.Errorf("download: %w", err)
+			}
+		}
+		if !fileExists(imgPath) {
+			status("verifying SHA256 against SHA256SUMS")
+			got, err := hashFileSHA256(archivePath)
+			if err != nil {
+				return BaseImage{}, false, err
+			}
+			if !strings.EqualFold(got, want) {
+				_ = os.Remove(archivePath)
+				return BaseImage{}, false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)", srcName, got, want)
+			}
+			status("extracting the disk image from " + filepath.Base(archivePath))
+			if err := ExtractArchive(archivePath, d.Archive, imgPath); err != nil {
+				_ = os.Remove(archivePath)
+				_ = os.Remove(imgPath)
+				return BaseImage{}, false, fmt.Errorf("extract %s: %w", srcName, err)
+			}
+			_ = os.Remove(archivePath) // the archive is not kept after extraction
+		}
+	} else if !fileExists(imgPath) {
+		status("downloading a newly published " + d.Name + " base image (" + shortDigest(want) + ")")
+		if err := downloadResumable(ctx, d.ImageURL(srcName), imgPath, status); err != nil {
 			return BaseImage{}, false, fmt.Errorf("download: %w", err)
 		}
 	}
 
-	status("verifying SHA256 against SHA256SUMS")
-	got, err := hashFileSHA256(imgPath)
-	if err != nil {
-		return BaseImage{}, false, err
-	}
-	if !strings.EqualFold(got, want) {
-		_ = os.Remove(imgPath) // delete the source on checksum failure
-		return BaseImage{}, false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)",
-			baseImageSourceName, got, want)
+	if d.Archive == "" {
+		status("verifying SHA256 against SHA256SUMS")
+		got, err := hashFileSHA256(imgPath)
+		if err != nil {
+			return BaseImage{}, false, err
+		}
+		if !strings.EqualFold(got, want) {
+			_ = os.Remove(imgPath) // delete the source on checksum failure
+			return BaseImage{}, false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)", srcName, got, want)
+		}
 	}
 
 	// convert to <name>.vhdx.tmp and rename: a crashed conversion must never
 	// leave a half-written file at the real path (the next run would skip it).
 	// The backend owns convert + sparse flag; the promotion stays here.
-	vhdx := BasePathForDigest(b.DiskRoot, want)
+	vhdx := BasePathForDigest(b.DiskRoot, d, want)
 	tmpVhdx := vhdx + ".tmp"
-	status("preparing base disk (from the verified qcow2)")
+	status("preparing " + d.ID + " base disk (from the verified image)")
 	if err := b.Hyperv.PrepareBaseDisk(ctx, imgPath, tmpVhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
-		return BaseImage{}, false, fmt.Errorf("qemu-img convert: %w", err)
+		return BaseImage{}, false, fmt.Errorf("base disk convert: %w", err)
 	}
 	if err := os.Rename(tmpVhdx, vhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
@@ -205,9 +234,9 @@ func (b *Builder) EnsureBaseImage(ctx context.Context) (BaseImage, bool, error) 
 	// sidecar with the VERIFIED source hash: provenance, and the digest lookup
 	// LocalBases depends on
 	_ = os.WriteFile(vhdx+".sha256", []byte(strings.ToLower(want)+"\n"), 0o644)
-	_ = os.Remove(imgPath) // the source img is not kept after a successful build
-	status("base image ready: " + filepath.Base(vhdx))
-	return BaseImage{Path: vhdx, SHA256: strings.ToLower(want)}, true, nil
+	_ = os.Remove(imgPath) // the source image is not kept after a successful build
+	status(d.ID + " base image ready: " + filepath.Base(vhdx))
+	return BaseImage{Path: vhdx, SHA256: strings.ToLower(want), Distro: d.ID}, true, nil
 }
 
 // shortDigest renders a digest for console lines (12 hex chars).
@@ -218,60 +247,66 @@ func shortDigest(sha string) string {
 	return sha
 }
 
-// FetchRemoteBaseSHA256 returns the upstream digest of the newest published
-// Noble cloud image (the run-time "is there a new base?" probe).
-func FetchRemoteBaseSHA256(ctx context.Context) (string, error) { return fetchRemoteBaseSHA256(ctx) }
+// FetchRemoteBase returns the newest published image for a distro: its digest
+// and the SHA256SUMS file name (which carries the release version for Kali).
+func FetchRemoteBase(ctx context.Context, d distro.Distro) (sha, name string, err error) {
+	return fetchRemoteBase(ctx, d)
+}
 
-// fetchRemoteBaseSHA256 is the package-level seam tests override.
-var fetchRemoteBaseSHA256 = fetchImageSHA256
+// fetchRemoteBase is the package-level seam tests override.
+var fetchRemoteBase = fetchImageFrom
 
-// SetRemoteBaseProbeForTests swaps the upstream digest probe (tests only; the
-// returned func restores the previous probe).
-func SetRemoteBaseProbeForTests(fn func(context.Context) (string, error)) func() {
-	prev := fetchRemoteBaseSHA256
-	fetchRemoteBaseSHA256 = fn
-	return func() { fetchRemoteBaseSHA256 = prev }
+// SetRemoteBaseProbeForTests swaps the upstream probe (tests only; the returned
+// func restores the previous probe).
+func SetRemoteBaseProbeForTests(fn func(context.Context, distro.Distro) (string, string, error)) func() {
+	prev := fetchRemoteBase
+	fetchRemoteBase = fn
+	return func() { fetchRemoteBase = prev }
+}
+
+// fetchImageFrom downloads a distro's SHA256SUMS and returns the digest and
+// file name of its newest image.
+func fetchImageFrom(ctx context.Context, d distro.Distro) (sha, name string, err error) {
+	sumsURL := d.ImageBaseURL + "SHA256SUMS"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sumsURL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	resp, err := baseHTTPClient.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("%s: HTTP %d", sumsURL, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", err
+	}
+	file, want, ok := d.MatchSums(parseSHA256Sums(raw))
+	if !ok {
+		return "", "", fmt.Errorf("%s lists no entry for %s", sumsURL, d.SumsEntry+d.SumsEntrySuffix)
+	}
+	return want, file, nil
 }
 
 // fetchImageSHA256 downloads SHA256SUMS and returns the listed hash for the
 // cloud image (verified against the published list).
-func fetchImageSHA256(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseImageSumsURL, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := baseHTTPClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: HTTP %d", BaseImageSumsURL, resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	want, ok := parseSHA256Sums(raw)
-	if !ok {
-		return "", fmt.Errorf("%s lists no entry for %s", BaseImageSumsURL, baseImageSourceName)
-	}
-	return want, nil
-}
-
-// parseSHA256Sums extracts the hash for baseImageSourceName from SHA256SUMS
-// content ("hash  name" or "hash *name" per the sha256sum -b format).
-func parseSHA256Sums(raw []byte) (hash string, ok bool) {
+// parseSHA256Sums parses SHA256SUMS content ("hash  name" or "hash *name" per
+// the sha256sum -b format) into a file name → digest map. Duplicate names keep
+// the last entry; malformed lines are skipped.
+func parseSHA256Sums(raw []byte) map[string]string {
+	out := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(strings.TrimSpace(line))
 		if len(f) < 2 {
 			continue
 		}
-		if strings.TrimPrefix(f[len(f)-1], "*") == baseImageSourceName {
-			return strings.ToLower(f[0]), true
-		}
+		name := strings.TrimPrefix(f[len(f)-1], "*")
+		out[name] = strings.ToLower(f[0])
 	}
-	return "", false
+	return out
 }
 
 // downloadResumable fetches url to dst: the body lands in dst+".part" and is

@@ -28,8 +28,13 @@ func TestSeedsOnceNeverOverwrites(t *testing.T) {
 		t.Errorf("ports.json: %s", ports)
 	}
 	profile, _ := os.ReadFile(filepath.Join(root, "profiles", "default", "profile.json"))
-	if strings.TrimSpace(string(profile)) != `{ "injectGitCredentials": true }` {
+	if strings.TrimSpace(string(profile)) != `{ "distro": "ubuntu", "injectGitCredentials": true }` {
 		t.Errorf("profile.json: %s", profile)
+	}
+	// the seeded profile must pass the real loader (a seed that cannot load is
+	// a broken first run): the distro is explicit, so no fallback is involved
+	if _, err := config.Load(root, "default"); err != nil {
+		t.Errorf("seeded profile does not load: %v", err)
 	}
 	// every seeded agent dir: agent.json + config/ (the seed set)
 	for _, name := range []string{"claude", "codex", "opencode"} {

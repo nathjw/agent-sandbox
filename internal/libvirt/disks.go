@@ -30,12 +30,16 @@ import (
 // contract: conversion ONLY — download + SHA256 verify of the source stay
 // with the caller).
 //
-// On libvirt the base IS the verified qcow2 (keep
-// noble-server-cloudimg-amd64.img directly), so this is a PLAIN COPY —
-// io.Copy of the verified bytes preserves them hash-stable, and os.Chmod
-// 0444 marks the result read-only (backing files must stay read-only +
-// path-stable; on the libvirt host the dir pool's DAC is managed by
-// libvirt's storage layer). No exec: stdlib only.
+// Two source shapes:
+//   - qcow2 (Ubuntu's cloud image): a PLAIN COPY. io.Copy of the verified bytes
+//     preserves them hash-stable and needs no spawn.
+//   - anything else (Kali ships a raw disk.raw inside a tar.xz): `qemu-img
+//     convert -O qcow2`, which also keeps the image sparse — copying a 12 GiB
+//     raw disk would materialise every zero byte.
+//
+// os.Chmod 0444 marks the result read-only (backing files must stay read-only
+// + path-stable; on the libvirt host the dir pool's DAC is managed by
+// libvirt's storage layer).
 //
 // An existing dst is REFUSED (error, never a silent overwrite) — the caller
 // owns the .tmp→rename promotion discipline, same as the Hyper-V backend.
@@ -46,6 +50,9 @@ func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 		return fmt.Errorf("refusing to overwrite existing base disk %s (delete it first — the verified bytes must not be clobbered)", dst)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("base disk %s: %w", dst, err)
+	}
+	if !isQCow2(src) {
+		return s.convertBaseToQcow2(ctx, src, dst)
 	}
 	in, err := os.Open(src)
 	if err != nil {
@@ -66,6 +73,38 @@ func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 		return fmt.Errorf("base disk copy %s → %s: %w", src, dst, err)
 	}
 	if err := os.Chmod(dst, 0o444); err != nil {
+		return fmt.Errorf("base disk %s: marking read-only failed: %w", dst, err)
+	}
+	return nil
+}
+
+// isQCow2 sniffs the qcow2 magic ("QFI\xfb") at offset 0 — a spawn-free format
+// check, so the verified-qcow2 copy path stays free of qemu-img invocations.
+// An unreadable file is reported as not-qcow2 (the caller's convert then fails
+// loudly with qemu-img's own diagnosis).
+func isQCow2(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return false
+	}
+	return magic == [4]byte{'Q', 'F', 'I', 0xfb}
+}
+
+// convertBaseToQcow2 converts a non-qcow2 base image (Kali's raw disk) into a
+// sparse qcow2 base disk, then marks it read-only. A plain copy would
+// materialise every zero byte of a 12 GiB raw disk.
+func (s *Service) convertBaseToQcow2(ctx context.Context, src, dst string) error {
+	if _, err := s.qemuImg(ctx, "convert", "-O", "qcow2", src, dst); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("base disk convert %s → %s: %w", src, dst, err)
+	}
+	if err := os.Chmod(dst, 0o444); err != nil {
+		_ = os.Remove(dst)
 		return fmt.Errorf("base disk %s: marking read-only failed: %w", dst, err)
 	}
 	return nil

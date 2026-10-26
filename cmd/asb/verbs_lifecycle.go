@@ -11,6 +11,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/distro"
 	"asb/internal/gateway"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -35,13 +36,25 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 	f := cmd.Flags()
 	force, _ := f.GetBool("force")
 	images, _ := f.GetString("images")
+	distroID, _ := f.GetString("distro")
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
 	nested, _ := cmd.Flags().GetBool("nested")
 	opts := vmfactory.BuildOptions{Force: force, Nested: nested}
-	if images != "" {
+	switch {
+	case images != "":
 		opts.Images = splitComma(images)
+	case distroID != "":
+		// one distro's sandbox template plus the shared gateway template
+		d, err := distro.Get(distroID)
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
+		opts.Images = []string{vmfactory.SandboxImageKey(d.ID), state.ImageKeyGateway}
 	}
+	// no --images/--distro: Build defaults to every supported distro's sandbox
+	// template plus the gateway
 	// template build needs the live guest channel for ssh-wait/cloud-init
 	deps := &app.TemplateGuestDeps{Env: env}
 	hashes, err := runTemplateTask(env, func() (map[string]string, error) {
@@ -51,7 +64,7 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	for _, key := range []string{"sandbox", "gateway"} {
+	for _, key := range vmfactory.KnownImageKeys() {
 		if h, ok := hashes[key]; ok {
 			c.Success("%s template: %s", key, h[:16])
 		}
@@ -82,6 +95,7 @@ type listEntry struct {
 	VMs          map[string]string `json:"vms"`
 	IPs          map[string]string `json:"ips"`
 	Profile      string            `json:"profile"`
+	Distro       string            `json:"distro"`
 	Network      string            `json:"network"`
 	Workspaces   []listWorkspace   `json:"workspaces"`
 	HostServices []map[string]any  `json:"hostServices"`
@@ -139,7 +153,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 			continue
 		}
 		e := listEntry{
-			ID: id, Status: st.Status, Network: "nat", Profile: st.Config.ProfileName, Sizing: st.Config.Sizing,
+			ID: id, Status: st.Status, Network: "nat", Profile: st.Config.ProfileName, Distro: st.Config.Distro, Sizing: st.Config.Sizing,
 			VMs: map[string]string{"sandbox": "Unknown", "gateway": "Unknown"},
 			IPs: map[string]string{},
 		}

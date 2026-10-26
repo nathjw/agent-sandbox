@@ -306,13 +306,13 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
 	// template stale: state.refresh.templateImageHash ≠ current
 	factory := &vmfactoryAlias{env: r.Env}
-	if current, err := factory.sandboxHash(); err == nil && current != "" &&
+	if current, err := factory.sandboxHashFor(sandboxDistroID(st)); err == nil && current != "" &&
 		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
 		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb delete %s' + 'asb new %s')", st.ID, st.ID)
 	}
 	// base image behind upstream: the templates were built from a base the
 	// image server has since superseded (cached observation; no network here)
-	if msg := BaseImageAdvisory(r.Env, st.ID); msg != "" {
+	if msg := BaseImageAdvisory(r.Env, st.ID, sandboxDistroID(st)); msg != "" {
 		r.cons().warn("%s", msg)
 	}
 	// CA expired/expiring (30-day window)

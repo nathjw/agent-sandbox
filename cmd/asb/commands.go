@@ -77,11 +77,17 @@ func newBuildCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "build",
 		Short: "build the sandbox/gateway base image + templates (idempotent)",
-		Args:  cobra.NoArgs,
+		Long: `Build the base images and VM templates.
+
+The upstream image check runs on every build. --distro selects which sandbox
+guest distribution to build (the gateway is always Ubuntu); the default is
+every supported distro, so a Kali sandbox is ready to create afterwards.`,
+		Args: cobra.NoArgs,
 	}
 	f := c.Flags()
 	f.Bool("force", false, "rebuild even when the content hash is unchanged")
 	f.String("images", "", "comma-separated subset of template keys to build (default: all)")
+	f.String("distro", "", "sandbox distro to build (default: all supported; e.g. ubuntu, kali)")
 	f.Bool("nested", false, "bake the nested-sandbox toolchain (KVM/libvirt userspace) into the sandbox template")
 	c.RunE = runVerb(verbBuild)
 	return c

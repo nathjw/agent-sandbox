@@ -142,7 +142,7 @@ func stripIncludedArtifact(t *testing.T, root fs.FS, tpl, rendered, path string)
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "5fdfae449335ef879d30352af68c6789dc6cf01bcb669dfab7cafcf0df83c8e3",
+		state.ImageKeySandbox: "5a59f7602e861e553fc3912996e95d602de88548b312724387e5a93e3ace699f",
 		state.ImageKeyGateway: "31338410019c44b64e7c5396a88ed224781ff317e743dca9ae544d6f7cf9e9c0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
@@ -178,7 +178,7 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "00cc701454a3dcc5753754f273f79721c92591d12d3949d7d9ec421bacce8f0c",
+		state.ImageKeySandbox: "101fdaa75e5eb8ccf4faf580f05e635fca59912979289a14fda9906c08a69725",
 		state.ImageKeyGateway: "e99fc14eb86a892839d5b991c360560965820efbb14fff927dbaed4f8353adf0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")
@@ -201,6 +201,41 @@ func TestSandboxTemplateBakesTmux(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "\n  - tmux\n") {
 		t.Error("sandbox template does not install tmux (required by the default tabs launch)")
+	}
+}
+
+// The distro selection must change the render: Kali gets its own package +
+// toolchain fragments, so it carries no Ubuntu-only repository or package and
+// its hash differs from Ubuntu's (the template key already differs, but a
+// same-body render would ship an unbuildable Kali template).
+func TestKaliRenderUsesKaliFragments(t *testing.T) {
+	root := asb.ArtifactFS()
+	ubuntu, _, err := ExpandTemplate(root, state.ImageKeySandbox, "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kali, _, err := ExpandTemplateFull(root, "sandbox-kali", "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv", "kali", false, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"hyperv-daemons", "download.docker.com/linux/debian", "apt.releases.hashicorp.com bookworm"} {
+		if !strings.Contains(kali, want) {
+			t.Errorf("kali render missing %q", want)
+		}
+	}
+	for _, banned := range []string{"linux-cloud-tools-virtual", "download.docker.com/linux/ubuntu", "apt.releases.hashicorp.com resolute", "deb.nodesource.com/setup_"} {
+		if strings.Contains(kali, banned) {
+			t.Errorf("kali render carries Ubuntu-only content %q", banned)
+		}
+	}
+	// the shared body is still there (same netplan/guard/diag artefacts)
+	for _, want := range []string{"/etc/netplan/01-asb-sandbox.yaml", "asb-diag-capture.timer", "asb-guard.sh"} {
+		if !strings.Contains(kali, want) {
+			t.Errorf("kali render lost shared content %q", want)
+		}
+	}
+	if ubuntu == kali {
+		t.Error("ubuntu and kali renders are identical")
 	}
 }
 

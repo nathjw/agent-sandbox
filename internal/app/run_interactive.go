@@ -40,8 +40,8 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	// drift advisory reads whatever this caches, and start/stop never touch the
 	// network). Best-effort: a failed probe is a debug-log line.
 	if r.CheckBaseUpdate {
-		_ = r.SubStep("preflight", "base-check", "checking for a newer Ubuntu base image (at most once a day)", func() error {
-			CheckBaseImageUpdate(ctx, r.Env)
+		_ = r.SubStep("preflight", "base-check", "checking for a newer base image (at most once a day)", func() error {
+			CheckBaseImageUpdate(ctx, r.Env, sandboxDistroID(st))
 			return nil
 		})
 	}

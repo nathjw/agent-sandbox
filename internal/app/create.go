@@ -231,6 +231,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 				InjectGitCredentials: in.Profile.InjectGitCredentials,
 				HostServices:         toServiceRefs(in.Profile.HostServices),
 				DirectAllow:          toDirectTargetRefs(in.Profile.DirectAllow),
+				Distro:               create.DistroRef{ID: in.Profile.Distro.ID, Name: in.Profile.Distro.Name},
 			},
 			Agent:             in.Agent,
 			CPUsFlag:          in.CPUsFlag,
@@ -250,8 +251,8 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			Fingerprint: ca.Fingerprint(), MaterialHash: ca.MaterialHash(),
 		},
 		HostServices:    toServiceRefs(in.Profile.HostServices),
-		TemplateHashes:  o.Factory.TemplateHashes(),
-		TemplateVhdxSbx: o.Factory.TemplateVhdx(state.ImageKeySandbox),
+		TemplateHashes:  o.Factory.TemplateHashes(vmfactory.SandboxImageKey(in.Profile.Distro.ID), state.ImageKeyGateway),
+		TemplateVhdxSbx: o.Factory.TemplateVhdx(vmfactory.SandboxImageKey(in.Profile.Distro.ID)),
 		TemplateVhdxGw:  o.Factory.TemplateVhdx(state.ImageKeyGateway),
 		GitIdentity:     in.GitIdentity,
 	}

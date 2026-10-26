@@ -57,6 +57,16 @@ type ProfileManifest struct {
 	// DirectAllow is the profile's non-HTTP egress surface (ip + TCP ports),
 	// already validated and normalised by the config loader.
 	DirectAllow []DirectTargetRef
+	// Distro is the sandbox guest distribution (profile.json). Required — the
+	// profile loader rejects a profile that does not name one.
+	Distro DistroRef
+}
+
+// DistroRef mirrors distro.Distro (id + label) so this package stays free of
+// the registry's imports; the CLI passes the resolved values.
+type DistroRef struct {
+	ID   string
+	Name string
 }
 
 // HostServiceRef mirrors config.HostService (name+port).

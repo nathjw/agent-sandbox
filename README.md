@@ -252,8 +252,8 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 
 | Command | What it does |
 |---|---|
-| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own) |
-| `asb build [--force] [--images k,k] [--nested]` | Check upstream for a newer Ubuntu base image, acquire it when published, and build templates (idempotent; content-hash + base-image gated). Old base images are reclaimed once no template parents them. `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
+| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own). The guest distro comes from the profile |
+| `asb build [--force] [--images k,k] [--distro d] [--nested]` | Check upstream for newer base images, acquire them when published, and build templates (idempotent; content-hash + base-image gated). `--distro` limits the sandbox template to one guest (default: every supported distro) plus the shared gateway; `--images` addresses build-info keys directly. Old base images are reclaimed once no template parents them. `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
@@ -295,11 +295,12 @@ service port). Everything lands under `/data`, so sessions survive
 
 Two independent, user-owned concepts — neither has defaults beyond the first-install seeds:
 
-- **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway**: the egress allowlist
-  (`networkAllow` groups, port-scoped), gateway-path host services, and the direct
-  (non-proxy) egress set (`directAllow`). The seeded
-  `default` profile allows a broad toolchain set (Anthropic, GitHub, npm, PyPI, apt, NuGet,
-  Docker registries, VS Code update channels, …) and no direct egress.
+- **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway** and pick the **sandbox
+  guest**: the egress allowlist (`networkAllow` groups, port-scoped), gateway-path host
+  services, the direct (non-proxy) egress set (`directAllow`), and `distro` (REQUIRED —
+  see below). The seeded `default` profile allows a broad toolchain set (Anthropic,
+  GitHub, npm, PyPI, apt, NuGet, Docker registries, VS Code update channels, …), no
+  direct egress, and `"distro": "ubuntu"`.
 - **Agents** (`~/.asb/agents/<name>/`) shape the **workspace**: an `agent.json` manifest
   (`install` / `run` / `health` commands with `{agentHome}`, `{workspace}`, `{args}`
   tokens) plus a `config/` directory seeded into the workspace's agent home. First run
@@ -316,6 +317,39 @@ and `harnesses/` folders at its root — every command then re-checks it (cheap
 asb config set owner/repo     # GitHub shorthand; full URLs + local paths work
 asb config show / pull / remove
 ```
+
+### Sandbox distributions
+
+`profile.json` must name the sandbox guest's distro — there is no implicit default:
+
+```json
+{ "distro": "ubuntu", "injectGitCredentials": true }
+```
+
+| `distro` | Guest | Base image |
+|---|---|---|
+| `ubuntu` | Ubuntu 26.04 LTS (Resolute Raccoon) | `resolute-server-cloudimg-amd64.img` |
+| `kali` | Kali Linux (current release) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
+
+Both are cloud-init images. The **gateway is not selectable**: it runs asb's own
+Squid/dnsmasq stack and always uses Ubuntu.
+
+The distro is recorded on the sandbox at create time, so **editing a profile never
+changes a running sandbox** — it shapes the next `asb new` (or a `delete` + `new`
+recreate). Each distro gets its own base image and its own sandbox template
+(`sandbox` for Ubuntu, `sandbox-<distro>` in build-info), and templates for the other
+distro are left alone.
+
+`asb build` builds every supported distro by default; `asb build --distro kali` builds
+just that one plus the shared gateway template. `asb new` builds the profile's distro
+on demand, so a Kali profile works without a separate build step.
+
+Distro differences live in `spec/artifacts/cloud-init/`: the `packages.sandbox.<distro>.<provider>.yaml`,
+`runcmd.sandbox.<distro>.<provider>.yaml` and `toolchain.<distro>.yaml` fragments. Kali
+takes its Hyper-V daemon from Debian's `hyperv-daemons`, and its vendor apt suites from
+Debian `bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no
+`kali` suite). Everything else — netplan, the egress guard, diagnostics, agent homes —
+is shared.
 
 ### Direct (non-HTTP) egress
 

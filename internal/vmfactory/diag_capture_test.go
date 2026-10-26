@@ -170,7 +170,7 @@ func writeFilePaths(t *testing.T, doc map[string]any) map[string]bool {
 func TestHyperVKVPCloudToolsMetapackage(t *testing.T) {
 	root := asb.ArtifactFS()
 	for _, f := range []string{
-		"cloud-init/packages.sandbox.hyperv.yaml",
+		"cloud-init/packages.sandbox.ubuntu.hyperv.yaml",
 		"cloud-init/packages.gateway.hyperv.yaml",
 	} {
 		b, err := fs.ReadFile(root, f)
@@ -182,7 +182,7 @@ func TestHyperVKVPCloudToolsMetapackage(t *testing.T) {
 		}
 	}
 	for _, f := range []string{
-		"cloud-init/runcmd.sandbox.hyperv.yaml",
+		"cloud-init/runcmd.sandbox.ubuntu.hyperv.yaml",
 		"cloud-init/runcmd.gateway.hyperv.yaml",
 	} {
 		b, err := fs.ReadFile(root, f)

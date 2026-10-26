@@ -10,6 +10,7 @@ import (
 	"time"
 
 	asb "asb"
+	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -49,20 +50,21 @@ func TestBuildHonoursBuilderNestedWithEmptyOptions(t *testing.T) {
 			// digest, so EnsureBaseImage finds it current and never downloads
 			// (the build then reaches the render). The probe is stubbed: a test
 			// must not touch the image server.
-			basePath, baseSHA := BaseImagePaths(diskRoot)
+			const stubDigest = "1111111111111111111111111111111111111111111111111111111111111111"
+			basePath := BasePathForDigest(diskRoot, distro.Ubuntu, stubDigest)
 			if err := os.MkdirAll(filepath.Dir(basePath), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(basePath, []byte("stub"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			const stubDigest = "1111111111111111111111111111111111111111111111111111111111111111"
-			if err := os.WriteFile(baseSHA, []byte(stubDigest+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(basePath+".sha256", []byte(stubDigest+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			prevFetch := fetchRemoteBaseSHA256
-			fetchRemoteBaseSHA256 = func(context.Context) (string, error) { return stubDigest, nil }
-			t.Cleanup(func() { fetchRemoteBaseSHA256 = prevFetch })
+			restoreProbe := SetRemoteBaseProbeForTests(func(context.Context, distro.Distro) (string, string, error) {
+				return stubDigest, "resolute-server-cloudimg-amd64.img", nil
+			})
+			t.Cleanup(restoreProbe)
 			b := &Builder{
 				Hyperv:      rec,
 				SSHKey:      recordingGuestDeps{},

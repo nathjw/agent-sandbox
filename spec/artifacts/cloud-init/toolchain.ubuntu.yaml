@@ -1,0 +1,149 @@
+# Ensure the modern apt keyring dir exists before any vendor snippet writes into it.
+- 'install -m 0755 -d /etc/apt/keyrings'
+
+# NodeSource (Node.js 22) — vendor-official one-liner.
+# cloud-init runs each runcmd string under /bin/sh (dash on Ubuntu); dash rejects
+# `set -o pipefail` and aborts the whole runcmd. Wrap each pipefail pipeline in
+# `bash -c '...'` so the option-enabled pipeline runs under bash.
+- |
+  set -eu
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+- 'DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs'
+
+# .NET SDK 10.0 — official dotnet-install.sh. The installer sends its own
+# one-shot telemetry entry on success (same dc.services.visualstudio.com sink
+# the CLI uses), so the opt-out rides the install command itself — asb-env.sh
+# exists by this point, but the install is a root runcmd (no login shell) and
+# would otherwise be the one telemetry-sending step left in the bake.
+- "bash -c 'set -o pipefail; curl -fsSL https://dot.net/v1/dotnet-install.sh | DOTNET_CLI_TELEMETRY_OPTOUT=1 bash -s -- --channel 10.0 --install-dir /usr/share/dotnet'"
+- 'ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet'
+
+# Grpc.Tools arm64 protoc workaround. Grpc.Tools bundles a broken protoc for
+# linux arm64 — invoked as `protoc @response.rsp` by its MSBuild task, it
+# segfaults (grpc/grpc#38538, #26032; regression from grpc/grpc#38084). Install
+# the official protoc release (a different, working build pipeline) so
+# PROTOBUF_PROTOC (exported in asb-env.sh, guarded on this file's
+# presence) can point Grpc.Tools at it. arm64 ONLY: on amd64 the bundled protoc
+# works, so we leave it alone. Match the version to Grpc.Tools' bundled protobuf
+# — check `protoc --version` under
+# ~/.nuget/packages/grpc.tools/<version>/tools/linux_arm64/protoc and bump the
+# release URL if it ever diverges from v30.0.
+- "bash -c 'set -euo pipefail; [ $(dpkg --print-architecture) = arm64 ] || exit 0; install -d -m 0755 /usr/local/lib/protoc-arm64-fix; curl -fsSL -o /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v30.0/protoc-30.0-linux-aarch_64.zip; unzip -o -j /tmp/protoc.zip bin/protoc -d /usr/local/lib/protoc-arm64-fix; chmod 0755 /usr/local/lib/protoc-arm64-fix/protoc; rm -f /tmp/protoc.zip'"
+
+# pnpm via npm.
+- 'npm install -g pnpm'
+
+# Go SDK — pinned go1.27.1 tarball from go.dev/dl (vendor-official), SHA-256
+# verified per-arch before extraction. Installs to /usr/local/go (the
+# documented tarball default); /usr/local/bin symlinks put go/gofmt on the
+# standard PATH without an env-file dependency. Pinned because the template
+# is an immutable image (freshness is hash-driven, not self-updating).
+# Version bump: https://go.dev/VERSION?m=text → update the version in BOTH
+# sha256 cases below (hashes from https://dl.google.com/go/<tarball>.sha256).
+- |
+  set -eu
+  arch=$(dpkg --print-architecture)
+  case $arch in
+    amd64) goarch=amd64; gosha=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445;;
+    arm64) goarch=arm64; gosha=3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec;;
+    *) echo "unsupported arch $arch for go install"; exit 1;;
+  esac
+  tar=go1.27.1.linux-${goarch}.tar.gz
+  curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/${tar}"
+  echo "${gosha}  /tmp/go.tgz" | sha256sum --check --strict
+  rm -rf /usr/local/go
+  tar -C /usr/local -xzf /tmp/go.tgz
+  rm -f /tmp/go.tgz
+  ln -sf /usr/local/go/bin/go /usr/local/bin/go
+  ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+  go version
+
+# Rust — rustup-init pinned to an IMMUTABLE archive release (1.29.0),
+# SHA-256 verified per-arch, then a NON-INTERACTIVE system-wide install with
+# the unmanaged container layout: RUSTUP_HOME=/usr/local/rustup,
+# CARGO_HOME=/usr/local/cargo (documented rustup container pattern).
+# --profile minimal skips docs (image size); --no-modify-path because
+# asb-env.sh owns PATH (cargo/rustc shims are symlinked into /usr/local/bin
+# directly). Toolchain = stable at bake time.
+#
+# The URL is the /archive/<version>/ path, NEVER /dist/: /dist/ always
+# serves the LATEST rustup-init, so a pinned hash there silently breaks the
+# build whenever upstream publishes a release (observed 2026-10-23 — the
+# template build died at `sha256sum: WARNING: 1 computed checksum did NOT
+# match`, taking the whole cloud-init runcmd down with it).
+# Version bump: hashes from
+# https://static.rust-lang.org/rustup/archive/<version>/<triple>/rustup-init.sha256.
+- |
+  set -eu
+  arch=$(dpkg --print-architecture)
+  case $arch in
+    amd64) triple=x86_64-unknown-linux-gnu; rsha=4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10;;
+    arm64) triple=aarch64-unknown-linux-gnu; rsha=9732d6c5e2a098d3521fca8145d826ae0aaa067ef2385ead08e6feac88fa5792;;
+    *) echo "unsupported arch $arch for rust install"; exit 1;;
+  esac
+  curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.0/${triple}/rustup-init"
+  echo "${rsha}  /tmp/rustup-init" | sha256sum --check --strict
+  chmod 0755 /tmp/rustup-init
+  export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+  /tmp/rustup-init -y --default-toolchain stable --profile minimal --no-modify-path
+  rm -f /tmp/rustup-init
+  chmod -R a+rX /usr/local/rustup /usr/local/cargo
+  ln -sf /usr/local/cargo/bin/rustc /usr/local/bin/rustc
+  ln -sf /usr/local/cargo/bin/cargo /usr/local/bin/cargo
+  ln -sf /usr/local/cargo/bin/rustup /usr/local/bin/rustup
+  cargo --version
+
+# uv — PINNED GitHub release tarball with a sha256, NOT the astral.sh
+# installer. Two reasons, both learned live:
+#   1. astral.sh/install.sh is a 301 to releases.astral.sh, a separate CDN
+#      host. An egress policy that allows astral.sh alone therefore lets the
+#      redirect through and then 403s the body — an opaque `curl: (22) 403`
+#      that fails the whole template build (observed 2026-10-23).
+#   2. The installer always resolves "latest", so the baked template changes
+#      content whenever upstream publishes — drift, against this repo's
+#      hash-driven freshness (same failure class as rustup's /dist/ path).
+# github.com/astral-sh/uv/releases/download/<version>/ is immutable: the
+# sha256 below pins that exact build. The tarball's uv + uvx go straight into
+# /usr/local/bin, which is exactly what UV_UNMANAGED_INSTALL did.
+# Bump: https://api.github.com/repos/astral-sh/uv/releases/latest → replace
+# BOTH the version and the two hashes (fetch the .tar.gz, sha256sum it).
+- |
+  set -eu
+  arch=$(dpkg --print-architecture)
+  case $arch in
+    amd64) uvarch=x86_64-unknown-linux-gnu; uvsha=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f;;
+    arm64) uvarch=aarch64-unknown-linux-gnu; uvsha=4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403;;
+    *) echo "unsupported arch $arch for uv install"; exit 1;;
+  esac
+  curl -fsSL -o /tmp/uv.tgz "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-${uvarch}.tar.gz"
+  echo "${uvsha}  /tmp/uv.tgz" | sha256sum --check --strict
+  tar -xzf /tmp/uv.tgz -C /tmp
+  install -m 0755 "/tmp/uv-${uvarch}/uv" /usr/local/bin/uv
+  install -m 0755 "/tmp/uv-${uvarch}/uvx" /usr/local/bin/uvx
+  rm -rf /tmp/uv.tgz "/tmp/uv-${uvarch}"
+  uv --version
+
+# HashiCorp APT (Terraform) — vendor-documented snippet.
+- "bash -c 'set -o pipefail; curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg'"
+- 'echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com resolute main" > /etc/apt/sources.list.d/hashicorp.list'
+
+# GitHub CLI (gh) — vendor-documented snippet.
+- "bash -c 'set -o pipefail; curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg'"
+- 'chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg'
+- 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list'
+
+# Docker CE — vendor-documented snippet (docs.docker.com).
+# `curl -fsSL ... -o file` writes the GPG bytes straight to a file — no pipeline, so
+# no `set -o pipefail` and no bash wrapper required; dash handles it fine.
+- 'curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc'
+- 'chmod a+r /etc/apt/keyrings/docker.asc'
+- 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu resolute stable" > /etc/apt/sources.list.d/docker.list'
+
+# Single coalesced apt-get update + install for the three new repos.
+- 'DEBIAN_FRONTEND=noninteractive apt-get update'
+- 'DEBIAN_FRONTEND=noninteractive apt-get install -y terraform gh docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'
+
+# docker group only exists after install; add agent + enable the unit.
+- 'usermod -aG docker agent'
+- 'systemctl enable docker'

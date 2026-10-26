@@ -1,0 +1,2 @@
+# libvirt guest agent (the Hyper-V KVP counterpart); kernel-independent.
+- qemu-guest-agent

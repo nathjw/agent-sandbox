@@ -43,7 +43,11 @@ type Sizing struct {
 
 // Config is user intent at create/resize — survives the recreate path.
 type Config struct {
-	ProfileName     string `json:"profileName"`
+	ProfileName string `json:"profileName"`
+	// Distro is the sandbox guest distribution this sandbox was created with
+	// (distro id: "ubuntu", "kali"). A later profile change never rewrites it:
+	// existing sandboxes keep their template, only new/recreated ones move.
+	Distro          string `json:"distro,omitempty"`
 	Sizing          Sizing `json:"sizing"`
 	ConsolePassword string `json:"consolePassword"`
 	// Nested records the --nested capability request. It survives

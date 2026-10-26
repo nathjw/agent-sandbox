@@ -1,0 +1,5 @@
+# Hyper-V KVP daemon userspace on Kali (Debian packaging): Debian and its
+# derivatives ship the daemon in `hyperv-daemons`, which provides the same
+# /usr/sbin/hv_kvp_daemon dispatcher the Hyper-V backend's IP discovery dials
+# through. Ubuntu's linux-cloud-tools-* packages do not exist here.
+- hyperv-daemons

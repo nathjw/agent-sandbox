@@ -183,11 +183,17 @@ type vmfactoryAlias struct{ env *Env }
 // unresolved and errors, and TemplateHashes silently skips the key — read
 // the recorded build hash instead.
 func sandboxBuildInfoHash(env *Env) (string, error) {
+	return sandboxBuildInfoHashFor(env, "")
+}
+
+// sandboxBuildInfoHashFor reads one distro's sandbox template hash ("" = the
+// Ubuntu key, for records written before distro selection existed).
+func sandboxBuildInfoHashFor(env *Env, distroID string) (string, error) {
 	bi, err := state.NewBuildInfoStore(env.StateRoot).Load()
 	if err != nil {
 		return "", err
 	}
-	entry := bi.Get(state.ImageKeySandbox)
+	entry := bi.Get(state.SandboxImageKeyFor(distroID))
 	if entry == nil {
 		return "", nil // unbuilt template → advisory stays silent
 	}
@@ -196,6 +202,11 @@ func sandboxBuildInfoHash(env *Env) (string, error) {
 
 func (v *vmfactoryAlias) sandboxHash() (string, error) {
 	return sandboxBuildInfoHash(v.env)
+}
+
+// sandboxHashFor is the per-distro variant the run advisory uses.
+func (v *vmfactoryAlias) sandboxHashFor(distroID string) (string, error) {
+	return sandboxBuildInfoHashFor(v.env, distroID)
 }
 
 // ProbeGitConfig reads user.name/email from the repo dir's git config.

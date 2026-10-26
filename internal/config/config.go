@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"asb/internal/cli"
+	"asb/internal/distro"
 )
 
 // Profile is one user-owned profile (ports.json + profile.json), used as-is.
@@ -25,6 +26,10 @@ type Profile struct {
 	DirectAllow []DirectTarget
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
+	// Distro is the sandbox guest distribution (profile.json manifest).
+	// REQUIRED: there is no implicit default, so a profile always states what
+	// its sandboxes run. The gateway VM is not selectable (always Ubuntu).
+	Distro distro.Distro
 }
 
 // HostService is a gateway-path service (via Squid ONLY — no tcp/udp).
@@ -75,19 +80,33 @@ func Load(stateRoot, name string) (*Profile, error) {
 	}
 	p.DirectAllow = direct
 
-	// profile.json manifest (injectGitCredentials; absent file = false)
+	// profile.json manifest (injectGitCredentials + distro). The file is
+	// REQUIRED: it carries the distro, and there is no implicit default — a
+	// profile that does not name its guest fails here with the supported set.
 	mRaw, err := os.ReadFile(filepath.Join(dir, "profile.json"))
-	if err == nil {
-		var manifest struct {
-			InjectGitCredentials bool `json:"injectGitCredentials"`
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("profile %q has no profile.json in %s — it must name its sandbox distro (\"distro\": one of %s)",
+				name, dir, strings.Join(distro.IDs(), ", "))
 		}
-		if err := json.Unmarshal(mRaw, &manifest); err != nil {
-			return nil, fmt.Errorf("parse %s/profile.json: %w", dir, err)
-		}
-		p.InjectGitCredentials = manifest.InjectGitCredentials
-	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
+	var manifest struct {
+		InjectGitCredentials bool   `json:"injectGitCredentials"`
+		Distro               string `json:"distro"`
+	}
+	if err := json.Unmarshal(mRaw, &manifest); err != nil {
+		return nil, fmt.Errorf("parse %s/profile.json: %w", dir, err)
+	}
+	if manifest.Distro == "" {
+		return nil, fmt.Errorf("profile %q: profile.json must set \"distro\" (supported: %s)", name, distro.Names())
+	}
+	d, err := distro.Get(manifest.Distro)
+	if err != nil {
+		return nil, fmt.Errorf("profile %q: %w", name, err)
+	}
+	p.InjectGitCredentials = manifest.InjectGitCredentials
+	p.Distro = d
 
 	if err := p.Validate(); err != nil {
 		return nil, fmt.Errorf("profile %q: %w", name, err)

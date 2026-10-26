@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"asb/internal/artifacts"
+	"asb/internal/distro"
 	"asb/internal/iso9660"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -136,25 +137,27 @@ func TemplateDir(diskRoot string) string {
 // expand includes → substitute pubkey → hash. An empty providerID leaves the
 // token in place: the include then fails to resolve and Render fails loudly.
 func ExpandTemplate(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string) (rendered string, hash string, err error) {
-	return ExpandTemplateFull(artifactsFS, imageKey, templateFile, hostPubkey, providerID, false, "", "")
+	return ExpandTemplateFull(artifactsFS, imageKey, templateFile, hostPubkey, providerID, distro.UbuntuID, false, "", "")
 }
 
 // ExpandTemplateNested is ExpandTemplate with the nested-package decision made
 // explicit. The token is resolved BEFORE Render so Render's unresolved-token
 // guard still catches a caller that forgot to expand it.
 func ExpandTemplateNested(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string, nested bool) (rendered string, hash string, err error) {
-	return ExpandTemplateFull(artifactsFS, imageKey, templateFile, hostPubkey, providerID, nested, "", "")
+	return ExpandTemplateFull(artifactsFS, imageKey, templateFile, hostPubkey, providerID, distro.UbuntuID, nested, "", "")
 }
 
-// ExpandTemplateFull is ExpandTemplateNested plus the build-host egress proxy.
-// buildProxy "" (a host with direct egress) renders nothing, so the body and
-// its hash are unchanged for those hosts.
-func ExpandTemplateFull(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID string, nested bool, buildProxy, buildProxyCA string) (rendered string, hash string, err error) {
+// ExpandTemplateFull is ExpandTemplateNested plus the distro selection and the
+// build-host egress proxy. distroID selects the distro-scoped fragments
+// (packages + toolchain); buildProxy "" (a host with direct egress) renders
+// nothing, so the body and its hash are unchanged for those hosts.
+func ExpandTemplateFull(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, providerID, distroID string, nested bool, buildProxy, buildProxyCA string) (rendered string, hash string, err error) {
 	raw, err := fs.ReadFile(artifactsFS, templateFile)
 	if err != nil {
 		return "", "", fmt.Errorf("load template %s: %w", templateFile, err)
 	}
-	body := resolveBuildProxyCleanup(resolveBuildProxyRuncmd(resolveBuildProxyCA(resolveBuildProxy(expandNestedToken(artifacts.SubstituteProvider(string(raw), providerID), nested), buildProxy), buildProxyCA), buildProxy, buildProxyCA), buildProxy)
+	withProvider := artifacts.SubstituteProvider(string(raw), providerID)
+	body := resolveBuildProxyCleanup(resolveBuildProxyRuncmd(resolveBuildProxyCA(resolveBuildProxy(expandNestedToken(artifacts.SubstituteDistro(withProvider, distroID), nested), buildProxy), buildProxyCA), buildProxy, buildProxyCA), buildProxy)
 	rendered, err = artifacts.Render(body, hostPubkey, artifactsFS)
 	if err != nil {
 		return "", "", fmt.Errorf("render %s: %w", templateFile, err)

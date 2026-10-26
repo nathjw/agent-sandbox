@@ -26,6 +26,16 @@ const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 // reports loudly (never silently empty).
 const ProviderToken = "{{ASB_PROVIDER}}"
 
+// DistroToken marks the sandbox guest distribution in fragment include paths
+// (cloud-init/toolchain.{{ASB_DISTRO}}.yaml). The BUILDER substitutes it before
+// includes expand; a survivor is an error like an unresolved provider token.
+const DistroToken = "{{ASB_DISTRO}}"
+
+// SubstituteDistro replaces the distro token with the resolved distro id.
+func SubstituteDistro(template, distroID string) string {
+	return strings.ReplaceAll(template, DistroToken, distroID)
+}
+
 // NestedPackagesToken marks where a build-option-gated package block belongs.
 // The BUILDER resolves it (a build flag, not a provider choice); Render
 // treats a survivor as an error so a caller that forgot the expansion cannot
@@ -117,6 +127,9 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	// cannot ship with a provider-agnostic guest agent.
 	if strings.Contains(rendered, ProviderToken) {
 		return "", fmt.Errorf("rendered template still contains %s", ProviderToken)
+	}
+	if strings.Contains(rendered, DistroToken) {
+		return "", fmt.Errorf("rendered template still contains %s", DistroToken)
 	}
 	// The nested-package token is resolved by the BUILDER (it is a build
 	// option, not a provider choice). A survivor means the caller used the
