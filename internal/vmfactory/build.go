@@ -12,6 +12,11 @@ import (
 	"asb/internal/virt"
 )
 
+// templateSSHWait bounds each template-build SSH wait. A healthy guest leases
+// and answers within ~15-30 s; the recreate retry covers a slow first boot, so
+// a long per-attempt window only delays the failure report.
+const templateSSHWait = 120 * time.Second
+
 // Image spec table: two templates.
 var imageTemplates = map[string]string{
 	state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
@@ -256,11 +261,14 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 	// race on a slow or nested host) is not worth failing a 15-minute build
 	// over. The second failure is the one reported, with the provider's view of
 	// the guest attached by the guest deps.
-	if err := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err != nil {
+	// 120 s per attempt: a healthy guest leases and answers SSH within ~15-30 s
+	// (measured), so five minutes only delayed the failure report. The recreate
+	// retry covers a slow first boot.
+	if err := b.SSHKey.WaitSSH(ctx, liveName, templateSSHWait); err != nil {
 		if rerr := b.recreateForRetry(ctx, liveName, spec); rerr != nil {
 			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w (recreate retry failed: %v)", err, rerr))
 		}
-		if err2 := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err2 != nil {
+		if err2 := b.SSHKey.WaitSSH(ctx, liveName, templateSSHWait); err2 != nil {
 			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait (after one recreate): %w", err2))
 		}
 	}
