@@ -172,13 +172,19 @@ Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 is the agent, the second is a login shell in the same workspace. Switch by
 clicking the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0`
 / `Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,
-and the next `asb run --tabs` reattaches; a window whose process exited (agent
-quit, shell closed) is recreated.
+and the next `asb run --tabs` reattaches.
 
-Mouse support is enabled for the tab bar. If the prefix does nothing, the key
-is being eaten before the guest tmux: from inside a host tmux session press
-`Ctrl-b` twice before the command, and in a terminal that binds `Ctrl-b` (VS
-Code toggles the sidebar) click the tabs or rebind the terminal shortcut.
+Exiting the agent — Ctrl-C or the agent's own quit — closes the whole session
+and returns `asb run` to the host, so there is no second "exit" in the shell
+tab. From either tab, `Ctrl-b X` asks before exiting the session. Exiting only
+the shell tab leaves the agent running (the next run recreates the shell tab).
+
+The status bar is Octopus-branded: Octopus Cyan (`#0D80D8`) with a Navy
+(`#0A151E`) badge carrying 🐙 `octopus.com`. Mouse support is enabled for the
+tab bar. If the prefix does nothing, the key is being eaten before the guest
+tmux: from inside a host tmux session press `Ctrl-b` twice before the command,
+and in a terminal that binds `Ctrl-b` (VS Code toggles the sidebar) click the
+tabs or rebind the terminal shortcut.
 
 It is ordinary tmux in the guest, so it behaves the same from Windows Terminal
 and Linux terminals. The sandbox template bakes tmux; a sandbox created before

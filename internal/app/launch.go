@@ -150,10 +150,18 @@ func tmuxSessionName(workspace string) string {
 // two-window session. Window commands ride as single argv elements
 // (`bash -lc '<inner>'`) because tmux runs a command string through the
 // user's shell. TERM is defaulted for Windows Terminal's ssh client, whose
-// TERM can be absent/dumb; tmux needs a terminfo entry.
+// TERM can be absent/dumb; tmux needs a terminfo entry. The status bar is
+// Octopus-branded: Octopus Cyan (#0D80D8) bar, Navy (#0A151E) logo badge with
+// 🐙 octopus.com, and a navy active-window chip.
+//
+// The agent window kills the session when the agent exits: the pair is the
+// run, so Ctrl-C/quit in the agent returns straight to the host instead of
+// leaving the client parked in the shell tab. Ctrl-b X asks first, for
+// quitting from either tab without switching back.
 func tmuxTabsScript(session, workspace, agentInner, shellInner string) string {
 	q := guest.POSIXSingleQuote
 	agentCmd := "bash -lc " + q(agentInner)
+	agentPaneCmd := agentCmd + "; tmux kill-session -t " + q(session) + " 2>/dev/null || true"
 	shellCmd := "bash -lc " + q(shellInner)
 	return fmt.Sprintf(`case "${TERM:-}" in
   ""|dumb|unknown|cygwin|msys) export TERM=xterm-256color ;;
@@ -162,21 +170,29 @@ if ! command -v tmux >/dev/null 2>&1; then
   echo "asb: tmux is not installed in this sandbox; launching a single agent session (install it with 'sudo apt-get install -y tmux', or rebuild templates with 'asb build' and recreate)" >&2
   exec %[1]s
 fi
-if tmux has-session -t %[2]s 2>/dev/null; then
+asb_tmux() {
   tmux set-option -g mouse on
-  tmux set-option -g status-right 'click tabs to switch'
+  tmux set-option -g status-style 'bg=#0D80D8,fg=#FFFFFF'
+  tmux set-option -g status-left '#[bg=#0A151E,fg=#1FC0FF,bold] 🐙 octopus.com #[bg=#0D80D8,fg=#FFFFFF] '
+  tmux set-option -g status-left-length 40
+  tmux set-option -g status-right '#[fg=#D2F2FF]click tabs | C-b X exit'
+  tmux set-option -g window-status-style 'bg=#0D80D8,fg=#D2F2FF'
+  tmux set-option -g window-status-current-style 'bg=#0A151E,fg=#FFFFFF,bold'
+  tmux bind-key X confirm-before -p 'exit asb workspace? (y/n)' kill-session
+}
+if tmux has-session -t %[2]s 2>/dev/null; then
+  asb_tmux
   tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[2]s -n agent -c %[3]s %[4]s
   tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
   tmux select-window -t %[2]s:agent 2>/dev/null || true
   exec tmux attach-session -t %[2]s
 fi
 tmux new-session -d -s %[2]s -n agent -c %[3]s %[4]s
-tmux set-option -g mouse on
-tmux set-option -g status-right 'click tabs to switch'
+asb_tmux
 tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
 tmux select-window -t %[2]s:agent
 exec tmux attach-session -t %[2]s
-`, agentCmd, q(session), q(workspace), q(agentCmd), q(shellCmd))
+`, agentCmd, q(session), q(workspace), q(agentPaneCmd), q(shellCmd))
 }
 
 // launchInnerCommand renders the inner bash -lc string for the TTY launch:

@@ -106,6 +106,20 @@ func readLog(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 }
 
+// tmuxSetupCalls is the asb_tmux() block in call order.
+func tmuxSetupCalls() []string {
+	return []string{
+		"CALL|set-option|-g|mouse|on",
+		"CALL|set-option|-g|status-style|bg=#0D80D8,fg=#FFFFFF",
+		"CALL|set-option|-g|status-left|#[bg=#0A151E,fg=#1FC0FF,bold] 🐙 octopus.com #[bg=#0D80D8,fg=#FFFFFF] ",
+		"CALL|set-option|-g|status-left-length|40",
+		"CALL|set-option|-g|status-right|#[fg=#D2F2FF]click tabs | C-b X exit",
+		"CALL|set-option|-g|window-status-style|bg=#0D80D8,fg=#D2F2FF",
+		"CALL|set-option|-g|window-status-current-style|bg=#0A151E,fg=#FFFFFF,bold",
+		"CALL|bind-key|X|confirm-before|-p|exit asb workspace? (y/n)|kill-session",
+	}
+}
+
 // A fresh session creates the agent window first, the shell window second,
 // selects the agent, then attaches. The window commands must each be ONE
 // argv element (`bash -lc '<inner>'`) with the inner quoting intact.
@@ -118,17 +132,19 @@ func TestTmuxTabsScriptCreatesTwoWindows(t *testing.T) {
 	shellInner := `export A='x y' && cd '/data/workspace/default' && exec bash -l`
 	runTabsScript(t, tmuxTabsScript("asb-default", "/data/workspace/default", agentInner, shellInner))
 
-	agentArg := "bash -lc " + guest.POSIXSingleQuote(agentInner)
+	agentArg := "bash -lc " + guest.POSIXSingleQuote(agentInner) +
+		"; tmux kill-session -t 'asb-default' 2>/dev/null || true"
 	shellArg := "bash -lc " + guest.POSIXSingleQuote(shellInner)
 	want := []string{
 		"CALL|has-session|-t|asb-default",
 		"CALL|new-session|-d|-s|asb-default|-n|agent|-c|/data/workspace/default|" + agentArg,
-		"CALL|set-option|-g|mouse|on",
-		"CALL|set-option|-g|status-right|click tabs to switch",
-		"CALL|new-window|-t|asb-default|-n|shell|-c|/data/workspace/default|" + shellArg,
+	}
+	want = append(want, tmuxSetupCalls()...)
+	want = append(want,
+		"CALL|new-window|-t|asb-default|-n|shell|-c|/data/workspace/default|"+shellArg,
 		"CALL|select-window|-t|asb-default:agent",
 		"CALL|attach-session|-t|asb-default",
-	}
+	)
 	got := readLog(t, logPath)
 	if len(got) != len(want) {
 		t.Fatalf("tmux calls = %d, want %d:\n%s", len(got), len(want), strings.Join(got, "\n"))
@@ -150,15 +166,14 @@ func TestTmuxTabsScriptReattaches(t *testing.T) {
 	t.Setenv("FAKE_WINDOWS", "agent\nshell")
 	runTabsScript(t, tmuxTabsScript("asb-default", "/data/workspace/default", "agent-cmd", "shell-cmd"))
 	got := readLog(t, logPath)
-	want := []string{
-		"CALL|has-session|-t|asb-default",
-		"CALL|set-option|-g|mouse|on",
-		"CALL|set-option|-g|status-right|click tabs to switch",
+	want := []string{"CALL|has-session|-t|asb-default"}
+	want = append(want, tmuxSetupCalls()...)
+	want = append(want,
 		"CALL|list-windows|-t|asb-default|-F|#{window_name}",
 		"CALL|list-windows|-t|asb-default|-F|#{window_name}",
 		"CALL|select-window|-t|asb-default:agent",
 		"CALL|attach-session|-t|asb-default",
-	}
+	)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("tmux calls:\n got %s\nwant %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
