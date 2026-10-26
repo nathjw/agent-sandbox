@@ -175,7 +175,7 @@ asb_tmux() {
   tmux set-option -g status-style 'bg=#0D80D8,fg=#FFFFFF'
   tmux set-option -g status-left '#[bg=#0A151E,fg=#1FC0FF,bold] 🤖 Agent Sandbox #[bg=#0D80D8,fg=#FFFFFF] '
   tmux set-option -g status-left-length 40
-  tmux set-option -g status-right '#[fg=#D2F2FF]click tabs | C-b X exit'
+  tmux set-option -g status-right '#[fg=#D2F2FF]C-b n next | C-b d detach | C-b X exit'
   tmux set-option -g window-status-style 'bg=#0D80D8,fg=#D2F2FF'
   tmux set-option -g window-status-current-style 'bg=#0A151E,fg=#FFFFFF,bold'
   tmux bind-key X confirm-before -p 'exit asb workspace? (y/n)' kill-session

@@ -180,8 +180,9 @@ tab. From either tab, `Ctrl-b X` asks before exiting the session. Exiting only
 the shell tab leaves the agent running (the next run recreates the shell tab).
 
 The status bar uses the Octopus palette: Octopus Cyan (`#0D80D8`) with a Navy
-(`#0A151E`) badge carrying 🤖 `Agent Sandbox`. Mouse support is enabled for the
-tab bar. If the prefix does nothing, the key is being eaten before the guest
+(`#0A151E`) badge carrying 🤖 `Agent Sandbox`; the right side shows
+`C-b n next | C-b d detach | C-b X exit`. Mouse support is enabled for the tab
+bar, so clicking the window names still works. If the prefix does nothing, the key is being eaten before the guest
 tmux: from inside a host tmux session press `Ctrl-b` twice before the command,
 and in a terminal that binds `Ctrl-b` (VS Code toggles the sidebar) click the
 tabs or rebind the terminal shortcut.
