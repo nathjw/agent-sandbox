@@ -111,7 +111,7 @@ func tmuxSetupCalls() []string {
 	return []string{
 		"CALL|set-option|-g|mouse|on",
 		"CALL|set-option|-g|status-style|bg=#0D80D8,fg=#FFFFFF",
-		"CALL|set-option|-g|status-left|#[bg=#0A151E,fg=#1FC0FF,bold] 🐙 octopus.com #[bg=#0D80D8,fg=#FFFFFF] ",
+		"CALL|set-option|-g|status-left|#[bg=#0A151E,fg=#1FC0FF,bold] 🤖 Agent Sandbox #[bg=#0D80D8,fg=#FFFFFF] ",
 		"CALL|set-option|-g|status-left-length|40",
 		"CALL|set-option|-g|status-right|#[fg=#D2F2FF]click tabs | C-b X exit",
 		"CALL|set-option|-g|window-status-style|bg=#0D80D8,fg=#D2F2FF",

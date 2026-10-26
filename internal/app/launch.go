@@ -150,9 +150,9 @@ func tmuxSessionName(workspace string) string {
 // two-window session. Window commands ride as single argv elements
 // (`bash -lc '<inner>'`) because tmux runs a command string through the
 // user's shell. TERM is defaulted for Windows Terminal's ssh client, whose
-// TERM can be absent/dumb; tmux needs a terminfo entry. The status bar is
-// Octopus-branded: Octopus Cyan (#0D80D8) bar, Navy (#0A151E) logo badge with
-// 🐙 octopus.com, and a navy active-window chip.
+// TERM can be absent/dumb; tmux needs a terminfo entry. The status bar uses
+// the Octopus palette: Octopus Cyan (#0D80D8) bar, Navy (#0A151E) badge with
+// 🤖 Agent Sandbox, and a navy active-window chip.
 //
 // The agent window kills the session when the agent exits: the pair is the
 // run, so Ctrl-C/quit in the agent returns straight to the host instead of
@@ -173,7 +173,7 @@ fi
 asb_tmux() {
   tmux set-option -g mouse on
   tmux set-option -g status-style 'bg=#0D80D8,fg=#FFFFFF'
-  tmux set-option -g status-left '#[bg=#0A151E,fg=#1FC0FF,bold] 🐙 octopus.com #[bg=#0D80D8,fg=#FFFFFF] '
+  tmux set-option -g status-left '#[bg=#0A151E,fg=#1FC0FF,bold] 🤖 Agent Sandbox #[bg=#0D80D8,fg=#FFFFFF] '
   tmux set-option -g status-left-length 40
   tmux set-option -g status-right '#[fg=#D2F2FF]click tabs | C-b X exit'
   tmux set-option -g window-status-style 'bg=#0D80D8,fg=#D2F2FF'

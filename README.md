@@ -179,8 +179,8 @@ and returns `asb run` to the host, so there is no second "exit" in the shell
 tab. From either tab, `Ctrl-b X` asks before exiting the session. Exiting only
 the shell tab leaves the agent running (the next run recreates the shell tab).
 
-The status bar is Octopus-branded: Octopus Cyan (`#0D80D8`) with a Navy
-(`#0A151E`) badge carrying 🐙 `octopus.com`. Mouse support is enabled for the
+The status bar uses the Octopus palette: Octopus Cyan (`#0D80D8`) with a Navy
+(`#0A151E`) badge carrying 🤖 `Agent Sandbox`. Mouse support is enabled for the
 tab bar. If the prefix does nothing, the key is being eaten before the guest
 tmux: from inside a host tmux session press `Ctrl-b` twice before the command,
 and in a terminal that binds `Ctrl-b` (VS Code toggles the sidebar) click the
