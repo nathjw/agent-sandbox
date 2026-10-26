@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,6 +46,45 @@ type BuildInfo struct {
 	// Remote is the cached upstream digest per distro id (absent = never
 	// checked). A host with only Ubuntu templates carries only "ubuntu".
 	Remote map[string]*RemoteImageInfo `json:"remote,omitempty"`
+}
+
+// UnmarshalJSON accepts BOTH `remote` shapes: the distro-keyed map (current)
+// and the single-object form written before sandbox distros existed
+// ({"sha256": …, "checkedAt": …}), which migrates to the "ubuntu" entry.
+//
+// build-info is a CACHE, not user configuration: a file written by an earlier
+// build must never make every later verb fail to parse it. The next Save
+// rewrites it in the current shape.
+func (bi *BuildInfo) UnmarshalJSON(data []byte) error {
+	var doc struct {
+		Images map[string]*TemplateBuildInfo `json:"images"`
+		Remote json.RawMessage               `json:"remote"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	bi.Images = doc.Images
+	if bi.Images == nil {
+		bi.Images = map[string]*TemplateBuildInfo{}
+	}
+	bi.Remote = nil
+	raw := bytes.TrimSpace(doc.Remote)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	// Current shape: distro id → observation.
+	var byDistro map[string]*RemoteImageInfo
+	if err := json.Unmarshal(raw, &byDistro); err == nil {
+		bi.Remote = byDistro
+		return nil
+	}
+	// Legacy shape: ONE observation, implicitly Ubuntu (the only distro then).
+	var single RemoteImageInfo
+	if err := json.Unmarshal(raw, &single); err != nil {
+		return fmt.Errorf("remote: %w", err)
+	}
+	bi.Remote = map[string]*RemoteImageInfo{"ubuntu": &single}
+	return nil
 }
 
 // BuildInfoStore persists .build-info.json at the state root (same atomic

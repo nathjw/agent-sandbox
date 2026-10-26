@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -26,8 +27,8 @@ func TestBaseImageStale(t *testing.T) {
 		{"empty distro id", &BuildInfo{Images: map[string]*TemplateBuildInfo{ImageKeySandbox: {BaseImageHash: other}}, Remote: map[string]*RemoteImageInfo{"ubuntu": {SHA256: remote}}}, "", false},
 		{"kali current, ubuntu behind", &BuildInfo{
 			Images: map[string]*TemplateBuildInfo{
-				ImageKeySandbox:          {BaseImageHash: other},
-				"sandbox-kali":           {BaseImageHash: remote},
+				ImageKeySandbox: {BaseImageHash: other},
+				"sandbox-kali":  {BaseImageHash: remote},
 			},
 			Remote: map[string]*RemoteImageInfo{"ubuntu": {SHA256: remote}, "kali": {SHA256: remote}},
 		}, "kali", false},
@@ -69,6 +70,47 @@ func TestSandboxImageKeyFor(t *testing.T) {
 	} {
 		if got := SandboxImageKeyFor(tc.in); got != tc.want {
 			t.Errorf("SandboxImageKeyFor(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// A .build-info.json written before sandbox distros existed carries ONE
+// `remote` object; it must load (migrating to the ubuntu entry), not fail every
+// verb with a parse error. build-info is a cache, not user config.
+func TestBuildInfoLegacyRemoteMigrates(t *testing.T) {
+	legacy := []byte(`{
+  "images": {"sandbox": {"templateVmName": "asb-sbx-template-xlqwit", "contentHash": "abc"}},
+  "remote": {"sha256": "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94", "checkedAt": "2026-10-26T12:42:49.664413766Z"}
+}`)
+	var bi BuildInfo
+	if err := json.Unmarshal(legacy, &bi); err != nil {
+		t.Fatalf("legacy build-info must load: %v", err)
+	}
+	if got := bi.Remote["ubuntu"]; got == nil || got.SHA256 != "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94" {
+		t.Fatalf("legacy remote did not migrate to ubuntu: %+v", bi.Remote)
+	}
+	if e := bi.Get(ImageKeySandbox); e == nil || e.TemplateVmName != "asb-sbx-template-xlqwit" {
+		t.Fatalf("images did not survive: %+v", e)
+	}
+
+	// the current shape still parses, and absent/null stay empty
+	var cur BuildInfo
+	if err := json.Unmarshal([]byte(`{"images":{},"remote":{"kali":{"sha256":"k"}}}`), &cur); err != nil {
+		t.Fatal(err)
+	}
+	if cur.Remote["kali"] == nil || cur.Remote["kali"].SHA256 != "k" {
+		t.Fatalf("current remote = %+v", cur.Remote)
+	}
+	for _, raw := range []string{`{"images":{}}`, `{"images":{},"remote":null}`} {
+		var empty BuildInfo
+		if err := json.Unmarshal([]byte(raw), &empty); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if len(empty.Remote) != 0 {
+			t.Errorf("%s: remote = %+v, want empty", raw, empty.Remote)
+		}
+		if empty.Images == nil {
+			t.Errorf("%s: Images must be non-nil after load", raw)
 		}
 	}
 }
