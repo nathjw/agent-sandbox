@@ -169,10 +169,16 @@ Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 ### Agent + shell in one terminal
 
 `asb run --tabs` attaches a tmux session inside the sandbox: the first window
-is the agent, the second is a login shell in the same workspace. Switch with
-`Ctrl-b n` (or `Ctrl-b 0` / `Ctrl-b 1`), detach with `Ctrl-b d`. The session
-keeps running after detach, and the next `asb run --tabs` reattaches; a window
-whose process exited (agent quit, shell closed) is recreated.
+is the agent, the second is a login shell in the same workspace. Switch by
+clicking the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0`
+/ `Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,
+and the next `asb run --tabs` reattaches; a window whose process exited (agent
+quit, shell closed) is recreated.
+
+Mouse support is enabled for the tab bar. If the prefix does nothing, the key
+is being eaten before the guest tmux: from inside a host tmux session press
+`Ctrl-b` twice before the command, and in a terminal that binds `Ctrl-b` (VS
+Code toggles the sidebar) click the tabs or rebind the terminal shortcut.
 
 It is ordinary tmux in the guest, so it behaves the same from Windows Terminal
 and Linux terminals. The sandbox template bakes tmux; a sandbox created before

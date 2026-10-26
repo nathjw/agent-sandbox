@@ -163,12 +163,16 @@ if ! command -v tmux >/dev/null 2>&1; then
   exec %[1]s
 fi
 if tmux has-session -t %[2]s 2>/dev/null; then
+  tmux set-option -g mouse on
+  tmux set-option -g status-right 'click tabs to switch'
   tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[2]s -n agent -c %[3]s %[4]s
   tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
   tmux select-window -t %[2]s:agent 2>/dev/null || true
   exec tmux attach-session -t %[2]s
 fi
 tmux new-session -d -s %[2]s -n agent -c %[3]s %[4]s
+tmux set-option -g mouse on
+tmux set-option -g status-right 'click tabs to switch'
 tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
 tmux select-window -t %[2]s:agent
 exec tmux attach-session -t %[2]s

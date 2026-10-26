@@ -123,6 +123,8 @@ func TestTmuxTabsScriptCreatesTwoWindows(t *testing.T) {
 	want := []string{
 		"CALL|has-session|-t|asb-default",
 		"CALL|new-session|-d|-s|asb-default|-n|agent|-c|/data/workspace/default|" + agentArg,
+		"CALL|set-option|-g|mouse|on",
+		"CALL|set-option|-g|status-right|click tabs to switch",
 		"CALL|new-window|-t|asb-default|-n|shell|-c|/data/workspace/default|" + shellArg,
 		"CALL|select-window|-t|asb-default:agent",
 		"CALL|attach-session|-t|asb-default",
@@ -150,6 +152,8 @@ func TestTmuxTabsScriptReattaches(t *testing.T) {
 	got := readLog(t, logPath)
 	want := []string{
 		"CALL|has-session|-t|asb-default",
+		"CALL|set-option|-g|mouse|on",
+		"CALL|set-option|-g|status-right|click tabs to switch",
 		"CALL|list-windows|-t|asb-default|-F|#{window_name}",
 		"CALL|list-windows|-t|asb-default|-F|#{window_name}",
 		"CALL|select-window|-t|asb-default:agent",
