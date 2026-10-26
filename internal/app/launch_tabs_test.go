@@ -110,12 +110,14 @@ func readLog(t *testing.T, path string) []string {
 func tmuxSetupCalls() []string {
 	return []string{
 		"CALL|set-option|-g|mouse|on",
-		"CALL|set-option|-g|status-style|bg=#0D80D8,fg=#FFFFFF",
-		"CALL|set-option|-g|status-left|#[bg=#0A151E,fg=#1FC0FF,bold] 🤖 Agent Sandbox #[bg=#0D80D8,fg=#FFFFFF] ",
+		"CALL|show-options|-gv|terminal-features",
+		"CALL|set-option|-ga|terminal-features|,*:RGB",
+		"CALL|set-option|-g|status-style|bg=#2B2B2B,fg=#D0D0D0",
+		"CALL|set-option|-g|status-left|#[bg=#1E1E1E,fg=#FFFFFF,bold] 🤖 Agent Sandbox #[bg=#2B2B2B,fg=#D0D0D0] ",
 		"CALL|set-option|-g|status-left-length|40",
-		"CALL|set-option|-g|status-right|#[fg=#D2F2FF]C-b n next | C-b d detach | C-b X exit",
-		"CALL|set-option|-g|window-status-style|bg=#0D80D8,fg=#D2F2FF",
-		"CALL|set-option|-g|window-status-current-style|bg=#0A151E,fg=#FFFFFF,bold",
+		"CALL|set-option|-g|status-right|#[fg=#A0A0A0]C-b n next | C-b d detach | C-b X exit",
+		"CALL|set-option|-g|window-status-style|bg=#2B2B2B,fg=#A0A0A0",
+		"CALL|set-option|-g|window-status-current-style|bg=#4D4D4D,fg=#FFFFFF,bold",
 		"CALL|bind-key|X|confirm-before|-p|exit asb workspace? (y/n)|kill-session",
 	}
 }
@@ -132,9 +134,9 @@ func TestTmuxTabsScriptCreatesTwoWindows(t *testing.T) {
 	shellInner := `export A='x y' && cd '/data/workspace/default' && exec bash -l`
 	runTabsScript(t, tmuxTabsScript("asb-default", "/data/workspace/default", agentInner, shellInner))
 
-	agentArg := "bash -lc " + guest.POSIXSingleQuote(agentInner) +
+	agentArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(agentInner) +
 		"; tmux kill-session -t 'asb-default' 2>/dev/null || true"
-	shellArg := "bash -lc " + guest.POSIXSingleQuote(shellInner)
+	shellArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(shellInner)
 	want := []string{
 		"CALL|has-session|-t|asb-default",
 		"CALL|new-session|-d|-s|asb-default|-n|agent|-c|/data/workspace/default|" + agentArg,

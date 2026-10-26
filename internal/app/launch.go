@@ -150,9 +150,13 @@ func tmuxSessionName(workspace string) string {
 // two-window session. Window commands ride as single argv elements
 // (`bash -lc '<inner>'`) because tmux runs a command string through the
 // user's shell. TERM is defaulted for Windows Terminal's ssh client, whose
-// TERM can be absent/dumb; tmux needs a terminfo entry. The status bar uses
-// the Octopus palette: Octopus Cyan (#0D80D8) bar, Navy (#0A151E) badge with
-// 🤖 Agent Sandbox, and a navy active-window chip.
+// TERM can be absent/dumb; tmux needs a terminfo entry.
+//
+// The status bar is dark grey (#2B2B2B) with a near-black badge carrying
+// 🤖 Agent Sandbox and a lighter-grey active-window chip. tmux is told the
+// outer terminal does 24-bit colour (`terminal-features ...:RGB`) and the
+// pane commands export COLORTERM=truecolor: without both, Windows Terminal's
+// truecolor output is downsampled to the washed-out 256-colour palette.
 //
 // The agent window kills the session when the agent exits: the pair is the
 // run, so Ctrl-C/quit in the agent returns straight to the host instead of
@@ -161,8 +165,9 @@ func tmuxSessionName(workspace string) string {
 func tmuxTabsScript(session, workspace, agentInner, shellInner string) string {
 	q := guest.POSIXSingleQuote
 	agentCmd := "bash -lc " + q(agentInner)
-	agentPaneCmd := agentCmd + "; tmux kill-session -t " + q(session) + " 2>/dev/null || true"
-	shellCmd := "bash -lc " + q(shellInner)
+	agentPaneCmd := "export COLORTERM=truecolor; " + agentCmd +
+		"; tmux kill-session -t " + q(session) + " 2>/dev/null || true"
+	shellPaneCmd := "export COLORTERM=truecolor; " + "bash -lc " + q(shellInner)
 	return fmt.Sprintf(`case "${TERM:-}" in
   ""|dumb|unknown|cygwin|msys) export TERM=xterm-256color ;;
 esac
@@ -172,12 +177,13 @@ if ! command -v tmux >/dev/null 2>&1; then
 fi
 asb_tmux() {
   tmux set-option -g mouse on
-  tmux set-option -g status-style 'bg=#0D80D8,fg=#FFFFFF'
-  tmux set-option -g status-left '#[bg=#0A151E,fg=#1FC0FF,bold] 🤖 Agent Sandbox #[bg=#0D80D8,fg=#FFFFFF] '
+  tmux show-options -gv terminal-features 2>/dev/null | grep -q RGB || tmux set-option -ga terminal-features ',*:RGB'
+  tmux set-option -g status-style 'bg=#2B2B2B,fg=#D0D0D0'
+  tmux set-option -g status-left '#[bg=#1E1E1E,fg=#FFFFFF,bold] 🤖 Agent Sandbox #[bg=#2B2B2B,fg=#D0D0D0] '
   tmux set-option -g status-left-length 40
-  tmux set-option -g status-right '#[fg=#D2F2FF]C-b n next | C-b d detach | C-b X exit'
-  tmux set-option -g window-status-style 'bg=#0D80D8,fg=#D2F2FF'
-  tmux set-option -g window-status-current-style 'bg=#0A151E,fg=#FFFFFF,bold'
+  tmux set-option -g status-right '#[fg=#A0A0A0]C-b n next | C-b d detach | C-b X exit'
+  tmux set-option -g window-status-style 'bg=#2B2B2B,fg=#A0A0A0'
+  tmux set-option -g window-status-current-style 'bg=#4D4D4D,fg=#FFFFFF,bold'
   tmux bind-key X confirm-before -p 'exit asb workspace? (y/n)' kill-session
 }
 if tmux has-session -t %[2]s 2>/dev/null; then
@@ -192,7 +198,7 @@ asb_tmux
 tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
 tmux select-window -t %[2]s:agent
 exec tmux attach-session -t %[2]s
-`, agentCmd, q(session), q(workspace), q(agentPaneCmd), q(shellCmd))
+`, agentCmd, q(session), q(workspace), q(agentPaneCmd), q(shellPaneCmd))
 }
 
 // launchInnerCommand renders the inner bash -lc string for the TTY launch:

@@ -184,10 +184,12 @@ and returns `asb run` to the host, so there is no second "exit" in the shell
 tab. From either tab, `Ctrl-b X` asks before exiting the session. Exiting only
 the shell tab leaves the agent running (the next run recreates the shell tab).
 
-The status bar uses the Octopus palette: Octopus Cyan (`#0D80D8`) with a Navy
-(`#0A151E`) badge carrying 🤖 `Agent Sandbox`; the right side shows
+The status bar is dark grey (`#2B2B2B`) with a near-black badge carrying
+🤖 `Agent Sandbox` and a lighter-grey active tab; the right side shows
 `C-b n next | C-b d detach | C-b X exit`. Mouse support is enabled for the tab
-bar, so clicking the window names still works. If the prefix does nothing, the key is being eaten before the guest
+bar, so clicking the window names still works. tmux is told the terminal does
+24-bit colour, so themed agents render truecolor rather than a washed-out
+256-colour approximation. If the prefix does nothing, the key is being eaten before the guest
 tmux: from inside a host tmux session press `Ctrl-b` twice before the command,
 and in a terminal that binds `Ctrl-b` (VS Code toggles the sidebar) click the
 tabs or rebind the terminal shortcut.
