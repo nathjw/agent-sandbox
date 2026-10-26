@@ -180,10 +180,91 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 	return nil
 }
 
+// SweepBaseImages removes base disks no surviving template parents, together
+// with their .sha256 sidecars. Bases are content-addressed, so an upgrade
+// leaves the previous generations on disk for the templates and clones that
+// still depend on them; this sweep is what reclaims them once the last
+// referencing template is gone.
+//
+// keepPath is an extra base to protect (the one this build resolved: an
+// acquisition whose template build then failed must survive for the retry).
+// bi is the caller's post-sweep build-info view.
+//
+// Protection is read from DISK (each surviving template's parent), not from
+// build-info: superseded-but-in-use templates have no build-info entry, and
+// only the provider knows what a template actually parents.
+//
+// Fail-safe direction, same as SweepTemplates: if the parent scan cannot run,
+// nothing is deleted.
+func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keepPath string) error {
+	baseDir := filepath.Join(b.DiskRoot, "base")
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	// Every template VHDX still on disk (the template sweep already ran, so
+	// this is exactly the current + clone-protected set).
+	tplDir := TemplateDir(b.DiskRoot)
+	var tpls []string
+	if tplEntries, err := os.ReadDir(tplDir); err == nil {
+		for _, en := range tplEntries {
+			if en.IsDir() || !strings.HasSuffix(en.Name(), ".vhdx") {
+				continue
+			}
+			tpls = append(tpls, filepath.Join(tplDir, en.Name()))
+		}
+	}
+	protected := map[string]bool{}
+	if keepPath != "" {
+		protected[strings.ToLower(keepPath)] = true
+	}
+	if len(tpls) > 0 {
+		infos, err := b.Hyperv.DiskInfo(ctx, tpls...)
+		if err != nil {
+			return fmt.Errorf("base sweep skipped (template-parent scan failed): %w", err)
+		}
+		for _, info := range infos {
+			if info.Parent != "" {
+				protected[strings.ToLower(info.Parent)] = true
+			}
+		}
+	}
+	_ = bi // reserved for future pruning; the file pass is authoritative
+	for _, en := range entries {
+		name := en.Name()
+		if en.IsDir() || !strings.HasSuffix(name, ".vhdx") || strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		p := filepath.Join(baseDir, name)
+		if protected[strings.ToLower(p)] {
+			continue
+		}
+		_ = os.Remove(p)
+		_ = os.Remove(p + ".sha256")
+	}
+	// sidecars whose disk is already gone (an interrupted acquisition)
+	for _, en := range entries {
+		if en.IsDir() || !strings.HasSuffix(en.Name(), ".sha256") {
+			continue
+		}
+		disk := filepath.Join(baseDir, strings.TrimSuffix(en.Name(), ".sha256"))
+		if _, err := os.Stat(disk); os.IsNotExist(err) {
+			_ = os.Remove(filepath.Join(baseDir, en.Name()))
+		}
+	}
+	return nil
+}
+
 // SweepAfterDelete re-runs the sweep after a sandbox delete: the
 // deleted sandbox may have been the LAST referencer of a superseded template;
 // the stale pair is now removable. Best-effort by design: a cleanup failure
 // must never fail the delete (the next build/start sweep re-attempts).
 func SweepAfterDelete(ctx context.Context, b *Builder) {
 	_ = b.SweepTemplates(ctx, nil)
+	// the template sweep may have released the last template parenting an old
+	// base: reclaim it in the same pass
+	_ = b.SweepBaseImages(ctx, nil, "")
 }

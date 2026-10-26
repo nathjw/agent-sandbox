@@ -152,13 +152,12 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	paths, _ := guest.EnsureHostKey(env.StateRoot)
 	pub, _ := guest.ReadHostPublicKey(paths)
 	return &vmfactory.Builder{
-		Hyperv:       svc,
-		StateRoot:    env.StateRoot,
-		DiskRoot:     env.DiskRoot,
-		ArtifactsFS:  app.Artifacts(),
-		Version:      cli.Version(),
-		HostPubkey:   pub,
-		BaseVhdxPath: baseVhdxPath(env),
+		Hyperv:      svc,
+		StateRoot:   env.StateRoot,
+		DiskRoot:    env.DiskRoot,
+		ArtifactsFS: app.Artifacts(),
+		Version:     cli.Version(),
+		HostPubkey:  pub,
 		// The BUILD HOST's own egress proxy: the template VM has no gateway yet,
 		// so on a proxy-only host (a nested build) its cloud-init cannot reach
 		// apt/npm without this. "" on a host with direct egress.
@@ -166,15 +165,6 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 		BuildProxyCA: app.BuildHostProxyCA(),
 		Status:       func(line string) { env.Console.Info("%s", line) },
 	}
-}
-
-// baseVhdxPath is the base disk's location: the disk root's base/ — the
-// resolved backend's disk root (ResolveEnv declares it on BOTH platforms:
-// the state root for Hyper-V/Windows, the libvirt pool on Linux; the
-// composition must stay consistent with vmfactory EnsureBaseImage's
-// BaseImagePaths).
-func baseVhdxPath(env *app.Env) string {
-	return filepath.Join(env.DiskRoot, "base", vmfactory.BaseImageName)
 }
 
 func factoryPubkey(f *vmfactory.Builder) string { return f.HostPubkey }

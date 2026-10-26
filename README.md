@@ -151,7 +151,7 @@ applies. Verify with `asb version`.
 ```powershell
 asb new                       # sandbox "myslice" (cwd basename) — requires a profile + agent:
 asb new --profile default --agent claude
-asb build                     # one-time: base image + VM templates (idempotent)
+asb build                     # base image (upstream-checked) + VM templates (idempotent)
 asb secret add global claude  # store ANTHROPIC_AUTH_TOKEN for every sandbox (DPAPI/age)
 asb secret add gh             # GITHUB_PAT for THIS sandbox (overrides the global gh)
 asb run                       # boot the VM pair + Claude Code in tmux tabs (agent + shell)
@@ -200,6 +200,35 @@ that can install it once with
 `asb exec <id> -- sudo apt-get install -y tmux` — otherwise the default tabs
 launch warns and falls back to the plain single-agent launch.
 
+### Base image updates
+
+Ubuntu publishes a fresh Noble cloud image every few weeks at the same
+`cloud-images.ubuntu.com/noble/current/` path. `asb build` checks the published
+`SHA256SUMS` on **every** run: when the digest differs from every base already on
+disk, the new image is downloaded, verified and converted beside the old ones,
+and the templates are rebuilt onto it (the base digest is part of the
+build-if-changed gate, so no `--force` is needed).
+
+Base disks are content-addressed (`base/noble-server-cloudimg-amd64-<sha12>.vhdx`,
+with a `.sha256` provenance sidecar), so acquiring a new one **never touches the
+file an existing template parents** — running sandboxes keep working on the base
+they were built from. A base is deleted only when no template points at it any
+more, which happens on the first `asb build` or `asb delete` after the last
+sandbox on that lineage is gone.
+
+`asb run` checks upstream at most once a day (a ~1 KB request, 5 s budget) and,
+when the templates are behind the published image, warns:
+
+```
+! a newer Ubuntu base image is available (upstream 1a2b3c4d5e6f, templates
+  built from 9f8e7d6c5b4a) — run 'asb build' to fetch it, then recreate the
+  sandbox ('asb delete sbx' + 'asb new sbx') to run on it
+```
+
+`asb start` prints the same advisory from the cached observation without any
+network access. An offline build falls back to the newest local base instead of
+failing.
+
 ## Guest diagnostics
 
 Each sandbox captures a bounded diagnostic snapshot at boot and every 15 minutes
@@ -224,7 +253,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | Command | What it does |
 |---|---|
 | `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own) |
-| `asb build [--force] [--images k,k] [--nested]` | Build base image + templates (idempotent; content-hash gated). `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
+| `asb build [--force] [--images k,k] [--nested]` | Check upstream for a newer Ubuntu base image, acquire it when published, and build templates (idempotent; content-hash + base-image gated). Old base images are reclaimed once no template parents them. `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |

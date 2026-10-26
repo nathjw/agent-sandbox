@@ -1,14 +1,17 @@
 package vmfactory
 
-// Base image acquisition: download
-// noble-server-cloudimg-amd64.img (qcow2 despite the suffix), verify it
-// against the published SHA256SUMS, convert ONCE to the backend's base disk
+// Base image acquisition: check the published SHA256SUMS, download
+// noble-server-cloudimg-amd64.img (qcow2 despite the suffix) when the listed
+// digest is not on disk, verify it, convert it to the backend's base disk
 // format (provider PrepareBaseDisk — qcow2 → dynamic VHDX via qemu-img under
 // the Hyper-V backend), and leave the output at
-// ~/.asb/base/noble-server-cloudimg-amd64.vhdx. A present VHDX ⇒ no-op, so
-// the first run sets everything up and every later build/clone is idempotent.
-// qemu-img remains a first-build host prerequisite (the CLI owns the
-// invocation, not the converter).
+// <diskRoot>/base/noble-server-cloudimg-amd64-<sha12>.vhdx beside any older
+// generations. Templates parent ONE generation, so acquiring a new image never
+// rewrites a file a live template depends on; SweepBaseImages reclaims a
+// generation once no template points at it.
+//
+// qemu-img remains a host prerequisite (the CLI owns the invocation, not the
+// converter).
 
 import (
 	"context"
@@ -18,11 +21,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
 // BaseImageSourceURL is the Noble cloud image (qcow2 despite the .img suffix).
+// The `current/` path is a symlink to the newest dated build, so this URL
+// always names the newest published image.
 const BaseImageSourceURL = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
 
 // BaseImageSumsURL is the published checksum list for the same directory.
@@ -30,6 +36,74 @@ const BaseImageSumsURL = "https://cloud-images.ubuntu.com/noble/current/SHA256SU
 
 // baseImageSourceName is the entry looked up in SHA256SUMS.
 const baseImageSourceName = "noble-server-cloudimg-amd64.img"
+
+// BaseImage is one acquired base disk: the converted image plus the upstream
+// digest of the source it was built from ("" when the sidecar is missing, as
+// on a base acquired before digests were tracked).
+type BaseImage struct {
+	Path   string
+	SHA256 string
+}
+
+// BaseNameForDigest is the content-addressed base disk file name: the digest's
+// first 12 hex chars keep several generations side by side, so acquiring a new
+// image never touches the file an existing template parents.
+func BaseNameForDigest(sha string) string {
+	short := sha
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	return strings.TrimSuffix(BaseImageName, ".vhdx") + "-" + short + ".vhdx"
+}
+
+// BasePathForDigest is the content-addressed base disk path under diskRoot.
+func BasePathForDigest(diskRoot, sha string) string {
+	return filepath.Join(diskRoot, "base", BaseNameForDigest(sha))
+}
+
+// LocalBases lists every acquired base disk under diskRoot with the digest its
+// sidecar records ("" when the sidecar is absent). Newest first by mtime, so an
+// offline build picks the most recently acquired image.
+func LocalBases(diskRoot string) []BaseImage {
+	dir := filepath.Join(diskRoot, "base")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	type stamped struct {
+		img BaseImage
+		mod time.Time
+	}
+	var found []stamped
+	for _, en := range entries {
+		name := en.Name()
+		if en.IsDir() || !strings.HasSuffix(name, ".vhdx") || strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		fi, err := en.Info()
+		if err != nil {
+			continue
+		}
+		found = append(found, stamped{BaseImage{Path: p, SHA256: readBaseSidecar(p)}, fi.ModTime()})
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
+	out := make([]BaseImage, 0, len(found))
+	for _, f := range found {
+		out = append(out, f.img)
+	}
+	return out
+}
+
+// readBaseSidecar reads the verified upstream digest a base disk was built
+// from ("" when absent).
+func readBaseSidecar(vhdxPath string) string {
+	raw, err := os.ReadFile(vhdxPath + ".sha256")
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(string(raw)))
+}
 
 // baseHTTPClient has NO total timeout (a ~600 MB fetch on a slow link must
 // not be cut mid-body); the connect/TLS/header phases are bounded instead.
@@ -41,85 +115,122 @@ var baseHTTPClient = &http.Client{
 	},
 }
 
-// EnsureBaseImage makes sure the converted base VHDX exists.
-// b.Status (nullable) receives progress lines. Returns true when the image
-// was acquired by this call. The base is NEVER replaced when present —
-// templates and clones are differencing disks whose parents must stay
-// byte-identical. To re-acquire: delete the VHDX, then run 'asb build'.
+// EnsureBaseImage resolves the base disk templates should be built from,
+// acquiring a newly published one when upstream lists a digest that no local
+// base holds. b.Status (nullable) receives progress lines.
 //
-// Provider split: download + SHA256 verify stay HERE (network is
-// provider-neutral); the qcow2 → VHDX conversion + sparse flag are the
-// backend's PrepareBaseDisk. The builder method shape exists so the base
-// image path can ride the provider the Builder is wired to.
-func (b *Builder) EnsureBaseImage(ctx context.Context) (bool, error) {
+// The check runs on EVERY build: the upstream SHA256SUMS is ~1 KB, so the
+// cost is one small request. When the check fails (offline, DNS blocked) a
+// build with a local base continues on the newest local image and says so —
+// a base is never re-downloaded because the network is down.
+//
+// Bases are content-addressed (BasePathForDigest), so acquiring a new image
+// writes a NEW file: the base an existing template parents is never rewritten,
+// and every older generation stays in place until SweepBaseImages sees no
+// template pointing at it. The legacy fixed-name base (BaseImageName) is
+// still honoured and is never renamed — Hyper-V parents are recorded by path.
+//
+// Returns the base to build from, and whether this call acquired it.
+func (b *Builder) EnsureBaseImage(ctx context.Context) (BaseImage, bool, error) {
 	status := b.Status
 	if status == nil {
 		status = func(string) {}
 	}
-	vhdx, _ := BaseImagePaths(b.DiskRoot)
-	if fileExists(vhdx) {
-		return false, nil
-	}
-	baseDir := filepath.Dir(vhdx)
+	baseDir := filepath.Join(b.DiskRoot, "base")
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
-		return false, err
+		return BaseImage{}, false, err
 	}
-	imgPath := filepath.Join(baseDir, baseImageSourceName)
+
+	status("fetching " + BaseImageSumsURL)
+	want, fetchErr := fetchRemoteBaseSHA256(ctx)
+	if fetchErr != nil {
+		if local := LocalBases(b.DiskRoot); len(local) > 0 {
+			status(fmt.Sprintf("upstream base-image check failed (%v) — building from the newest local image %s", fetchErr, filepath.Base(local[0].Path)))
+			return local[0], false, nil
+		}
+		return BaseImage{}, false, fmt.Errorf("checksum list: %w", fetchErr)
+	}
+	// A local base already holding the published digest: nothing to fetch.
+	for _, local := range LocalBases(b.DiskRoot) {
+		if strings.EqualFold(local.SHA256, want) {
+			status("base image is current (" + shortDigest(want) + ")")
+			return local, false, nil
+		}
+	}
 
 	// fail fast BEFORE the long download: the converter is a one-time host
 	// prerequisite and there is no point fetching 600 MB for a
 	// conversion that cannot run.
 	if _, err := exec.LookPath("qemu-img"); err != nil {
-		return false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
+		return BaseImage{}, false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
 	}
 
-	// checksum list FIRST: small, fails fast before the long download
-	status("fetching " + BaseImageSumsURL)
-	want, err := fetchImageSHA256(ctx)
-	if err != nil {
-		return false, fmt.Errorf("checksum list: %w", err)
-	}
-
-	// download (or reuse a previous partial/complete download); the .part
-	// survives network failures for the next run to resume (Range resume)
+	// Stage under the digest so a partial download for one image never blocks
+	// or corrupts another; .part keeps a failed transfer resumable.
+	imgPath := filepath.Join(baseDir, strings.TrimSuffix(BaseNameForDigest(want), ".vhdx")+".img")
 	if !fileExists(imgPath) {
+		status("downloading a newly published base image (" + shortDigest(want) + ")")
 		if err := downloadResumable(ctx, BaseImageSourceURL, imgPath, status); err != nil {
-			return false, fmt.Errorf("download: %w", err)
+			return BaseImage{}, false, fmt.Errorf("download: %w", err)
 		}
 	}
 
 	status("verifying SHA256 against SHA256SUMS")
 	got, err := hashFileSHA256(imgPath)
 	if err != nil {
-		return false, err
+		return BaseImage{}, false, err
 	}
 	if !strings.EqualFold(got, want) {
 		_ = os.Remove(imgPath) // delete the source on checksum failure
-		return false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)",
+		return BaseImage{}, false, fmt.Errorf("SHA256 mismatch for %s: got %s, want %s (source deleted; re-run to retry)",
 			baseImageSourceName, got, want)
 	}
 
 	// convert to <name>.vhdx.tmp and rename: a crashed conversion must never
 	// leave a half-written file at the real path (the next run would skip it).
 	// The backend owns convert + sparse flag; the promotion stays here.
+	vhdx := BasePathForDigest(b.DiskRoot, want)
 	tmpVhdx := vhdx + ".tmp"
 	status("preparing base disk (from the verified qcow2)")
 	if err := b.Hyperv.PrepareBaseDisk(ctx, imgPath, tmpVhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
-		return false, fmt.Errorf("qemu-img convert: %w", err)
+		return BaseImage{}, false, fmt.Errorf("qemu-img convert: %w", err)
 	}
 	if err := os.Rename(tmpVhdx, vhdx); err != nil {
 		_ = os.Remove(tmpVhdx)
 		_ = os.Remove(imgPath)
-		return false, err
+		return BaseImage{}, false, err
 	}
-	// sidecar with the VERIFIED source hash (BaseImagePaths reserves the name;
-	// lets an operator re-check provenance later)
-	_ = os.WriteFile(vhdx+".sha256", []byte(want+"\n"), 0o644)
+	// sidecar with the VERIFIED source hash: provenance, and the digest lookup
+	// LocalBases depends on
+	_ = os.WriteFile(vhdx+".sha256", []byte(strings.ToLower(want)+"\n"), 0o644)
 	_ = os.Remove(imgPath) // the source img is not kept after a successful build
-	status("base image ready: " + vhdx)
-	return true, nil
+	status("base image ready: " + filepath.Base(vhdx))
+	return BaseImage{Path: vhdx, SHA256: strings.ToLower(want)}, true, nil
+}
+
+// shortDigest renders a digest for console lines (12 hex chars).
+func shortDigest(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+// FetchRemoteBaseSHA256 returns the upstream digest of the newest published
+// Noble cloud image (the run-time "is there a new base?" probe).
+func FetchRemoteBaseSHA256(ctx context.Context) (string, error) { return fetchRemoteBaseSHA256(ctx) }
+
+// fetchRemoteBaseSHA256 is the package-level seam tests override.
+var fetchRemoteBaseSHA256 = fetchImageSHA256
+
+// SetRemoteBaseProbeForTests swaps the upstream digest probe (tests only; the
+// returned func restores the previous probe).
+func SetRemoteBaseProbeForTests(fn func(context.Context) (string, error)) func() {
+	prev := fetchRemoteBaseSHA256
+	fetchRemoteBaseSHA256 = fn
+	return func() { fetchRemoteBaseSHA256 = prev }
 }
 
 // fetchImageSHA256 downloads SHA256SUMS and returns the listed hash for the

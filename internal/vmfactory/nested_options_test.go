@@ -45,15 +45,24 @@ func TestBuildHonoursBuilderNestedWithEmptyOptions(t *testing.T) {
 			t.Cleanup(func() { seedCaptureForTests = nil })
 
 			diskRoot := t.TempDir()
-			// Pre-seed a base image so EnsureBaseImage short-circuits (it
-			// no-ops when the file exists) — the build then reaches the render.
-			basePath, _ := BaseImagePaths(diskRoot)
+			// Pre-seed a base image whose sidecar matches the stubbed upstream
+			// digest, so EnsureBaseImage finds it current and never downloads
+			// (the build then reaches the render). The probe is stubbed: a test
+			// must not touch the image server.
+			basePath, baseSHA := BaseImagePaths(diskRoot)
 			if err := os.MkdirAll(filepath.Dir(basePath), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(basePath, []byte("stub"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			const stubDigest = "1111111111111111111111111111111111111111111111111111111111111111"
+			if err := os.WriteFile(baseSHA, []byte(stubDigest+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			prevFetch := fetchRemoteBaseSHA256
+			fetchRemoteBaseSHA256 = func(context.Context) (string, error) { return stubDigest, nil }
+			t.Cleanup(func() { fetchRemoteBaseSHA256 = prevFetch })
 			b := &Builder{
 				Hyperv:      rec,
 				SSHKey:      recordingGuestDeps{},

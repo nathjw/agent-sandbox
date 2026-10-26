@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -22,11 +23,26 @@ type TemplateBuildInfo struct {
 	ContentHash    string    `json:"contentHash"`
 	BuiltAt        time.Time `json:"builtAt"`
 	AsbVersion     string    `json:"asbVersion"`
+	// BaseImageHash is the upstream digest of the base image this template was
+	// built from ("" for entries written before base images were tracked).
+	// It is part of the build-if-changed gate: a newly acquired base rebuilds
+	// the templates even when the rendered cloud-init is unchanged.
+	BaseImageHash string `json:"baseImageHash,omitempty"`
+}
+
+// RemoteImageInfo is the last upstream base-image observation: the digest the
+// Ubuntu image server listed when the check last succeeded, and when that was.
+// The run-time advisory compares it against the templates' BaseImageHash.
+type RemoteImageInfo struct {
+	SHA256    string    `json:"sha256"`
+	CheckedAt time.Time `json:"checkedAt"`
 }
 
 // BuildInfo is the ~/.asb/.build-info.json document.
 type BuildInfo struct {
 	Images map[string]*TemplateBuildInfo `json:"images"`
+	// Remote is the cached upstream digest (nil = never checked).
+	Remote *RemoteImageInfo `json:"remote,omitempty"`
 }
 
 // BuildInfoStore persists .build-info.json at the state root (same atomic
@@ -86,6 +102,29 @@ func (bi *BuildInfo) Set(key string, info *TemplateBuildInfo) {
 
 // Get returns the entry or nil.
 func (bi *BuildInfo) Get(key string) *TemplateBuildInfo { return bi.Images[key] }
+
+// BaseImageStale reports whether the current sandbox template was built from a
+// base image other than the one upstream listed at the last check. Both sides
+// must be known: an untracked template or a never-checked host says nothing.
+func (bi *BuildInfo) BaseImageStale() bool {
+	if bi.Remote == nil || bi.Remote.SHA256 == "" {
+		return false
+	}
+	entry := bi.Get(ImageKeySandbox)
+	if entry == nil || entry.BaseImageHash == "" {
+		return false
+	}
+	return !strings.EqualFold(entry.BaseImageHash, bi.Remote.SHA256)
+}
+
+// RemoteCheckDue reports whether the cached upstream observation is older than
+// the given age (or absent). Pure: the caller owns the fetch + save.
+func (bi *BuildInfo) RemoteCheckDue(age time.Duration) bool {
+	if bi.Remote == nil || bi.Remote.CheckedAt.IsZero() {
+		return true
+	}
+	return time.Since(bi.Remote.CheckedAt) >= age
+}
 
 // ContentHashInput is the EXACT hash input:
 // "imageKey=<key>\n" + <expanded template>. CPUs/memory/disk/CLI version are

@@ -33,6 +33,11 @@ type RunFlow struct {
 	// even when the workspace's stamp matches the live sandbox VM.
 	ForceAgentInstall bool
 
+	// CheckBaseUpdate enables the once-a-day upstream base-image probe on the
+	// run path (`asb run`). start/stop leave it off: they warn from the cached
+	// observation and never touch the network.
+	CheckBaseUpdate bool
+
 	// step timing (--debug): each completed step logs "timing step=<id>
 	// took=<d>" to the file log ALWAYS, and prints "[<id>] done in <d>" to the
 	// console when --debug is on.
@@ -304,6 +309,11 @@ func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
 	if current, err := factory.sandboxHash(); err == nil && current != "" &&
 		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
 		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb delete %s' + 'asb new %s')", st.ID, st.ID)
+	}
+	// base image behind upstream: the templates were built from a base the
+	// image server has since superseded (cached observation; no network here)
+	if msg := BaseImageAdvisory(r.Env, st.ID); msg != "" {
+		r.cons().warn("%s", msg)
 	}
 	// CA expired/expiring (30-day window)
 	if ca, err := loadCAFromDisk(r.Env.CADir(st.ID)); err == nil && ca != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"asb/internal/state"
@@ -46,13 +47,17 @@ type BuildOptions struct {
 
 // Build runs the template build sequence per selected image.
 // Persisted entries for unselected keys are preserved (selective rebuild).
-// The base image is ensured FIRST (first run downloads + converts; later
-// runs no-op when the VHDX exists).
+// The base image is resolved FIRST: the upstream check runs on every build,
+// and a newly published image is acquired beside the old ones
+// (content-addressed), so existing templates keep parenting the file they were
+// built from. A new base is part of the build-if-changed gate, so the
+// templates rebuild onto it without --force.
 func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]string, error) {
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
 	}
-	if _, err := b.EnsureBaseImage(ctx); err != nil {
+	base, _, err := b.EnsureBaseImage(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("base image: %w", err)
 	}
 	keys := opts.Images
@@ -103,16 +108,23 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 			return nil, err
 		}
 		hashes[key] = hash
-		// up to date = hash matches AND the pointed-at VHDX actually exists
-		// (self-heal: a build-info entry referencing a deleted file — sweep
-		// bug, manual cleanup, interrupted save — must REBUILD, not skip;
-		// otherwise every clone fails on Get-VHD of a missing parent).
-		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force && b.templateVhdxExists(existing.TemplateVmName) {
+		// up to date = the rendered hash matches, the pointed-at VHDX actually
+		// exists (self-heal: a build-info entry referencing a deleted file —
+		// sweep bug, manual cleanup, interrupted save — must REBUILD, not
+		// skip; otherwise every clone fails on Get-VHD of a missing parent),
+		// and the template was built from the base this build resolved.
+		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force &&
+			b.templateVhdxExists(existing.TemplateVmName) && b.templateBaseMatches(existing, base) {
 			continue // up to date
 		}
-		if err := b.buildOne(ctx, key, rendered, hash, bi); err != nil {
+		if err := b.buildOne(ctx, key, rendered, hash, base, bi); err != nil {
 			return nil, err
 		}
+	}
+	// Record the upstream observation so the run-time advisory can tell
+	// "templates are behind the published image" without another fetch.
+	if base.SHA256 != "" {
+		bi.Remote = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: time.Now().UTC()}
 	}
 	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
 		return nil, err
@@ -127,7 +139,41 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	// `asb new` then failed at clone with Get-VHD "not an existing virtual
 	// hard disk file").
 	_ = b.SweepTemplates(ctx, bi)
+	// Base sweep LAST: once superseded templates are gone, a base no surviving
+	// template parents is unreachable and can be removed. keepPath is the base
+	// this build resolved (an acquisition that produced no template — a failed
+	// build — must not be swept out from under the next attempt).
+	_ = b.SweepBaseImages(ctx, bi, base.Path)
 	return hashes, nil
+}
+
+// templateBaseMatches reports whether an existing template was built from the
+// base this build resolved.
+//
+// An entry written before base tracking has BaseImageHash "": the only base
+// that could have parented it is the legacy fixed-name disk, so the entry
+// matches when that disk holds this digest. The digest is backfilled so the
+// next build (and the run advisory) sees it — a no-op build stays a no-op
+// instead of rebuilding both templates once for bookkeeping.
+func (b *Builder) templateBaseMatches(existing *state.TemplateBuildInfo, base BaseImage) bool {
+	if base.SHA256 == "" {
+		return existing.BaseImageHash == ""
+	}
+	if strings.EqualFold(existing.BaseImageHash, base.SHA256) {
+		return true
+	}
+	if existing.BaseImageHash != "" {
+		return false
+	}
+	legacyVhdx, _ := BaseImagePaths(b.DiskRoot)
+	if !fileExists(legacyVhdx) {
+		return false
+	}
+	if !strings.EqualFold(readBaseSidecar(legacyVhdx), base.SHA256) {
+		return false
+	}
+	existing.BaseImageHash = base.SHA256
+	return true
 }
 
 // templateVhdxExists reports whether the template VHDX a build-info entry
@@ -142,7 +188,7 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 }
 
 // buildOne builds ONE template (render → … → stop + build-info).
-func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *state.BuildInfo) error {
+func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base BaseImage, bi *state.BuildInfo) error {
 	liveName := imageBaseNames[key] + "-" + NewSuffix()
 	tplDir := TemplateDir(b.DiskRoot)
 	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
@@ -158,7 +204,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	spec := virt.VMSpec{
 		Name:           liveName,
 		DiskPath:       vhdxPath,
-		SourceDisk:     b.BaseVhdxPath,
+		SourceDisk:     base.Path,
 		SourceDiskSize: sizeBytes,
 		SeedISO:        isoPath,
 		MemoryBytes:    memoryBytes,
@@ -204,6 +250,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 		ContentHash:    hash,
 		BuiltAt:        time.Now().UTC(),
 		AsbVersion:     b.Version,
+		BaseImageHash:  base.SHA256,
 	})
 	return nil
 }

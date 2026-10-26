@@ -44,6 +44,9 @@ func verbRun(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
+	// run is the only verb that probes upstream for a newer base image (at
+	// most once a day); start/stop warn from the cached observation only.
+	flow.CheckBaseUpdate = true
 	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
 		flow.ForceAgentInstall = true
 	}

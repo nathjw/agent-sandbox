@@ -43,12 +43,11 @@ type Builder struct {
 	// declares DiskRoot=StateRoot there, keeping the legacy ~/.asb layout
 	// byte-identical). build-info and every state metadata ALWAYS stay in
 	// StateRoot either way.
-	DiskRoot     string
-	ArtifactsFS  fs.FS
-	Version      string
-	SSHKey       GuestDeps // guest channel dependency surface (below)
-	HostPubkey   string    // CLI-managed ed25519 pubkey body (template token)
-	BaseVhdxPath string    // ~/.asb/base/noble-...vhdx
+	DiskRoot    string
+	ArtifactsFS fs.FS
+	Version     string
+	SSHKey      GuestDeps // guest channel dependency surface (below)
+	HostPubkey  string    // CLI-managed ed25519 pubkey body (template token)
 	// Status (optional) receives one progress line per base-image step
 	// (download %, convert, verify). Nil = silent.
 	Status func(string)
