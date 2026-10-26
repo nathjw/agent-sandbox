@@ -166,6 +166,20 @@ per-project: `cd myrepo; asb new --profile default --agent claude; asb run`.
 Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 `ASB_DEBUG=1`) for verbose timing.
 
+### Agent + shell in one terminal
+
+`asb run --tabs` attaches a tmux session inside the sandbox: the first window
+is the agent, the second is a login shell in the same workspace. Switch with
+`Ctrl-b n` (or `Ctrl-b 0` / `Ctrl-b 1`), detach with `Ctrl-b d`. The session
+keeps running after detach, and the next `asb run --tabs` reattaches; a window
+whose process exited (agent quit, shell closed) is recreated.
+
+It is ordinary tmux in the guest, so it behaves the same from Windows Terminal
+and Linux terminals. The sandbox template bakes tmux; a sandbox created before
+that can install it once with
+`asb exec <id> -- sudo apt-get install -y tmux` — otherwise `--tabs` warns and
+falls back to the plain single-agent launch.
+
 ## Guest diagnostics
 
 Each sandbox captures a bounded diagnostic snapshot at boot and every 15 minutes
@@ -195,7 +209,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
 | `asb show [--json]` | The sandbox's full record in one view, grouped into identity / network (+ a VM table) / storage / security / workspaces / gateway-services sections on a color tty (flat key/value on a pipe). Covers identity (status, timestamps, profile, agent, nested), the private network (subnet, switch, egress IP), both VMs (name, IP, live state), sizing + workspace disk, CA fingerprint, effective secret names, workspaces / host services / harnesses. Static and gate-free — unlike `status`, it needs no VM runtime (VM states render as Unknown), and a spinner covers the VM snapshot on a tty |
-| `asb run [-w ws] [--agent A] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; args after `--` pass through verbatim |
+| `asb run [-w ws] [--agent A] [--tabs] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; `--tabs` attaches the agent + a workspace shell as tmux tabs (reattaches to a live session); args after `--` pass through verbatim |
 | `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |
 | `asb code` | Open the workspace in VS Code Remote-SSH |

@@ -172,12 +172,17 @@ func newRunCmd() *cobra.Command {
 default is unchanged; first use of an agent on the workspace provisions
 it). Everything after -- is forwarded verbatim to the agent, e.g.:
   asb run -- -c          claude with -c (continue)
-  asb run sbx -- --model claude-opus-4-5`,
+  asb run sbx -- --model claude-opus-4-5
+
+--tabs attaches a tmux session with the agent in the first tab and a
+workspace shell in the second, so one terminal serves both. Detach with
+Ctrl-b d; the next --tabs run reattaches to the live session.`,
 		Args: cobra.ArbitraryArgs,
 	}
 	c.Flags().StringP("workspace", "w", "", "workspace to launch (default: default)")
 	c.Flags().String("agent", "", "agent to launch (default: the workspace's agent)")
 	c.Flags().Bool("force-agent-install", false, "re-run agent install + health even if already verified (stamped) on this VM")
+	c.Flags().Bool("tabs", false, "attach the agent + a workspace shell as tmux tabs (reattaches to a live session)")
 	_ = c.RegisterFlagCompletionFunc("agent", agentNameCompletion)
 	c.RunE = runVerb(verbRun)
 	return c

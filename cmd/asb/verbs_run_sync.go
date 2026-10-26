@@ -64,6 +64,10 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// the SAME resolution RunInteractive used (the flow provisioned this
 	// agent): the override wins; "" rides the workspace default
 	agent := app.EffectiveAgent(ws, agentOverride)
+	if tabs, _ := cmd.Flags().GetBool("tabs"); tabs {
+		c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
+		return app.LaunchAgentTabs(env, st, ws, agent, fwd, flow.Snap)
+	}
 	c.WriteLine("\nlaunching %s in workspace '%s' …\n", agent, wsName)
 	return app.LaunchAgentTTY(env, st, ws, agent, fwd, flow.Snap)
 }

@@ -6,11 +6,13 @@ import (
 	"asb/internal/agents"
 	"asb/internal/guest"
 	"asb/internal/state"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // ---- interactive launch via ssh.exe ----
@@ -21,16 +23,13 @@ import (
 // dial-target IP through the invocation snapshot — a nil snap builds a
 // one-VM snapshot (one spawn) rather than a per-call query.
 func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot) int {
-	manifest, _, err := agents.Load(env.StateRoot, agent)
+	inner, err := agentInnerFor(env, ws, agent, args)
 	if err != nil {
 		// A silent return 1 would leave `asb run` failing with zero output;
 		// the error is the diagnosis (unknown agent / bad manifest) - print it.
-		fmt.Fprintf(os.Stderr, "error: agent '%s' launch prep: %v\n", agent, err)
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	agentHome := ws.AgentHomePath(agent)
-	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
-	inner := launchInnerCommand(agent, agentHome, ws.InVmPath, runShape)
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	// seedless clones keep the template hostname — the provider's
@@ -57,6 +56,123 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, agent string
 		return 1
 	}
 	return 0
+}
+
+// agentInnerFor renders the agent's inner bash -lc string (env exports + cd +
+// the manifest run shape). Shared by the single-session and tmux-tabs launches
+// so both run the agent under exactly the same environment.
+func agentInnerFor(env *Env, ws *state.Workspace, agent string, args []string) (string, error) {
+	manifest, _, err := agents.Load(env.StateRoot, agent)
+	if err != nil {
+		return "", fmt.Errorf("agent '%s' launch prep: %w", agent, err)
+	}
+	agentHome := ws.AgentHomePath(agent)
+	runShape := manifest.RenderRun(agentHome, ws.InVmPath, args, guest.POSIXSingleQuote)
+	return launchInnerCommand(agent, agentHome, ws.InVmPath, runShape), nil
+}
+
+// LaunchAgentTabs attaches a tmux session inside the sandbox with two
+// windows: "agent" (the effective agent's TUI) and "shell" (a login shell in
+// the workspace). It is the single-terminal answer to "run the agent and also
+// shell in": one ssh PTY, two tabs, no second terminal. An existing session is
+// reattached (and any missing window recreated), so detaching with Ctrl-b d
+// keeps the pair alive for the next `asb run --tabs`. A sandbox whose template
+// predates tmux falls back to the plain single-session launch with a warning.
+func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot) int {
+	agentInner, err := agentInnerFor(env, ws, agent, args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	script := tmuxTabsScript(tmuxSessionName(ws.Name), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent))
+	ssh := findSSHExe()
+	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
+	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(SSHInteractiveOpts(), "agent@"+target,
+		"bash", "-lc", guest.POSIXSingleQuote(script))...)...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	err = cmd.Run()
+	fmt.Fprintln(os.Stdout)
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+// ShellInnerCommand is the interactive shell's inner command: the same agent
+// env exports the agent launch carries (so config-relative references resolve)
+// and the workspace as cwd, then a login shell. agent is the effective agent
+// for the invocation — a run-level --agent override must not leave the shell
+// pointing at a different agent's home.
+func ShellInnerCommand(ws *state.Workspace, agent string) string {
+	agentHome := ws.AgentHomePath(agent)
+	return fmt.Sprintf(
+		"export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s && cd %s && exec bash -l",
+		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome),
+		guest.POSIXSingleQuote(agent), guest.POSIXSingleQuote(ws.InVmPath))
+}
+
+// tmuxSessionName maps a workspace name to a tmux session name. tmux target
+// syntax treats ':' and '.' specially, so everything outside [A-Za-z0-9_-]
+// becomes '-'. A name that needed sanitizing gets a short hash suffix: the
+// mapping alone could otherwise collide (workspace "a.b" and "a-b" both
+// become "asb-a-b") and put two workspaces in one session.
+func tmuxSessionName(workspace string) string {
+	var b strings.Builder
+	b.WriteString("asb-")
+	sanitized := false
+	for _, r := range workspace {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+			continue
+		}
+		sanitized = true
+		b.WriteByte('-')
+	}
+	if sanitized {
+		sum := sha256.Sum256([]byte(workspace))
+		fmt.Fprintf(&b, "-%x", sum[:2])
+	}
+	return b.String()
+}
+
+// tmuxTabsScript is the remote shell script that creates (or reattaches) the
+// two-window session. Window commands ride as single argv elements
+// (`bash -lc '<inner>'`) because tmux runs a command string through the
+// user's shell. TERM is defaulted for Windows Terminal's ssh client, whose
+// TERM can be absent/dumb; tmux needs a terminfo entry.
+func tmuxTabsScript(session, workspace, agentInner, shellInner string) string {
+	q := guest.POSIXSingleQuote
+	agentCmd := "bash -lc " + q(agentInner)
+	shellCmd := "bash -lc " + q(shellInner)
+	return fmt.Sprintf(`case "${TERM:-}" in
+  ""|dumb|unknown|cygwin|msys) export TERM=xterm-256color ;;
+esac
+if ! command -v tmux >/dev/null 2>&1; then
+  echo "asb: tmux is not installed in this sandbox; launching a single agent session (install it with 'sudo apt-get install -y tmux', or rebuild templates with 'asb build' and recreate)" >&2
+  exec %[1]s
+fi
+if tmux has-session -t %[2]s 2>/dev/null; then
+  tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[2]s -n agent -c %[3]s %[4]s
+  tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
+  tmux select-window -t %[2]s:agent 2>/dev/null || true
+  exec tmux attach-session -t %[2]s
+fi
+tmux new-session -d -s %[2]s -n agent -c %[3]s %[4]s
+tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
+tmux select-window -t %[2]s:agent
+exec tmux attach-session -t %[2]s
+`, agentCmd, q(session), q(workspace), q(agentCmd), q(shellCmd))
 }
 
 // launchInnerCommand renders the inner bash -lc string for the TTY launch:

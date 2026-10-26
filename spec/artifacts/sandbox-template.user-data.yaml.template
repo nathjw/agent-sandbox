@@ -27,6 +27,12 @@ packages:
   # every login (allowlisted name resolves, random name NXDOMAINs, direct
   # upstream is dropped) — dig is the probe (§gateway DNS gate hardening).
   - dnsutils
+  # tmux: `asb run --tabs` attaches one session with the agent TUI in the
+  # first window and a workspace shell in the second — one terminal serves
+  # both, from Windows Terminal or a Linux terminal alike. Baked into the
+  # template rather than apt-installed at launch: the first --tabs run must
+  # not depend on the sandbox's gateway/apt path.
+  - tmux
   # libatomic1: the pinned-packageManager handoff needs it. pnpm 12 manages its own
   # version: when a repo pins "packageManager": "pnpm@<ver>+sha512...", pnpm downloads
   # @pnpm/exe@<ver> (a STANDALONE native ELF, not JS run by Node) into

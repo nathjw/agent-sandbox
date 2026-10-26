@@ -142,7 +142,7 @@ func stripIncludedArtifact(t *testing.T, root fs.FS, tpl, rendered, path string)
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "31129003c29624aa90287a04edb0c7c0b77b6dc03def22fb30ec373b60197f49",
+		state.ImageKeySandbox: "ea9123fc8f96ff04bc0cd2a8b272485530c2331ee82b53078f29408ee371f643",
 		state.ImageKeyGateway: "31338410019c44b64e7c5396a88ed224781ff317e743dca9ae544d6f7cf9e9c0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
@@ -178,7 +178,7 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "1ef94a31b68a066825ffd57bb24af1928aef40ddc7c032d3e71891f02a7bcca8",
+		state.ImageKeySandbox: "abe2239649d01d1de8de9aa6db810fce7f73f93b91043059126c7e366107c908",
 		state.ImageKeyGateway: "e99fc14eb86a892839d5b991c360560965820efbb14fff927dbaed4f8353adf0",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")
@@ -188,6 +188,19 @@ func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 		if hash != want {
 			t.Errorf("%s libvirt content hash drifted:\n got %s\nwant %s\n(this is the byte-identity pin - if the libvirt render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
 		}
+	}
+}
+
+// The tabs launch attaches tmux inside the guest, so the sandbox template
+// must install it: a sandbox has no package path at launch time (and the
+// first --tabs run must not depend on the gateway/apt path).
+func TestSandboxTemplateBakesTmux(t *testing.T) {
+	raw, err := fs.ReadFile(asb.ArtifactFS(), "sandbox-template.user-data.yaml.template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\n  - tmux\n") {
+		t.Error("sandbox template does not install tmux (required by asb run --tabs)")
 	}
 }
 

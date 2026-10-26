@@ -87,6 +87,13 @@ func TestIDAndForwardedStripsForwardedArgs(t *testing.T) {
 // --name; a silently dropped positional would fall back to the cwd
 // basename). The cobra NoArgs validator answers BEFORE RunE — the positional path wins
 // over the missing --profile/--agent error (both exit 2).
+// `run --tabs` is the tmux-tabs opt-in; the flag must stay registered.
+func TestRunCmdHasTabsFlag(t *testing.T) {
+	if newRunCmd().Flags().Lookup("tabs") == nil {
+		t.Fatal("run command is missing --tabs")
+	}
+}
+
 func TestVerbNewRejectsPositional(t *testing.T) {
 	c := newNewCmd()
 	if err := c.Args(c, []string{"myid"}); err == nil {
