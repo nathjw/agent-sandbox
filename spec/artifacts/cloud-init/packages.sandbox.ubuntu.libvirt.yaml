@@ -1,3 +1,6 @@
+# dig: the egress-guard DNS probe (§gateway DNS gate hardening).
+# Ubuntu's package name; Kali's fragment uses bind9-dnsutils.
+- dnsutils
 # libvirt guest agent: qemu-guest-agent reports guest facts to the host daemon
 # (the libvirt counterpart of the Hyper-V KVP daemon). No versioned
 # kernel-tools dance needed — the agent is kernel-independent.

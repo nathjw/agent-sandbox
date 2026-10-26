@@ -239,6 +239,15 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 					VirtIO: &libvirtxml.DomainChannelTargetVirtIO{Name: "org.qemu.guest_agent.0"},
 				},
 			}},
+			// An EXPLICIT VGA adapter. Without a <video> element libvirt adds
+			// none, and a guest whose kernel cmdline carries `console=tty0`
+			// (Kali's cloud image does) has no console device to bind: the
+			// kernel resets before printing anything and the VM reboot-loops
+			// (observed live — Kali's cloud kernel; Ubuntu's tolerates the
+			// absence). A headless VGA costs nothing and is never displayed.
+			Videos: []libvirtxml.DomainVideo{{
+				Model: libvirtxml.DomainVideoModel{Type: "vga"},
+			}},
 		},
 	}
 	xml, err := dom.Marshal()

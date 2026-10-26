@@ -270,6 +270,13 @@ func resolveBuildProxyRuncmd(body, proxyURL, caPEM string) string {
 	// installs (the file only exists on a proxied build).
 	if hasBuildProxyCA {
 		exports += " NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/asb-build-proxy-ca.crt"
+		// Install the CA into the SYSTEM trust store before any vendor fetch.
+		// The file rides write_files (which runs before packages), but relying
+		// on the ca-certificates postinst to pick it up couples the build to
+		// that package module succeeding — on Kali it does not always (a
+		// distro-package failure aborts the module), and then every `curl` in
+		// runcmd dies with "self-signed certificate in certificate chain".
+		exports += "; update-ca-certificates >/dev/null 2>&1 || true"
 	}
 	// NOTE: single-quoted YAML scalar (the shell string contains `$` and no
 	// single quotes), so the YAML stays valid; a double-quoted scalar would be

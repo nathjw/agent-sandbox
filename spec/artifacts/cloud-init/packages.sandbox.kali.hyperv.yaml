@@ -1,3 +1,6 @@
+# dig: the egress-guard DNS probe (§gateway DNS gate hardening).
+# Kali/Debian name — the transitional `dnsutils` package is gone.
+- bind9-dnsutils
 # Hyper-V KVP daemon userspace on Kali (Debian packaging): Debian and its
 # derivatives ship the daemon in `hyperv-daemons`, which provides the same
 # /usr/sbin/hv_kvp_daemon dispatcher the Hyper-V backend's IP discovery dials

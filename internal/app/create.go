@@ -10,6 +10,7 @@ import (
 
 	"asb/internal/config"
 	"asb/internal/create"
+	"asb/internal/distro"
 	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/network"
@@ -104,7 +105,18 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	suffix := vmfactory.NewSuffix()
 	if st == nil {
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
-		return nil, suffix, sizing, err
+		if err != nil {
+			return nil, "", vmfactory.Sizing{}, err
+		}
+		// A distro whose base image is larger than the shared baseline raises
+		// the floor: a clone cannot be smaller than its parent, so --disk below
+		// it would fail at clone time with a grow-only refusal.
+		if d, derr := distro.Get(in.Profile.Distro.ID); derr == nil && d.MinDiskBytes > sizing.DiskBytes {
+			return nil, "", vmfactory.Sizing{}, fmt.Errorf(
+				"%s needs a sandbox disk of at least %dG (--disk %dG): its base image is that large and disks are grow-only",
+				d.Name, d.MinDiskBytes>>30, d.MinDiskBytes>>30)
+		}
+		return nil, suffix, sizing, nil
 	}
 	// state exists: refuse when LIVE VMs (preflight 8); adopt otherwise (9)
 	live := false

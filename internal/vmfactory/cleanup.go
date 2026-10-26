@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"asb/internal/distro"
 	"asb/internal/state"
 )
 
@@ -221,6 +222,21 @@ func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keep
 	for _, keep := range keepPaths {
 		if keep != "" {
 			protected[strings.ToLower(keep)] = true
+		}
+	}
+	// The CURRENT published image of every distro is kept even when no template
+	// parents it yet: a build that acquires a base and then fails (or a build of
+	// a DIFFERENT distro, whose sweep runs with only its own base in hand) must
+	// not force a re-download on the next attempt.
+	if bi != nil {
+		for _, id := range distro.IDs() {
+			if remote := bi.Remote[id]; remote != nil && remote.SHA256 != "" {
+				d, err := distro.Get(id)
+				if err != nil {
+					continue
+				}
+				protected[strings.ToLower(BasePathForDigest(b.DiskRoot, d, remote.SHA256))] = true
+			}
 		}
 	}
 	if len(tpls) > 0 {

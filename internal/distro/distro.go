@@ -35,6 +35,12 @@ type Distro struct {
 	// Archive is "" when the download IS the disk image, or the archive format
 	// that wraps it ("tar.xz", holding exactly one disk image).
 	Archive string
+	// MinDiskBytes is the smallest disk a sandbox of this distro can be built
+	// or cloned onto. Clones are differencing disks and cannot be smaller than
+	// their parent, and the template is a differencing disk of the base image.
+	// Kali's generic-cloud disk is 25 GiB; Ubuntu's is ~3.5 GiB (0 = the
+	// shared sandbox baseline is already large enough).
+	MinDiskBytes int64
 }
 
 // ImageURL is the download URL for one file name in the distro's directory.
@@ -93,6 +99,7 @@ var (
 		SumsEntrySuffix: "-cloud-genericcloud-amd64.tar.xz",
 		Stem:            "kali-cloud-genericcloud-amd64",
 		Archive:         "tar.xz",
+		MinDiskBytes:    30 << 30,
 	}
 )
 

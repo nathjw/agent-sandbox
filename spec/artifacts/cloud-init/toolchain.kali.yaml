@@ -12,14 +12,34 @@
   set -eu
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-- 'DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs'
+# Pin NodeSource ABOVE the distro's own nodejs. APT picks the highest
+# version across repositories, and both Kali rolling and Ubuntu 26.04 ship a
+# NEWER nodejs (24.x) than NodeSource's node_22.x — without the pin the
+# distro package wins, and (Debian/Kali) that package carries no npm, so the
+# later `npm install -g pnpm` dies with "npm: not found".
+- |
+  set -eu
+  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 900\n' > /etc/apt/preferences.d/nodesource
+  DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
 
 # .NET SDK 10.0 — official dotnet-install.sh. The installer sends its own
 # one-shot telemetry entry on success (same dc.services.visualstudio.com sink
 # the CLI uses), so the opt-out rides the install command itself — asb-env.sh
 # exists by this point, but the install is a root runcmd (no login shell) and
 # would otherwise be the one telemetry-sending step left in the bake.
-- "bash -c 'set -o pipefail; curl -fsSL https://dot.net/v1/dotnet-install.sh | DOTNET_CLI_TELEMETRY_OPTOUT=1 bash -s -- --channel 10.0 --install-dir /usr/share/dotnet'"
+# Download to a FILE with retries, then run it: piping straight into bash
+# turns a truncated transfer (curl 18 — the proxy closed mid-body) into a bash
+# syntax error deep inside the installer, which reads as a template defect
+# rather than a flaky network.
+- |
+  set -eu
+  for i in 1 2 3; do
+    if curl -fsSL -o /tmp/dotnet-install.sh https://dot.net/v1/dotnet-install.sh; then break; fi
+    echo "dotnet-install.sh download attempt $i failed; retrying in ${i}0s"; sleep ${i}0
+  done
+  test -s /tmp/dotnet-install.sh
+  DOTNET_CLI_TELEMETRY_OPTOUT=1 bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet
+  rm -f /tmp/dotnet-install.sh
 - 'ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet'
 
 # Grpc.Tools arm64 protoc workaround. Grpc.Tools bundles a broken protoc for

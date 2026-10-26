@@ -1,4 +1,10 @@
 #cloud-config
+# Take the hostname from meta-data (local-hostname = the VM name) instead of
+# preserving the image's own. Kali's cloud image ships preserve_hostname: true
+# and would otherwise keep the name `kali`: libvirt's dnsmasq registers that
+# name, so the build's SSH wait (which dials the VM NAME) never resolves.
+# Ubuntu's image defaults to false, so this is a no-op there.
+preserve_hostname: false
 users:
   # ssh_authorized_keys is INJECTED at template-build time by the CLI (the host's CLI-managed
   # ed25519 public key) so the template build can SSH in for the cloud-init wait; clones
@@ -23,10 +29,10 @@ packages:
   # unzip: extracts the official protoc release archive in the Grpc.Tools arm64
   # protoc workaround below (runcmd). Not shipped in the base cloud image.
   - unzip
-  # dnsutils (dig): the egress-guard hook asserts the DNS gate end-to-end on
-  # every login (allowlisted name resolves, random name NXDOMAINs, direct
-  # upstream is dropped) — dig is the probe (§gateway DNS gate hardening).
-  - dnsutils
+  # dig (the egress-guard's DNS probe: allowlisted name resolves, random name
+  # NXDOMAINs, direct upstream is dropped — §gateway DNS gate hardening) comes
+  # from the distro fragment: Ubuntu packages it as `dnsutils`, Kali/Debian as
+  # `bind9-dnsutils` (the transitional `dnsutils` name is gone from Kali).
   # tmux: `asb run` attaches one session with the agent TUI in the first
   # window and a workspace shell in the second — one terminal serves both,
   # from Windows Terminal or a Linux terminal alike. Baked into the template
@@ -459,7 +465,20 @@ runcmd:
   - 'timedatectl set-ntp false || true'
 
   # claude-code via the official bootstrap script — as the agent user, so the binary lands under ~agent/.claude/.
-  - "sudo -iu agent bash -lc 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash'"
+  # Download to a FILE with retries, then run it: a truncated transfer piped
+  # straight into bash surfaces as a syntax error inside the installer.
+  - |
+    set -eu
+    sudo -iu agent bash -lc '
+      set -o pipefail
+      for i in 1 2 3; do
+        if curl -fsSL -o /tmp/claude-install.sh https://claude.ai/install.sh; then break; fi
+        echo "claude installer download attempt $i failed; retrying in ${i}0s"; sleep ${i}0
+      done
+      test -s /tmp/claude-install.sh
+      bash /tmp/claude-install.sh
+      rm -f /tmp/claude-install.sh
+    '
 
   # dotnet global tools (csharpier, pwsh) — installed as the agent user so the shims land under
   # ~agent/.dotnet/tools (already on PATH via asb-env.sh). No pipeline here, so no pipefail wrapper.

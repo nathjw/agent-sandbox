@@ -1,2 +1,5 @@
+# dig: the egress-guard DNS probe (§gateway DNS gate hardening).
+# Kali/Debian name — the transitional `dnsutils` package is gone.
+- bind9-dnsutils
 # libvirt guest agent (the Hyper-V KVP counterpart); kernel-independent.
 - qemu-guest-agent

@@ -73,6 +73,43 @@ func TestExtractArchiveRejectsAmbiguousLayout(t *testing.T) {
 	}
 }
 
+// writeSparse writes non-zero chunks at their offsets and leaves all-zero
+// chunks as filesystem holes: the logical content and size must survive a
+// round-trip (Kali's disk.raw is a 25 GiB sparse member).
+func TestWriteSparsePreservesContent(t *testing.T) {
+	const chunk = 1 << 20
+	head := bytes.Repeat([]byte{0xAA}, chunk)
+	hole := make([]byte, 3*chunk)
+	tail := bytes.Repeat([]byte{0xBB}, chunk)
+	logical := append(append(append([]byte{}, head...), hole...), tail...)
+
+	dst := filepath.Join(t.TempDir(), "disk.raw")
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSparse(out, bytes.NewReader(logical)); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() != int64(len(logical)) {
+		t.Fatalf("size = %d, want %d (trailing/embedded holes must extend the file)", fi.Size(), len(logical))
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, logical) {
+		t.Error("content mismatch after sparse write")
+	}
+}
+
 // A truncated/corrupt archive fails loudly and leaves no partial output.
 func TestExtractArchiveCorrupt(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "bad.tar.xz")

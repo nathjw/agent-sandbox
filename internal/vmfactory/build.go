@@ -21,12 +21,18 @@ var imageTemplates = map[string]string{
 
 
 // imageSizing maps image key → template sizing. Every sandbox distro uses the
-// sandbox baseline; only the gateway differs.
+// sandbox baseline, raised to the distro's floor when its base image is larger
+// (a differencing template cannot be smaller than its parent); only the gateway
+// differs.
 func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
 	if key == state.ImageKeyGateway {
 		return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
 	}
-	return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	disk := int64(TemplateSandboxDiskBytes)
+	if d, err := DistroForImageKey(key); err == nil && d.MinDiskBytes > disk {
+		disk = d.MinDiskBytes
+	}
+	return disk, TemplateMemoryBytes, TemplateCPUs
 }
 
 // BuildOptions control one vm build.
