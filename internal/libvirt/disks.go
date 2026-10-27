@@ -420,8 +420,22 @@ func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes 
 	} else if _, err := s.runner.Run(ctx, "setvcpus", vm, count, "--config"); err != nil {
 		return fmt.Errorf("setvcpus %s: %w", vm, err)
 	}
-	if _, err := s.runner.Run(ctx, "setmem", vm,
-		strconv.FormatInt(memoryBytes/1024, 10), "--config"); err != nil {
+	// Memory, balloon-shaped: raise the CEILING first (setmaxmem), then the
+	// balloon target (setmem). setmem alone is bounded by the ceiling the
+	// domain was defined with, so without the max leg a grow above the create
+	// size fails; without setmem the guest keeps its old target. A SHRINK is
+	// the reverse — setmaxmem refuses to go below the current target — so a
+	// refused max leg sets the target first and retries, exactly like the
+	// vcpu maximum legs above.
+	kib := strconv.FormatInt(memoryBytes/1024, 10)
+	if _, err := s.runner.Run(ctx, "setmaxmem", vm, kib, "--config"); err != nil {
+		if _, err2 := s.runner.Run(ctx, "setmem", vm, kib, "--config"); err2 != nil {
+			return fmt.Errorf("setmem %s: %w (maximum leg: %v)", vm, err2, err)
+		}
+		if _, err := s.runner.Run(ctx, "setmaxmem", vm, kib, "--config"); err != nil {
+			return fmt.Errorf("setmaxmem %s: %w", vm, err)
+		}
+	} else if _, err := s.runner.Run(ctx, "setmem", vm, kib, "--config"); err != nil {
 		return fmt.Errorf("setmem %s: %w", vm, err)
 	}
 	return s.ResizeDisk(ctx, diskPath, diskBytes)

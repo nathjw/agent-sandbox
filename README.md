@@ -143,8 +143,22 @@ pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no
 applies. Verify with `asb version`.
 
 > **Sizing note:** the default profile sizes the pair at 16 GiB (sandbox) +
-> 4 GiB (gateway). On hosts with ~20 GB RAM or less, pass an explicit
-> `--memory 2G` to `asb new` (the template build itself always fits).
+> 4 GiB (gateway).
+>
+> **Memory is dynamic (Hyper-V).** A VM boots with its requested amount, the
+> host reclaims idle guest memory down to that same minimum, and a busy guest
+> bursts to **double** it. That is what lets a host run many sandboxes at once:
+> the request is a floor-plus-ceiling, not a fixed reservation. `asb resize
+> --memory 4G` re-shapes it on a stopped VM. Nested sandboxes (`--nested`) are
+> the one exception — Hyper-V rejects dynamic memory with exposed
+> virtualization extensions, so they keep fixed memory.
+>
+> **libvirt/KVM has no automatic overcommit.** The domain is defined with the
+> requested memory as both maximum and balloon target, so `asb resize --memory`
+> moves it (setmaxmem + setmem) without a recreate, but the guest's memory is
+> committed at boot: requesting more than the host has fails at start with
+> `cannot set up guest memory`. Budget the sum of running sandboxes' memory
+> against host RAM on Linux, and use `--memory` per sandbox to fit more.
 
 ## Quick start
 

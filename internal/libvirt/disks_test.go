@@ -615,8 +615,10 @@ func TestDeleteCloneDiskGuard(t *testing.T) {
 // TestApplySizingSequence pins the ApplySizing shape end-to-end: the two
 // vCPU legs (maximum FIRST — the boot-count leg is refused above the
 // configured maximum, and --maximum alone would leave the boot count
-// UNTOUCHED, Bugzilla 847198), setmem with the exact bytes→KiB conversion
-// (16 GiB → 16777216 KiB), then the guarded disk grow.
+// UNTOUCHED, Bugzilla 847198), the balloon-shaped memory pair (setmaxmem
+// raises the ceiling BEFORE setmem moves the target, so a grow past the create
+// size works), the exact bytes→KiB conversion (16 GiB → 16777216 KiB), then
+// the guarded disk grow.
 func TestApplySizingSequence(t *testing.T) {
 	s := stubService(t)
 	diskPath := filepath.Join(t.TempDir(), "disk.qcow2")
@@ -629,8 +631,8 @@ func TestApplySizingSequence(t *testing.T) {
 		t.Fatalf("ApplySizing: %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 5 {
-		t.Fatalf("want setvcpus×2 + setmem + info + resize, got %d: %v", len(lines), lines)
+	if len(lines) != 6 {
+		t.Fatalf("want setvcpus×2 + setmaxmem + setmem + info + resize, got %d: %v", len(lines), lines)
 	}
 	if lines[0] != "-c qemu:///system setvcpus asb-sbx-x 8 --config --maximum" {
 		t.Errorf("maximum leg must be first: %q", lines[0])
@@ -638,14 +640,17 @@ func TestApplySizingSequence(t *testing.T) {
 	if lines[1] != "-c qemu:///system setvcpus asb-sbx-x 8 --config" {
 		t.Errorf("boot-count leg second: %q", lines[1])
 	}
-	if lines[2] != "-c qemu:///system setmem asb-sbx-x 16777216 --config" {
-		t.Errorf("setmem argv = %q (want 17179869184 bytes → 16777216 KiB)", lines[2])
+	if lines[2] != "-c qemu:///system setmaxmem asb-sbx-x 16777216 --config" {
+		t.Errorf("setmaxmem must precede setmem (raise the ceiling first): %q", lines[2])
 	}
-	if lines[3] != "info --output=json "+diskPath {
-		t.Errorf("disk guard argv = %q", lines[3])
+	if lines[3] != "-c qemu:///system setmem asb-sbx-x 16777216 --config" {
+		t.Errorf("setmem argv = %q (want 17179869184 bytes → 16777216 KiB)", lines[3])
 	}
-	if lines[4] != "resize "+diskPath+" 21474836480" {
-		t.Errorf("absolute resize argv = %q", lines[4])
+	if lines[4] != "info --output=json "+diskPath {
+		t.Errorf("disk guard argv = %q", lines[4])
+	}
+	if lines[5] != "resize "+diskPath+" 21474836480" {
+		t.Errorf("absolute resize argv = %q", lines[5])
 	}
 }
 
@@ -666,7 +671,7 @@ func TestApplySizingRefusesShrinkAfterCpuMem(t *testing.T) {
 		t.Errorf("want grow-only refusal naming both sizes, got %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 4 || !strings.Contains(lines[0], " setvcpus ") || !strings.Contains(lines[2], " setmem ") {
+	if len(lines) != 5 || !strings.Contains(lines[0], " setvcpus ") || !strings.Contains(lines[3], " setmem ") {
 		t.Errorf("cpu/mem must be applied before the refused disk leg: %v", lines)
 	}
 	for _, l := range lines {
@@ -694,15 +699,15 @@ func TestApplySizingMaxLegFallback(t *testing.T) {
 		t.Fatalf("cpu shrink must succeed via the fallback, got %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 6 {
-		t.Fatalf("want 3×setvcpus + setmem + info + resize, got %d: %v", len(lines), lines)
+	if len(lines) != 7 {
+		t.Fatalf("want 3×setvcpus + setmaxmem + setmem + info + resize, got %d: %v", len(lines), lines)
 	}
 	if lines[0] != "-c qemu:///system setvcpus asb-sbx-x 4 --config --maximum" ||
 		lines[1] != "-c qemu:///system setvcpus asb-sbx-x 4 --config" ||
 		lines[2] != "-c qemu:///system setvcpus asb-sbx-x 4 --config --maximum" {
 		t.Errorf("fallback order wrong (max, current, max): %v", lines[:3])
 	}
-	if !strings.Contains(lines[3], " setmem ") {
+	if !strings.Contains(lines[4], " setmem ") {
 		t.Errorf("setmem must follow the vCPU legs: %v", lines)
 	}
 }

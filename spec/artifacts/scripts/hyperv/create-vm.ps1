@@ -11,7 +11,13 @@
 #   $3 ParentVhdxPath    — template VHDX the clone is based on (differencing parent)
 #   $4 VhdxPath          — host path for the clone's VHDX (parent dirs must exist — like ensure-workspace-disk)
 #   $5 SizeBytes         — target max size for the clone VHDX (grow-only: must be >= parent max)
-#   $6 MemoryBytes       — fixed startup memory in bytes (dynamic memory OFF)
+#   $6 MemoryBytes       — memory ceiling in bytes. Dynamic memory is the ONLY
+#                          mode: startup = minimum = this value and the maximum is
+#                          DOUBLE it, so the host reclaims idle guest memory down
+#                          to what was asked for and a busy guest may burst. The
+#                          one exception is nested virtualization, which Hyper-V
+#                          rejects with dynamic memory: then memory is fixed at
+#                          this value (see $11).
 #   $7 CpuCount          — virtual processor count
 #   $8 DefaultSwitchName — literal "Default Switch" passed in (management NIC, DHCP)
 #   $9 InternalSwitchName— per-sandbox Internal vSwitch (privnet NIC)
@@ -82,8 +88,16 @@ Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false -AutomaticStartAction N
 # eth0, where it DHCPs forever against nothing. Remove it before adding the real NICs.
 Get-VMNetworkAdapter -VMName $VmName | Where-Object { -not $_.SwitchName } | Remove-VMNetworkAdapter
 
-# Fixed memory (ssh mgmt tool semantics: what you set is what the VM gets).
-Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
+# Dynamic memory — the only mode, and the reason a host can run more than a
+# couple of these at once. Startup = MinimumBytes = the requested size, so the
+# guest BOOTS with exactly what was asked for (no balloon-inflation lag at boot)
+# and the host can then reclaim down to the minimum as the guest idles; Maximum
+# is double the request, so a busy guest bursts instead of swapping.
+#
+# Nested virtualization is the ONE exception: Hyper-V rejects dynamic memory on
+# a VM with ExposeVirtualizationExtensions, so a nested sandbox keeps fixed
+# memory (set below, after the processor setting).
+Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $true -StartupBytes $MemoryBytes -MinimumBytes $MemoryBytes -MaximumBytes ($MemoryBytes * 2) | Out-Null
 Set-VMProcessor -VMName $VmName -Count $CpuCount | Out-Null
 
 # --- 2b. Nested virtualization (only when the caller asks) ----------------------------------
@@ -94,6 +108,9 @@ Set-VMProcessor -VMName $VmName -Count $CpuCount | Out-Null
 # switch, and the outer switch drops frames whose source MAC is not the adapter's own unless
 # spoofing is on. Both settings are inert for a normal sandbox.
 if ($NestedVirt -eq 'true') {
+    # Hyper-V REFUSES dynamic memory together with exposed virtualization
+    # extensions, so a nested host gets fixed memory at the requested size.
+    Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
     Set-VMProcessor -VMName $VmName -ExposeVirtualizationExtensions $true | Out-Null
     # Every adapter, not just the management one: the guest may attach its own bridges/vNICs
     # to any of them (a nested gateway's egress NIC and an inner sandbox's private NIC both

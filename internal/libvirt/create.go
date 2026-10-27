@@ -141,8 +141,13 @@ func (s *Service) define(ctx context.Context, name, xml string) error {
 //
 //   - type kvm, q35 machine, BIOS/SeaBIOS boot (no <loader>/<nvram> —
 //     cloud images boot fine, no Secure Boot to disable);
-//   - FIXED memory (spec.MemoryBytes bytes, unit=b) + vcpus — "what you set
-//     is what the VM gets" (dynamic memory off is the libvirt default);
+//   - memory (spec.MemoryBytes bytes, unit=b) with an EXPLICIT virtio balloon
+//     and <currentMemory> equal to it. KVM has no automatic overcommit — the
+//     balloon is the mechanism, and `asb resize --memory` is the trigger: a
+//     resize raises the ceiling (setmaxmem) before the balloon target
+//     (setmem), so a guest can grow without a recreate. Nothing reclaims idle
+//     guest memory on its own here (that needs a host manager, which asb is
+//     not), so the ceiling is what a host budgets against;
 //   - <cpu mode='host-passthrough'/>: libvirt's default model is qemu64 — a
 //     Pentium-era feature set (no SSE4.2/POPCNT/AVX) — on which modern
 //     static binaries (bun/claude installer) BUSY-SPIN. The Hyper-V backend
@@ -208,10 +213,11 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 	// from its own MACs; only its inner VMs' frames differ, and those are
 	// NATed by the nested gateway before they reach this plane).
 	dom := &libvirtxml.Domain{
-		Type:   "kvm",
-		Name:   spec.Name,
-		Memory: &libvirtxml.DomainMemory{Value: uint(spec.MemoryBytes), Unit: "b"},
-		VCPU:   &libvirtxml.DomainVCPU{Value: uint(spec.CPUs)},
+		Type:          "kvm",
+		Name:          spec.Name,
+		Memory:        &libvirtxml.DomainMemory{Value: uint(spec.MemoryBytes), Unit: "b"},
+		CurrentMemory: &libvirtxml.DomainCurrentMemory{Value: uint(spec.MemoryBytes), Unit: "b"},
+		VCPU:          &libvirtxml.DomainVCPU{Value: uint(spec.CPUs)},
 		OS: &libvirtxml.DomainOS{
 			Type:        &libvirtxml.DomainOSType{Arch: "x86_64", Machine: "q35", Type: "hvm"},
 			BootDevices: []libvirtxml.DomainBootDevice{{Dev: "hd"}},
@@ -239,6 +245,11 @@ func buildDomainXML(spec virt.VMSpec) (string, error) {
 					VirtIO: &libvirtxml.DomainChannelTargetVirtIO{Name: "org.qemu.guest_agent.0"},
 				},
 			}},
+			// An EXPLICIT virtio balloon. libvirt normally adds one implicitly,
+			// but the balloon is the ONLY way this backend can change a guest's
+			// memory after boot (setmem/setmaxmem ride it), so it is stated
+			// rather than assumed.
+			MemBalloon: &libvirtxml.DomainMemBalloon{Model: "virtio"},
 			// An EXPLICIT VGA adapter. Without a <video> element libvirt adds
 			// none, and a guest whose kernel cmdline carries `console=tty0`
 			// (Kali's cloud image does) has no console device to bind: the

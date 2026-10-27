@@ -72,8 +72,18 @@ type VMSpec struct {
 	// SeedISO is the cidata ISO to attach; "" = seedless clone (clones are
 	// seedless, template finalization disabled cloud-init).
 	SeedISO string
-	// MemoryBytes is the fixed startup memory (dynamic memory off — "what
-	// you set is what the VM gets").
+	// MemoryBytes is the memory the guest is guaranteed and boots with.
+	//
+	// Both backends size it the same way: Hyper-V runs DYNAMIC memory (the only
+	// mode) with startup = minimum = this value and maximum double it, so the
+	// host can run many more VMs than the sum of their requests and a busy
+	// guest may still burst; libvirt defines the domain with this as both the
+	// configured maximum and the balloon's current target, and `asb resize
+	// --memory` moves the pair (setmaxmem + setmem) without a recreate.
+	//
+	// The ONE exception is NestedVirt (see below): Hyper-V rejects dynamic
+	// memory with exposed virtualization extensions, so a nested sandbox gets
+	// fixed memory at this value.
 	MemoryBytes int64
 	// CPUs is the virtual processor count.
 	CPUs int64
@@ -100,9 +110,10 @@ type VMSpec struct {
 	// adapter's own. The two settings are inseparable in practice — a VM with
 	// extensions but no spoofing boots KVM and then has dead networking.
 	//
-	// A guest that asks for nested virt must have FIXED memory (dynamic
-	// memory is incompatible with nested virtualization on Hyper-V); callers
-	// pass MemoryBytes and both backends disable dynamic memory.
+	// A guest that asks for nested virt must have FIXED memory (Hyper-V
+	// rejects dynamic memory together with exposed virtualization extensions):
+	// create-vm.ps1 falls back to fixed memory on that path, and it is the only
+	// path that does.
 	//
 	// A backend that cannot honour the request fails the create (see
 	// Provider.NestedVirtSupported) rather than silently booting a guest

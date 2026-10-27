@@ -25,7 +25,9 @@ New-VHD -Differencing -ParentPath $BaseVhdx -Path $TemplateVhdx -SizeBytes $Size
 
 New-VM -Name $LiveName -Generation 2 -MemoryStartupBytes $MemoryBytes -VHDPath $TemplateVhdx | Out-Null
 Set-VM -Name $LiveName -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing | Out-Null
-Set-VMMemory -VMName $LiveName -DynamicMemoryEnabled $false -StartupBytes $MemoryBytes | Out-Null
+# Dynamic memory (the only mode): startup = minimum = the requested size, max
+# double. Templates are never nested, so the nested exception cannot apply.
+Set-VMMemory -VMName $LiveName -DynamicMemoryEnabled $true -StartupBytes $MemoryBytes -MinimumBytes $MemoryBytes -MaximumBytes ($MemoryBytes * 2) | Out-Null
 Set-VMProcessor -VMName $LiveName -Count $CpuCount | Out-Null
 # Secure Boot stays off for cross-host compatibility. The PoC confirmed current Noble also
 # boots with both Microsoft templates, so a future opt-in can enable it.
