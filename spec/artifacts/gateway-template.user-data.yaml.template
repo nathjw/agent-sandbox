@@ -226,7 +226,7 @@ write_files:
       cache allow cacheable_immutable
       cache deny all
 
-      # 1.5 GB aufs cache. 16 L1 × 256 L2 dirs ≈ 4096 buckets — keeps each bucket
+      # 1.5 GB ufs cache. 16 L1 × 256 L2 dirs ≈ 4096 buckets — keeps each bucket
       # small for filesystem efficiency. Cache spool is initialised by the
       # squid.service ExecStartPre drop-in below (which runs `squid -z` once the
       # per-sandbox CA cert has landed and the service is about to start).
@@ -240,7 +240,11 @@ write_files:
       # spool killed the gateway on a 4 GB rootfs: 2.3 GB base + 1.5 GB cache
       # filled /dev/sda1 and squid died on the swap-log write. The disk is the
       # budget; every other consumer lives in the headroom.
-      cache_dir aufs /var/spool/squid 1500 16 256
+      # ufs, NOT aufs: Squid 7 (Ubuntu 26.04) removed the aufs store, and the
+      # stale keyword makes it mis-size the spool — the daemon dies at startup
+      # with "xcalloc: Unable to allocate 2147483584 blocks of 432 bytes" and
+      # the gateway never becomes ready. ufs is supported on every version.
+      cache_dir ufs /var/spool/squid 1500 16 256
 
       # Evict at 90% of cache_dir down to 80% (squid defaults are 95/90). The
       # earlier trigger buys the store a wider margin to complete evictions under
@@ -319,7 +323,7 @@ write_files:
 
   # squid.service drop-in: initialise the on-disk cache_dir BEFORE squid first
   # starts. `squid -z` parses squid.conf to find cache_dir directives and creates
-  # the L1/L2 swap structure (16 × 256 = 4096 buckets for our 1.5 GB aufs cache),
+  # the L1/L2 swap structure (16 × 256 = 4096 buckets for our 1.5 GB ufs cache),
   # then exits. Idempotent — re-running on an already-initialised spool is a
   # silent no-op, so it's safe to run on every start. We use a systemd drop-in
   # (NOT runcmd) so the init runs only when squid is actually about to start —

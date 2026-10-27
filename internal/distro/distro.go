@@ -79,16 +79,18 @@ const (
 )
 
 var (
-	// Ubuntu is the current LTS cloud image. LTS rather than the newest interim
-	// release: the toolchain's third-party apt repositories (HashiCorp,
-	// NodeSource) publish for LTS codenames only, and interim releases carry
-	// nine months of support.
+	// Ubuntu is the LTS the gateway stack is validated against. 26.04 (resolute)
+	// is deliberately NOT the default yet: its Squid 7.7 crashes under this
+	// gateway config (SMP worker kids abort with "sslcrtd_program helpers are
+	// crashing too rapidly", and the unit dies with an xcalloc overflow), so
+	// the gateway never becomes ready. Porting that is its own piece of work;
+	// until then `ubuntu` means the tested 24.04 LTS.
 	Ubuntu = Distro{
 		ID:           UbuntuID,
-		Name:         "Ubuntu 26.04 LTS",
-		ImageBaseURL: "https://cloud-images.ubuntu.com/resolute/current/",
-		SumsEntry:    "resolute-server-cloudimg-amd64.img",
-		Stem:         "resolute-server-cloudimg-amd64",
+		Name:         "Ubuntu 24.04 LTS",
+		ImageBaseURL: "https://cloud-images.ubuntu.com/noble/current/",
+		SumsEntry:    "noble-server-cloudimg-amd64.img",
+		Stem:         "noble-server-cloudimg-amd64",
 	}
 	// Kali tracks the publisher's `current/` directory: the release version is
 	// part of the file name, so the suffix selector picks whatever it holds.

@@ -53,13 +53,13 @@ func seedBase(t *testing.T, diskRoot, name, digest string) string {
 // The content-addressed name carries the distro stem and the digest's short
 // form, so generations and distros never collide on disk.
 func TestBaseNameForDigest(t *testing.T) {
-	if got, want := BaseNameForDigest(distro.Ubuntu, digestA), "resolute-server-cloudimg-amd64-aaaaaaaaaaaa.vhdx"; got != want {
+	if got, want := BaseNameForDigest(distro.Ubuntu, digestA), "noble-server-cloudimg-amd64-aaaaaaaaaaaa.vhdx"; got != want {
 		t.Errorf("ubuntu base name = %q, want %q", got, want)
 	}
 	if got, want := BaseNameForDigest(distro.Kali, digestB), "kali-cloud-genericcloud-amd64-bbbbbbbbbbbb.vhdx"; got != want {
 		t.Errorf("kali base name = %q, want %q", got, want)
 	}
-	if got := BaseNameForDigest(distro.Ubuntu, "abc"); got != "resolute-server-cloudimg-amd64-abc.vhdx" {
+	if got := BaseNameForDigest(distro.Ubuntu, "abc"); got != "noble-server-cloudimg-amd64-abc.vhdx" {
 		t.Errorf("short digest name = %q", got)
 	}
 	if got, want := BasePathForDigest("/pool", distro.Kali, digestA), filepath.Join("/pool", "base", BaseNameForDigest(distro.Kali, digestA)); got != want {
@@ -111,7 +111,7 @@ func TestEnsureBaseImageReusesCurrentLocalBase(t *testing.T) {
 func TestEnsureBaseImageOfflineUsesNewestLocal(t *testing.T) {
 	diskRoot := t.TempDir()
 	oldBase := seedBase(t, diskRoot, BaseNameForDigest(distro.Ubuntu, digestA), digestA)
-	newBase := seedBase(t, diskRoot, "resolute-server-cloudimg-amd64-bbbbbbbbbbbb.vhdx", digestB)
+	newBase := seedBase(t, diskRoot, "noble-server-cloudimg-amd64-bbbbbbbbbbbb.vhdx", digestB)
 	oldT := time.Now().Add(-48 * time.Hour)
 	if err := os.Chtimes(oldBase, oldT, oldT); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestSweepBaseImagesKeepsParentedAndCurrent(t *testing.T) {
 
 	parented := seedBase(t, diskRoot, BaseNameForDigest(distro.Ubuntu, digestA), digestA)
 	current := seedBase(t, diskRoot, BaseNameForDigest(distro.Kali, digestB), digestB)
-	orphan := seedBase(t, diskRoot, "resolute-server-cloudimg-amd64-cccccccccccc.vhdx",
+	orphan := seedBase(t, diskRoot, "noble-server-cloudimg-amd64-cccccccccccc.vhdx",
 		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
 
 	b := &Builder{
@@ -310,7 +310,7 @@ func TestSweepBaseImagesRemovesDanglingSidecar(t *testing.T) {
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dangling := filepath.Join(baseDir, "resolute-server-cloudimg-amd64-deadbeefdead.sha256")
+	dangling := filepath.Join(baseDir, "noble-server-cloudimg-amd64-deadbeefdead.sha256")
 	if err := os.WriteFile(dangling, []byte(digestA+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

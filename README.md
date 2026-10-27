@@ -328,7 +328,7 @@ asb config show / pull / remove
 
 | `distro` | Guest | Base image |
 |---|---|---|
-| `ubuntu` | Ubuntu 26.04 LTS (Resolute Raccoon) | `resolute-server-cloudimg-amd64.img` |
+| `ubuntu` | Ubuntu 24.04 LTS (Noble Numbat) | `noble-server-cloudimg-amd64.img` |
 | `kali` | Kali Linux (current release) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
 
 Both are cloud-init images. The **gateway is not selectable**: it runs asb's own
@@ -346,7 +346,8 @@ on demand, so a Kali profile works without a separate build step.
 
 Distro differences live in `spec/artifacts/cloud-init/`: the
 `packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`,
-`toolchain.<distro>.yaml` and `write-files.distro.<distro>.yaml` fragments. Kali takes
+`toolchain.<distro>.yaml`, `write-files.distro.<distro>.yaml` and
+`bootcmd.distro.<distro>.yaml` fragments. Kali takes
 its Hyper-V daemon from Debian's `hyperv-daemons`, its vendor apt suites from Debian
 `bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no `kali`
 suite), and its own apt sources from `kali.download` — one host that serves both the
@@ -356,6 +357,17 @@ shared.
 
 A Kali build needs `kali.download` reachable from the build host (and, in a sandboxed
 build host, allow-listed). Ubuntu builds need only the usual toolchain set.
+
+Two more things the Kali guest needs and gets automatically: its cloud image ships no
+baked network config, so the seed ISO now carries a NoCloud `network-config` (DHCP on
+`eth0`, applied by cloud-init's network stage before `systemd-networkd` starts) — without
+it the guest boots with no address and the build's SSH wait times out — and its Hyper-V
+daemon comes from `hyperv-daemons` rather than Ubuntu's `linux-cloud-tools-*`.
+
+**Ubuntu 26.04 (resolute) is not the default yet.** Its Squid 7.7 aborts under this
+gateway config (SMP worker kids: "sslcrtd_program helpers are crashing too rapidly",
+then an xcalloc overflow), so the gateway never becomes ready. Porting the gateway to
+Squid 7 is its own change; `ubuntu` stays on the validated 24.04 LTS until then.
 
 ### Direct (non-HTTP) egress
 

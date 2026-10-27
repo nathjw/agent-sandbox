@@ -31,13 +31,13 @@ func TestParseSHA256Sums(t *testing.T) {
 // (its file name carries the release version).
 func TestDistroMatchSums(t *testing.T) {
 	sums := map[string]string{
-		"resolute-server-cloudimg-amd64.img":                    "aaaa",
+		"noble-server-cloudimg-amd64.img":                       "aaaa",
 		"kali-linux-2026.3-cloud-genericcloud-amd64.tar.xz":     "bbbb",
 		"kali-linux-2026.3-cloud-genericcloud-arm64.tar.xz":     "cccc",
 		"kali-linux-2026.3-cloud-genericcloud-amd64.tar.xz.tor": "dddd",
 	}
 	name, sum, ok := distro.Ubuntu.MatchSums(sums)
-	if !ok || name != "resolute-server-cloudimg-amd64.img" || sum != "aaaa" {
+	if !ok || name != "noble-server-cloudimg-amd64.img" || sum != "aaaa" {
 		t.Errorf("ubuntu match = %q %q %v", name, sum, ok)
 	}
 	name, sum, ok = distro.Kali.MatchSums(sums)

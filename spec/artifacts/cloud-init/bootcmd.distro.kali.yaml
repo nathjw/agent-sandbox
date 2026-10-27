@@ -1,0 +1,23 @@
+# Kali's cloud image ships NO baked network config: it relies on cloud-init's
+# network stage to render one, which is not deterministic across boots (a boot
+# where it did not run leaves systemd-networkd with no config, so the guest
+# never leases and the build's SSH wait times out). `bootcmd` runs in
+# cloud-init-local — BEFORE systemd-networkd starts — so writing the
+# management netplan here makes the FIRST boot deterministic. The file also
+# persists into the template disk, which is what seedless clones boot with.
+- |
+  set -eu
+  mkdir -p /etc/netplan
+  cat > /etc/netplan/01-asb-mgmt.yaml <<'NETPLAN'
+  network:
+    version: 2
+    ethernets:
+      mgmt:
+        match:
+          name: "eth0"
+        dhcp4: true
+        dhcp4-overrides:
+          use-dns: false
+        optional: true
+  NETPLAN
+  netplan generate

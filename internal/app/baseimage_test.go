@@ -53,7 +53,7 @@ func TestBaseImageAdvisory(t *testing.T) {
 	if got == "" {
 		t.Fatal("a stale base must produce an advisory")
 	}
-	for _, want := range []string{"newer Ubuntu 26.04 LTS base image", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "asb build", "asb delete sbx", "asb new sbx"} {
+	for _, want := range []string{"newer Ubuntu 24.04 LTS base image", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "asb build", "asb delete sbx", "asb new sbx"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("advisory missing %q:\n%s", want, got)
 		}

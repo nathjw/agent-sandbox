@@ -5,6 +5,11 @@
 # name, so the build's SSH wait (which dials the VM NAME) never resolves.
 # Ubuntu's image defaults to false, so this is a no-op there.
 preserve_hostname: false
+# Distro-scoped boot-time network config (runs in cloud-init-local, before
+# systemd-networkd): Kali has no baked netplan, so its fragment authors the
+# management config here; Ubuntu's is a no-op.
+bootcmd:
+  {{include:cloud-init/bootcmd.distro.{{ASB_DISTRO}}.yaml}}
 users:
   # ssh_authorized_keys is INJECTED at template-build time by the CLI (the host's CLI-managed
   # ed25519 public key) so the template build can SSH in for the cloud-init wait; clones
@@ -465,20 +470,11 @@ runcmd:
   - 'timedatectl set-ntp false || true'
 
   # claude-code via the official bootstrap script — as the agent user, so the binary lands under ~agent/.claude/.
-  # Download to a FILE with retries, then run it: a truncated transfer piped
-  # straight into bash surfaces as a syntax error inside the installer.
-  - |
-    set -eu
-    sudo -iu agent bash -lc '
-      set -o pipefail
-      for i in 1 2 3; do
-        if curl -fsSL -o /tmp/claude-install.sh https://claude.ai/install.sh; then break; fi
-        echo "claude installer download attempt $i failed; retrying in ${i}0s"; sleep ${i}0
-      done
-      test -s /tmp/claude-install.sh
-      bash /tmp/claude-install.sh
-      rm -f /tmp/claude-install.sh
-    '
+  # Single-line on purpose: a MULTI-LINE string inside `bash -lc '…'` arrives
+  # newline-collapsed under cloud-init's runcmd writer, which turns the loop
+  # into `set -o pipefail for i in …; do` and fails the whole build with a
+  # bogus syntax error.
+  - "sudo -iu agent bash -lc 'set -o pipefail; for i in 1 2 3; do if curl -fsSL -o /tmp/claude-install.sh https://claude.ai/install.sh; then break; fi; echo \"claude installer attempt $i failed\"; sleep ${i}0; done; test -s /tmp/claude-install.sh && bash /tmp/claude-install.sh; rm -f /tmp/claude-install.sh'"
 
   # dotnet global tools (csharpier, pwsh) — installed as the agent user so the shims land under
   # ~agent/.dotnet/tools (already on PATH via asb-env.sh). No pipeline here, so no pipefail wrapper.

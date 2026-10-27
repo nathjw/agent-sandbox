@@ -238,7 +238,11 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 	sizeBytes, memoryBytes, cpus := imageSizing(key)
 
 	// render
-	if err := WriteSeedISO(isoPath, liveName, rendered); err != nil {
+	d, derr := DistroForImageKey(key)
+	if derr != nil {
+		return derr
+	}
+	if err := WriteSeedISO(isoPath, liveName, rendered, SeedNetworkConfig(d.ID)); err != nil {
 		return fmt.Errorf("write seed ISO: %w", err)
 	}
 	// disk + machine + boot (one provider invocation; the backend owns VHDX

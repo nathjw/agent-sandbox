@@ -19,7 +19,8 @@
 # later `npm install -g pnpm` dies with "npm: not found".
 - |
   set -eu
-  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 900\n' > /etc/apt/preferences.d/nodesource
+  printf 'Package: nodejs\nPin: release n=nodistro\nPin-Priority: 900\n' > /etc/apt/preferences.d/nodesource
+  DEBIAN_FRONTEND=noninteractive apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
 
 # .NET SDK 10.0 — official dotnet-install.sh. The installer sends its own

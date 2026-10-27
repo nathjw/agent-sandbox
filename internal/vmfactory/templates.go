@@ -169,12 +169,39 @@ func ExpandTemplateFull(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, p
 // WriteSeedISO writes the cidata ISO: user-data + meta-data,
 // Rock Ridge names (plain 8.3 exposes user_dat — NoCloud cannot read it).
 // iso9660.File reads from host paths, so the payloads stage to temp files.
+// mgmtNetworkConfig is the seed's NoCloud network-config: DHCP on the
+// management NIC by NAME (clones have different MACs; the name is stable on
+// both backends — Hyper-V's hv_netvsc and libvirt's net.ifnames=0 both land
+// eth0). DNS stays off this NIC: the private NIC's resolver is the only one
+// allowed to answer (the mgmt network's DNS would bypass the gateway gate).
+const mgmtNetworkConfig = `network:
+  version: 2
+  ethernets:
+    mgmt:
+      match:
+        name: "eth0"
+      dhcp4: true
+      dhcp4-overrides:
+        use-dns: false
+      optional: true
+`
+
+// SeedNetworkConfig is the distro's NoCloud network-config ("" = none).
+// Ubuntu's cloud image renders its own netplan; Kali's ships none, so its
+// first boot needs this to come up on the management network at all.
+func SeedNetworkConfig(distroID string) string {
+	if distroID == distro.KaliID {
+		return mgmtNetworkConfig
+	}
+	return ""
+}
+
 // seedCaptureForTests observes the rendered seed body (tests only; nil in
 // production). The body is staged to a temp file and removed, so a caller that
 // wants to assert on it cannot read the ISO back.
 var seedCaptureForTests func(string)
 
-func WriteSeedISO(isoPath, liveName, userData string) error {
+func WriteSeedISO(isoPath, liveName, userData, networkConfig string) error {
 	if seedCaptureForTests != nil {
 		seedCaptureForTests(userData)
 	}
@@ -185,6 +212,7 @@ func WriteSeedISO(isoPath, liveName, userData string) error {
 	}
 	udPath := filepath.Join(dir, "user-data")
 	mdPath := filepath.Join(dir, "meta-data")
+	ncPath := filepath.Join(dir, "network-config")
 	if err := os.WriteFile(udPath, []byte(userData), 0o600); err != nil {
 		return err
 	}
@@ -196,6 +224,20 @@ func WriteSeedISO(isoPath, liveName, userData string) error {
 	files := []iso9660.File{
 		{Name: "user-data", Path: udPath},
 		{Name: "meta-data", Path: mdPath},
+	}
+	// NoCloud network-config is DISTRO-OPT-IN: it is applied by cloud-init's
+	// NETWORK stage (before systemd-networkd starts), the only point early
+	// enough for a guest whose image ships no baked network config. Kali's
+	// image is exactly that — a boot where cloud-init's own rendering did not
+	// happen leaves networkd with nothing, so the guest never leases and the
+	// template build's SSH wait times out. Ubuntu's image configures itself
+	// and needs no seed-side override.
+	if networkConfig != "" {
+		if err := os.WriteFile(ncPath, []byte(networkConfig), 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(ncPath)
+		files = append(files, iso9660.File{Name: "network-config", Path: ncPath})
 	}
 	f, err := os.Create(isoPath)
 	if err != nil {

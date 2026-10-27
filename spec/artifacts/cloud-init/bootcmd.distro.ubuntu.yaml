@@ -1,0 +1,3 @@
+# Ubuntu's cloud image renders its own netplan from cloud-init's network stage
+# (and the template's write_files replaces it for clones) — nothing to do here.
+- true
