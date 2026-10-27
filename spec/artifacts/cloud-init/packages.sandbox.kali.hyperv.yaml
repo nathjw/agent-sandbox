@@ -6,3 +6,11 @@
 # /usr/sbin/hv_kvp_daemon dispatcher the Hyper-V backend's IP discovery dials
 # through. Ubuntu's linux-cloud-tools-* packages do not exist here.
 - hyperv-daemons
+
+# The Kali toolkit: the genericcloud image ships NO tools (Kali's minimal
+# cloud build). `kali-linux-headless` is every Kali tool that works without a
+# GUI — metasploit, nmap, sqlmap, impacket, responder, hydra, john, hashcat,
+# burp-free alternatives, the lot. Baked into the template so every sandbox
+# starts ready; `kali-linux-large`/`-everything` add GUI apps and roughly
+# triple the installed size.
+- kali-linux-headless

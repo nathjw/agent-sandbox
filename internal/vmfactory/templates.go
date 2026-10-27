@@ -157,8 +157,16 @@ func ExpandTemplateFull(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, p
 		return "", "", fmt.Errorf("load template %s: %w", templateFile, err)
 	}
 	withProvider := artifacts.SubstituteProvider(string(raw), providerID)
-	body := resolveBuildProxyCleanup(resolveBuildProxyRuncmd(resolveBuildProxyCA(resolveBuildProxy(expandNestedToken(artifacts.SubstituteDistro(withProvider, distroID), nested), buildProxy), buildProxyCA), buildProxy, buildProxyCA), buildProxy)
-	rendered, err = artifacts.Render(body, hostPubkey, artifactsFS)
+	withDistro := artifacts.SubstituteDistro(withProvider, distroID)
+	body := resolveBuildProxyCleanup(resolveBuildProxyRuncmd(resolveBuildProxyCA(resolveBuildProxy(expandNestedToken(withDistro, nested), buildProxy), buildProxyCA), buildProxy, buildProxyCA), buildProxy)
+	// Distro-VALUE tokens (apt suite / vendor repo flavour) live inside the
+	// included toolchain fragment, so they resolve AFTER include expansion: the
+	// shared body serves every distro and a distro bump cannot leave a stale
+	// codename behind (it did: ubuntu pinned `resolute` after the revert to
+	// noble).
+	rendered, err = artifacts.RenderWithValues(body, hostPubkey, artifactsFS, func(expanded string) (string, error) {
+		return artifacts.SubstituteDistroValues(expanded, distroID)
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("render %s: %w", templateFile, err)
 	}

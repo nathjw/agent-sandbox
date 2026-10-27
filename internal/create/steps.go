@@ -140,13 +140,7 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	c.SetGatewayMAC(privMAC)
 	// push privnet config (no route/DNS): netplan normally, a networkd unit
 	// on a distro whose boot-time netplan generator produces nothing
-	body, path := "", "/etc/netplan/01-private-nic.yaml"
-	if c.networkdGuest() {
-		body, path = "", "/etc/systemd/network/30-asb-privnet.network"
-		body, err = network.PrivnetNetworkd(privMAC, c.GatewayIP, "", false)
-	} else {
-		body, err = c.PrivnetNetplanGateway()
-	}
+	body, path, err := c.privnetConfig(func(string) (string, error) { return c.PrivnetNetplanGateway() }, privMAC, c.GatewayIP, "", false)
 	if err != nil {
 		return fmt.Errorf("gateway privnet config: %w", err)
 	}
@@ -161,13 +155,7 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	// push egress netplan (static shape). ONE detached apply covers both
 	// pushed files (the apply fires after the egress push; two back-to-
 	// back applies race the udev renames) + route-settle poll.
-	egBody, egPath := "", "/etc/netplan/10-egress-nic.yaml"
-	if c.networkdGuest() {
-		egPath = "/etc/systemd/network/30-asb-egress.network"
-		egBody, err = network.EgressNetworkd(mac, c.Octet)
-	} else {
-		egBody, err = c.EgressNetplan(mac)
-	}
+	egBody, egPath, err := c.egressConfig(c.EgressNetplan, mac)
 	if err != nil {
 		return fmt.Errorf("gateway egress config: %w", err)
 	}
@@ -429,13 +417,7 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	if err != nil || mac == "" {
 		return fmt.Errorf("sandbox privnet MAC lookup failed: %v", err)
 	}
-	sbBody, sbPath := "", "/etc/netplan/01-private-nic.yaml"
-	if c.networkdGuest() {
-		sbPath = "/etc/systemd/network/30-asb-privnet.network"
-		sbBody, err = network.PrivnetNetworkd(mac, c.SandboxIP, c.GatewayIP, true)
-	} else {
-		sbBody, err = c.PrivnetNetplanSandbox(mac)
-	}
+	sbBody, sbPath, err := c.privnetConfig(c.PrivnetNetplanSandbox, mac, c.SandboxIP, c.GatewayIP, true)
 	if err != nil {
 		return fmt.Errorf("sandbox privnet config: %w", err)
 	}

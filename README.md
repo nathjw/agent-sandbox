@@ -329,7 +329,7 @@ asb config show / pull / remove
 | `distro` | Guest | Base image |
 |---|---|---|
 | `ubuntu` | Ubuntu 24.04 LTS (Noble Numbat) | `noble-server-cloudimg-amd64.img` |
-| `kali` | Kali Linux (current release) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
+| `kali` | Kali Linux 2026.3 (`current/`) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
 
 Both are cloud-init images. The **gateway is not selectable**: it runs asb's own
 Squid/dnsmasq stack and always uses Ubuntu.
@@ -345,9 +345,11 @@ just that one plus the shared gateway template. `asb new` builds the profile's d
 on demand, so a Kali profile works without a separate build step.
 
 Distro differences live in `spec/artifacts/cloud-init/`: the
-`packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`,
-`toolchain.<distro>.yaml`, `write-files.distro.<distro>.yaml` and
-`bootcmd.distro.<distro>.yaml` fragments. Kali takes
+`packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`
+and `write-files.distro.<distro>.yaml` fragments. The toolchain is ONE shared
+`toolchain.yaml`; the few values that differ per distro (vendor apt suite, repo
+flavour) are `{{ASB_APT_SUITE}}` / `{{ASB_VENDOR_OS}}` tokens rendered from the
+distro definition, so a distro bump cannot leave a stale codename behind. Kali takes
 its Hyper-V daemon from Debian's `hyperv-daemons`, its vendor apt suites from Debian
 `bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no `kali`
 suite), and its own apt sources from `kali.download` — one host that serves both the
@@ -359,10 +361,19 @@ A Kali build needs `kali.download` reachable from the build host (and, in a sand
 build host, allow-listed). Ubuntu builds need only the usual toolchain set.
 
 Two more things the Kali guest needs and gets automatically: its cloud image ships no
-baked network config, so the seed ISO now carries a NoCloud `network-config` (DHCP on
-`eth0`, applied by cloud-init's network stage before `systemd-networkd` starts) — without
-it the guest boots with no address and the build's SSH wait times out — and its Hyper-V
-daemon comes from `hyperv-daemons` rather than Ubuntu's `linux-cloud-tools-*`.
+baked network config, so the seed ISO carries a NoCloud `network-config` (DHCP on
+`eth0`, applied by cloud-init's network stage before `systemd-networkd` starts), and —
+because Kali's boot-time netplan generator produces nothing on a seedless clone — the
+management NIC and the pipeline-pushed private/egress NICs are **systemd-networkd
+units**, not netplan. Its Hyper-V daemon comes from `hyperv-daemons` rather than
+Ubuntu's `linux-cloud-tools-*`.
+
+The `genericcloud` image is Kali's **minimal** cloud build: it ships no pentest tooling.
+The Kali template installs `kali-linux-headless` — every Kali tool that works without a
+GUI (metasploit, nmap, sqlmap, impacket, responder, hydra, john, hashcat, …) — so every
+Kali sandbox starts with the full toolkit. That roughly triples the template's installed
+size and adds ~10 minutes to the build; `kali-linux-large` / `kali-linux-everything`
+add GUI apps on top and can be swapped in the Kali packages fragment.
 
 **Ubuntu 26.04 (resolute) is not the default yet.** Its Squid 7.7 aborts under this
 gateway config (SMP worker kids: "sslcrtd_program helpers are crashing too rapidly",

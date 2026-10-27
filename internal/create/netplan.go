@@ -49,3 +49,25 @@ func unitMode(path string) string {
 	}
 	return "0600"
 }
+
+// privnetConfig renders the private NIC's config body + guest path for this
+// distro: netplan normally, a systemd-networkd unit on a distro whose boot-time
+// netplan generator produces nothing (see networkdGuest).
+func (c *Context) privnetConfig(netplan func(string) (string, error), mac, ip, gatewayIP string, isSandbox bool) (body, path string, err error) {
+	if c.networkdGuest() {
+		body, err = network.PrivnetNetworkd(mac, ip, gatewayIP, isSandbox)
+		return body, "/etc/systemd/network/30-asb-privnet.network", err
+	}
+	body, err = netplan(mac)
+	return body, "/etc/netplan/01-private-nic.yaml", err
+}
+
+// egressConfig is privnetConfig's counterpart for the gateway's egress NIC.
+func (c *Context) egressConfig(netplan func(string) (string, error), mac string) (body, path string, err error) {
+	if c.networkdGuest() {
+		body, err = network.EgressNetworkd(mac, c.Octet)
+		return body, "/etc/systemd/network/30-asb-egress.network", err
+	}
+	body, err = netplan(mac)
+	return body, "/etc/netplan/10-egress-nic.yaml", err
+}

@@ -421,7 +421,7 @@ runcmd:
   # it dormant here.
   - 'systemctl daemon-reload'
   - 'systemctl enable asb-diag-capture.timer'
-  {{include:cloud-init/toolchain.{{ASB_DISTRO}}.yaml}}
+  {{include:cloud-init/toolchain.yaml}}
 
   # Nested-sandbox userspace: the libvirt/kvm group membership `asb` requires
   # on a Linux host (install.sh adds the same pair). The packages come from

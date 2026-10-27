@@ -35,6 +35,14 @@ type Distro struct {
 	// Archive is "" when the download IS the disk image, or the archive format
 	// that wraps it ("tar.xz", holding exactly one disk image).
 	Archive string
+	// AptSuite is the codename the vendor apt repositories are pinned to
+	// (HashiCorp, Docker): the distro's own codename for Ubuntu, and Debian
+	// bookworm for Kali (Kali rolling tracks Debian testing, and neither
+	// vendor publishes a `kali` suite).
+	AptSuite string
+	// VendorOS is the vendor repository FLAVOUR ("ubuntu" or "debian") — the
+	// path segment Docker's repo uses.
+	VendorOS string
 	// MinDiskBytes is the smallest disk a sandbox of this distro can be built
 	// or cloned onto. Clones are differencing disks and cannot be smaller than
 	// their parent, and the template is a differencing disk of the base image.
@@ -91,9 +99,19 @@ var (
 		ImageBaseURL: "https://cloud-images.ubuntu.com/noble/current/",
 		SumsEntry:    "noble-server-cloudimg-amd64.img",
 		Stem:         "noble-server-cloudimg-amd64",
+		AptSuite:     "noble",
+		VendorOS:     "ubuntu",
 	}
 	// Kali tracks the publisher's `current/` directory: the release version is
-	// part of the file name, so the suffix selector picks whatever it holds.
+	// part of the file name, so the suffix selector picks whatever it holds
+	// (2026.3 at the time of writing).
+	//
+	// The `genericcloud` image is Kali's MINIMAL cloud build — it ships no
+	// pentest tooling at all (the guest prints a banner saying so). The
+	// metapackage in the distro's packages fragment is what makes a Kali
+	// sandbox useful: `kali-linux-headless` is every Kali tool that does not
+	// need a GUI. `kali-linux-large` / `kali-linux-everything` add GUI apps
+	// and roughly triple the size.
 	Kali = Distro{
 		ID:              KaliID,
 		Name:            "Kali Linux (current)",
@@ -101,6 +119,8 @@ var (
 		SumsEntrySuffix: "-cloud-genericcloud-amd64.tar.xz",
 		Stem:            "kali-cloud-genericcloud-amd64",
 		Archive:         "tar.xz",
+		AptSuite:        "bookworm",
+		VendorOS:        "debian",
 		MinDiskBytes:    30 << 30,
 	}
 )

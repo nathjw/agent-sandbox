@@ -1,7 +1,4 @@
-# Kali Linux toolchain. The vendor repositories that publish per-distro
-# suites are pinned to Debian bookworm (Kali rolling tracks Debian testing;
-# neither Docker nor HashiCorp publishes a `kali` suite). Everything else is
-# the distro-agnostic vendor binary install (dotnet, go, rust, uv, pnpm, gh).
+# Ensure the modern apt keyring dir exists before any vendor snippet writes into it.
 - 'install -m 0755 -d /etc/apt/keyrings'
 
 # NodeSource (Node.js 22) — vendor-official one-liner.
@@ -150,7 +147,7 @@
 
 # HashiCorp APT (Terraform) — vendor-documented snippet.
 - "bash -c 'set -o pipefail; curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg'"
-- 'echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com bookworm main" > /etc/apt/sources.list.d/hashicorp.list'
+- 'echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com {{ASB_APT_SUITE}} main" > /etc/apt/sources.list.d/hashicorp.list'
 
 # GitHub CLI (gh) — vendor-documented snippet.
 - "bash -c 'set -o pipefail; curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg'"
@@ -160,9 +157,9 @@
 # Docker CE — vendor-documented snippet (docs.docker.com).
 # `curl -fsSL ... -o file` writes the GPG bytes straight to a file — no pipeline, so
 # no `set -o pipefail` and no bash wrapper required; dash handles it fine.
-- 'curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc'
+- 'curl -fsSL https://download.docker.com/linux/{{ASB_VENDOR_OS}}/gpg -o /etc/apt/keyrings/docker.asc'
 - 'chmod a+r /etc/apt/keyrings/docker.asc'
-- 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list'
+- 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/{{ASB_VENDOR_OS}} {{ASB_APT_SUITE}} stable" > /etc/apt/sources.list.d/docker.list'
 
 # Single coalesced apt-get update + install for the three new repos.
 - 'DEBIAN_FRONTEND=noninteractive apt-get update'
