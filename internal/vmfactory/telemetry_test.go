@@ -40,8 +40,9 @@ func TestDotnetTelemetrySuppressedAtEveryLayer(t *testing.T) {
 			"DOTNET_NOLOGO DEFAULT=1",
 			"POWERSHELL_TELEMETRY_OPTOUT DEFAULT=1",
 			"DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE DEFAULT=1",
-			// the installer's own entry, on the install command line
-			"DOTNET_CLI_TELEMETRY_OPTOUT=1 bash -s --",
+			// the installer's own entry, on the install command line (the
+			// script is downloaded to a file first, then run with the opt-out)
+			"DOTNET_CLI_TELEMETRY_OPTOUT=1 bash /tmp/dotnet-install.sh",
 		} {
 			if !strings.Contains(rendered, want) {
 				t.Errorf("%s render missing %q", provider, want)

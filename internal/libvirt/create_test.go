@@ -119,7 +119,16 @@ func TestBuildDomainXML(t *testing.T) {
 		t.Errorf("name = %q, want %q", dom.Name, spec.Name)
 	}
 	if dom.Memory == nil || dom.Memory.Value != uint(spec.MemoryBytes) || dom.Memory.Unit != "b" {
-		t.Errorf("fixed memory wrong: %+v (want %d bytes)", dom.Memory, spec.MemoryBytes)
+		t.Errorf("memory wrong: %+v (want %d bytes)", dom.Memory, spec.MemoryBytes)
+	}
+	// The balloon pair: currentMemory pins what the guest boots with, and the
+	// virtio balloon is the only mechanism this backend can change memory with
+	// after boot (setmem/setmaxmem).
+	if dom.CurrentMemory == nil || dom.CurrentMemory.Value != uint(spec.MemoryBytes) || dom.CurrentMemory.Unit != "b" {
+		t.Errorf("currentMemory wrong: %+v (want %d bytes)", dom.CurrentMemory, spec.MemoryBytes)
+	}
+	if dom.Devices == nil || dom.Devices.MemBalloon == nil || dom.Devices.MemBalloon.Model != "virtio" {
+		t.Errorf("no virtio memballoon element (setmem/setmaxmem need it)")
 	}
 	if dom.VCPU == nil || dom.VCPU.Value != uint(spec.CPUs) {
 		t.Errorf("vcpus wrong: %+v (want %d)", dom.VCPU, spec.CPUs)

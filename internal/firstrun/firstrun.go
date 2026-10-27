@@ -146,8 +146,10 @@ func SeededPortsJSON() string {
 	return sb.String()
 }
 
-// SeededProfileJSON is the seeded default profile.json.
-const SeededProfileJSON = "{ \"injectGitCredentials\": true }\n"
+// SeededProfileJSON is the seeded default profile.json. The distro is
+// explicit: a profile must name its sandbox guest, there is no implicit
+// default (edit it to \"kali\" for a Kali sandbox).
+const SeededProfileJSON = "{ \"distro\": \"ubuntu\", \"injectGitCredentials\": true }\n"
 
 // Ensure performs the first-run contract: create the skeleton;
 // seed profiles/default, the agents/ seed set, and the harnesses/ seed set

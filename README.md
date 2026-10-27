@@ -116,7 +116,7 @@ git clone <repo> && cd asb
 
 ```bash
 git clone <repo> && cd asb
-./install.sh         # apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
+./install.sh         # missing apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
 ```
 
 Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
@@ -126,13 +126,16 @@ no download path and no version option — the binary reports
 or untracked changes. Go must satisfy the version in `go.mod` whenever a build runs; an
 up-to-date `bin/asb` is installed as-is. On Linux you can run the installer directly
 (privileged steps use `sudo`) or with `sudo`; both provision your regular account.
+`build.sh` never needs `sudo`; a fully provisioned host (with the kvm/libvirt groups
+active) re-runs `install.sh` without a sudo prompt — package, group, pool, virsh and
+AppArmor steps are skipped when already in place.
 
-`install.sh` is idempotent (safe to re-run). It apt-installs `qemu-system-x86
-libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds your user to the
-`kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates + defines + starts +
-autostarts the `/var/lib/libvirt/asb` dir pool (base/, sandboxes/.templates/,
-workspaces/), teaches the virt-aa-helper AppArmor profile the pool paths, and installs
-the binary to `~/.local/bin/asb`. It also warns when no global git identity is set —
+`install.sh` is idempotent (safe to re-run). It installs only the missing packages from
+`qemu-system-x86 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds
+your user to the `kvm` and `libvirt` groups, verifies `/dev/kvm` access, creates +
+defines + starts + autostarts the `/var/lib/libvirt/asb` dir pool (base/,
+sandboxes/.templates/, workspaces/), teaches the virt-aa-helper AppArmor profile the
+pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no global git identity is set —
 `asb new`/`asb sync` derive the sandbox's git identity from it.
 
 **Re-login after the first run**: new group memberships (and a just-created
@@ -140,18 +143,33 @@ the binary to `~/.local/bin/asb`. It also warns when no global git identity is s
 applies. Verify with `asb version`.
 
 > **Sizing note:** the default profile sizes the pair at 16 GiB (sandbox) +
-> 4 GiB (gateway). On hosts with ~20 GB RAM or less, pass an explicit
-> `--memory 2G` to `asb new` (the template build itself always fits).
+> 2 GiB (gateway).
+>
+> **Memory is dynamic (Hyper-V).** A VM boots with its requested amount, the
+> host reclaims idle guest memory down to that same minimum, and a busy guest
+> bursts to **double** it. That is what lets a host run many sandboxes at once:
+> the request is a floor-plus-ceiling, not a fixed reservation. `asb resize
+> --memory 4G` re-shapes it on a stopped VM. Nested sandboxes (`--nested`) are
+> the one exception — Hyper-V rejects dynamic memory with exposed
+> virtualization extensions, so they keep fixed memory.
+>
+> **libvirt/KVM has no automatic overcommit.** The domain is defined with the
+> requested memory as both maximum and balloon target, so `asb resize --memory`
+> moves it (setmaxmem + setmem) without a recreate, but the guest's memory is
+> committed at boot: requesting more than the host has fails at start with
+> `cannot set up guest memory`. Budget the sum of running sandboxes' memory
+> against host RAM on Linux, and use `--memory` per sandbox to fit more.
 
 ## Quick start
 
 ```powershell
 asb new                       # sandbox "myslice" (cwd basename) — requires a profile + agent:
 asb new --profile default --agent claude
-asb build                     # one-time: base image + VM templates (idempotent)
+asb build                     # base image (upstream-checked) + VM templates (idempotent)
 asb secret add global claude  # store ANTHROPIC_AUTH_TOKEN for every sandbox (DPAPI/age)
 asb secret add gh             # GITHUB_PAT for THIS sandbox (overrides the global gh)
-asb run                       # boot the VM pair + launch Claude Code in the workspace
+asb run                       # boot the VM pair + Claude Code in tmux tabs (agent + shell)
+asb run --no-tabs             # plain agent only, no tmux tabs
 asb run --agent codex         # one-off: a different agent for this run
 asb sync push                 # push host repo state into the VM (git bundles)
 #   …agent works in the VM…  asb sync pull
@@ -165,6 +183,68 @@ per-project: `cd myrepo; asb new --profile default --agent claude; asb run`.
 
 Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 `ASB_DEBUG=1`) for verbose timing.
+
+### Agent + shell in one terminal
+
+`asb run` attaches a tmux session inside the sandbox: the first window is the
+agent, the second is a login shell in the same workspace. Every plain run in a
+sandbox attaches to the SAME session; `asb run --tmux <id>` attaches an extra
+one (`asb-<workspace>-<id>`) so you can keep several independent agent+shell
+pairs going. Switch by clicking
+the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0` /
+`Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,
+and the next `asb run` reattaches. `asb run --no-tabs` launches the agent
+alone; piped/non-TTY runs do the same automatically.
+
+Exiting the agent — Ctrl-C or the agent's own quit — closes the whole session
+and returns `asb run` to the host, so there is no second "exit" in the shell
+tab. From either tab, `Ctrl-b X` asks before exiting the session. Exiting only
+the shell tab leaves the agent running (the next run recreates the shell tab).
+
+The status bar is dark grey (`#2B2B2B`) with a near-black badge carrying
+🤖 `Agent Sandbox` and a lighter-grey active tab; the right side shows
+`C-b n next | C-b d detach | C-b X exit`. Mouse support is enabled for the tab
+bar, so clicking the window names still works. tmux is told the terminal does
+24-bit colour, so themed agents render truecolor rather than a washed-out
+256-colour approximation. If the prefix does nothing, the key is being eaten before the guest
+tmux: from inside a host tmux session press `Ctrl-b` twice before the command,
+and in a terminal that binds `Ctrl-b` (VS Code toggles the sidebar) click the
+tabs or rebind the terminal shortcut.
+
+It is ordinary tmux in the guest, so it behaves the same from Windows Terminal
+and Linux terminals. The sandbox template bakes tmux; a sandbox created before
+that can install it once with
+`asb exec <id> -- sudo apt-get install -y tmux` — otherwise the default tabs
+launch warns and falls back to the plain single-agent launch.
+
+### Base image updates
+
+Ubuntu publishes a fresh Noble cloud image every few weeks at the same
+`cloud-images.ubuntu.com/noble/current/` path. `asb build` checks the published
+`SHA256SUMS` on **every** run: when the digest differs from every base already on
+disk, the new image is downloaded, verified and converted beside the old ones,
+and the templates are rebuilt onto it (the base digest is part of the
+build-if-changed gate, so no `--force` is needed).
+
+Base disks are content-addressed (`base/noble-server-cloudimg-amd64-<sha12>.vhdx`,
+with a `.sha256` provenance sidecar), so acquiring a new one **never touches the
+file an existing template parents** — running sandboxes keep working on the base
+they were built from. A base is deleted only when no template points at it any
+more, which happens on the first `asb build` or `asb delete` after the last
+sandbox on that lineage is gone.
+
+`asb run` checks upstream at most once a day (a ~1 KB request, 5 s budget) and,
+when the templates are behind the published image, warns:
+
+```
+! a newer Ubuntu base image is available (upstream 1a2b3c4d5e6f, templates
+  built from 9f8e7d6c5b4a) — run 'asb build' to fetch it, then recreate the
+  sandbox ('asb delete sbx' + 'asb new sbx') to run on it
+```
+
+`asb start` prints the same advisory from the cached observation without any
+network access. An offline build falls back to the newest local base instead of
+failing.
 
 ## Guest diagnostics
 
@@ -189,13 +269,13 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 
 | Command | What it does |
 |---|---|
-| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own) |
-| `asb build [--force] [--images k,k] [--nested]` | Build base image + templates (idempotent; content-hash gated). `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
+| `asb new --profile P --agent A` | Create a sandbox: VM pair + gateway + default workspace (`--name`, sizing overrides, `--diag-capture=false` to disable guest diagnostics, `--nested` to let the sandbox host sandboxes of its own). The guest distro comes from the profile |
+| `asb build [--force] [--images k,k] [--distro d] [--nested]` | Check upstream for newer base images, acquire them when published, and build templates (idempotent; content-hash + base-image gated). `--distro` limits the sandbox template to one guest (default: every supported distro) plus the shared gateway; `--images` addresses build-info keys directly. Old base images are reclaimed once no template parents them. `--nested` bakes the KVM/libvirt toolchain into the sandbox template; `asb new --nested` rebuilds automatically when it is missing |
 | `asb list [--json]` | List sandboxes (works without Hyper-V) |
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
 | `asb show [--json]` | The sandbox's full record in one view, grouped into identity / network (+ a VM table) / storage / security / workspaces / gateway-services sections on a color tty (flat key/value on a pipe). Covers identity (status, timestamps, profile, agent, nested), the private network (subnet, switch, egress IP), both VMs (name, IP, live state), sizing + workspace disk, CA fingerprint, effective secret names, workspaces / host services / harnesses. Static and gate-free — unlike `status`, it needs no VM runtime (VM states render as Unknown), and a spinner covers the VM snapshot on a tty |
-| `asb run [-w ws] [--agent A] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; args after `--` pass through verbatim |
+| `asb run [-w ws] [--agent A] [--no-tabs] [--tmux [id]] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; tabs are the default (agent + workspace shell in tmux, reattaches to a live session), `--no-tabs` launches the agent alone; `--tmux <id>` attaches an EXTRA tmux session for the same workspace (plain runs share one), so several agent+shell pairs can run side by side; args after `--` pass through verbatim |
 | `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |
 | `asb code` | Open the workspace in VS Code Remote-SSH |
@@ -232,11 +312,12 @@ service port). Everything lands under `/data`, so sessions survive
 
 Two independent, user-owned concepts — neither has defaults beyond the first-install seeds:
 
-- **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway**: the egress allowlist
-  (`networkAllow` groups, port-scoped), gateway-path host services, and the direct
-  (non-proxy) egress set (`directAllow`). The seeded
-  `default` profile allows a broad toolchain set (Anthropic, GitHub, npm, PyPI, apt, NuGet,
-  Docker registries, VS Code update channels, …) and no direct egress.
+- **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway** and pick the **sandbox
+  guest**: the egress allowlist (`networkAllow` groups, port-scoped), gateway-path host
+  services, the direct (non-proxy) egress set (`directAllow`), and `distro` (REQUIRED —
+  see below). The seeded `default` profile allows a broad toolchain set (Anthropic,
+  GitHub, npm, PyPI, apt, NuGet, Docker registries, VS Code update channels, …), no
+  direct egress, and `"distro": "ubuntu"`.
 - **Agents** (`~/.asb/agents/<name>/`) shape the **workspace**: an `agent.json` manifest
   (`install` / `run` / `health` commands with `{agentHome}`, `{workspace}`, `{args}`
   tokens) plus a `config/` directory seeded into the workspace's agent home. First run
@@ -253,6 +334,68 @@ and `harnesses/` folders at its root — every command then re-checks it (cheap
 asb config set owner/repo     # GitHub shorthand; full URLs + local paths work
 asb config show / pull / remove
 ```
+
+### Sandbox distributions
+
+`profile.json` must name the sandbox guest's distro — there is no implicit default:
+
+```json
+{ "distro": "ubuntu", "injectGitCredentials": true }
+```
+
+| `distro` | Guest | Base image |
+|---|---|---|
+| `ubuntu` | Ubuntu 24.04 LTS (Noble Numbat) | `noble-server-cloudimg-amd64.img` |
+| `kali` | Kali Linux 2026.3 (`current/`) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
+
+Both are cloud-init images. The **gateway is not selectable**: it runs asb's own
+Squid/dnsmasq stack and always uses Ubuntu.
+
+The distro is recorded on the sandbox at create time, so **editing a profile never
+changes a running sandbox** — it shapes the next `asb new` (or a `delete` + `new`
+recreate). Each distro gets its own base image and its own sandbox template
+(`sandbox` for Ubuntu, `sandbox-<distro>` in build-info), and templates for the other
+distro are left alone.
+
+`asb build` builds every supported distro by default; `asb build --distro kali` builds
+just that one plus the shared gateway template. `asb new` builds the profile's distro
+on demand, so a Kali profile works without a separate build step.
+
+Distro differences live in `spec/artifacts/cloud-init/`: the
+`packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`
+and `write-files.distro.<distro>.yaml` fragments. The toolchain is ONE shared
+`toolchain.yaml`; the few values that differ per distro (vendor apt suite, repo
+flavour) are `{{ASB_APT_SUITE}}` / `{{ASB_VENDOR_OS}}` tokens rendered from the
+distro definition, so a distro bump cannot leave a stale codename behind. Kali takes
+its Hyper-V daemon from Debian's `hyperv-daemons`, its vendor apt suites from Debian
+`bookworm` (Kali rolling tracks Debian testing; Docker and HashiCorp publish no `kali`
+suite), and its own apt sources from `kali.download` — one host that serves both the
+cloud image and the `kali-rolling` repository, instead of the `http.kali.org` mirror
+redirector. Everything else — netplan, the egress guard, diagnostics, agent homes — is
+shared.
+
+A Kali build needs `kali.download` reachable from the build host (and, in a sandboxed
+build host, allow-listed). Ubuntu builds need only the usual toolchain set.
+
+Two more things the Kali guest needs and gets automatically: its cloud image ships no
+baked network config, so the seed ISO carries a NoCloud `network-config` (DHCP on
+`eth0`, applied by cloud-init's network stage before `systemd-networkd` starts), and —
+because Kali's boot-time netplan generator produces nothing on a seedless clone — the
+management NIC and the pipeline-pushed private/egress NICs are **systemd-networkd
+units**, not netplan. Its Hyper-V daemon comes from `hyperv-daemons` rather than
+Ubuntu's `linux-cloud-tools-*`.
+
+The `genericcloud` image is Kali's **minimal** cloud build: it ships no pentest tooling.
+The Kali template installs `kali-linux-headless` — every Kali tool that works without a
+GUI (metasploit, nmap, sqlmap, impacket, responder, hydra, john, hashcat, …) — so every
+Kali sandbox starts with the full toolkit. That roughly triples the template's installed
+size and adds ~10 minutes to the build; `kali-linux-large` / `kali-linux-everything`
+add GUI apps on top and can be swapped in the Kali packages fragment.
+
+**Ubuntu 26.04 (resolute) is not the default yet.** Its Squid 7.7 aborts under this
+gateway config (SMP worker kids: "sslcrtd_program helpers are crashing too rapidly",
+then an xcalloc overflow), so the gateway never becomes ready. Porting the gateway to
+Squid 7 is its own change; `ubuntu` stays on the validated 24.04 LTS until then.
 
 ### Direct (non-HTTP) egress
 

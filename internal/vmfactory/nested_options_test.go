@@ -10,6 +10,7 @@ import (
 	"time"
 
 	asb "asb"
+	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -45,15 +46,25 @@ func TestBuildHonoursBuilderNestedWithEmptyOptions(t *testing.T) {
 			t.Cleanup(func() { seedCaptureForTests = nil })
 
 			diskRoot := t.TempDir()
-			// Pre-seed a base image so EnsureBaseImage short-circuits (it
-			// no-ops when the file exists) — the build then reaches the render.
-			basePath, _ := BaseImagePaths(diskRoot)
+			// Pre-seed a base image whose sidecar matches the stubbed upstream
+			// digest, so EnsureBaseImage finds it current and never downloads
+			// (the build then reaches the render). The probe is stubbed: a test
+			// must not touch the image server.
+			const stubDigest = "1111111111111111111111111111111111111111111111111111111111111111"
+			basePath := BasePathForDigest(diskRoot, distro.Ubuntu, stubDigest)
 			if err := os.MkdirAll(filepath.Dir(basePath), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(basePath, []byte("stub"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(basePath+".sha256", []byte(stubDigest+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			restoreProbe := SetRemoteBaseProbeForTests(func(context.Context, distro.Distro) (string, string, error) {
+				return stubDigest, "resolute-server-cloudimg-amd64.img", nil
+			})
+			t.Cleanup(restoreProbe)
 			b := &Builder{
 				Hyperv:      rec,
 				SSHKey:      recordingGuestDeps{},

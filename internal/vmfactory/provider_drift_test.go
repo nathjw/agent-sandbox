@@ -142,8 +142,8 @@ func stripIncludedArtifact(t *testing.T, root fs.FS, tpl, rendered, path string)
 func TestExpandTemplatePinnedHyperVHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "31129003c29624aa90287a04edb0c7c0b77b6dc03def22fb30ec373b60197f49",
-		state.ImageKeyGateway: "31338410019c44b64e7c5396a88ed224781ff317e743dca9ae544d6f7cf9e9c0",
+		state.ImageKeySandbox: "3ea5460afb9650796068123ef83f6ccebb44270936aa7c1cac37b939b1cb9722",
+		state.ImageKeyGateway: "caf9a67b22a413860dddbbb242ccbde7177add11485235410eebb33572e248b9",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "hyperv")
 		if err != nil {
@@ -178,8 +178,8 @@ func TestExpandTemplateUnresolvedProviderIsLoud(t *testing.T) {
 func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 	root := asb.ArtifactFS()
 	for key, want := range map[string]string{
-		state.ImageKeySandbox: "1ef94a31b68a066825ffd57bb24af1928aef40ddc7c032d3e71891f02a7bcca8",
-		state.ImageKeyGateway: "e99fc14eb86a892839d5b991c360560965820efbb14fff927dbaed4f8353adf0",
+		state.ImageKeySandbox: "9c6dd360e9c35f468d8fc8bfa8a6a0f1ead92107906a2946cb713b651e9292a9",
+		state.ImageKeyGateway: "8d12e4e9f996a0e499d8b4511a088ff5c497a6703951f288b62549bb5c77d767",
 	} {
 		_, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "libvirt")
 		if err != nil {
@@ -188,6 +188,54 @@ func TestExpandTemplatePinnedLibvirtHashes(t *testing.T) {
 		if hash != want {
 			t.Errorf("%s libvirt content hash drifted:\n got %s\nwant %s\n(this is the byte-identity pin - if the libvirt render changed deliberately, re-derive with the fixed proof pubkey and update)", key, hash, want)
 		}
+	}
+}
+
+// The tabs launch attaches tmux inside the guest, so the sandbox template
+// must install it: a sandbox has no package path at launch time (and the
+// first tabs run must not depend on the gateway/apt path).
+func TestSandboxTemplateBakesTmux(t *testing.T) {
+	raw, err := fs.ReadFile(asb.ArtifactFS(), "sandbox-template.user-data.yaml.template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\n  - tmux\n") {
+		t.Error("sandbox template does not install tmux (required by the default tabs launch)")
+	}
+}
+
+// The distro selection must change the render: Kali gets its own package +
+// toolchain fragments, so it carries no Ubuntu-only repository or package and
+// its hash differs from Ubuntu's (the template key already differs, but a
+// same-body render would ship an unbuildable Kali template).
+func TestKaliRenderUsesKaliFragments(t *testing.T) {
+	root := asb.ArtifactFS()
+	ubuntu, _, err := ExpandTemplate(root, state.ImageKeySandbox, "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kali, _, err := ExpandTemplateFull(root, "sandbox-kali", "sandbox-template.user-data.yaml.template", proofPubkey, "hyperv", "kali", false, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"hyperv-daemons", "download.docker.com/linux/debian", "apt.releases.hashicorp.com bookworm"} {
+		if !strings.Contains(kali, want) {
+			t.Errorf("kali render missing %q", want)
+		}
+	}
+	for _, banned := range []string{"linux-cloud-tools-virtual", "download.docker.com/linux/ubuntu", "apt.releases.hashicorp.com resolute", "deb.nodesource.com/setup_"} {
+		if strings.Contains(kali, banned) {
+			t.Errorf("kali render carries Ubuntu-only content %q", banned)
+		}
+	}
+	// the shared body is still there (same netplan/guard/diag artefacts)
+	for _, want := range []string{"/etc/netplan/01-asb-sandbox.yaml", "asb-diag-capture.timer", "asb-guard.sh"} {
+		if !strings.Contains(kali, want) {
+			t.Errorf("kali render lost shared content %q", want)
+		}
+	}
+	if ubuntu == kali {
+		t.Error("ubuntu and kali renders are identical")
 	}
 }
 

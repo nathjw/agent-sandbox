@@ -331,7 +331,10 @@ func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, er
 }
 
 // ApplySizing drives Set-VMProcessor/Set-VMMemory/Resize-VHD (sizing;
-// Stopped-only enforced at the CLI layer). The disk leg rides the SAME
+// Stopped-only enforced at the CLI layer). Memory is applied as dynamic memory
+// (the only mode): startup = minimum = the requested size, maximum double it —
+// matching create-vm.ps1, so a resize keeps the same overcommit shape the VM
+// was created with. The disk leg rides the SAME
 // grow-only guard as ResizeDisk (Resize-VHD itself
 // WOULD shrink, so the DiskInfo-based guard is enforced here too — one
 // extra spawn on this rare interactive verb is the price of the contract).
@@ -346,8 +349,8 @@ func (s *Service) GetNicMAC(ctx context.Context, vm, network string) (string, er
 // Resize-VHD's native loud failure.
 func (s *Service) ApplySizing(ctx context.Context, vm string, cpus, memoryBytes int64, vhdxPath string, diskBytes int64) error {
 	script := fmt.Sprintf(
-		"Set-VMProcessor -VMName %s -Count %d; Set-VMMemory -VMName %s -DynamicMemoryEnabled $false -StartupBytes %d",
-		psSingleQuote(vm), cpus, psSingleQuote(vm), memoryBytes)
+		"Set-VMProcessor -VMName %s -Count %d; Set-VMMemory -VMName %s -DynamicMemoryEnabled $true -StartupBytes %d -MinimumBytes %d -MaximumBytes %d",
+		psSingleQuote(vm), cpus, psSingleQuote(vm), memoryBytes, memoryBytes, memoryBytes*2)
 	if _, err := s.runner.Run(ctx, script); err != nil {
 		return err
 	}

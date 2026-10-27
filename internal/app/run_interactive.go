@@ -36,6 +36,15 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	// Get-VMNetworkAdapter spawn. VMs started later re-resolve lazily (the snapshot's miss path
 	// does one live query and caches it).
 	r.Snap = snapshotFor(ctx, r.Env, st)
+	// step 2.4: upstream base-image probe, at most once a day (run only; the
+	// drift advisory reads whatever this caches, and start/stop never touch the
+	// network). Best-effort: a failed probe is a debug-log line.
+	if r.CheckBaseUpdate {
+		_ = r.SubStep("preflight", "base-check", "checking for a newer base image (at most once a day)", func() error {
+			CheckBaseImageUpdate(ctx, r.Env, sandboxDistroID(st))
+			return nil
+		})
+	}
 	// step 2.5: hostServices pre-check BEFORE any VM starts
 	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
 		return r.hostServicesPreCheck(ctx, st, profile)

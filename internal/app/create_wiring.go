@@ -148,7 +148,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tpl, err := cx.o.factory.TemplatePathFor(bi, state.ImageKeySandbox)
+	tpl, err := cx.o.factory.TemplatePathFor(bi, vmfactory.SandboxImageKey(cx.input.Profile.Distro.ID))
 	if err != nil {
 		return err
 	}
@@ -387,6 +387,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		},
 		Config: state.Config{
 			ProfileName: in.Profile.Name,
+			Distro:      in.Profile.Distro.ID,
 			Sizing: state.Sizing{
 				CPUs:               sizing.CPUs,
 				MemoryBytes:        sizing.MemoryBytes,

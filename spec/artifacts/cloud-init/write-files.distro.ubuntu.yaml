@@ -1,0 +1,2 @@
+# Ubuntu's cloud image already points apt at archive.ubuntu.com /
+# security.ubuntu.com, which the default profile allows — no source rewrite.

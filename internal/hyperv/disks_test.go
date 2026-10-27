@@ -96,7 +96,7 @@ func TestDeleteCloneDiskGuardBody(t *testing.T) {
 	}
 }
 
-// TestLastProgressLine — moved with convertQcow2ToVhdx from vmfactory.
+// TestLastProgressLine — moved with convertToVhdx from vmfactory.
 func TestLastProgressLine(t *testing.T) {
 	in := "(0.00/100%)\r(50.00/100%)\r(100.00/100%)\r"
 	if got := lastProgressLine(in); got != "(100.00/100%)" {

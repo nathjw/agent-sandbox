@@ -99,3 +99,15 @@ func TestResolveWorkspaceDiskFallback(t *testing.T) {
 		t.Errorf("garbage: %d", got)
 	}
 }
+
+// The gateway's memory baseline is 2 GiB: the Squid/dnsmasq stack fits (and
+// memory is dynamic on Hyper-V, so a burst can double). Pinned so a future
+// change is a conscious one — the gateway's sizing is what a host budgets for.
+func TestGatewayMemoryBaseline(t *testing.T) {
+	if TemplateGatewayMemoryBytes != 2<<30 {
+		t.Errorf("TemplateGatewayMemoryBytes = %d, want 2 GiB", TemplateGatewayMemoryBytes)
+	}
+	if TemplateGatewayCPUs != 4 {
+		t.Errorf("TemplateGatewayCPUs = %d, want 4 (unchanged)", TemplateGatewayCPUs)
+	}
+}

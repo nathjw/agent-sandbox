@@ -20,10 +20,17 @@ func writeProfile(t *testing.T, root, name, portsJSON, manifestJSON string) {
 			t.Fatal(err)
 		}
 	}
-	if manifestJSON != "" {
-		if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(manifestJSON), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	// A profile must name its distro; tests that are not about the distro rule
+	// get the seeded default injected, and the tests that ARE about it write
+	// the manifest themselves.
+	if manifestJSON == "" {
+		manifestJSON = `{"distro":"ubuntu"}`
+	}
+	if !strings.Contains(manifestJSON, `"distro"`) {
+		manifestJSON = strings.Replace(manifestJSON, "{", `{"distro":"ubuntu",`, 1)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(manifestJSON), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -71,6 +78,70 @@ func TestProfileValidation(t *testing.T) {
 	}
 }
 
+// A profile MUST name its distro: no implicit fallback. The error names the
+// supported set, and an unknown id is rejected with the same list.
+func TestProfileRequiresDistro(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "profiles", "nodistro")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(`{"injectGitCredentials":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(root, "nodistro")
+	if err == nil || !strings.Contains(err.Error(), `must set "distro"`) {
+		t.Fatalf("missing distro must fail loudly: %v", err)
+	}
+	for _, id := range []string{"ubuntu", "kali"} {
+		if !strings.Contains(err.Error(), id) {
+			t.Errorf("error does not list %q: %v", id, err)
+		}
+	}
+
+	// no profile.json at all is the same failure
+	dir2 := filepath.Join(root, "profiles", "nofile")
+	if err := os.MkdirAll(dir2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir2, "ports.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(root, "nofile"); err == nil || !strings.Contains(err.Error(), "profile.json") {
+		t.Errorf("missing profile.json must fail loudly: %v", err)
+	}
+
+	// unknown id
+	writeProfile(t, root, "bogus", `{}`, `{"distro":"arch"}`)
+	if _, err := Load(root, "bogus"); err == nil || !strings.Contains(err.Error(), "unknown distro") {
+		t.Errorf("unknown distro must fail loudly: %v", err)
+	}
+}
+
+// The distro resolves through the registry; kali and ubuntu are distinct.
+func TestProfileDistroResolves(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "u", `{}`, `{"distro":"ubuntu"}`)
+	writeProfile(t, root, "k", `{}`, `{"distro":"kali"}`)
+	u, err := Load(root, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Distro.ID != "ubuntu" || u.Distro.Name == "" {
+		t.Errorf("ubuntu profile distro = %+v", u.Distro)
+	}
+	k, err := Load(root, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Distro.ID != "kali" {
+		t.Errorf("kali profile distro = %+v", k.Distro)
+	}
+}
+
 func TestServicesSortedByPort(t *testing.T) {
 	root := t.TempDir()
 	writeProfile(t, root, "s", `{"hostServices":[{"name":"z","port":9000},{"name":"a","port":80}]}`, "")
@@ -110,7 +181,7 @@ func TestDefaultAllowlistExact(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(firstrun.SeededPortsJSON()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(`{}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(`{"distro":"ubuntu"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Load(filepath.Dir(filepath.Dir(dir)), "default")

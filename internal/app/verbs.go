@@ -367,7 +367,31 @@ func (t *TemplateGuestDeps) adapter(vmName string) *GuestAdapter {
 }
 
 func (t *TemplateGuestDeps) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {
-	return t.adapter(vmName).WaitSSH(ctx, vmName, timeout)
+	err := t.adapter(vmName).WaitSSH(ctx, vmName, timeout)
+	if err == nil {
+		return nil
+	}
+	// Enrich the timeout with the PROVIDER's view: "running but no management
+	// IP" (the guest never leased — or leased from something else) is a
+	// different failure from "never booted", and the plain dial error cannot
+	// tell them apart (an IP-only backend falls back to a DNS name that never
+	// resolves, which reads as a resolver problem).
+	svc := t.Env.VMRuntime()
+	state := "unknown"
+	if s, serr := svc.GetVMState(ctx, vmName); serr == nil {
+		state = string(s)
+	} else {
+		state = "error: " + serr.Error()
+	}
+	ip, iperr := svc.GetVMIP(ctx, vmName)
+	detail := fmt.Sprintf("guest state=%s management-ip=%q", state, ip)
+	if iperr != nil {
+		detail += " resolve-error=" + iperr.Error()
+	}
+	if ip == "" && state == string(virt.StateRunning) {
+		detail += " — the guest is up but has no address on the management network; check the network's DHCP leases (linux: 'virsh -c qemu:///system net-dhcp-leases asb-mgmt')"
+	}
+	return fmt.Errorf("%w (%s)", err, detail)
 }
 func (t *TemplateGuestDeps) WaitCloudInit(ctx context.Context, vmName string, timeout time.Duration) (bool, bool, string, error) {
 	return t.adapter(vmName).WaitCloudInit(ctx, vmName, timeout)

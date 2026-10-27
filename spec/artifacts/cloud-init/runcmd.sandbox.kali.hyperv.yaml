@@ -1,0 +1,18 @@
+# Hyper-V KVP daemon on Kali: `hyperv-daemons` (installed from the packages
+# fragment) ships both the daemon and its unit, so there is no kernel-matched
+# package to fetch. The helper-script symlinks mirror the Ubuntu fragment: the
+# daemon looks under /usr/libexec/hypervkvpd while Debian ships the helpers in
+# /usr/sbin (Debian #919350).
+- |
+  set -eu
+  export DEBIAN_FRONTEND=noninteractive
+  udevadm control --reload-rules
+  udevadm trigger --subsystem-match=misc --action=add
+  udevadm settle
+  systemctl enable --now hv-kvp-daemon.service
+  systemctl is-active --quiet hv-kvp-daemon.service
+  systemctl daemon-reload
+  mkdir -p /usr/libexec/hypervkvpd
+  for h in hv_get_dns_info hv_get_dhcp_info hv_set_ifconfig; do
+    ln -sf "/usr/sbin/$h" "/usr/libexec/hypervkvpd/$h"
+  done

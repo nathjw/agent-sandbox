@@ -4,6 +4,8 @@ package artifacts
 
 import (
 	"fmt"
+
+	"asb/internal/distro"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -25,6 +27,16 @@ const HostPubkeyToken = "{{ASB_HOST_SSH_PUBKEY}}"
 // pubkey → hash. An UNRESOLVED token breaks its include path, which Expand
 // reports loudly (never silently empty).
 const ProviderToken = "{{ASB_PROVIDER}}"
+
+// DistroToken marks the sandbox guest distribution in fragment include paths
+// (cloud-init/toolchain.{{ASB_DISTRO}}.yaml). The BUILDER substitutes it before
+// includes expand; a survivor is an error like an unresolved provider token.
+const DistroToken = "{{ASB_DISTRO}}"
+
+// SubstituteDistro replaces the distro token with the resolved distro id.
+func SubstituteDistro(template, distroID string) string {
+	return strings.ReplaceAll(template, DistroToken, distroID)
+}
 
 // NestedPackagesToken marks where a build-option-gated package block belongs.
 // The BUILDER resolves it (a build flag, not a provider choice); Render
@@ -101,9 +113,23 @@ func SubstituteProvider(rendered, providerID string) string {
 // {{ASB_PROVIDER}} left in the output is an error (never silently empty /
 // never shipped unresolved).
 func Render(template, hostPubkey string, root fs.FS) (string, error) {
+	return RenderWithValues(template, hostPubkey, root, nil)
+}
+
+// RenderWithValues is Render plus a transform applied to the EXPANDED body,
+// before the pubkey substitution and the token guards. Distro-VALUE tokens live
+// inside included fragments (the shared toolchain), so they can only be
+// resolved after include expansion.
+func RenderWithValues(template, hostPubkey string, root fs.FS, values func(string) (string, error)) (string, error) {
 	rendered, err := ExpandFromFS(template, root)
 	if err != nil {
 		return "", err
+	}
+	if values != nil {
+		rendered, err = values(rendered)
+		if err != nil {
+			return "", err
+		}
 	}
 	rendered = SubstitutePubkey(rendered, hostPubkey)
 	if strings.Contains(rendered, "{{include:") {
@@ -118,6 +144,12 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 	if strings.Contains(rendered, ProviderToken) {
 		return "", fmt.Errorf("rendered template still contains %s", ProviderToken)
 	}
+	if strings.Contains(rendered, DistroToken) {
+		return "", fmt.Errorf("rendered template still contains %s", DistroToken)
+	}
+	if strings.Contains(rendered, AptSuiteToken) || strings.Contains(rendered, VendorOSToken) {
+		return "", fmt.Errorf("rendered template still contains a distro-value token (%s / %s)", AptSuiteToken, VendorOSToken)
+	}
 	// The nested-package token is resolved by the BUILDER (it is a build
 	// option, not a provider choice). A survivor means the caller used the
 	// plain Render path, which cannot know the flag — fail loudly rather than
@@ -126,4 +158,26 @@ func Render(template, hostPubkey string, root fs.FS) (string, error) {
 		return "", fmt.Errorf("rendered template still contains %s", NestedPackagesToken)
 	}
 	return rendered, nil
+}
+
+// Distro-VALUE tokens: rendered from the distro definition rather than its id,
+// so one shared fragment body serves every distro and a distro bump cannot
+// leave a stale codename behind.
+const (
+	AptSuiteToken = "{{ASB_APT_SUITE}}"
+	VendorOSToken = "{{ASB_VENDOR_OS}}"
+)
+
+// SubstituteDistroValues replaces the distro-value tokens. An unknown distro id
+// is an error (never a silently unresolved token); a survivor is caught by
+// Render like the other tokens.
+func SubstituteDistroValues(template, distroID string) (string, error) {
+	d, err := distro.Get(distroID)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer(
+		AptSuiteToken, d.AptSuite,
+		VendorOSToken, d.VendorOS,
+	).Replace(template), nil
 }

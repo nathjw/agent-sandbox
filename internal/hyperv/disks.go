@@ -25,7 +25,7 @@ import (
 // verdict) go to Service.Status when wired; silent otherwise.
 func (s *Service) PrepareBaseDisk(ctx context.Context, src, dst string) error {
 	status := s.statusSink()
-	if err := convertQcow2ToVhdx(ctx, src, dst, status); err != nil {
+	if err := convertToVhdx(ctx, src, dst, status); err != nil {
 		return err
 	}
 	setSparseFlag(dst, status)
@@ -39,16 +39,17 @@ func (s *Service) statusSink() func(string) {
 	return s.Status
 }
 
-// convertQcow2ToVhdx runs qemu-img convert: qcow2 → dynamic
-// VHDX. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
+// convertToVhdx runs qemu-img convert: the source image (qcow2 for Ubuntu's
+// cloud image, raw for Kali's disk.raw) → dynamic VHDX. The input format is
+// AUTO-DETECTED by qemu-img: pinning -f qcow2 would refuse a raw source. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
 // status as throttled percent lines; stderr errors keep the last frame.
-func convertQcow2ToVhdx(ctx context.Context, src, dst string, status func(string)) error {
+func convertToVhdx(ctx context.Context, src, dst string, status func(string)) error {
 	exe, err := exec.LookPath("qemu-img")
 	if err != nil {
 		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
 	}
 	cmd := exec.CommandContext(ctx, exe,
-		"convert", "-p", "-f", "qcow2", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)
+		"convert", "-p", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)
 	// -p progress and errors both land on stderr; forward \r-frames as
 	// throttled status lines ((42.00/100%) → "converting 42%").
 	cmd.Stderr = &progressWriter{status: status, throttle: 2 * time.Second}

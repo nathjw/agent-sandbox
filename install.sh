@@ -13,16 +13,17 @@
 # What it does, in order:
 #   0. builds bin/asb (as the invoking user) when it is missing or stale
 #   1. verifies the host is Ubuntu (the installer is apt-based)
-#   2. apt-installs qemu-system-x86 libvirt-daemon-system virtinst qemu-utils
-#      openssh-client git age
+#   2. apt-installs only the MISSING packages from qemu-system-x86
+#      libvirt-daemon-system virtinst qemu-utils openssh-client git age
 #   3. adds the invoking user to the kvm + libvirt groups (/dev/kvm is
 #      root:kvm 0660 — membership in libvirt alone does not grant access)
 #   4. verifies /dev/kvm exists and is read/writable by the invoking user
 #   5. creates the /var/lib/libvirt/asb pool layout (base/,
 #      sandboxes/.templates/, workspaces/) owned by the invoking user — the
 #      CLI writes its disks there directly; libvirt sorts out qemu's access
-#      at VM start
-#   6. defines + starts + autostarts the 'asb' dir pool (virsh, qemu:///system)
+#      at VM start. Re-runs with the layout in place skip the root calls.
+#   6. defines + starts + autostarts the 'asb' dir pool (virsh, qemu:///system;
+#      the libvirt group's socket access avoids sudo after re-login)
 #   7. teaches the virt-aa-helper AppArmor profile the pool paths (skipped
 #      when AppArmor is absent or disabled)
 #   8. installs the built binary to ~/.local/bin/asb
@@ -65,9 +66,14 @@ if [ "$(id -u)" -eq 0 ]; then
         sudo -H -u "$INVOKING_USER" sh -c 'cd "$HOME" && exec "$@"' sh "$@"
     }
 else
-    command -v sudo >/dev/null 2>&1 || die "sudo is required — the privileged steps run through it"
     INVOKING_USER="$(id -un)"
-    run_root() { sudo "$@"; }
+    # Lazy: a fully provisioned host needs no privileged step at all, so a
+    # missing sudo is only an error when one is actually reached.
+    run_root() {
+        command -v sudo >/dev/null 2>&1 \
+            || die "this step needs root privileges and sudo is not available: $*"
+        sudo "$@"
+    }
     run_user() { "$@"; }
 fi
 USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
@@ -115,13 +121,24 @@ case "${VERSION_ID:-}" in
 esac
 command -v apt-get >/dev/null 2>&1 || die "apt-get not found — this installer requires apt"
 
-step "[2/9] installing packages: ${PACKAGES[*]}"
-run_root env DEBIAN_FRONTEND=noninteractive apt-get update \
-    || die "apt-get update failed — check network access and apt sources"
-if ! run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${PACKAGES[@]}"; then
-    die "apt-get install failed. If 'age' or 'virtinst' could not be located, the Ubuntu
+step "[2/9] checking packages: ${PACKAGES[*]}"
+missing_packages=()
+for pkg in "${PACKAGES[@]}"; do
+    if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
+        missing_packages+=("$pkg")
+    fi
+done
+if [ "${#missing_packages[@]}" -eq 0 ]; then
+    echo "all packages already installed"
+else
+    echo "installing: ${missing_packages[*]}"
+    run_root env DEBIAN_FRONTEND=noninteractive apt-get update \
+        || die "apt-get update failed — check network access and apt sources"
+    if ! run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing_packages[@]}"; then
+        die "apt-get install failed. If 'age' or 'virtinst' could not be located, the Ubuntu
   'universe' component is likely missing:
     sudo add-apt-repository universe && sudo apt-get update"
+    fi
 fi
 
 step "[3/9] group membership for '$INVOKING_USER' (kvm + libvirt)"
@@ -140,14 +157,14 @@ else
 fi
 
 step "[4/9] checking /dev/kvm"
-if ! run_root test -e /dev/kvm; then
+if [ ! -e /dev/kvm ]; then
     die "/dev/kvm does not exist — hardware virtualization is unavailable.
   Enable VT-x/AMD-V in the BIOS/UEFI, or load the module by hand, then re-run:
     sudo modprobe kvm_intel   # Intel
     sudo modprobe kvm_amd     # AMD"
 fi
 if ! run_user sh -c '[ -r /dev/kvm ] && [ -w /dev/kvm ]'; then
-    detail="$(run_root stat -c 'owner=%U:%G mode=%a' /dev/kvm)"
+    detail="$(stat -c 'owner=%U:%G mode=%a' /dev/kvm)"
     if [ "$groups_added" -eq 1 ]; then
         die "/dev/kvm is not accessible to '$INVOKING_USER' in this session (it is
   $detail; expected root:kvm 0660). The kvm/libvirt membership added above only
@@ -160,33 +177,54 @@ if ! run_user sh -c '[ -r /dev/kvm ] && [ -w /dev/kvm ]'; then
 fi
 echo "/dev/kvm present and accessible to '$INVOKING_USER'"
 
-step "[5/9] creating the $POOL_ROOT pool layout"
+step "[5/9] checking the $POOL_ROOT pool layout"
 # The builder's layout: base/ (the verified cloud image), sandboxes/.templates/
 # (template disks + seed ISOs; per-sandbox clones land in sandboxes/<id>/) and
 # workspaces/ (workspace disks). Owned by the invoking user — the CLI writes
 # disks there directly; libvirt manages qemu's access at VM start.
-run_root mkdir -p "$POOL_ROOT/base" "$POOL_ROOT/sandboxes/.templates" "$POOL_ROOT/workspaces"
-run_root chown -R "$INVOKING_USER:" "$POOL_ROOT"
-echo "$POOL_ROOT/{base,sandboxes/.templates,workspaces} ready (owned by '$INVOKING_USER')"
+pool_dirs=("$POOL_ROOT/base" "$POOL_ROOT/sandboxes/.templates" "$POOL_ROOT/workspaces")
+pool_ready=1
+for d in "${pool_dirs[@]}"; do
+    if [ ! -d "$d" ] || [ "$(stat -c '%U' "$d" 2>/dev/null)" != "$INVOKING_USER" ]; then
+        pool_ready=0
+        break
+    fi
+done
+if [ "$pool_ready" -eq 1 ]; then
+    echo "$POOL_ROOT/{base,sandboxes/.templates,workspaces} already ready (owned by '$INVOKING_USER')"
+else
+    run_root mkdir -p "${pool_dirs[@]}"
+    run_root chown -R "$INVOKING_USER:" "$POOL_ROOT"
+    echo "$POOL_ROOT/{base,sandboxes/.templates,workspaces} ready (owned by '$INVOKING_USER')"
+fi
 
 step "[6/9] libvirt dir pool '$POOL_NAME' ($VIRSH_URI)"
-command -v virsh >/dev/null 2>&1 || run_root sh -c 'command -v virsh' >/dev/null 2>&1 \
+command -v virsh >/dev/null 2>&1 || [ -x /usr/bin/virsh ] \
     || die "virsh not found — the libvirt client tools did not install"
-if run_root virsh -c "$VIRSH_URI" pool-info "$POOL_NAME" >/dev/null 2>&1; then
+# The libvirt system socket is group-accessible: a re-logged-in libvirt member
+# needs no sudo. Fall back to sudo only when this session cannot connect (first
+# run, before the group membership applies).
+if virsh -c "$VIRSH_URI" uri >/dev/null 2>&1; then
+    virsh_system() { virsh -c "$VIRSH_URI" "$@"; }
+    echo "using libvirt as '$INVOKING_USER' (no sudo)"
+else
+    virsh_system() { run_root virsh -c "$VIRSH_URI" "$@"; }
+fi
+if virsh_system pool-info "$POOL_NAME" >/dev/null 2>&1; then
     echo "pool '$POOL_NAME' already defined"
 else
     printf '<pool type="dir">\n  <name>%s</name>\n  <target>\n    <path>%s</path>\n  </target>\n</pool>\n' \
         "$POOL_NAME" "$POOL_ROOT" \
-        | run_root virsh -c "$VIRSH_URI" pool-define /dev/stdin
+        | virsh_system pool-define /dev/stdin
     echo "pool '$POOL_NAME' defined"
 fi
-if [ "$(run_root virsh -c "$VIRSH_URI" pool-info "$POOL_NAME" | awk '/^State:/{print $2}')" = "inactive" ]; then
-    run_root virsh -c "$VIRSH_URI" pool-start "$POOL_NAME"
+if [ "$(virsh_system pool-info "$POOL_NAME" | awk '/^State:/{print $2}')" = "inactive" ]; then
+    virsh_system pool-start "$POOL_NAME"
     echo "pool '$POOL_NAME' started"
 else
     echo "pool '$POOL_NAME' is active"
 fi
-run_root virsh -c "$VIRSH_URI" pool-autostart "$POOL_NAME" >/dev/null
+virsh_system pool-autostart "$POOL_NAME" >/dev/null
 echo "pool '$POOL_NAME' autostart on"
 
 step "[7/9] AppArmor: virt-aa-helper pool-path rules"
@@ -200,11 +238,13 @@ elif ! command -v apparmor_parser >/dev/null 2>&1; then
     apparmor_note="skipped (no apparmor_parser)"
     echo "$apparmor_note"
 else
-    if run_root grep -qF '/var/lib/libvirt/asb/' "$AA_PROFILE"; then
-        apparmor_note="pool rules already present, profile reloaded"
+    # The profile is world-readable; the rules are present on every re-run
+    # after the first, so no root call (and no reload) is needed.
+    if grep -qF '/var/lib/libvirt/asb/' "$AA_PROFILE"; then
+        apparmor_note="pool rules already present"
         echo "pool rules already present in $AA_PROFILE"
     else
-        if [ "$(run_root tail -n 1 "$AA_PROFILE" | tr -d '[:space:]')" = "}" ]; then
+        if [ "$(tail -n 1 "$AA_PROFILE" | tr -d '[:space:]')" = "}" ]; then
             # insert just before the profile's closing brace — rules placed
             # after it would not parse
             run_root sed -i '$i\  /var/lib/libvirt/asb/ r,\n  /var/lib/libvirt/asb/** r,' "$AA_PROFILE"
@@ -220,9 +260,9 @@ else
         fi
         apparmor_note="pool rules inserted, profile reloaded"
         echo "inserted pool rules into $AA_PROFILE (before the closing brace)"
+        run_root apparmor_parser -r "$AA_PROFILE"
+        echo "virt-aa-helper profile reloaded"
     fi
-    run_root apparmor_parser -r "$AA_PROFILE"
-    echo "virt-aa-helper profile reloaded"
 fi
 
 step "[8/9] installing the asb binary"

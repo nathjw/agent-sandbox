@@ -1,3 +1,6 @@
+# dig: the egress-guard DNS probe (§gateway DNS gate hardening).
+# Ubuntu's package name; Kali's fragment uses bind9-dnsutils.
+- dnsutils
 # Hyper-V KVP daemon userspace (ASB PoC finding): the generic noble cloud image
 # ships the hv_kvp kernel driver but NO userspace daemon, so Get-VMNetworkAdapter
 # IPAddresses stays empty and the CLI cannot discover guest IPs host-side.

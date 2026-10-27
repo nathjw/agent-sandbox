@@ -61,8 +61,10 @@ func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
 	src := filepath.Join(dir, "noble-server-cloudimg-amd64.img")
 	dst := filepath.Join(dir, "base", "noble.qcow2")
 
+	// a qcow2 source (the magic is what selects the plain-copy path)
 	content := make([]byte, 64<<10)
-	for i := range content {
+	copy(content, []byte{'Q', 'F', 'I', 0xfb})
+	for i := 4; i < len(content); i++ {
 		content[i] = byte(i*7 + i>>9)
 	}
 	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
@@ -99,6 +101,44 @@ func TestPrepareBaseDiskCopiesVerifiedBytes(t *testing.T) {
 		t.Errorf("base disk must be marked read-only (0444), got %v", fi.Mode().Perm())
 	}
 	// Windows: clear the read-only bit again so TempDir cleanup can remove it.
+	if err := os.Chmod(dst, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPrepareBaseDiskConvertsRawSource: a non-qcow2 source (Kali's raw
+// disk.raw) goes through `qemu-img convert -O qcow2` — a plain copy would
+// materialise every zero byte of a 12 GiB raw disk — and the result is marked
+// read-only like the copy path.
+func TestPrepareBaseDiskConvertsRawSource(t *testing.T) {
+	s := stubService(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "kali.disk.raw")
+	dst := filepath.Join(dir, "base", "kali.qcow2")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// raw: no qcow2 magic
+	if err := os.WriteFile(src, []byte{0xeb, 0x63, 0x90, 0x00, 0, 0, 0, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := stubLog(t)
+	t.Setenv("LIBVIRT_TEST_LOG", logPath)
+	t.Setenv("LIBVIRT_TEST_TOUCH_DST", "1")
+	if err := s.PrepareBaseDisk(context.Background(), src, dst); err != nil {
+		t.Fatalf("PrepareBaseDisk: %v", err)
+	}
+	lines := readLog(t, logPath)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "convert -O qcow2 ") {
+		t.Fatalf("want one qemu-img convert invocation, got %v", lines)
+	}
+	fi, err := os.Stat(dst)
+	if err != nil {
+		t.Fatalf("dst missing: %v", err)
+	}
+	if fi.Mode().Perm() != 0o444 {
+		t.Errorf("converted base disk must be read-only (0444), got %v", fi.Mode().Perm())
+	}
 	if err := os.Chmod(dst, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -575,8 +615,10 @@ func TestDeleteCloneDiskGuard(t *testing.T) {
 // TestApplySizingSequence pins the ApplySizing shape end-to-end: the two
 // vCPU legs (maximum FIRST — the boot-count leg is refused above the
 // configured maximum, and --maximum alone would leave the boot count
-// UNTOUCHED, Bugzilla 847198), setmem with the exact bytes→KiB conversion
-// (16 GiB → 16777216 KiB), then the guarded disk grow.
+// UNTOUCHED, Bugzilla 847198), the balloon-shaped memory pair (setmaxmem
+// raises the ceiling BEFORE setmem moves the target, so a grow past the create
+// size works), the exact bytes→KiB conversion (16 GiB → 16777216 KiB), then
+// the guarded disk grow.
 func TestApplySizingSequence(t *testing.T) {
 	s := stubService(t)
 	diskPath := filepath.Join(t.TempDir(), "disk.qcow2")
@@ -589,8 +631,8 @@ func TestApplySizingSequence(t *testing.T) {
 		t.Fatalf("ApplySizing: %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 5 {
-		t.Fatalf("want setvcpus×2 + setmem + info + resize, got %d: %v", len(lines), lines)
+	if len(lines) != 6 {
+		t.Fatalf("want setvcpus×2 + setmaxmem + setmem + info + resize, got %d: %v", len(lines), lines)
 	}
 	if lines[0] != "-c qemu:///system setvcpus asb-sbx-x 8 --config --maximum" {
 		t.Errorf("maximum leg must be first: %q", lines[0])
@@ -598,14 +640,17 @@ func TestApplySizingSequence(t *testing.T) {
 	if lines[1] != "-c qemu:///system setvcpus asb-sbx-x 8 --config" {
 		t.Errorf("boot-count leg second: %q", lines[1])
 	}
-	if lines[2] != "-c qemu:///system setmem asb-sbx-x 16777216 --config" {
-		t.Errorf("setmem argv = %q (want 17179869184 bytes → 16777216 KiB)", lines[2])
+	if lines[2] != "-c qemu:///system setmaxmem asb-sbx-x 16777216 --config" {
+		t.Errorf("setmaxmem must precede setmem (raise the ceiling first): %q", lines[2])
 	}
-	if lines[3] != "info --output=json "+diskPath {
-		t.Errorf("disk guard argv = %q", lines[3])
+	if lines[3] != "-c qemu:///system setmem asb-sbx-x 16777216 --config" {
+		t.Errorf("setmem argv = %q (want 17179869184 bytes → 16777216 KiB)", lines[3])
 	}
-	if lines[4] != "resize "+diskPath+" 21474836480" {
-		t.Errorf("absolute resize argv = %q", lines[4])
+	if lines[4] != "info --output=json "+diskPath {
+		t.Errorf("disk guard argv = %q", lines[4])
+	}
+	if lines[5] != "resize "+diskPath+" 21474836480" {
+		t.Errorf("absolute resize argv = %q", lines[5])
 	}
 }
 
@@ -626,7 +671,7 @@ func TestApplySizingRefusesShrinkAfterCpuMem(t *testing.T) {
 		t.Errorf("want grow-only refusal naming both sizes, got %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 4 || !strings.Contains(lines[0], " setvcpus ") || !strings.Contains(lines[2], " setmem ") {
+	if len(lines) != 5 || !strings.Contains(lines[0], " setvcpus ") || !strings.Contains(lines[3], " setmem ") {
 		t.Errorf("cpu/mem must be applied before the refused disk leg: %v", lines)
 	}
 	for _, l := range lines {
@@ -654,15 +699,15 @@ func TestApplySizingMaxLegFallback(t *testing.T) {
 		t.Fatalf("cpu shrink must succeed via the fallback, got %v", err)
 	}
 	lines := readLog(t, logPath)
-	if len(lines) != 6 {
-		t.Fatalf("want 3×setvcpus + setmem + info + resize, got %d: %v", len(lines), lines)
+	if len(lines) != 7 {
+		t.Fatalf("want 3×setvcpus + setmaxmem + setmem + info + resize, got %d: %v", len(lines), lines)
 	}
 	if lines[0] != "-c qemu:///system setvcpus asb-sbx-x 4 --config --maximum" ||
 		lines[1] != "-c qemu:///system setvcpus asb-sbx-x 4 --config" ||
 		lines[2] != "-c qemu:///system setvcpus asb-sbx-x 4 --config --maximum" {
 		t.Errorf("fallback order wrong (max, current, max): %v", lines[:3])
 	}
-	if !strings.Contains(lines[3], " setmem ") {
+	if !strings.Contains(lines[4], " setmem ") {
 		t.Errorf("setmem must follow the vCPU legs: %v", lines)
 	}
 }

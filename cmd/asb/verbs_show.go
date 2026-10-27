@@ -32,6 +32,7 @@ type showView struct {
 	CreatedAt     time.Time           `json:"createdAt"`
 	UpdatedAt     time.Time           `json:"updatedAt"`
 	Profile       string              `json:"profile"`
+	Distro        string              `json:"distro"`
 	Agent         string              `json:"agent"`
 	Nested        bool                `json:"nested"`
 	Network       showNetwork         `json:"network"`
@@ -124,6 +125,7 @@ func buildShowView(id string, st *state.State) showView {
 		CreatedAt:     st.CreatedAt,
 		UpdatedAt:     st.UpdatedAt,
 		Profile:       st.Config.ProfileName,
+		Distro:        st.Config.Distro,
 		Nested:        st.Config.Nested,
 		Sizing:        st.Config.Sizing,
 		CAFingerprint: st.Security.CAFingerprint,
@@ -299,6 +301,7 @@ func renderShow(v showView, plain bool) string {
 
 	section("IDENTITY")
 	kv("profile", orDash(v.Profile))
+	kv("distro", orDash(v.Distro))
 	kv("agent", orDash(v.Agent))
 	kv("created", showTime(v.CreatedAt))
 	kv("updated", showTime(v.UpdatedAt))
@@ -365,6 +368,7 @@ func renderShowPlain(v showView) string {
 	kv := func(k, val string) { fmt.Fprintf(&b, "  %-14s %s\n", k, val) }
 
 	kv("profile", orDash(v.Profile))
+	kv("distro", orDash(v.Distro))
 	kv("agent", orDash(v.Agent))
 	kv("created", showTime(v.CreatedAt))
 	kv("updated", showTime(v.UpdatedAt))

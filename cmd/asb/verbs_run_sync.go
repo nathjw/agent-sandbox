@@ -3,12 +3,14 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/state"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 )
 
@@ -42,6 +44,9 @@ func verbRun(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
+	// run is the only verb that probes upstream for a newer base image (at
+	// most once a day); start/stop warn from the cached observation only.
+	flow.CheckBaseUpdate = true
 	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
 		flow.ForceAgentInstall = true
 	}
@@ -64,6 +69,22 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// the SAME resolution RunInteractive used (the flow provisioned this
 	// agent): the override wins; "" rides the workspace default
 	agent := app.EffectiveAgent(ws, agentOverride)
+	// Tabs are the default on an interactive terminal. Pipes (the e2e
+	// harness, redirected output) keep the plain agent launch: tmux needs a
+	// client terminal, and a non-TTY attach would fail after all the setup.
+	noTabs, _ := cmd.Flags().GetBool("no-tabs")
+	interactive := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+	if !noTabs && interactive {
+		// "" = the shared default session (every plain run attaches there);
+		// an id names an extra session for the same workspace.
+		session := flagString(cmd, "tmux")
+		if session == "" {
+			c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
+		} else {
+			c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' (tmux session '%s') …\n", agent, wsName, session)
+		}
+		return app.LaunchAgentTabs(env, st, ws, agent, fwd, flow.Snap, session)
+	}
 	c.WriteLine("\nlaunching %s in workspace '%s' …\n", agent, wsName)
 	return app.LaunchAgentTTY(env, st, ws, agent, fwd, flow.Snap)
 }

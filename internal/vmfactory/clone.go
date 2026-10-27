@@ -38,7 +38,8 @@ type CreateVMOptions struct {
 // Clone creates ONE VM via the provider's seedless-clone contract
 // (create-vm.ps1 under the Hyper-V backend, 10-arg shape):
 // differencing VHDX (size ≥ parent max enforced by the script), Gen-2 VM,
-// fixed memory, cpus, Secure Boot Off, cold NICs, Time Sync on, Start-VM +
+// dynamic memory (fixed on the nested path), cpus, Secure Boot Off, cold NICs,
+// Time Sync on, Start-VM +
 // bounded wait. Called ONCE per VM — a name collision fails loudly.
 func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOptions) error {
 	// NIC order is positional: [mgmt, private, extras…].

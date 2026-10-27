@@ -60,7 +60,9 @@ resources use the `asb-ct-` prefix and are swept pre-run + cleaned on all
 paths — verify no `asb-ct-*` leftovers after (hard-killed runs bypass
 `t.Cleanup`; the pre-sweep recovers next run).
 
-**Windows / Hyper-V** (requires the base image `~/.asb/base/noble-server-cloudimg-amd64.vhdx`):
+**Windows / Hyper-V** (requires a base image under `~/.asb/base/` — the
+content-addressed `noble-server-cloudimg-amd64-<sha12>.vhdx`, or the legacy
+`noble-server-cloudimg-amd64.vhdx`; `asb build` acquires one):
 
 ```
 $env:ASB_CONTRACT_TEST='1'
@@ -262,7 +264,7 @@ Contract/e2e runs on the VM follow the Ubuntu sections above.
 
 **Creating a new dev VM from scratch** (the recipe that works):
 
-1. Copy `~/.asb/base/noble-server-cloudimg-amd64.vhdx` → 64 GB dynamic disk
+1. Copy the newest `~/.asb/base/noble-server-cloudimg-amd64*.vhdx` → 64 GB dynamic disk
    (cloud-init `growpart` expands rootfs on first boot).
 2. Hyper-V: **Generation 2**, Secure Boot **off**, **8 vCPU**,
    **16 GB fixed memory** (dynamic memory off),

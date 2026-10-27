@@ -108,6 +108,13 @@ func main() {
 			return
 		}
 	}
+	// LIBVIRT_TEST_TOUCH_DST makes a qemu-img convert/create actually
+	// materialise its output path (the stub has no image machinery; callers
+	// that assert the post-conditions need a file to exist).
+	if p, ok := os.LookupEnv("LIBVIRT_TEST_TOUCH_DST"); ok && p != "" &&
+		(sub == "convert" || sub == "create") && len(args) > 0 {
+		_ = os.WriteFile(args[len(args)-1], []byte("stub-image"), 0o644)
+	}
 	out := map[string]string{
 		"uri":            "LIBVIRT_TEST_URI",
 		"domstate":       "LIBVIRT_TEST_DOMSTATE",

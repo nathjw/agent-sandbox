@@ -5,11 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"asb/internal/state"
 	"asb/internal/virt"
 )
+
+// templateSSHWait bounds each template-build SSH wait. A healthy guest leases
+// and answers within ~15-30 s; the recreate retry covers a slow first boot, so
+// a long per-attempt window only delays the failure report.
+const templateSSHWait = 120 * time.Second
 
 // Image spec table: two templates.
 var imageTemplates = map[string]string{
@@ -17,18 +23,19 @@ var imageTemplates = map[string]string{
 	state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
 }
 
-// imageBaseNames maps image key → VM base name.
-var imageBaseNames = map[string]string{
-	state.ImageKeySandbox: TemplateSandboxBaseName,
-	state.ImageKeyGateway: TemplateGatewayBaseName,
-}
-
-// imageSizing maps image key → template sizing.
+// imageSizing maps image key → template sizing. Every sandbox distro uses the
+// sandbox baseline, raised to the distro's floor when its base image is larger
+// (a differencing template cannot be smaller than its parent); only the gateway
+// differs.
 func imageSizing(key string) (sizeBytes, memoryBytes, cpus int64) {
-	if key == state.ImageKeySandbox {
-		return TemplateSandboxDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	if key == state.ImageKeyGateway {
+		return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
 	}
-	return TemplateGatewayDiskBytes, TemplateMemoryBytes, TemplateCPUs
+	disk := int64(TemplateSandboxDiskBytes)
+	if d, err := DistroForImageKey(key); err == nil && d.MinDiskBytes > disk {
+		disk = d.MinDiskBytes
+	}
+	return disk, TemplateMemoryBytes, TemplateCPUs
 }
 
 // BuildOptions control one vm build.
@@ -46,18 +53,37 @@ type BuildOptions struct {
 
 // Build runs the template build sequence per selected image.
 // Persisted entries for unselected keys are preserved (selective rebuild).
-// The base image is ensured FIRST (first run downloads + converts; later
-// runs no-op when the VHDX exists).
+// The base image is resolved FIRST: the upstream check runs on every build,
+// and a newly published image is acquired beside the old ones
+// (content-addressed), so existing templates keep parenting the file they were
+// built from. A new base is part of the build-if-changed gate, so the
+// templates rebuild onto it without --force.
 func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]string, error) {
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
 	}
-	if _, err := b.EnsureBaseImage(ctx); err != nil {
-		return nil, fmt.Errorf("base image: %w", err)
-	}
 	keys := opts.Images
 	if len(keys) == 0 {
 		keys = []string{state.ImageKeySandbox, state.ImageKeyGateway}
+	}
+	// Resolve each selected key's distro, then ensure ONE base per distro: the
+	// gateway and Ubuntu sandbox share the Ubuntu base; a Kali sandbox acquires
+	// its own. Bases are acquired before any template work so a failed download
+	// never leaves a half-built template behind.
+	bases := map[string]BaseImage{} // distro id → base
+	for _, key := range keys {
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		if _, done := bases[d.ID]; done {
+			continue
+		}
+		base, _, err := b.EnsureBaseImage(ctx, d)
+		if err != nil {
+			return nil, fmt.Errorf("%s base image: %w", d.ID, err)
+		}
+		bases[d.ID] = base
 	}
 	bi, err := LoadBuildInfo(b.StateRoot)
 	if err != nil {
@@ -78,10 +104,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	}
 	hashes := map[string]string{}
 	for _, key := range keys {
-		tplFile, ok := imageTemplates[key]
+		tplFile, ok := templateFileFor(key)
 		if !ok {
-			return nil, fmt.Errorf("unknown image key %q (valid: sandbox, gateway)", key)
+			return nil, fmt.Errorf("unknown image key %q (valid: %s)", key, strings.Join(KnownImageKeys(), ", "))
 		}
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		base := bases[d.ID]
 		// Nested toolchain: the sandbox template carries a {{ASB_NESTED_PKGS}}
 		// token where the KVM/libvirt package block belongs. A nested build
 		// expands it; a normal build drops it to nothing. Resolution happens
@@ -98,21 +129,34 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		// Build-host egress proxy: "" on a host with direct egress (renders
 		// nothing); set when this host itself egresses through a proxy (a nested
 		// build), so the TEMPLATE VM's cloud-init can reach apt/npm at all.
-		rendered, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
+		rendered, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), d.ID, nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			return nil, err
 		}
 		hashes[key] = hash
-		// up to date = hash matches AND the pointed-at VHDX actually exists
-		// (self-heal: a build-info entry referencing a deleted file — sweep
-		// bug, manual cleanup, interrupted save — must REBUILD, not skip;
-		// otherwise every clone fails on Get-VHD of a missing parent).
-		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force && b.templateVhdxExists(existing.TemplateVmName) {
+		// up to date = the rendered hash matches, the pointed-at VHDX actually
+		// exists (self-heal: a build-info entry referencing a deleted file —
+		// sweep bug, manual cleanup, interrupted save — must REBUILD, not
+		// skip; otherwise every clone fails on Get-VHD of a missing parent),
+		// and the template was built from the base this build resolved.
+		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force &&
+			b.templateVhdxExists(existing.TemplateVmName) && b.templateBaseMatches(existing, base) {
 			continue // up to date
 		}
-		if err := b.buildOne(ctx, key, rendered, hash, bi); err != nil {
+		if err := b.buildOne(ctx, key, rendered, hash, base, bi); err != nil {
 			return nil, err
 		}
+	}
+	// Record each distro's upstream observation so the run-time advisory can
+	// tell "templates are behind the published image" without another fetch.
+	for _, base := range bases {
+		if base.SHA256 == "" {
+			continue
+		}
+		if bi.Remote == nil {
+			bi.Remote = map[string]*state.RemoteImageInfo{}
+		}
+		bi.Remote[base.Distro] = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: time.Now().UTC()}
 	}
 	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
 		return nil, err
@@ -127,7 +171,47 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	// `asb new` then failed at clone with Get-VHD "not an existing virtual
 	// hard disk file").
 	_ = b.SweepTemplates(ctx, bi)
+	// Base sweep LAST: once superseded templates are gone, a base no surviving
+	// template parents is unreachable and can be removed. The keep set is every
+	// base this build resolved (an acquisition that produced no template — a
+	// failed build — must not be swept out from under the next attempt).
+	keep := make([]string, 0, len(bases))
+	for _, base := range bases {
+		if base.Path != "" {
+			keep = append(keep, base.Path)
+		}
+	}
+	_ = b.SweepBaseImages(ctx, bi, keep...)
 	return hashes, nil
+}
+
+// templateBaseMatches reports whether an existing template was built from the
+// base this build resolved.
+//
+// An entry written before base tracking has BaseImageHash "": the only base
+// that could have parented it is the legacy fixed-name disk, so the entry
+// matches when that disk holds this digest. The digest is backfilled so the
+// next build (and the run advisory) sees it — a no-op build stays a no-op
+// instead of rebuilding both templates once for bookkeeping.
+func (b *Builder) templateBaseMatches(existing *state.TemplateBuildInfo, base BaseImage) bool {
+	if base.SHA256 == "" {
+		return existing.BaseImageHash == ""
+	}
+	if strings.EqualFold(existing.BaseImageHash, base.SHA256) {
+		return true
+	}
+	if existing.BaseImageHash != "" {
+		return false
+	}
+	legacyVhdx, _ := BaseImagePaths(b.DiskRoot)
+	if !fileExists(legacyVhdx) {
+		return false
+	}
+	if !strings.EqualFold(readBaseSidecar(legacyVhdx), base.SHA256) {
+		return false
+	}
+	existing.BaseImageHash = base.SHA256
+	return true
 }
 
 // templateVhdxExists reports whether the template VHDX a build-info entry
@@ -142,15 +226,23 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 }
 
 // buildOne builds ONE template (render → … → stop + build-info).
-func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *state.BuildInfo) error {
-	liveName := imageBaseNames[key] + "-" + NewSuffix()
+func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base BaseImage, bi *state.BuildInfo) error {
+	baseName, ok := TemplateBaseNameFor(key)
+	if !ok {
+		return fmt.Errorf("no template base name for image key %q", key)
+	}
+	liveName := baseName + "-" + NewSuffix()
 	tplDir := TemplateDir(b.DiskRoot)
 	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
 	isoPath := filepath.Join(tplDir, liveName+"-seed.iso")
 	sizeBytes, memoryBytes, cpus := imageSizing(key)
 
 	// render
-	if err := WriteSeedISO(isoPath, liveName, rendered); err != nil {
+	d, derr := DistroForImageKey(key)
+	if derr != nil {
+		return derr
+	}
+	if err := WriteSeedISO(isoPath, liveName, rendered, SeedNetworkConfig(d.ID)); err != nil {
 		return fmt.Errorf("write seed ISO: %w", err)
 	}
 	// disk + machine + boot (one provider invocation; the backend owns VHDX
@@ -158,7 +250,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 	spec := virt.VMSpec{
 		Name:           liveName,
 		DiskPath:       vhdxPath,
-		SourceDisk:     b.BaseVhdxPath,
+		SourceDisk:     base.Path,
 		SourceDiskSize: sizeBytes,
 		SeedISO:        isoPath,
 		MemoryBytes:    memoryBytes,
@@ -168,9 +260,21 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 		return fmt.Errorf("build-template %s: %w", key, err)
 	}
 	// ssh-wait (InsecureIgnoreHostKey scoped to this connection;
-	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet)
-	if err := b.SSHKey.WaitSSH(ctx, liveName, 300*time.Second); err != nil {
-		return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w", err))
+	// NOT gated on Get-VMNetworkAdapter.IPAddresses — generic image has no KVP yet).
+	// ONE recreate retry: a first boot that never leases an address (device/DHCP
+	// race on a slow or nested host) is not worth failing a 15-minute build
+	// over. The second failure is the one reported, with the provider's view of
+	// the guest attached by the guest deps.
+	// 120 s per attempt: a healthy guest leases and answers SSH within ~15-30 s
+	// (measured), so five minutes only delayed the failure report. The recreate
+	// retry covers a slow first boot.
+	if err := b.SSHKey.WaitSSH(ctx, liveName, templateSSHWait); err != nil {
+		if rerr := b.recreateForRetry(ctx, liveName, spec); rerr != nil {
+			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w (recreate retry failed: %v)", err, rerr))
+		}
+		if err2 := b.SSHKey.WaitSSH(ctx, liveName, templateSSHWait); err2 != nil {
+			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait (after one recreate): %w", err2))
+		}
 	}
 	// cloud-init wait
 	clean, degraded, diag, err := b.SSHKey.WaitCloudInit(ctx, liveName, 1800*time.Second)
@@ -204,8 +308,22 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, bi *
 		ContentHash:    hash,
 		BuiltAt:        time.Now().UTC(),
 		AsbVersion:     b.Version,
+		BaseImageHash:  base.SHA256,
 	})
 	return nil
+}
+
+// recreateForRetry destroys a template VM that never came up and creates it
+// again from the SAME spec (same seed ISO, same fresh-suffix name): the
+// retry must not re-render or re-acquire anything, only re-run the boot.
+func (b *Builder) recreateForRetry(ctx context.Context, liveName string, spec virt.VMSpec) error {
+	if err := b.Hyperv.DestroyVM(ctx, liveName); err != nil {
+		return err
+	}
+	if err := RemoveFile(TemplateDir(b.DiskRoot), liveName+".vhdx"); err != nil {
+		return err
+	}
+	return b.Hyperv.CreateVM(ctx, spec)
 }
 
 // failTemplate raises TemplateBuildFailed after best-effort cleanup:
@@ -273,16 +391,25 @@ func remove(p string) error {
 	return err
 }
 
-// TemplateHashes returns the current content hashes for both image keys
-// (computed at call time from the embedded templates + wired pubkey).
-func (b *Builder) TemplateHashes() map[string]string {
+// TemplateHashes returns the current content hashes for the given image keys
+// (computed at call time from the embedded templates + wired pubkey). No keys
+// = gateway + every supported distro's sandbox template.
+func (b *Builder) TemplateHashes(keys ...string) map[string]string {
+	if len(keys) == 0 {
+		keys = KnownImageKeys()
+	}
 	out := map[string]string{}
-	for key, file := range map[string]string{
-		state.ImageKeySandbox: "sandbox-template.user-data.yaml.template",
-		state.ImageKeyGateway: "gateway-template.user-data.yaml.template",
-	} {
-		nested := b.Nested && key == state.ImageKeySandbox
-		_, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), nested, b.BuildProxy, b.BuildProxyCA)
+	for _, key := range keys {
+		file, ok := templateFileFor(key)
+		if !ok {
+			continue
+		}
+		d, err := DistroForImageKey(key)
+		if err != nil {
+			continue
+		}
+		nested := b.Nested && key != state.ImageKeyGateway
+		_, hash, err := ExpandTemplateFull(b.ArtifactsFS, key, file, b.HostPubkey, b.ProviderID(), d.ID, nested, b.BuildProxy, b.BuildProxyCA)
 		if err != nil {
 			continue
 		}

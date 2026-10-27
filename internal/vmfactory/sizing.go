@@ -17,8 +17,10 @@ const (
 
 	// Gateway clone sizing: the gateway needs more than the
 	// template-build baseline — ssl_bump minting under parallel restores and
-	// the readiness window both starve on 2 vCPU / 2 GiB.
-	TemplateGatewayMemoryBytes = 4 << 30
+	// the readiness window both starve on 2 vCPU / 2 GiB — but 2 GiB is enough
+	// for the Squid/dnsmasq stack (measured), and memory is dynamic on
+	// Hyper-V, so the ceiling can double when a restore bursts.
+	TemplateGatewayMemoryBytes = 2 << 30
 	TemplateGatewayCPUs        = 4
 
 	DefaultWorkspaceDiskSizeBytes = 50 << 30

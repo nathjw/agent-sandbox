@@ -7,21 +7,45 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"asb/internal/distro"
 )
 
 func TestParseSHA256Sums(t *testing.T) {
-	raw := []byte(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *noble-server-cloudimg-amd64.img
+	raw := []byte(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *resolute-server-cloudimg-amd64.img
 0000000000000000000000000000000000000000000000000000000000000000  SHA256SUMS
 `)
-	got, ok := parseSHA256Sums(raw)
-	if !ok {
-		t.Fatal("expected the .img entry to be found")
+	sums := parseSHA256Sums(raw)
+	if got, want := sums["resolute-server-cloudimg-amd64.img"], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
-	if want := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; got != want {
-		t.Fatalf("got %s, want %s", got, want)
+	if _, ok := sums["no-such-file"]; ok {
+		t.Fatal("unexpected entry")
 	}
-	if _, ok := parseSHA256Sums([]byte("no relevant lines\n")); ok {
-		t.Fatal("expected ok=false when the entry is missing")
+	if len(parseSHA256Sums([]byte("\n\n"))) != 0 {
+		t.Fatal("expected an empty map")
+	}
+}
+
+// Each distro selects its own entry: Ubuntu by exact name, Kali by suffix
+// (its file name carries the release version).
+func TestDistroMatchSums(t *testing.T) {
+	sums := map[string]string{
+		"noble-server-cloudimg-amd64.img":                       "aaaa",
+		"kali-linux-2026.3-cloud-genericcloud-amd64.tar.xz":     "bbbb",
+		"kali-linux-2026.3-cloud-genericcloud-arm64.tar.xz":     "cccc",
+		"kali-linux-2026.3-cloud-genericcloud-amd64.tar.xz.tor": "dddd",
+	}
+	name, sum, ok := distro.Ubuntu.MatchSums(sums)
+	if !ok || name != "noble-server-cloudimg-amd64.img" || sum != "aaaa" {
+		t.Errorf("ubuntu match = %q %q %v", name, sum, ok)
+	}
+	name, sum, ok = distro.Kali.MatchSums(sums)
+	if !ok || name != "kali-linux-2026.3-cloud-genericcloud-amd64.tar.xz" || sum != "bbbb" {
+		t.Errorf("kali match = %q %q %v", name, sum, ok)
+	}
+	if _, _, ok := distro.Kali.MatchSums(map[string]string{"other": "x"}); ok {
+		t.Error("kali must not match an unrelated entry")
 	}
 }
 

@@ -1,0 +1,34 @@
+# Pin Kali's apt sources to kali.download (Kali's official CDN, which serves
+# both the cloud images and the kali-rolling repository) instead of the
+# http.kali.org mirror redirector: a sandboxed BUILD HOST then needs exactly
+# one Kali host allow-listed, and no third-party mirror has to be reachable.
+# This must land in write_files: cloud-init's `package_update: true` runs
+# apt-get update BEFORE runcmd, so a blocked mirror would fail the build
+# before any runcmd could rewrite the list.
+- path: /etc/apt/sources.list
+  permissions: "0644"
+  owner: root:root
+  content: |
+    deb https://kali.download/kali kali-rolling main contrib non-free non-free-firmware
+
+# Native systemd-networkd unit for the management NIC, NOT a netplan file.
+# Kali ships netplan, but its BOOT-TIME generator produces nothing on a
+# seedless clone (guest journal: networkd only ever configures `lo`, while the
+# template's first boot works because cloud-init's seed network-config writes
+# /run/systemd/network/10-netplan-mgmt.network explicitly). A unit under
+# /etc/systemd/network is read by networkd directly on every boot, so clones
+# come up. DHCPv4 only; DNS stays off this NIC (the gateway's resolver is the
+# only one allowed to answer — the DNS allowlist gate).
+- path: /etc/systemd/network/20-asb-mgmt.network
+  permissions: "0644"
+  owner: root:root
+  content: |
+    [Match]
+    Name=eth0
+
+    [Network]
+    DHCP=ipv4
+    IPv6AcceptRA=no
+
+    [DHCPv4]
+    UseDNS=false

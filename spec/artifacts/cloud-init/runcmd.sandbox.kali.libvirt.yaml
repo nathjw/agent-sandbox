@@ -1,0 +1,7 @@
+# libvirt guest agent on Kali (same story as Ubuntu: the package postinst
+# enables it; the explicit enable keeps provider parity).
+- 'systemctl enable --now qemu-guest-agent.service'
+# NIC NAMING: Kali is Debian-based and boots with predictable interface names
+# (enp0s…), so the net.ifnames=0 drop-in must be regenerated into grub.cfg
+# exactly like Ubuntu: the clone-stable netplan matches "eth0" by name.
+- 'update-grub'

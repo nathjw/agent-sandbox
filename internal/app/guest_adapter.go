@@ -24,6 +24,11 @@ type GuestAdapter struct {
 	// template hostname, so the provider's management DNS-suffix name is NOT
 	// reliable for the CLI transport).
 	ResolveIP func(vm string) (string, error)
+
+	// resolveWarned keeps the "no provider IP" log to ONE line per adapter
+	// (the wait loops call dialTarget every 2 s; an unthrottled line would
+	// bury the log in ~60 identical entries).
+	resolveWarned bool
 }
 
 // dialTarget resolves the SSH dial target for vmName: the reported
@@ -36,8 +41,15 @@ type GuestAdapter struct {
 func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 	host := vmName + dnsSuffix()
 	if g.ResolveIP != nil {
-		if ip, err := g.ResolveIP(vmName); err == nil && ip != "" {
+		ip, err := g.ResolveIP(vmName)
+		if err == nil && ip != "" {
 			host = ip
+		} else if !g.resolveWarned {
+			// The name fallback is only meaningful where the provider has a
+			// management DNS domain (Hyper-V); on an IP-only backend the dial
+			// below fails with a resolver error, and THIS line is the reason.
+			g.resolveWarned = true
+			Logf("dial %s: no provider IP (ip=%q err=%v) — falling back to the DNS name", vmName, ip, err)
 		}
 	}
 	return host, net.JoinHostPort(host, "22")
