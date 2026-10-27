@@ -30,8 +30,6 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"cloud-init/runcmd.sandbox.kali.libvirt.yaml",
 		"cloud-init/runcmd.gateway.hyperv.yaml",
 		"cloud-init/runcmd.gateway.libvirt.yaml",
-		"cloud-init/bootcmd.distro.ubuntu.yaml",
-		"cloud-init/bootcmd.distro.kali.yaml",
 		"cloud-init/write-files.distro.ubuntu.yaml",
 		"cloud-init/write-files.distro.kali.yaml",
 		"cloud-init/toolchain.ubuntu.yaml",

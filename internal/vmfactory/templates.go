@@ -172,8 +172,13 @@ func ExpandTemplateFull(artifactsFS fs.FS, imageKey, templateFile, hostPubkey, p
 // mgmtNetworkConfig is the seed's NoCloud network-config: DHCP on the
 // management NIC by NAME (clones have different MACs; the name is stable on
 // both backends — Hyper-V's hv_netvsc and libvirt's net.ifnames=0 both land
-// eth0). DNS stays off this NIC: the private NIC's resolver is the only one
-// allowed to answer (the mgmt network's DNS would bypass the gateway gate).
+// eth0).
+//
+// DNS is deliberately LEFT ON here, unlike the baked netplan: this file only
+// affects the TEMPLATE BUILD's first boot, which must resolve package hosts
+// (apt/npm) or cloud-init's package module installs nothing. Clones never see
+// the seed — they boot the baked /etc/netplan/01-asb-sandbox.yaml, which turns
+// mgmt DNS off so the only resolver is the gateway's (the DNS allowlist gate).
 const mgmtNetworkConfig = `network:
   version: 2
   ethernets:
@@ -181,8 +186,6 @@ const mgmtNetworkConfig = `network:
       match:
         name: "eth0"
       dhcp4: true
-      dhcp4-overrides:
-        use-dns: false
       optional: true
 `
 

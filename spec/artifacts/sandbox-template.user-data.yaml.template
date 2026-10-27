@@ -5,11 +5,6 @@
 # name, so the build's SSH wait (which dials the VM NAME) never resolves.
 # Ubuntu's image defaults to false, so this is a no-op there.
 preserve_hostname: false
-# Distro-scoped boot-time network config (runs in cloud-init-local, before
-# systemd-networkd): Kali has no baked netplan, so its fragment authors the
-# management config here; Ubuntu's is a no-op.
-bootcmd:
-  {{include:cloud-init/bootcmd.distro.{{ASB_DISTRO}}.yaml}}
 users:
   # ssh_authorized_keys is INJECTED at template-build time by the CLI (the host's CLI-managed
   # ed25519 public key) so the template build can SSH in for the cloud-init wait; clones
