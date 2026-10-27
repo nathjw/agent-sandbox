@@ -138,12 +138,19 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 		return fmt.Errorf("gateway privnet NIC MAC lookup failed: %v (mac=%q)", err, privMAC)
 	}
 	c.SetGatewayMAC(privMAC)
-	// push privnet netplan (no route/DNS)
-	body, err := c.PrivnetNetplanGateway()
-	if err != nil {
-		return fmt.Errorf("gateway privnet netplan: %w", err)
+	// push privnet config (no route/DNS): netplan normally, a networkd unit
+	// on a distro whose boot-time netplan generator produces nothing
+	body, path := "", "/etc/netplan/01-private-nic.yaml"
+	if c.networkdGuest() {
+		body, path = "", "/etc/systemd/network/30-asb-privnet.network"
+		body, err = network.PrivnetNetworkd(privMAC, c.GatewayIP, "", false)
+	} else {
+		body, err = c.PrivnetNetplanGateway()
 	}
-	if err := c.Guest.GatewayPushText(ctx, []byte(body), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
+	if err != nil {
+		return fmt.Errorf("gateway privnet config: %w", err)
+	}
+	if err := c.Guest.GatewayPushText(ctx, []byte(body), path, unitMode(path), "root:root"); err != nil {
 		return err
 	}
 	// read the egress NIC MAC (Hyper-V; MUST exist)
@@ -154,11 +161,17 @@ func stepGatewayNetwork(ctx context.Context, c *Context) error {
 	// push egress netplan (static shape). ONE detached apply covers both
 	// pushed files (the apply fires after the egress push; two back-to-
 	// back applies race the udev renames) + route-settle poll.
-	egBody, err := c.EgressNetplan(mac)
-	if err != nil {
-		return fmt.Errorf("gateway egress netplan: %w", err)
+	egBody, egPath := "", "/etc/netplan/10-egress-nic.yaml"
+	if c.networkdGuest() {
+		egPath = "/etc/systemd/network/30-asb-egress.network"
+		egBody, err = network.EgressNetworkd(mac, c.Octet)
+	} else {
+		egBody, err = c.EgressNetplan(mac)
 	}
-	if err := c.Guest.GatewayPushText(ctx, []byte(egBody), "/etc/netplan/10-egress-nic.yaml", "0600", "root:root"); err != nil {
+	if err != nil {
+		return fmt.Errorf("gateway egress config: %w", err)
+	}
+	if err := c.Guest.GatewayPushText(ctx, []byte(egBody), egPath, unitMode(egPath), "root:root"); err != nil {
 		return err
 	}
 	if err := c.applyNetplanDetached(ctx, gatewaySide); err != nil {
@@ -231,7 +244,10 @@ const (
 // the expected static addresses before the pipeline reconnects; the mgmt DHCP
 // lease may renew during the apply — reconnects re-resolve via KVP).
 func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
-	cmd := "sudo systemd-run --collect --quiet --no-block --unit=asb-netplan-apply netplan apply"
+	cmd := network.DetachedApplyCommand()
+	if c.networkdGuest() {
+		cmd = network.NetworkdApplyCommand()
+	}
 	var run func(ctx context.Context, argv []string, timeout time.Duration) (ExecResult, error)
 	if s == gatewaySide {
 		run = c.Guest.GatewayExec
@@ -243,7 +259,7 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 	// report only a completed exec (Console is optional: nil-guarded like
 	// the rest of the pipeline)
 	if err == nil && c.Console != nil {
-		c.Console.Info("[debug] netplan apply rc=%d out=%q err=%q",
+		c.Console.Info("[debug] network apply rc=%d out=%q err=%q",
 			res.ExitCode, res.Stdout, res.Stderr)
 	}
 	if err != nil {
@@ -279,7 +295,7 @@ func (c *Context) applyNetplanDetached(ctx context.Context, s side) error {
 		}
 		if time.Now().After(deadline) {
 			diag, _ := run(ctx, []string{"bash", "-lc", "ip -br addr; echo ---; ip route; echo ---; systemctl is-system-running"}, 10*time.Second)
-			return fmt.Errorf("netplan apply did not settle: %v missing after 120 s (link state: %s)", wants, diag.Stdout)
+			return fmt.Errorf("network config did not settle: %v missing after 120 s (link state: %s)", wants, diag.Stdout)
 		}
 		select {
 		case <-ctx.Done():
@@ -413,11 +429,17 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	if err != nil || mac == "" {
 		return fmt.Errorf("sandbox privnet MAC lookup failed: %v", err)
 	}
-	sbBody, err := c.PrivnetNetplanSandbox(mac)
-	if err != nil {
-		return fmt.Errorf("sandbox privnet netplan: %w", err)
+	sbBody, sbPath := "", "/etc/netplan/01-private-nic.yaml"
+	if c.networkdGuest() {
+		sbPath = "/etc/systemd/network/30-asb-privnet.network"
+		sbBody, err = network.PrivnetNetworkd(mac, c.SandboxIP, c.GatewayIP, true)
+	} else {
+		sbBody, err = c.PrivnetNetplanSandbox(mac)
 	}
-	if err := c.Guest.SandboxPushText(ctx, []byte(sbBody), "/etc/netplan/01-private-nic.yaml", "0600", "root:root"); err != nil {
+	if err != nil {
+		return fmt.Errorf("sandbox privnet config: %w", err)
+	}
+	if err := c.Guest.SandboxPushText(ctx, []byte(sbBody), sbPath, unitMode(sbPath), "root:root"); err != nil {
 		return err
 	}
 	if err := c.applyNetplanDetached(ctx, sandboxSide); err != nil {

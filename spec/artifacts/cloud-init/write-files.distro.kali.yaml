@@ -10,3 +10,25 @@
   owner: root:root
   content: |
     deb https://kali.download/kali kali-rolling main contrib non-free non-free-firmware
+
+# Native systemd-networkd unit for the management NIC, NOT a netplan file.
+# Kali ships netplan, but its BOOT-TIME generator produces nothing on a
+# seedless clone (guest journal: networkd only ever configures `lo`, while the
+# template's first boot works because cloud-init's seed network-config writes
+# /run/systemd/network/10-netplan-mgmt.network explicitly). A unit under
+# /etc/systemd/network is read by networkd directly on every boot, so clones
+# come up. DHCPv4 only; DNS stays off this NIC (the gateway's resolver is the
+# only one allowed to answer — the DNS allowlist gate).
+- path: /etc/systemd/network/20-asb-mgmt.network
+  permissions: "0644"
+  owner: root:root
+  content: |
+    [Match]
+    Name=eth0
+
+    [Network]
+    DHCP=ipv4
+    IPv6AcceptRA=no
+
+    [DHCPv4]
+    UseDNS=false
