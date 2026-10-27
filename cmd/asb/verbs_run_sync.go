@@ -75,8 +75,15 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	noTabs, _ := cmd.Flags().GetBool("no-tabs")
 	interactive := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
 	if !noTabs && interactive {
-		c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
-		return app.LaunchAgentTabs(env, st, ws, agent, fwd, flow.Snap)
+		// "" = the shared default session (every plain run attaches there);
+		// an id names an extra session for the same workspace.
+		session := flagString(cmd, "tmux")
+		if session == "" {
+			c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
+		} else {
+			c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' (tmux session '%s') …\n", agent, wsName, session)
+		}
+		return app.LaunchAgentTabs(env, st, ws, agent, fwd, flow.Snap, session)
 	}
 	c.WriteLine("\nlaunching %s in workspace '%s' …\n", agent, wsName)
 	return app.LaunchAgentTTY(env, st, ws, agent, fwd, flow.Snap)

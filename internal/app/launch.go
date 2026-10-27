@@ -76,15 +76,18 @@ func agentInnerFor(env *Env, ws *state.Workspace, agent string, args []string) (
 // the workspace). It is the single-terminal answer to "run the agent and also
 // shell in": one ssh PTY, two tabs, no second terminal. An existing session is
 // reattached (and any missing window recreated), so detaching with Ctrl-b d
-// keeps the pair alive for the next `asb run`. A sandbox whose template
+// keeps the pair alive for the next `asb run`. `session` names an EXTRA session
+// for the same workspace ("" = the shared default one every plain run attaches
+// to), so several independent agent+shell pairs can run side by side. A sandbox
+// whose template
 // predates tmux falls back to the plain single-session launch with a warning.
-func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot) int {
+func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot, session string) int {
 	agentInner, err := agentInnerFor(env, ws, agent, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	script := tmuxTabsScript(tmuxSessionName(ws.Name), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent))
+	script := tmuxTabsScript(tmuxSessionName(ws.Name, session), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent))
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
 	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
@@ -126,11 +129,15 @@ func ShellInnerCommand(ws *state.Workspace, agent string) string {
 // becomes '-'. A name that needed sanitizing gets a short hash suffix: the
 // mapping alone could otherwise collide (workspace "a.b" and "a-b" both
 // become "asb-a-b") and put two workspaces in one session.
-func tmuxSessionName(workspace string) string {
+func tmuxSessionName(workspace, session string) string {
+	name := workspace
+	if session != "" {
+		name = workspace + "-" + session
+	}
 	var b strings.Builder
 	b.WriteString("asb-")
 	sanitized := false
-	for _, r := range workspace {
+	for _, r := range name {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
 			(r >= '0' && r <= '9') || r == '-' || r == '_' {
 			b.WriteRune(r)
@@ -140,7 +147,7 @@ func tmuxSessionName(workspace string) string {
 		b.WriteByte('-')
 	}
 	if sanitized {
-		sum := sha256.Sum256([]byte(workspace))
+		sum := sha256.Sum256([]byte(name))
 		fmt.Fprintf(&b, "-%x", sum[:2])
 	}
 	return b.String()
@@ -177,7 +184,17 @@ if ! command -v tmux >/dev/null 2>&1; then
 fi
 asb_tmux() {
   tmux set-option -g mouse on
-  tmux show-options -gv terminal-features 2>/dev/null | grep -q RGB || tmux set-option -ga terminal-features ',*:RGB'
+  # 24-bit colour, three ways — each covers a different gap:
+  #  * APPEND (never replace) the *:RGB terminal feature: replacing the array
+  #    would drop the outer terminal's clipboard/ccolour/cstyle entries, and
+  #    ccolour is part of how tmux drives colour.
+  #  * default-terminal tmux-256color: what programs INSIDE the panes see.
+  #  * COLORTERM in the server's global environment: tmux hands the global env
+  #    to every pane, so a program that checks COLORTERM (opencode/OpenTUI does)
+  #    sees truecolor even when the pane command does not export it.
+  tmux show-options -gv terminal-features 2>/dev/null | grep -q ':RGB' || tmux set-option -as terminal-features ',*:RGB'
+  tmux set-option -g default-terminal tmux-256color
+  tmux set-environment -g COLORTERM truecolor
   tmux set-option -g status-style 'bg=#2B2B2B,fg=#D0D0D0'
   tmux set-option -g status-left '#[bg=#1E1E1E,fg=#FFFFFF,bold] 🤖 Agent Sandbox #[bg=#2B2B2B,fg=#D0D0D0] '
   tmux set-option -g status-left-length 40

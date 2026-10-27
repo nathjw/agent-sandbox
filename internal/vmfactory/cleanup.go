@@ -198,6 +198,17 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 // Fail-safe direction, same as SweepTemplates: if the parent scan cannot run,
 // nothing is deleted.
 func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keepPaths ...string) error {
+	if bi == nil {
+		// Load it: the "current published image" protection below reads the
+		// cached upstream digest, and a nil view would silently drop that
+		// protection — which is exactly how deleting the LAST sandbox used to
+		// delete the freshly downloaded base and force a re-download.
+		loaded, err := LoadBuildInfo(b.StateRoot)
+		if err != nil {
+			return err
+		}
+		bi = loaded
+	}
 	baseDir := filepath.Join(b.DiskRoot, "base")
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
@@ -228,7 +239,7 @@ func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keep
 	// parents it yet: a build that acquires a base and then fails (or a build of
 	// a DIFFERENT distro, whose sweep runs with only its own base in hand) must
 	// not force a re-download on the next attempt.
-	if bi != nil {
+	{
 		for _, id := range distro.IDs() {
 			if remote := bi.Remote[id]; remote != nil && remote.SHA256 != "" {
 				d, err := distro.Get(id)
@@ -250,7 +261,6 @@ func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keep
 			}
 		}
 	}
-	_ = bi // reserved for future pruning; the file pass is authoritative
 	for _, en := range entries {
 		name := en.Name()
 		if en.IsDir() || !strings.HasSuffix(name, ".vhdx") || strings.HasSuffix(name, ".tmp") {

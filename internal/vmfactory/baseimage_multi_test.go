@@ -322,3 +322,36 @@ func TestSweepBaseImagesRemovesDanglingSidecar(t *testing.T) {
 		t.Errorf("dangling sidecar survived the sweep (err=%v)", err)
 	}
 }
+
+// The CURRENT published base must survive a sweep that has no in-memory view:
+// SweepAfterDelete passes nil, and a nil view used to skip the "current
+// published image" protection — so deleting the LAST sandbox deleted the
+// freshly downloaded base and forced a re-download.
+func TestSweepBaseImagesLoadsBuildInfoWhenNil(t *testing.T) {
+	diskRoot, tplDir := baseSweepFixture(t)
+	stateRoot := t.TempDir()
+	current := seedBase(t, diskRoot, BaseNameForDigest(distro.Kali, digestA), digestA)
+	old := seedBase(t, diskRoot, BaseNameForDigest(distro.Kali, digestB), digestB)
+
+	bi := &state.BuildInfo{
+		Images: map[string]*state.TemplateBuildInfo{},
+		Remote: map[string]*state.RemoteImageInfo{
+			distro.KaliID: {SHA256: digestA, CheckedAt: time.Now()},
+		},
+	}
+	if err := state.NewBuildInfoStore(stateRoot).Save(bi); err != nil {
+		t.Fatal(err)
+	}
+	_ = tplDir // no templates survive: the last sandbox was just deleted
+
+	b := &Builder{StateRoot: stateRoot, DiskRoot: diskRoot, Hyperv: &parentProvider{}}
+	if err := b.SweepBaseImages(context.Background(), nil); err != nil {
+		t.Fatalf("SweepBaseImages: %v", err)
+	}
+	if _, err := os.Stat(current); err != nil {
+		t.Errorf("the current published base was deleted by a nil-view sweep: %v", err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("a superseded, unreferenced base survived (err=%v)", err)
+	}
+}

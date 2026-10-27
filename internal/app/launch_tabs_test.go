@@ -20,23 +20,42 @@ func TestTmuxSessionName(t *testing.T) {
 		"x_y-z":   "asb-x_y-z",
 	}
 	for in, want := range cases {
-		if got := tmuxSessionName(in); got != want {
-			t.Errorf("tmuxSessionName(%q) = %q, want %q", in, got, want)
+		if got := tmuxSessionName(in, ""); got != want {
+			t.Errorf("tmuxSessionName(%q, \"\") = %q, want %q", in, got, want)
 		}
 	}
 	// Sanitized names ('.' and ':' are tmux target syntax) get a stable hash
 	// suffix: the mapping alone would collide "a.b" with "a-b".
 	for _, in := range []string{"feature.x", "a:b"} {
-		got := tmuxSessionName(in)
+		got := tmuxSessionName(in, "")
 		if strings.ContainsAny(got, ":. ") {
 			t.Errorf("tmuxSessionName(%q) = %q carries a reserved character", in, got)
 		}
-		if got != tmuxSessionName(in) {
+		if got != tmuxSessionName(in, "") {
 			t.Errorf("tmuxSessionName(%q) is not stable", in)
 		}
 	}
-	if tmuxSessionName("feature.x") == tmuxSessionName("feature-x") {
+	if tmuxSessionName("feature.x", "") == tmuxSessionName("feature-x", "") {
 		t.Error("sanitized and literal names collide")
+	}
+
+	// An EXTRA session id rides the workspace name: distinct ids are distinct
+	// sessions, and the default (no id) stays byte-identical to before.
+	if got := tmuxSessionName("default", "review"); got != "asb-default-review" {
+		t.Errorf("named session = %q, want asb-default-review", got)
+	}
+	if tmuxSessionName("default", "") == tmuxSessionName("default", "review") {
+		t.Error("named session must differ from the shared default")
+	}
+	if tmuxSessionName("default", "a") == tmuxSessionName("default", "b") {
+		t.Error("distinct session ids must not collide")
+	}
+	if got := tmuxSessionName("default", "two"); got != tmuxSessionName("default", "two") {
+		t.Errorf("named session not stable: %q", got)
+	}
+	// a session id with tmux-reserved characters is sanitised, not passed through
+	if got := tmuxSessionName("default", "a:b.c"); strings.ContainsAny(got, ":.") {
+		t.Errorf("session id carried reserved characters: %q", got)
 	}
 }
 
@@ -111,7 +130,9 @@ func tmuxSetupCalls() []string {
 	return []string{
 		"CALL|set-option|-g|mouse|on",
 		"CALL|show-options|-gv|terminal-features",
-		"CALL|set-option|-ga|terminal-features|,*:RGB",
+		"CALL|set-option|-as|terminal-features|,*:RGB",
+		"CALL|set-option|-g|default-terminal|tmux-256color",
+		"CALL|set-environment|-g|COLORTERM|truecolor",
 		"CALL|set-option|-g|status-style|bg=#2B2B2B,fg=#D0D0D0",
 		"CALL|set-option|-g|status-left|#[bg=#1E1E1E,fg=#FFFFFF,bold] 🤖 Agent Sandbox #[bg=#2B2B2B,fg=#D0D0D0] ",
 		"CALL|set-option|-g|status-left-length|40",

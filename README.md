@@ -143,7 +143,7 @@ pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no
 applies. Verify with `asb version`.
 
 > **Sizing note:** the default profile sizes the pair at 16 GiB (sandbox) +
-> 4 GiB (gateway).
+> 2 GiB (gateway).
 >
 > **Memory is dynamic (Hyper-V).** A VM boots with its requested amount, the
 > host reclaims idle guest memory down to that same minimum, and a busy guest
@@ -187,7 +187,10 @@ Every verb writes a per-invocation log under `~/.asb/logs/`; add `--debug` (or
 ### Agent + shell in one terminal
 
 `asb run` attaches a tmux session inside the sandbox: the first window is the
-agent, the second is a login shell in the same workspace. Switch by clicking
+agent, the second is a login shell in the same workspace. Every plain run in a
+sandbox attaches to the SAME session; `asb run --tmux <id>` attaches an extra
+one (`asb-<workspace>-<id>`) so you can keep several independent agent+shell
+pairs going. Switch by clicking
 the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0` /
 `Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,
 and the next `asb run` reattaches. `asb run --no-tabs` launches the agent
@@ -272,7 +275,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb start` / `asb stop [--all]` | Boot / quiesce the VM pair (sandbox first, then gateway) |
 | `asb status` | VM states + the seven gateway readiness checks + drift advisories |
 | `asb show [--json]` | The sandbox's full record in one view, grouped into identity / network (+ a VM table) / storage / security / workspaces / gateway-services sections on a color tty (flat key/value on a pipe). Covers identity (status, timestamps, profile, agent, nested), the private network (subnet, switch, egress IP), both VMs (name, IP, live state), sizing + workspace disk, CA fingerprint, effective secret names, workspaces / host services / harnesses. Static and gate-free — unlike `status`, it needs no VM runtime (VM states render as Unknown), and a spinner covers the VM snapshot on a tty |
-| `asb run [-w ws] [--agent A] [--no-tabs] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; tabs are the default (agent + workspace shell in tmux, reattaches to a live session), `--no-tabs` launches the agent alone; args after `--` pass through verbatim |
+| `asb run [-w ws] [--agent A] [--no-tabs] [--tmux [id]] [-- agent args…]` | Start the pair (if needed) and launch the workspace's agent; `--agent A` rides that one run; tabs are the default (agent + workspace shell in tmux, reattaches to a live session), `--no-tabs` launches the agent alone; `--tmux <id>` attaches an EXTRA tmux session for the same workspace (plain runs share one), so several agent+shell pairs can run side by side; args after `--` pass through verbatim |
 | `asb harness <harness> [<id>]` | Install/start a global harness (web UI) and tunnel to it |
 | `asb shell` / `asb exec -- cmd…` | Interactive SSH in the workspace / run a captured command as the agent user |
 | `asb code` | Open the workspace in VS Code Remote-SSH |
