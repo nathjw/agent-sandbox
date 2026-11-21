@@ -45,6 +45,11 @@ func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
 			// hash at clone time (warm-run drift gate)
 			a.live.Refresh.TemplateImageHash = r.SandboxTemplateHash
 		}
+		if r.GlobalAgentsHash != "" {
+			// refresh.globalAgentsHash = the profile global-agent seed gate
+			// stamped after the workspace step's push.
+			a.live.Refresh.GlobalAgentsHash = r.GlobalAgentsHash
+		}
 	}
 	return a.store.Save(a.live)
 }

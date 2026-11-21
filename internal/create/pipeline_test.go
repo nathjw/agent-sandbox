@@ -152,6 +152,13 @@ func (s *fakeSandbox) ApplyGitIdentity(ctx context.Context, n, e string) error {
 	s.f.log("git-identity")
 	return nil
 }
+func (s *fakeSandbox) PushGlobalAgents(ctx context.Context, mapping map[string]string) (string, error) {
+	s.f.log("global-agents")
+	if len(mapping) > 0 {
+		return "ghash", nil
+	}
+	return "", nil
+}
 
 type fakeSync struct{ f *fakeDeps }
 
@@ -250,6 +257,32 @@ func TestPipelineOrder(t *testing.T) {
 	// final state Ready
 	if c.State.Status != "Ready" {
 		t.Errorf("status = %s", c.State.Status)
+	}
+}
+
+// The workspace step seeds the profile's global CLI configs and stamps the
+// gate hash on the create state record.
+func TestWorkspaceGlobalAgents(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	c.Input.Profile.GlobalAgents = map[string]string{"claude": "octopus"}
+	p := NewPipeline()
+	p.Console = c.Console.(*fakeConsole)
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if c.State.GlobalAgentsHash != "ghash" {
+		t.Errorf("GlobalAgentsHash = %q, want ghash", c.State.GlobalAgentsHash)
+	}
+	found := false
+	for _, call := range f.calls {
+		if call == "global-agents" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("global-agents push not called: %v", f.calls)
 	}
 }
 

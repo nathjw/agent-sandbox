@@ -14,6 +14,9 @@ type SandboxAdapter struct {
 	Guest     *GuestAdapter
 	GatewayIP string
 	CertPEM   string // the generated per-sandbox CA cert (wired at create)
+	// StateRoot is the host state root (agent definitions live under
+	// <stateRoot>/agents); wired for the profile global-agent push.
+	StateRoot string
 }
 
 // Pusher impl for sandbox.Configurator backed by the GuestAdapter.
@@ -73,6 +76,15 @@ func (s *SandboxAdapter) PrepDisks(ctx context.Context) error {
 // its dir from the bundle clone; without a repo nothing else mkdirs it).
 func (s *SandboxAdapter) EnsureWorkspaceDir(ctx context.Context, inVmPath string) error {
 	return s.Configurator().EnsureWorkspaceDir(ctx, inVmPath)
+}
+
+// PushGlobalAgents seeds the profile's CLI→agent global configs into the CLI
+// default locations and returns the gate hash ("" for an empty mapping).
+func (s *SandboxAdapter) PushGlobalAgents(ctx context.Context, mapping map[string]string) (string, error) {
+	if len(mapping) == 0 {
+		return "", nil
+	}
+	return pushGlobalAgents(ctx, s.Guest, s.StateRoot, mapping)
 }
 
 // ConfigureDiagCapture resolves the sandbox's diagnostic-collector switch

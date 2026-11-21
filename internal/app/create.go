@@ -241,6 +241,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			Profile: &create.ProfileManifest{
 				Name:                 in.Profile.Name,
 				InjectGitCredentials: in.Profile.InjectGitCredentials,
+				GlobalAgents:         in.Profile.GlobalAgents,
 				HostServices:         toServiceRefs(in.Profile.HostServices),
 				DirectAllow:          toDirectTargetRefs(in.Profile.DirectAllow),
 				Distro:               create.DistroRef{ID: in.Profile.Distro.ID, Name: in.Profile.Distro.Name},
@@ -309,6 +310,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		Guest:     &GuestAdapter{VMName: names.SandboxVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
 		GatewayIP: network.GatewayIP(octet),
 		CertPEM:   ca.CertPEM,
+		StateRoot: o.Env.StateRoot,
 	}
 	// templates step pre-work: vm build-if-changed happened in the CLI verb
 	// (elevated); the pipeline asserts freshness.

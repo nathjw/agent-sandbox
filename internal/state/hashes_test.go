@@ -19,6 +19,29 @@ func TestAgentConfigHashEmptySeed(t *testing.T) {
 	}
 }
 
+// GlobalAgentsHash: order-independent mapping, sensitive to a mapping change
+// and to any referenced agent's config hash.
+func TestGlobalAgentsHash(t *testing.T) {
+	mapping := map[string]string{"claude": "octopus", "opencode": "opencode"}
+	hashes := map[string]string{"claude": "h1", "opencode": "h2"}
+	got := GlobalAgentsHash(mapping, hashes)
+	if got == "" {
+		t.Fatal("hash must not be empty")
+	}
+	if reordered := GlobalAgentsHash(map[string]string{"opencode": "opencode", "claude": "octopus"}, hashes); reordered != got {
+		t.Errorf("map order changed the hash: %s vs %s", reordered, got)
+	}
+	if changed := GlobalAgentsHash(map[string]string{"claude": "claude", "opencode": "opencode"}, hashes); changed == got {
+		t.Error("mapping change did not change the hash")
+	}
+	if changed := GlobalAgentsHash(mapping, map[string]string{"claude": "h1b", "opencode": "h2"}); changed == got {
+		t.Error("agent config change did not change the hash")
+	}
+	if GlobalAgentsHash(nil, nil) != GlobalAgentsHash(map[string]string{}, map[string]string{}) {
+		t.Error("empty mapping hash must be stable")
+	}
+}
+
 func TestAgentConfigHashDeterministic(t *testing.T) {
 	seed := map[string][]byte{"settings.json": []byte("{}"), "a.txt": []byte("x")}
 	if got, want := AgentConfigHash(seed), AgentConfigHash(map[string][]byte{

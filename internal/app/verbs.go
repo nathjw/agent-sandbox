@@ -319,7 +319,7 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 	if err := svc.StartVM(ctx, st.VMS.Sandbox.Name); err != nil {
 		return fmt.Errorf("start sandbox: %w", err)
 	}
-	sb := &SandboxAdapter{Guest: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}}
+	sb := &SandboxAdapter{Guest: &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}, StateRoot: env.StateRoot}
 	if err := sb.Guest.WaitSSH(ctx, st.VMS.Sandbox.Name, 180*time.Second); err != nil {
 		return fmt.Errorf("ssh wait: %w", err)
 	}

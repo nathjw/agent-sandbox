@@ -97,6 +97,26 @@ func AgentConfigHash(files map[string][]byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// GlobalAgentsHash: canonical hash of a profile's CLI→agent global-config
+// mapping (the warm-refresh gate):
+// sorted "cli\tagent\tsha256(config seed)\n" lines; outer sha256 hex.
+// configHashes is keyed by CLI; a missing entry hashes as an empty string,
+// so an unresolved agent still changes the gate rather than silently
+// matching a previous push.
+func GlobalAgentsHash(mapping, configHashes map[string]string) string {
+	names := make([]string, 0, len(mapping))
+	for cli := range mapping {
+		names = append(names, cli)
+	}
+	sort.Strings(names)
+	var sb strings.Builder
+	for _, cli := range names {
+		sb.WriteString(cli + "\t" + mapping[cli] + "\t" + configHashes[cli] + "\n")
+	}
+	sum := sha256.Sum256([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
+}
+
 // Fingerprint8 is the fingerprint-only log form: sha256_8=<8hex>
 // (secrets never logged; fingerprints only).
 func Fingerprint8(value string) string {

@@ -53,6 +53,43 @@ func TestLoadProfile(t *testing.T) {
 	}
 }
 
+// globalAgents is a profile-level CLI→agent map; absent means empty (no
+// global seeding), present entries ride through unmerged.
+func TestLoadProfileGlobalAgents(t *testing.T) {
+	root := t.TempDir()
+	writeProfile(t, root, "with", `{}`, `{"injectGitCredentials":true,"globalAgents":{"claude":"octopus","opencode":"opencode"}}`)
+	p, err := Load(root, "with")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.GlobalAgents) != 2 || p.GlobalAgents["claude"] != "octopus" || p.GlobalAgents["opencode"] != "opencode" {
+		t.Errorf("globalAgents = %v", p.GlobalAgents)
+	}
+	writeProfile(t, root, "without", `{}`, `{"distro":"ubuntu"}`)
+	p2, err := Load(root, "without")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.GlobalAgents == nil || len(p2.GlobalAgents) != 0 {
+		t.Errorf("absent globalAgents = %v, want an empty map", p2.GlobalAgents)
+	}
+}
+
+func TestProfileGlobalAgentsValidation(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct{ name, manifest, want string }{
+		{"empty-cli", `{"globalAgents":{"":"claude"}}`, "empty CLI name"},
+		{"empty-agent", `{"globalAgents":{"claude":""}}`, "empty agent name"},
+		{"bad-agent", `{"globalAgents":{"claude":".."}}`, "globalAgents"},
+	}
+	for _, tc := range cases {
+		writeProfile(t, root, tc.name, `{}`, tc.manifest)
+		if _, err := Load(root, tc.name); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want error containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
 func TestLoadProfileMissingListsAvailable(t *testing.T) {
 	root := t.TempDir()
 	writeProfile(t, root, "default", `{}`, "")

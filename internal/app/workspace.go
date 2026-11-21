@@ -173,11 +173,17 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 }
 
 // agentConfigFiles collects the host-side agent config seed:
-// <stateRoot>/agents/<agent>/config/* (top-level files only). The second
-// return is the canonical hash (state.AgentConfigHash — the empty seed
-// hashes the empty canonical form, never "").
+// <stateRoot>/agents/<agent>/config/*. The second return is the canonical
+// hash (state.AgentConfigHash — the empty seed hashes the empty canonical
+// form, never "").
 func agentConfigFiles(env *Env, agent string) (map[string][]byte, string, error) {
-	_, dir, err := agents.Load(env.StateRoot, agent)
+	return agentConfigFilesAt(env.StateRoot, agent)
+}
+
+// agentConfigFilesAt is agentConfigFiles for callers that carry only the
+// state root (the global-agent push path).
+func agentConfigFilesAt(stateRoot, agent string) (map[string][]byte, string, error) {
+	_, dir, err := agents.Load(stateRoot, agent)
 	if err != nil {
 		return nil, "", err
 	}

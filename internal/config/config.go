@@ -26,6 +26,12 @@ type Profile struct {
 	DirectAllow []DirectTarget
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
+	// GlobalAgents maps a CLI harness name ("claude", "opencode", "codex")
+	// to the agent definition whose config is seeded into that CLI's default
+	// global location inside every sandbox of this profile. The mapping is
+	// harness-independent: whichever process launches the CLI (Orchestrator,
+	// a shell, an IDE) reads the same config. Empty = no global seeding.
+	GlobalAgents map[string]string
 	// Distro is the sandbox guest distribution (profile.json manifest).
 	// REQUIRED: there is no implicit default, so a profile always states what
 	// its sandboxes run. The gateway VM is not selectable (always Ubuntu).
@@ -92,8 +98,9 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, err
 	}
 	var manifest struct {
-		InjectGitCredentials bool   `json:"injectGitCredentials"`
-		Distro               string `json:"distro"`
+		InjectGitCredentials bool              `json:"injectGitCredentials"`
+		Distro               string            `json:"distro"`
+		GlobalAgents         map[string]string `json:"globalAgents"`
 	}
 	if err := json.Unmarshal(mRaw, &manifest); err != nil {
 		return nil, fmt.Errorf("parse %s/profile.json: %w", dir, err)
@@ -106,6 +113,10 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, fmt.Errorf("profile %q: %w", name, err)
 	}
 	p.InjectGitCredentials = manifest.InjectGitCredentials
+	p.GlobalAgents = manifest.GlobalAgents
+	if p.GlobalAgents == nil {
+		p.GlobalAgents = map[string]string{}
+	}
 	p.Distro = d
 
 	if err := p.Validate(); err != nil {
@@ -135,6 +146,20 @@ func (p *Profile) Validate() error {
 		}
 		seenName[s.Name] = true
 		seenPort[s.Port] = true
+	}
+	for cliName, agent := range p.GlobalAgents {
+		if strings.TrimSpace(cliName) == "" {
+			return fmt.Errorf("globalAgents has an empty CLI name")
+		}
+		if err := cli.ValidateConfigName("harness", cliName); err != nil {
+			return fmt.Errorf("globalAgents: %w", err)
+		}
+		if strings.TrimSpace(agent) == "" {
+			return fmt.Errorf("globalAgents[%q] has an empty agent name", cliName)
+		}
+		if err := cli.ValidateConfigName("agent", agent); err != nil {
+			return fmt.Errorf("globalAgents[%q]: %w", cliName, err)
+		}
 	}
 	return nil
 }

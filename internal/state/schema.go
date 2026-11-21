@@ -95,6 +95,11 @@ type Refresh struct {
 	// so ONE hash gates the lockstep pair; empty = not yet pushed → push
 	// once, then converge.
 	AllowlistHash string `json:"allowlistHash,omitempty"`
+	// GlobalAgentsHash gates the warm-run global-agent config re-push:
+	// sha256 of the profile's CLI→agent mapping plus every referenced agent
+	// definition's config hash. A changed mapping or agent config re-seeds
+	// the CLI default locations on the next warm run.
+	GlobalAgentsHash string `json:"globalAgentsHash,omitempty"`
 }
 
 // AgentStamp records one agent's provisioning state within a workspace.

@@ -444,7 +444,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err == nil && ident != nil && profile.InjectGitCredentials {
 		hash := state.GitIdentityHash(ident.Name, ident.Email)
 		if st.Refresh.GitIdentityHash == "" || st.Refresh.GitIdentityHash != hash {
-			sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, CertPEM: certPEM}
+			sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, CertPEM: certPEM, StateRoot: r.Env.StateRoot}
 			if err := r.SubStep("refresh", "git-identity", "git identity re-apply (in-guest git config)", func() error {
 				return sa.ApplyGitIdentity(ctx, ident.Name, ident.Email)
 			}); err != nil {
@@ -529,6 +529,12 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err := r.refreshAgentConfigs(ctx, st); err != nil {
 		return err
 	}
+	// global CLI configs: profile-level, harness-independent. Re-seeds the
+	// CLI default locations when the mapping or a referenced agent config
+	// changed, so whichever process launches the CLI sees the same config.
+	if err := r.refreshGlobalAgents(ctx, st, profile); err != nil {
+		return err
+	}
 	Logf("warm-refresh complete")
 	// persist gate hashes ONLY after successful pushes (invariant:
 	// the save is unconditional — the gates are skip-no-ops when unchanged)
@@ -585,6 +591,35 @@ func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) erro
 			ws.SetStamp(agent, stamp)
 		}
 	}
+	return nil
+}
+
+// refreshGlobalAgents re-seeds the profile's global CLI configs when the
+// CLI→agent mapping or any referenced agent config changed. The targets are
+// the CLI default locations, independent of which harness/process launches
+// the CLI; per-workspace agent homes are untouched. A stale mapping (agent
+// removed from the config repo) warns and leaves the last seed in place
+// rather than breaking the run.
+func (r *RunFlow) refreshGlobalAgents(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if len(profile.GlobalAgents) == 0 {
+		return nil
+	}
+	targets, hash, err := globalAgentPlan(r.Env.StateRoot, profile.GlobalAgents)
+	if err != nil {
+		r.cons().warn("global agent config: %v (skipping re-push)", err)
+		return nil
+	}
+	if st.Refresh.GlobalAgentsHash == hash {
+		Logf("gate=global-agents unchanged (skipped)")
+		return nil
+	}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	if err := r.SubStep("refresh", "global-agents", "global agent config re-push (profile '"+profile.Name+"')", func() error {
+		return pushGlobalAgentTargets(ctx, sb, targets)
+	}); err != nil {
+		return fmt.Errorf("global agent config re-push: %w", err)
+	}
+	st.Refresh.GlobalAgentsHash = hash
 	return nil
 }
 

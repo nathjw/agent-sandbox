@@ -494,6 +494,18 @@ func stepWorkspace(ctx context.Context, c *Context) error {
 	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath, c.Input.Agent)); err != nil {
 		return fmt.Errorf("agent config seed: %w", err)
 	}
+	// Global CLI configs (profile-level, harness-independent): seed each
+	// mapped agent's config into its CLI default location. The hash gates the
+	// warm-run re-push; this create push is the initial seed.
+	if c.Input.Profile != nil {
+		hash, err := c.Sandbox.PushGlobalAgents(ctx, c.Input.Profile.GlobalAgents)
+		if err != nil {
+			return fmt.Errorf("global agents: %w", err)
+		}
+		if c.State != nil {
+			c.State.GlobalAgentsHash = hash
+		}
+	}
 	return nil
 }
 

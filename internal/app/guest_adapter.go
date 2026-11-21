@@ -379,6 +379,13 @@ func restrictedPushPath(finalPath string) bool {
 		strings.HasPrefix(finalPath, "/root/.asb-chpasswd") {
 		return true
 	}
+	// Global CLI config seeds carry provider credentials (Claude settings,
+	// OpenCode provider keys). Metadata-only logging for the whole tree.
+	if strings.HasPrefix(finalPath, "/home/agent/.claude/") ||
+		strings.HasPrefix(finalPath, "/home/agent/.config/opencode/") ||
+		strings.HasPrefix(finalPath, "/home/agent/.codex/") {
+		return true
+	}
 	// private-key material by extension (.pem/.key under squid paths), and
 	// transfer blobs (binary git bundles are log noise, not content)
 	ext := strings.ToLower(finalPath)

@@ -60,6 +60,10 @@ type ProfileManifest struct {
 	// Distro is the sandbox guest distribution (profile.json). Required — the
 	// profile loader rejects a profile that does not name one.
 	Distro DistroRef
+	// GlobalAgents is the profile's CLI→agent global-config mapping. The
+	// workspace step seeds each referenced agent's config into the CLI's
+	// default global location, so any process launching the CLI sees it.
+	GlobalAgents map[string]string
 }
 
 // DistroRef mirrors distro.Distro (id + label) so this package stays free of
@@ -154,7 +158,10 @@ type StateRecord struct {
 	ID                  string
 	Status              string
 	SandboxTemplateHash string // clone stamp (refresh.templateImageHash)
-	Raw                 []byte // opaque serialized form owned by the state store
+	// GlobalAgentsHash is the profile global-agent seed gate stamped after
+	// the workspace step's push (refresh.globalAgentsHash).
+	GlobalAgentsHash string
+	Raw              []byte // opaque serialized form owned by the state store
 }
 
 // ---- dependency interfaces (wired by cmd/ with concrete packages) ----
@@ -266,6 +273,10 @@ type SandboxDeps interface {
 	// enabled pushes ENABLED=1 + arms the timer; disabled writes ENABLED=0
 	// (the timer keeps ticking; the script exits immediately at no cost).
 	ConfigureDiagCapture(ctx context.Context, enabled bool) error
+	// PushGlobalAgents seeds the profile's CLI→agent global configs into the
+	// CLI default locations and returns the gate hash ("" for an empty
+	// mapping). Harness-independent: any process launching the CLI reads them.
+	PushGlobalAgents(ctx context.Context, mapping map[string]string) (string, error)
 }
 
 // SyncDeps provisions the workspace repo (implicit source).

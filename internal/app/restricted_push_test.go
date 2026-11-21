@@ -21,6 +21,10 @@ func TestRestrictedPushPath(t *testing.T) {
 		{"/data/.config/harness/dsh/web.log", false}, // log text, not a secret file
 		{"/data/.config/workspace/default/agent-home/opencode.json", false},
 		{"/data/.config/workspace/default/agent-home/settings.json", false},
+		// Global CLI config seeds carry provider credentials.
+		{"/home/agent/.claude/settings.json", true},
+		{"/home/agent/.config/opencode/opencode.json", true},
+		{"/home/agent/.codex/AGENTS.md", true},
 		{"/etc/squid/allowlist.candidate", false},
 		{"/usr/local/share/ca-certificates/asb-ca.crt", false},
 	}
