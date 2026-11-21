@@ -53,6 +53,38 @@ func TestRedactURLs(t *testing.T) {
 	}
 }
 
+// extractHarnessCredential takes the LAST credential match (pairing
+// code/password), mirroring the URL's last-wins rule.
+func TestExtractHarnessCredential(t *testing.T) {
+	re := regexp.MustCompile(`Pairing code:\s*(\S+)`)
+	cases := []struct {
+		name string
+		log  string
+		want string
+	}{
+		{"no match", "Address: http://127.0.0.1:3011\n", ""},
+		{"single", "Address: http://127.0.0.1:3011\nPairing code: ABC123\n", "ABC123"},
+		{"multiple takes last", "Pairing code: OLD\nPairing code: NEW\n", "NEW"},
+		{"whitespace before code", "Pairing code:   XYZ789\n", "XYZ789"},
+	}
+	for _, tc := range cases {
+		if got := extractHarnessCredential(tc.log, re); got != tc.want {
+			t.Errorf("%s: extractHarnessCredential(%q) = %q, want %q", tc.name, tc.log, got, tc.want)
+		}
+	}
+}
+
+// The credential regex rides the same redaction pass as the URL: the label
+// survives, the secret does not.
+func TestRedactCredential(t *testing.T) {
+	re := regexp.MustCompile(`Pairing code:\s*(\S+)`)
+	in := "Address: http://127.0.0.1:3011\nPairing code: SECRET1\nretry\nPairing code: SECRET2 tail\n"
+	want := "Address: http://127.0.0.1:3011\nPairing code: [redacted]\nretry\nPairing code: [redacted] tail\n"
+	if got := redactURLs(in, re); got != want {
+		t.Errorf("credential redaction = %q, want %q", got, want)
+	}
+}
+
 // rewriteURLHostPort: same port keeps the raw bytes (token query intact);
 // a different port rewrites only the host endpoint; malformed URLs error.
 func TestRewriteURLHostPort(t *testing.T) {

@@ -106,10 +106,15 @@ func flagBoolOf(cmd *cobra.Command, name string) bool {
 	return v
 }
 
-// harnessResultText renders the stdout launch banner: the tokenized URL,
-// the tunnel note, and a copy-pasteable reopen hint (it names the RESOLVED
-// id, so it works from any directory).
+// harnessResultText renders the stdout launch banner: the tokenized URL (or
+// the address + pairing credential for a desktop-client harness), the
+// tunnel note, and a copy-pasteable reopen hint (it names the RESOLVED id,
+// so it works from any directory). The credential rides stdout only.
 func harnessResultText(res app.LoadResult, id string) string {
+	if res.Credential != "" {
+		return fmt.Sprintf("%s is up. Connect:\n\n  Address: %s\n  Pairing code: %s\n\nCtrl-C closes the tunnel — the harness keeps running in the sandbox.\nReopen later with: asb harness %s %s\n",
+			res.Harness, res.URL, res.Credential, res.Harness, id)
+	}
 	return fmt.Sprintf("%s is up. Open:\n\n  %s\n\nCtrl-C closes the tunnel — the harness keeps running in the sandbox.\nReopen later with: asb harness %s %s\n",
 		res.Harness, res.URL, res.Harness, id)
 }

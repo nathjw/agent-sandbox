@@ -133,6 +133,40 @@ func TestSSHForwardOneLiner(t *testing.T) {
 	}
 }
 
+// A harness with a captured credential prints the address + pairing code
+// (stdout-only surface); the browser-style harness keeps the Open: banner.
+func TestHarnessResultText(t *testing.T) {
+	desktop := app.LoadResult{
+		Harness:    "orchestrator",
+		URL:        "http://127.0.0.1:3011",
+		Credential: "ABC123",
+		HostPort:   3011,
+		GuestPort:  3011,
+	}
+	got := harnessResultText(desktop, "sbx")
+	for _, want := range []string{
+		"orchestrator is up. Connect:",
+		"Address: http://127.0.0.1:3011",
+		"Pairing code: ABC123",
+		"asb harness orchestrator sbx",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("credential banner missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Open:") {
+		t.Errorf("credential banner must not use the browser Open: label:\n%s", got)
+	}
+	browser := app.LoadResult{Harness: "dsh", URL: "http://127.0.0.1:3080/?token=t", HostPort: 3080, GuestPort: 3080}
+	got = harnessResultText(browser, "sbx")
+	if !strings.Contains(got, "dsh is up. Open:") || !strings.Contains(got, "http://127.0.0.1:3080/?token=t") {
+		t.Errorf("browser banner:\n%s", got)
+	}
+	if strings.Contains(got, "Pairing code") {
+		t.Errorf("browser banner must not print a pairing code:\n%s", got)
+	}
+}
+
 // harness rides the root verb tree (the legacy vm shim is gone).
 func TestHarnessWired(t *testing.T) {
 	root := newRoot()

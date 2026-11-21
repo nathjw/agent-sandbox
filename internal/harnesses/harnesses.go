@@ -23,21 +23,35 @@ import (
 // command and its health check (both may carry {port}), the guest loopback
 // port the service listens on, the home knobs (the harness's persistent
 // state dir, the optional env var name that points at it, the startup-log
-// file name under it), the regex that captures the launch URL from that
-// log, plus optional extra env and working directory rendered into the
-// service unit.
+// file name under it), the regexes that capture the launch URL and an
+// optional connection credential from that log, plus optional extra env,
+// working directory, post-start hook, and unit kill mode.
 type Manifest struct {
-	Name       string            `json:"name"`
-	Install    string            `json:"install"`
-	Serve      string            `json:"serve"`
-	Health     string            `json:"health"`
-	Port       int               `json:"port"`
-	Home       string            `json:"home"`
-	HomeEnv    string            `json:"homeEnv,omitempty"`
-	LogFile    string            `json:"logFile,omitempty"`
-	URLPattern string            `json:"urlPattern"`
-	Env        map[string]string `json:"env,omitempty"`
-	Workdir    string            `json:"workdir,omitempty"`
+	Name       string `json:"name"`
+	Install    string `json:"install"`
+	Serve      string `json:"serve"`
+	Health     string `json:"health"`
+	Port       int    `json:"port"`
+	Home       string `json:"home"`
+	HomeEnv    string `json:"homeEnv,omitempty"`
+	LogFile    string `json:"logFile,omitempty"`
+	URLPattern string `json:"urlPattern"`
+	// CredentialPattern captures a connection credential (pairing code,
+	// password) from the same startup log the URLPattern reads. The LAST
+	// match wins, like the URL; the value is stdout-only (never logged).
+	CredentialPattern string `json:"credentialPattern,omitempty"`
+	// PostStart runs after ExecStart on every service start/restart. It is
+	// rendered as ExecStartPost, so its stdout/stderr follow the unit's
+	// StandardOutput/StandardError (the harness log file when LogFile is
+	// set). Use it for commands that must run once the service is up, such
+	// as enabling a listener or minting a fresh connection credential.
+	PostStart string `json:"postStart,omitempty"`
+	// KillMode renders systemd's KillMode=. "process" keeps child sessions
+	// alive across a restart for services that adopt them on start; empty
+	// leaves systemd's default (control-group).
+	KillMode string            `json:"killMode,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	Workdir  string            `json:"workdir,omitempty"`
 }
 
 // Load reads + validates a harness definition from
@@ -91,6 +105,11 @@ func (m *Manifest) Validate() error {
 	}
 	if m.HomeEnv != "" && m.Home == "" {
 		return fmt.Errorf("harness.json: homeEnv requires home")
+	}
+	switch m.KillMode {
+	case "", "process", "control-group", "mixed":
+	default:
+		return fmt.Errorf("harness.json: killMode must be process, control-group, mixed, or empty")
 	}
 	return nil
 }
@@ -156,7 +175,13 @@ func (m *Manifest) RenderUnit(unitName string) string {
 		fmt.Fprintf(&b, "WorkingDirectory=%s\n", m.Workdir)
 	}
 	fmt.Fprintf(&b, "ExecStart=/bin/bash -lc %s\n", guest.POSIXSingleQuote(m.RenderServe(m.Port)))
+	if m.PostStart != "" {
+		fmt.Fprintf(&b, "ExecStartPost=/bin/bash -lc %s\n", guest.POSIXSingleQuote(m.PostStart))
+	}
 	b.WriteString("Restart=on-failure\n")
+	if m.KillMode != "" {
+		fmt.Fprintf(&b, "KillMode=%s\n", m.KillMode)
+	}
 	if lp := m.LogPath(); lp != "" {
 		fmt.Fprintf(&b, "StandardOutput=append:%s\n", lp)
 		fmt.Fprintf(&b, "StandardError=append:%s\n", lp)

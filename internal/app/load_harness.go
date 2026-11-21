@@ -32,16 +32,20 @@ type LoadOptions struct {
 
 // LoadResult carries the launched harness's connection details.
 type LoadResult struct {
-	Harness   string
-	URL       string // tokenized launch URL, host:port rewritten for the tunnel
-	HostPort  int    // host-side forward port
-	GuestPort int    // guest loopback port the service listens on
+	Harness string
+	URL     string // tokenized launch URL, host:port rewritten for the tunnel
+	// Credential is the connection credential captured by the manifest's
+	// credentialPattern (pairing code/password). It rides stdout only — the
+	// same discipline as URL's token; never log it.
+	Credential string
+	HostPort   int // host-side forward port
+	GuestPort  int // guest loopback port the service listens on
 }
 
-// extractHarnessURL returns the LAST match's URL in the captured text
+// extractLastMatch returns the LAST match's captured value in the text
 // (restarts append; the newest line is the live one): group 1 when the
 // pattern carries a capture group, else the whole match; "" when absent.
-func extractHarnessURL(text string, re *regexp.Regexp) string {
+func extractLastMatch(text string, re *regexp.Regexp) string {
 	matches := re.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
 		return ""
@@ -53,10 +57,21 @@ func extractHarnessURL(text string, re *regexp.Regexp) string {
 	return last[0]
 }
 
-// redactURLs blanks every match's URL span — group 1 when the pattern
-// captures, else the whole match — preserving the surrounding label text
-// (diagnostic excerpts of the log/journal ride user-visible errors; the
-// token must not).
+// extractHarnessURL returns the LAST launch-URL match in the captured text.
+func extractHarnessURL(text string, re *regexp.Regexp) string {
+	return extractLastMatch(text, re)
+}
+
+// extractHarnessCredential returns the LAST credential match in the
+// captured text (pairing code/password). Same last-wins rule as the URL.
+func extractHarnessCredential(text string, re *regexp.Regexp) string {
+	return extractLastMatch(text, re)
+}
+
+// redactURLs blanks every match's URL/credential span — group 1 when the
+// pattern captures, else the whole match — preserving the surrounding label
+// text (diagnostic excerpts of the log/journal ride user-visible errors;
+// the token/code must not).
 func redactURLs(s string, re *regexp.Regexp) string {
 	idx := re.FindAllStringSubmatchIndex(s, -1)
 	if len(idx) == 0 {
@@ -199,6 +214,13 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err != nil {
 		return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
 	}
+	var credRe *regexp.Regexp
+	if manifest.CredentialPattern != "" {
+		credRe, err = regexp.Compile(manifest.CredentialPattern)
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("harness %q credentialPattern: %w", harnessName, err)
+		}
+	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	unitName := "asb-harness-" + harnessName + ".service"
 
@@ -306,7 +328,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	var lastHealthErr string
 	for i := 0; i < 30; i++ {
 		if exit, out, _, err := sb.execAgent(ctx, "systemctl is-active "+unitName, 15*time.Second); err == nil && (exit != 0 || strings.TrimSpace(out) != "active") {
-			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, manifest.LogPath(), unitName, urlRe)
+			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, manifest.LogPath(), unitName, urlRe, credRe)
 		}
 		exitCode, _, _, err := sb.execAgent(ctx, manifest.RenderHealth(manifest.Port), 30*time.Second)
 		if err == nil && exitCode == 0 {
@@ -343,9 +365,9 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 
 	// URL capture: the manifest's log file when the harness declares one,
 	// journald otherwise (quiet exec — the captured text carries the
-	// tokenized URL).
+	// tokenized URL and, when declared, the connection credential).
 	urlSrc := "journalctl"
-	var raw string
+	var captured string
 	if lp := manifest.LogPath(); lp != "" {
 		urlSrc = lp
 		_, uOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
@@ -353,17 +375,22 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
 		}
-		raw = extractHarnessURL(uOut, urlRe)
+		captured = uOut
 	} else {
 		_, jOut, _, err := execQuiet(ctx, sb, guest.RootBashScriptInvocation("harness-url",
 			"journalctl -u "+unitName+" --no-pager -o cat | tail -200"), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness URL capture: %w", err)
 		}
-		raw = extractHarnessURL(jOut, urlRe)
+		captured = jOut
 	}
+	raw := extractHarnessURL(captured, urlRe)
 	if raw == "" {
 		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no urlPattern match in %s", harnessName, urlSrc)
+	}
+	credential := ""
+	if credRe != nil {
+		credential = extractHarnessCredential(captured, credRe)
 	}
 
 	hostPort, err := pickHostPort(manifest.Port)
@@ -374,10 +401,11 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err != nil {
 		return LoadResult{}, err
 	}
-	// NO URL/token here (or anywhere on the console/log) — LoadResult only.
+	// NO URL/token/credential here (or anywhere on the console/log) —
+	// LoadResult only.
 	r.endStep()
 	r.cons().info("harness %s ready (guest port %d forwarded to host port %d)", harnessName, manifest.Port, hostPort)
-	return LoadResult{Harness: harnessName, URL: launchURL, HostPort: hostPort, GuestPort: manifest.Port}, nil
+	return LoadResult{Harness: harnessName, URL: launchURL, Credential: credential, HostPort: hostPort, GuestPort: manifest.Port}, nil
 }
 
 // harnessInstall runs the manifest's install as ONE agent exec (the
@@ -513,10 +541,12 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, 
 }
 
 // harnessInactiveDiag captures the unit's log tail + journal tail and
-// returns the failure error carrying both (quiet exec + URL redaction: the
-// excerpt may contain the tokenized launch line). logPath is "" when the
-// harness declares no log file — the journal excerpt then rides alone.
-func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, logPath, unitName string, urlRe *regexp.Regexp) error {
+// returns the failure error carrying both (quiet exec + URL/credential
+// redaction: the excerpt may contain the tokenized launch line or the
+// pairing credential). logPath is "" when the harness declares no log file
+// — the journal excerpt then rides alone; credRe is nil when the manifest
+// declares no credentialPattern.
+func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, logPath, unitName string, urlRe, credRe *regexp.Regexp) error {
 	var b strings.Builder
 	if logPath != "" {
 		fmt.Fprintf(&b, "tail -40 %s 2>/dev/null || true\n", guest.POSIXSingleQuote(logPath))
@@ -526,5 +556,9 @@ func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, log
 	if err != nil {
 		return fmt.Errorf("harness unit %s is inactive (diagnostics unavailable: %v)", unitName, err)
 	}
-	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, redactURLs(diag, urlRe))
+	diag = redactURLs(diag, urlRe)
+	if credRe != nil {
+		diag = redactURLs(diag, credRe)
+	}
+	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, diag)
 }

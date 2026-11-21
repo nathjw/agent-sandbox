@@ -88,6 +88,7 @@ func TestValidateFailures(t *testing.T) {
 		{"no-urlPattern", `{"name":"x","serve":"s","health":"h","port":3080}`, "urlPattern is required"},
 		{"logFile-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","logFile":"l.log"}`, "logFile requires home"},
 		{"homeEnv-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","homeEnv":"H"}`, "homeEnv requires home"},
+		{"bad-killMode", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","killMode":"bogus"}`, "killMode must be"},
 	}
 	root := t.TempDir()
 	for _, c := range cases {
@@ -104,6 +105,13 @@ func TestValidateFailures(t *testing.T) {
 		m := &Manifest{Name: "x", Serve: "s --port {port}", Health: "h", Port: port, URLPattern: "u"}
 		if err := m.Validate(); err != nil {
 			t.Errorf("boundary port %d must pass validation: %v", port, err)
+		}
+	}
+	// every declared killMode value passes
+	for _, km := range []string{"", "process", "control-group", "mixed"} {
+		m := &Manifest{Name: "x", Serve: "s", Health: "h", Port: 1, URLPattern: "u", KillMode: km}
+		if err := m.Validate(); err != nil {
+			t.Errorf("killMode %q must pass validation: %v", km, err)
 		}
 	}
 }
@@ -263,6 +271,39 @@ func TestRenderUnitVariants(t *testing.T) {
 	}
 }
 
+// PostStart renders as ExecStartPost (after ExecStart, before Restart) and
+// KillMode renders verbatim; both are optional, so the dsh golden above
+// stays byte-identical.
+func TestRenderUnitPostStartAndKillMode(t *testing.T) {
+	m := &Manifest{
+		Name:       "svc",
+		Serve:      "svc --port {port}",
+		Health:     "h",
+		Port:       3011,
+		URLPattern: "u",
+		PostStart:  "enable && pair",
+		KillMode:   "process",
+	}
+	unit := m.RenderUnit("asb-svc-web.service")
+	for _, want := range []string{
+		"ExecStart=/bin/bash -lc 'svc --port 3011'",
+		"ExecStartPost=/bin/bash -lc 'enable && pair'",
+		"KillMode=process",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit missing %q:\n%s", want, unit)
+		}
+	}
+	if i, j := strings.Index(unit, "ExecStart="), strings.Index(unit, "ExecStartPost="); i < 0 || j < i {
+		t.Errorf("ExecStartPost must follow ExecStart:\n%s", unit)
+	}
+	// embedded single quotes ride POSIXSingleQuote in the post-start line too
+	q := &Manifest{Name: "q", Serve: "s", Health: "h", Port: 1, URLPattern: "u", PostStart: `sh -c 'x'`}
+	if got := q.RenderUnit("asb-q-web.service"); !strings.Contains(got, `ExecStartPost=/bin/bash -lc 'sh -c '\''x'\'''`) {
+		t.Errorf("ExecStartPost quoting:\n%s", got)
+	}
+}
+
 func TestSeededHarness(t *testing.T) {
 	names := SeedHarnessNames()
 	if len(names) != 1 || names[0] != "dsh" {
@@ -350,6 +391,33 @@ func TestSeededHarnessMatchesConfigRepo(t *testing.T) {
 	if string(raw) != SeededHarness {
 		t.Errorf("seed drift vs %s (repo SHA-256 %x):\nconst:\n%s\nrepo:\n%s",
 			p, sha256.Sum256(raw), SeededHarness, raw)
+	}
+}
+
+// TestOrchestratorConfigRepoManifest validates the checked-in orchestrator
+// manifest when the sibling config-repo checkout is present (the same
+// skip-if-absent rule as the dsh byte pin). It pins the three fields the
+// desktop-client flow relies on: postStart, credentialPattern, killMode.
+func TestOrchestratorConfigRepoManifest(t *testing.T) {
+	p := filepath.Join("..", "..", "..", "agent-sandbox-config", "harnesses", "orchestrator", "harness.json")
+	raw, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		t.Skipf("config repo checkout not found at %s", p)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("parse %s: %v", p, err)
+	}
+	m.Name = "orchestrator"
+	if err := m.Validate(); err != nil {
+		t.Fatalf("orchestrator manifest fails validation: %v", err)
+	}
+	if m.PostStart == "" || m.CredentialPattern == "" || m.KillMode != "process" {
+		t.Errorf("orchestrator manifest missing desktop-flow fields: postStart=%q credentialPattern=%q killMode=%q",
+			m.PostStart, m.CredentialPattern, m.KillMode)
 	}
 }
 
