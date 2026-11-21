@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,45 @@ func TestProfileGlobalAgentsValidation(t *testing.T) {
 		writeProfile(t, root, tc.name, `{}`, tc.manifest)
 		if _, err := Load(root, tc.name); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want error containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// TestConfigRepoGlobalAgents pins the sibling config-repo checkout: every
+// profile loads (so its globalAgents mapping is valid) and every referenced
+// agent exists with a matching CLI name. Skipped when the checkout is absent
+// (the pin lives in both repos).
+func TestConfigRepoGlobalAgents(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "agent-sandbox-config")
+	if _, err := os.Stat(filepath.Join(root, "profiles")); os.IsNotExist(err) {
+		t.Skipf("config repo checkout not found at %s", root)
+	}
+	names, err := List(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		p, err := Load(root, name)
+		if err != nil {
+			t.Errorf("profile %q: %v", name, err)
+			continue
+		}
+		for cliName, agent := range p.GlobalAgents {
+			raw, err := os.ReadFile(filepath.Join(root, "agents", agent, "agent.json"))
+			if err != nil {
+				t.Errorf("profile %q globalAgents[%q]: agent %q: %v", name, cliName, agent, err)
+				continue
+			}
+			var manifest struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(raw, &manifest); err != nil {
+				t.Errorf("profile %q globalAgents[%q]: parse agent %q: %v", name, cliName, agent, err)
+				continue
+			}
+			if manifest.Name != cliName {
+				t.Errorf("profile %q globalAgents[%q] references agent %q whose agent.json name is %q", name, cliName, agent, manifest.Name)
+			}
 		}
 	}
 }
