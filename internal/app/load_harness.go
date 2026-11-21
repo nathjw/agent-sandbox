@@ -224,6 +224,15 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	unitName := "asb-harness-" + harnessName + ".service"
 
+	// home: the manifest's persistent state dir is agent-owned. A
+	// manifest-only harness has no config seed to create it, and
+	// /data/.config itself is root-owned, so create/chown it before install
+	// (the install may write into the home; the service's log append and
+	// state writes need it too). Idempotent on every load.
+	if err := r.ensureHarnessHome(ctx, sb, manifest.Home); err != nil {
+		return LoadResult{}, err
+	}
+
 	// install, stamp-gated: the stamp names the sandbox VM the pass
 	// succeeded on (delete→new recreates keep the state record but mint a
 	// new VM name → mismatch → fresh install). Health is NOT checked here —
@@ -438,6 +447,25 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 	return nil
 }
 
+// ensureHarnessHome creates the manifest's persistent home as root and
+// hands it to the agent user. The home is the harness contract's state dir;
+// manifest-only harnesses (no config seed) have no other creator, and
+// /data/.config itself is root-owned. Idempotent.
+func (r *RunFlow) ensureHarnessHome(ctx context.Context, sb *GuestAdapter, home string) error {
+	if home == "" {
+		return nil
+	}
+	body := "mkdir -p " + guest.POSIXSingleQuote(home) + " && chown agent:agent " + guest.POSIXSingleQuote(home)
+	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-home", body), 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("harness home mkdir: %w", err)
+	}
+	if exit != 0 {
+		return fmt.Errorf("harness home mkdir failed (exit %d): %s", exit, stderr)
+	}
+	return nil
+}
+
 // pushHarnessSeed pushes every host seed file into the guest harness home,
 // then fixes ownership/modes in ONE root pass (pushText stages as root and
 // its staged finalize mkdir -p's the parent dirs, so the recursive chown
@@ -445,9 +473,8 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 // user can create files anywhere under it; .env rides 600 — credentials ride
 // there).
 func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, cfgDir string, files []string) error {
-	homeBody := "mkdir -p " + guest.POSIXSingleQuote(home) + " && chown agent:agent " + guest.POSIXSingleQuote(home)
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-seed-home", homeBody), 30*time.Second); err != nil || exit != 0 {
-		return fmt.Errorf("harness home mkdir failed (exit %d): %v %s", exit, err, stderr)
+	if err := r.ensureHarnessHome(ctx, sb, home); err != nil {
+		return err
 	}
 	var envPaths, restPaths []string
 	for _, rel := range files {
