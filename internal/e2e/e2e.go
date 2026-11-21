@@ -179,7 +179,7 @@ type RunResult struct {
 // Run executes the asb binary with args (cwd = workDir when given) and logs
 // argv+exit+duration to <root>/e2e-logs/<name>.log.
 func (h *Harness) Run(name, workDir string, args ...string) RunResult {
-	return h.runEnv(name, workDir, nil, args...)
+	return h.run(name, workDir, "", false, nil, args...)
 }
 
 // RunWithEnv executes asb with EXTRA env merged over os.Environ() (later
@@ -188,10 +188,18 @@ func (h *Harness) Run(name, workDir string, args ...string) RunResult {
 // `vm code` presence gate must not depend on the operator's own VS Code
 // install).
 func (h *Harness) RunWithEnv(name, workDir string, extraEnv []string, args ...string) RunResult {
-	return h.runEnv(name, workDir, extraEnv, args...)
+	return h.run(name, workDir, "", false, extraEnv, args...)
 }
 
-func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string) RunResult {
+// RunWithStdin executes one asb invocation with stdin fed from a string
+// (secret add reads the value from stdin — never argv).
+func (h *Harness) RunWithStdin(name, workDir, stdin string, args ...string) RunResult {
+	return h.run(name, workDir, stdin, true, nil, args...)
+}
+
+// run is the shared invocation core: env assembly, optional stdin, VV logging,
+// exit-code handling, and the per-invocation log file.
+func (h *Harness) run(name, workDir, stdin string, stdinFed bool, extraEnv []string, args ...string) RunResult {
 	start := time.Now()
 	cmd := exec.Command(h.Opts.Asb, args...)
 	if workDir != "" {
@@ -208,11 +216,18 @@ func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string
 	if len(extraEnv) > 0 {
 		cmd.Env = append(cmd.Env, extraEnv...)
 	}
+	if stdinFed {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if h.Opts.VV {
-		fmt.Fprintf(os.Stderr, "[e2e] asb %s\n", strings.Join(args, " "))
+		if stdinFed {
+			fmt.Fprintf(os.Stderr, "[e2e] asb %s (stdin %d bytes)\n", strings.Join(args, " "), len(stdin))
+		} else {
+			fmt.Fprintf(os.Stderr, "[e2e] asb %s\n", strings.Join(args, " "))
+		}
 	}
 	err := cmd.Run()
 	res := RunResult{
@@ -225,49 +240,15 @@ func (h *Harness) runEnv(name, workDir string, extraEnv []string, args ...string
 	} else if err != nil {
 		res.Exit = -1
 		res.Stderr += fmt.Sprintf("\nharness exec error: %v", err)
+	}
+	argv := strings.Join(args, " ")
+	if stdinFed {
+		argv += " (stdin-fed)"
 	}
 	logName := strings.ReplaceAll(name, " ", "_") + ".log"
 	_ = os.WriteFile(filepath.Join(h.logDir, logName), []byte(fmt.Sprintf(
 		"argv: asb %s\nexit: %d\nduration: %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n",
-		strings.Join(args, " "), res.Exit, res.Elapsed, res.Stdout, res.Stderr)), 0o600)
-	return res
-}
-
-// RunWithStdin executes one asb invocation with stdin fed from a string
-// (secret add reads the value from stdin — never argv).
-func (h *Harness) RunWithStdin(name, workDir, stdin string, args ...string) RunResult {
-	start := time.Now()
-	cmd := exec.Command(h.Opts.Asb, args...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	}
-	cmd.Env = append(os.Environ(), "ASB_STATE_ROOT="+h.Root)
-	if h.DiskRoot != h.Root {
-		cmd.Env = append(cmd.Env, "ASB_DISK_ROOT="+h.DiskRoot)
-	}
-	cmd.Stdin = strings.NewReader(stdin)
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if h.Opts.VV {
-		fmt.Fprintf(os.Stderr, "[e2e] asb %s (stdin %d bytes)\n", strings.Join(args, " "), len(stdin))
-	}
-	err := cmd.Run()
-	res := RunResult{
-		Stdout:  stdout.String(),
-		Stderr:  stderr.String(),
-		Elapsed: time.Since(start),
-	}
-	if ee, ok := err.(*exec.ExitError); ok {
-		res.Exit = ee.ExitCode()
-	} else if err != nil {
-		res.Exit = -1
-		res.Stderr += fmt.Sprintf("\nharness exec error: %v", err)
-	}
-	logName := strings.ReplaceAll(name, " ", "_") + ".log"
-	_ = os.WriteFile(filepath.Join(h.logDir, logName), []byte(fmt.Sprintf(
-		"argv: asb %s (stdin-fed)\nexit: %d\nduration: %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n",
-		strings.Join(args, " "), res.Exit, res.Elapsed, res.Stdout, res.Stderr)), 0o600)
+		argv, res.Exit, res.Elapsed, res.Stdout, res.Stderr)), 0o600)
 	return res
 }
 
