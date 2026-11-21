@@ -525,27 +525,44 @@ func verbHostDiag(cmd *cobra.Command) int {
 	return cli.ExitOK
 }
 
-// runPS runs one read-only PowerShell snippet DIRECTLY (host diag needs no
-// Hyper-V module and should work without the gate; fang/cobra already handle
-// elevation for the IP/NAT reads). Returns trimmed stdout; a failure prints
-// the error line inline (one dead section must not kill the whole dump).
-func runPS(script string) string {
+// powerShellEncoded renders script as the base64 UTF-16LE payload pwsh's
+// -EncodedCommand expects.
+func powerShellEncoded(script string) string {
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, 2*len(u))
 	for i, v := range u {
 		b[2*i] = byte(v)
 		b[2*i+1] = byte(v >> 8)
 	}
-	enc := base64.StdEncoding.EncodeToString(b)
-	c := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc)
-	out, err := c.Output()
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// execPowerShell runs one script through pwsh with the shared argv shape and
+// returns its raw stdout/stderr.
+func execPowerShell(ctx context.Context, script string) (string, string, error) {
+	c := exec.CommandContext(ctx, "pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand", powerShellEncoded(script))
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+	err := c.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+// runPS runs one read-only PowerShell snippet DIRECTLY (host diag needs no
+// Hyper-V module and should work without the gate; fang/cobra already handle
+// elevation for the IP/NAT reads). Returns trimmed stdout; a failure prints
+// the error line inline (one dead section must not kill the whole dump).
+func runPS(script string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, _, err := execPowerShell(ctx, script)
 	if err != nil {
 		if len(out) > 0 {
-			return strings.TrimSpace(string(out)) // partial output beats nothing
+			return strings.TrimSpace(out) // partial output beats nothing
 		}
 		return fmt.Sprintf("(ps error: %v)", err)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(out)
 }
 
 // netresetVnicScript bounces the Default Switch vNIC and waits (bounded) for
@@ -593,20 +610,11 @@ if (-not $a -or $a.Status -ne 'Up') { throw "vEthernet (Default Switch) did not 
 // reads, where one dead section must not kill the dump) its failures must
 // fail the verb.
 func runPSChecked(script string, timeout time.Duration) (string, error) {
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, 2*len(u))
-	for i, v := range u {
-		b[2*i] = byte(v)
-		b[2*i+1] = byte(v >> 8)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := exec.CommandContext(ctx, "pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
-	var stdout, stderr bytes.Buffer
-	c.Stdout = &stdout
-	c.Stderr = &stderr
-	if err := c.Run(); err != nil {
-		tail := strings.TrimSpace(stderr.String())
+	stdout, stderr, err := execPowerShell(ctx, script)
+	if err != nil {
+		tail := strings.TrimSpace(stderr)
 		if len(tail) > 400 {
 			tail = tail[len(tail)-400:]
 		}
@@ -615,7 +623,7 @@ func runPSChecked(script string, timeout time.Duration) (string, error) {
 		}
 		return "", fmt.Errorf("pwsh: %w: %s", err, tail)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return strings.TrimSpace(stdout), nil
 }
 
 // verbHostNetReset runs `asb host netreset`: bounce the Default Switch vNIC
