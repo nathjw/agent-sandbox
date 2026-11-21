@@ -193,20 +193,7 @@ func (m *Manifest) RenderUnit(unitName string) string {
 
 // List returns available harness names.
 func List(stateRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(stateRoot, "harnesses"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
+	return cli.ListSubdirs(stateRoot, "harnesses")
 }
 
 // ConfigDir is the OPTIONAL portable config seed dir next to the manifest:
