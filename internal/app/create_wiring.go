@@ -269,52 +269,23 @@ func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 
 // mergedSecrets computes the merged binding set + canonical hash.
 func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, sandboxIP string) ([]create.SecretBindingSource, string, error) {
-	store := secrets.NewStore(o.Env.StateRoot)
-	globalList, _ := store.List(secrets.GlobalScope)
-	sandboxList, _ := store.List(in.ID)
-	merged := secrets.MergeBindings(sandboxList, globalList)
-	filtered, warns := secrets.FilterForProfile(merged, in.Profile.InjectGitCredentials)
+	resolved, warns, hash, err := secrets.ResolveEffective(
+		secrets.NewStore(o.Env.StateRoot), in.ID, in.Profile.InjectGitCredentials)
 	for _, w := range warns {
 		o.Console.Warn("%s", w)
 	}
-	values := map[string]string{}
+	if err != nil {
+		return nil, "", err
+	}
 	var src []create.SecretBindingSource
-	for _, b := range filtered {
-		// sandbox-scope value FIRST, global fallback (per-sandbox
-		// bindings override global on the triple — the merged BINDING already
-		// prefers sandbox; the VALUE lookup must match, or a per-sandbox
-		// override of a globally-known logical name renders the global value).
-		sec, err := store.Get(in.ID, b.LogicalName)
-		if err != nil {
-			return nil, "", err
-		}
-		if sec == nil {
-			sec, err = store.Get(secrets.GlobalScope, b.LogicalName)
-			if err != nil {
-				return nil, "", err
-			}
-		}
-		missing := sec == nil
-		v := ""
-		if !missing {
-			v = sec.Reveal()
-		}
-		// omit the key for a MISSING value: SecretCanonicalHash renders
-		// the "<missing>" marker for absent keys, and the warm path
-		// (RunFlow.mergedSecrets) uses this same omit convention — the two
-		// hash forms must be byte-identical, or every fresh create pays one
-		// spurious secret re-push on its first warm run.
-		if v != "" {
-			values[b.LogicalName] = v
-		}
+	for _, rb := range resolved {
 		src = append(src, create.SecretBindingSource{
-			LogicalName: b.LogicalName, HeaderName: b.HeaderName,
-			TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort,
-			Scheme: b.Scheme, BasicUsername: b.BasicUsername,
-			Value: v, Missing: missing,
+			LogicalName: rb.Binding.LogicalName, HeaderName: rb.Binding.HeaderName,
+			TargetHostPattern: rb.Binding.TargetHostPattern, TargetPort: rb.Binding.TargetPort,
+			Scheme: rb.Binding.Scheme, BasicUsername: rb.Binding.BasicUsername,
+			Value: rb.Value, Missing: rb.Missing,
 		})
 	}
-	hash := state.SecretCanonicalHash(filtered, values)
 	return src, hash, nil
 }
 
