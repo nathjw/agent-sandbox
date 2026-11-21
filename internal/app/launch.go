@@ -30,11 +30,16 @@ func LaunchAgentTTY(env *Env, st *state.State, ws *state.Workspace, agent string
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
+	return launchOverSSH(env, st, snap, inner)
+}
+
+// launchOverSSH runs inner through an interactive ssh PTY to the sandbox and
+// propagates the exit code. seedless clones keep the template hostname — the
+// provider's management DNS-suffix name is unreliable for the transport; dial
+// the resolved mgmt IP.
+func launchOverSSH(env *Env, st *state.State, snap *VMSnapshot, inner string) int {
 	ssh := findSSHExe()
 	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
-	// seedless clones keep the template hostname — the provider's
-	// management DNS-suffix name is unreliable for the transport;
-	// dial the resolved mgmt IP.
 	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -88,27 +93,7 @@ func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent strin
 		return 1
 	}
 	script := tmuxTabsScript(tmuxSessionName(ws.Name, session), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent))
-	ssh := findSSHExe()
-	keyPath := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
-	target, err := VMSSHTargetWith(ensureSnapshot(env, st, snap), env, st.VMS.Sandbox.Name, st.VMS.Sandbox.IP)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return 1
-	}
-	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(SSHInteractiveOpts(), "agent@"+target,
-		"bash", "-lc", guest.POSIXSingleQuote(script))...)...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	err = cmd.Run()
-	fmt.Fprintln(os.Stdout)
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		return 1
-	}
-	return 0
+	return launchOverSSH(env, st, snap, script)
 }
 
 // ShellInnerCommand is the interactive shell's inner command: the same agent
@@ -118,10 +103,8 @@ func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent strin
 // pointing at a different agent's home.
 func ShellInnerCommand(ws *state.Workspace, agent string) string {
 	agentHome := ws.AgentHomePath(agent)
-	return fmt.Sprintf(
-		"export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s && cd %s && exec bash -l",
-		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome),
-		guest.POSIXSingleQuote(agent), guest.POSIXSingleQuote(ws.InVmPath))
+	return fmt.Sprintf("%s && cd %s && exec bash -l",
+		agentEnvPrefix(agent, agentHome), guest.POSIXSingleQuote(ws.InVmPath))
 }
 
 // tmuxSessionName maps a workspace name to a tmux session name. tmux target
@@ -228,10 +211,17 @@ exec tmux attach-session -t %[2]s
 // (a -i bash login shell would otherwise leave them unset). Every value
 // rides POSIXSingleQuote'd.
 func launchInnerCommand(agent, agentHome, workspace, runShape string) string {
-	return fmt.Sprintf(
-		"export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s && cd %s && %s",
+	return fmt.Sprintf("%s && cd %s && %s",
+		agentEnvPrefix(agent, agentHome), guest.POSIXSingleQuote(workspace), runShape)
+}
+
+// agentEnvPrefix is the export prefix shared by the agent launch and the
+// shell tab: CLAUDE_USER_DIR/ASB_AGENT_HOME point at the per-agent home and
+// ASB_AGENT_NAME names the agent, every value POSIX-single-quoted.
+func agentEnvPrefix(agent, agentHome string) string {
+	return fmt.Sprintf("export CLAUDE_USER_DIR=%s ASB_AGENT_HOME=%s ASB_AGENT_NAME=%s",
 		guest.POSIXSingleQuote(agentHome), guest.POSIXSingleQuote(agentHome),
-		guest.POSIXSingleQuote(agent), guest.POSIXSingleQuote(workspace), runShape)
+		guest.POSIXSingleQuote(agent))
 }
 
 // SSHInteractiveOpts is the ssh option set for TTY hand-offs (run/shell/
