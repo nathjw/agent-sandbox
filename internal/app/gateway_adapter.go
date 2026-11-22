@@ -265,7 +265,7 @@ func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 }
 
 // probeOnce runs ALL checks in ONE exec (combined script;
-// warm-run performance: one SSH round-trip instead of four).
+// warm-run performance: one SSH round-trip instead of seven).
 func (g *GatewayAdapter) probeOnce(ctx context.Context) error {
 	exit, stdout, _, err := g.Guest.execRoot(ctx,
 		guest.RootBashScriptInvocation("readiness", gateway.ReadinessScriptWithParent(g.GatewayIP, g.ParentProxyHost)), 30*time.Second)

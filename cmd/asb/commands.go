@@ -142,7 +142,7 @@ func newDeleteCmd() *cobra.Command {
 func newStatusCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "status [<id>]",
-		Short: "VM states + the four gateway readiness checks + drift advisories",
+		Short: "VM states + the seven gateway readiness checks + drift advisories",
 		Args:  cobra.MaximumNArgs(1),
 	}
 	c.RunE = runVerb(verbStatus)
