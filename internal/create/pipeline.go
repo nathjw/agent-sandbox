@@ -263,6 +263,9 @@ type SecretBindingSource struct {
 type SandboxDeps interface {
 	PushProxyEnvFiles(ctx context.Context) error
 	PushCAAndTrust(ctx context.Context) error
+	// PushGitHubHelper installs the owner-aware gh shim at /usr/local/bin/gh
+	// (public placeholders only; the gateway holds the real tokens).
+	PushGitHubHelper(ctx context.Context) error
 	PrepDisks(ctx context.Context) error
 	// EnsureWorkspaceDir mkdir -p's an empty workspace dir in-guest (the
 	// default workspace is usable with NO host repo — the repo path

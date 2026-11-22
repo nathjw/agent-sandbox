@@ -282,7 +282,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb ssh [--write]` | Print (or upsert) the SSH config block for the sandbox VM |
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
-| `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox; `list` shows the effective view with each binding's source |
+| `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox, `add gh:<owner>` = one GitHub account/org; `list` shows the effective view with each binding's source |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |
@@ -335,7 +335,36 @@ asb config set owner/repo     # GitHub shorthand; full URLs + local paths work
 asb config show / pull / remove
 ```
 
-### Sandbox distributions
+### GitHub credentials per owner
+
+A fine-grained personal access token is owned by **one** user or organization:
+GitHub's docs state each token "is limited to access resources owned by a
+single user or organization", and the fine-grained limitations include
+"access multiple organizations at once". One token therefore cannot cover both
+`github.com/nathjw/*` and `github.com/OctopusDeploy/*`.
+
+asb supports one token per top-level owner plus a default:
+
+```bash
+asb secret add global gh                 # default token (context-free calls)
+asb secret add global gh:nathjw          # token for github.com/nathjw/*
+asb secret add global gh:OctopusDeploy   # token for github.com/OctopusDeploy/*
+asb secret add mybox gh:nathjw           # sandbox-scoped override
+```
+
+The gateway selects the token from the request:
+
+- git/REST paths: `github.com/<owner>/…`, `api.github.com/repos/<owner>/…`,
+  `/orgs/<owner>/…`, `/users/<owner>/…`
+- `gh` GraphQL: the endpoint is always `/graphql`, so the sandbox-side `gh`
+  shim sends a public `asb-gh-owner-<owner>` placeholder in `Authorization`;
+  the gateway swaps it for that owner's PAT.
+- no owner context (`/user/repos`, `gh repo list`, …): the plain `gh` token.
+
+Real tokens never enter the sandbox; the shim only handles public
+placeholders. A fine-grained token still needs the organization's approval
+policy satisfied, and its repository/permission selection is unchanged.
+
 
 `profile.json` must name the sandbox guest's distro — there is no implicit default:
 

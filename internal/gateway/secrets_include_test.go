@@ -254,6 +254,141 @@ func TestRenderSecretIncludeRejectsInvalidTargetHost(t *testing.T) {
 	}
 }
 
+// GitHub owner tokens: path selection + placeholder override + default
+// fallback. The default GitHub binding must not fire on an owner path.
+func TestRenderSecretIncludeGitHubOwnerPaths(t *testing.T) {
+	ownerBinding := func(logical, owner, host, scheme, user string) SecretSource {
+		return SecretSource{
+			Binding: state.BindingRecord{
+				LogicalName:       logical,
+				HeaderName:        "Authorization",
+				TargetHostPattern: host,
+				Scheme:            scheme,
+				BasicUsername:     user,
+				GitHubOwner:       owner,
+			},
+			Value: "owner-value",
+		}
+	}
+	src := []SecretSource{
+		ownerBinding("github-token-nathjw", "nathjw", "api.github.com", "token", ""),
+		ownerBinding("github-token-nathjw", "nathjw", "github.com", "basic", "x-access-token"),
+		ownerBinding("github-token-octopusdeploy", "OctopusDeploy", "api.github.com", "token", ""),
+		ownerBinding("github-token-octopusdeploy", "OctopusDeploy", "github.com", "basic", "x-access-token"),
+		{Binding: b("github-token", "Authorization", "api.github.com", "token"), Value: "default-value"},
+		{Binding: b("github-token", "Authorization", "github.com", "basic"), Value: "default-value"},
+	}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("err=%v warns=%v", err, warns)
+	}
+	for _, want := range []string{
+		"acl gh_owner_nathjw_0_api urlpath_regex -i ^/repos/nathjw(/|$) ^/orgs/nathjw(/|$) ^/users/nathjw(/|$)",
+		"acl gh_owner_nathjw_0_web urlpath_regex -i ^/nathjw(/|$)",
+		"acl gh_owner_octopusdeploy_1_api",
+		"acl gh_owner_any urlpath_regex -i ^/(repos/|orgs/|users/)?(nathjw|octopusdeploy)(/|$)",
+		"acl gh_ph_nathjw_0 req_header Authorization asb-gh-owner-nathjw",
+		"acl gh_ph_prefix req_header Authorization asb-gh-owner-",
+		`request_header_add Authorization "token owner-value" gh_api gh_owner_nathjw_0_api !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "token owner-value" gh_api gh_ph_nathjw_0 asb_src`,
+		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_any !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "Basic ` + b64("x-access-token:default-value") + `" inject_github_com_authorization_1 !gh_owner_any asb_src`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	// owner placeholders are public values, never the token itself
+	if strings.Contains(out, `gh_ph_nathjw_0 req_header Authorization owner-value`) {
+		t.Errorf("placeholder leaked the real value:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeGitHubOwnerWebOnlyNoPlaceholderACL(t *testing.T) {
+	// An owner with only web bindings has no GraphQL placeholder; the default
+	// API line must not reference an undefined gh_ph_any ACL.
+	src := []SecretSource{
+		{Binding: state.BindingRecord{
+			LogicalName: "github-token-nathjw", HeaderName: "Authorization",
+			TargetHostPattern: "github.com", Scheme: "basic", BasicUsername: "x-access-token", GitHubOwner: "nathjw",
+		}, Value: "owner-value"},
+		{Binding: b("github-token", "Authorization", "api.github.com", "token"), Value: "default-value"},
+	}
+	out, _, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "gh_ph_any") {
+		t.Errorf("web-only owner emitted an undefined gh_ph_any ACL:\n%s", out)
+	}
+	if !strings.Contains(out, `request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_any !gh_ph_prefix asb_src`) {
+		t.Errorf("default API line missing or wrong:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeGitHubOwnerMissingValueSkipped(t *testing.T) {
+	src := []SecretSource{
+		{Binding: state.BindingRecord{
+			LogicalName: "github-token-nathjw", HeaderName: "Authorization",
+			TargetHostPattern: "api.github.com", Scheme: "token", GitHubOwner: "nathjw",
+		}, Missing: true},
+		{Binding: b("github-token", "Authorization", "api.github.com", "token"), Value: "default-value"},
+	}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "nathjw") {
+		t.Errorf("warnings: %v", warns)
+	}
+	if strings.Contains(out, "gh_owner_nathjw") || strings.Contains(out, "gh_ph_nathjw") {
+		t.Errorf("missing owner binding leaked ACLs:\n%s", out)
+	}
+	// no owner tokens → the default binding stays byte-identical to the old shape
+	if !strings.Contains(out, `request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 asb_src`) {
+		t.Errorf("default binding changed shape:\n%s", out)
+	}
+}
+
+func TestRenderSecretIncludeGitHubOwnerConflictingValues(t *testing.T) {
+	src := []SecretSource{
+		{Binding: state.BindingRecord{
+			LogicalName: "github-token-nathjw", HeaderName: "Authorization",
+			TargetHostPattern: "api.github.com", Scheme: "token", GitHubOwner: "nathjw",
+		}, Value: "one"},
+		{Binding: state.BindingRecord{
+			LogicalName: "github-token-nathjw", HeaderName: "Authorization",
+			TargetHostPattern: "github.com", Scheme: "basic", GitHubOwner: "nathjw",
+		}, Value: "two"},
+	}
+	if _, _, err := RenderSecretInclude(src, "10.42.5.10"); err == nil || !strings.Contains(err.Error(), "conflicting") {
+		t.Errorf("want conflicting-values error, got %v", err)
+	}
+}
+
+func TestRenderSecretIncludeGitHubOwnerInvalidOwner(t *testing.T) {
+	src := []SecretSource{{Binding: state.BindingRecord{
+		LogicalName: "github-token-bad", HeaderName: "Authorization",
+		TargetHostPattern: "api.github.com", Scheme: "token", GitHubOwner: "bad owner",
+	}, Value: "v"}}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "valid GitHub") {
+		t.Errorf("warnings: %v", warns)
+	}
+	if strings.Contains(out, "gh_owner_") || strings.Contains(out, "request_header_add") {
+		t.Errorf("invalid owner leaked ACLs:\n%s", out)
+	}
+}
+
+func TestGitHubOwnerPlaceholder(t *testing.T) {
+	if got := GitHubOwnerPlaceholder("OctopusDeploy"); got != "asb-gh-owner-octopusdeploy" {
+		t.Errorf("placeholder = %q", got)
+	}
+}
+
 func TestDiskHealth(t *testing.T) {
 	ok, warn := DiskHealth("/dev/sda1      7968M  6000M  1968M  76% /")
 	if !ok || warn != "" {

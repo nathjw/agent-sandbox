@@ -282,6 +282,9 @@ type createSandboxDeps struct{ o *CreateOrchestrator }
 func (s *createSandboxDeps) PushProxyEnvFiles(ctx context.Context) error {
 	return s.o.sbAdapter.PushProxyEnvFiles(ctx)
 }
+func (s *createSandboxDeps) PushGitHubHelper(ctx context.Context) error {
+	return s.o.sbAdapter.PushGitHubHelper(ctx)
+}
 func (s *createSandboxDeps) PushCAAndTrust(ctx context.Context) error {
 	return s.o.sbAdapter.PushCAAndTrust(ctx)
 }

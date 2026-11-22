@@ -1,6 +1,10 @@
 package secrets
 
 import (
+	"fmt"
+	"regexp"
+	"strings"
+
 	"asb/internal/state"
 )
 
@@ -8,6 +12,79 @@ import (
 // A preset is written into ANY scope: the bare form (`asb secret add gh`)
 // targets the CURRENT sandbox (local-only, overriding the global secret);
 // `asb secret add global gh` targets the global scope (every sandbox).
+//
+// `gh:<owner>` stores an owner-scoped GitHub token: one value per personal
+// account or organization (e.g. `gh:nathjw`, `gh:OctopusDeploy`). The gateway
+// selects it from the repository path, so a fine-grained PAT only ever sees
+// the repos it was created for.
+
+// GitHubDefaultLogical is the unscoped/default GitHub token's logical name.
+const GitHubDefaultLogical = "github-token"
+
+// githubOwnerRE is the GitHub login charset (user or organization): letters,
+// digits and hyphens, not starting/ending with a hyphen, max 39 chars.
+var githubOwnerRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+
+// ValidateGitHubOwner validates a top-level GitHub account/org login. The
+// owner becomes part of a logical name AND an unquoted Squid regex, so the
+// charset is deliberately narrow.
+func ValidateGitHubOwner(owner string) error {
+	if owner == "" {
+		return fmt.Errorf("GitHub owner required (e.g. gh:nathjw or gh:OctopusDeploy)")
+	}
+	if len(owner) > 39 || !githubOwnerRE.MatchString(owner) {
+		return fmt.Errorf("invalid GitHub owner %q: use the account/org login (letters, digits, hyphens; 1-39 chars, not starting/ending with a hyphen)", owner)
+	}
+	return nil
+}
+
+// ParseGitHubOwnerPreset parses the `gh:<owner>` preset form. isPreset is
+// true whenever the name starts with "gh:", so an invalid owner surfaces a
+// loud error instead of falling through to the generic secret form.
+func ParseGitHubOwnerPreset(name string) (owner string, isPreset bool, err error) {
+	const prefix = "gh:"
+	if !strings.HasPrefix(name, prefix) {
+		return "", false, nil
+	}
+	owner = strings.TrimSpace(strings.TrimPrefix(name, prefix))
+	if err := ValidateGitHubOwner(owner); err != nil {
+		return "", true, err
+	}
+	return strings.ToLower(owner), true, nil
+}
+
+// PresetGitHubOwner returns the owner-scoped GitHub bindings. The value is
+// one fine-grained PAT; the logical name is owner-qualified so global and
+// sandbox scopes can hold different owners side by side.
+func PresetGitHubOwner(owner string) (string, []state.BindingRecord) {
+	owner = strings.ToLower(owner)
+	logical := GitHubDefaultLogical + "-" + owner
+	return logical, []state.BindingRecord{
+		{
+			LogicalName:       logical,
+			HeaderName:        "Authorization",
+			TargetHostPattern: "api.github.com",
+			Scheme:            "token",
+			GitHubOwner:       owner,
+		},
+		{
+			LogicalName:       logical,
+			HeaderName:        "Authorization",
+			TargetHostPattern: "github.com",
+			Scheme:            "basic",
+			BasicUsername:     "x-access-token",
+			GitHubOwner:       owner,
+		},
+		{
+			LogicalName:       logical,
+			HeaderName:        "Authorization",
+			TargetHostPattern: "codeload.github.com",
+			Scheme:            "basic",
+			BasicUsername:     "x-access-token",
+			GitHubOwner:       owner,
+		},
+	}
+}
 
 // PresetClaude returns the anthropic binding (Authorization, bearer).
 func PresetClaude() (logical string, bindings []state.BindingRecord) {
@@ -23,22 +100,22 @@ func PresetClaude() (logical string, bindings []state.BindingRecord) {
 // api.github.com `Authorization: token <pat>`; github.com + codeload.github.com
 // `Authorization: Basic base64(x-access-token:<pat>)`.
 func PresetGH() (logical string, bindings []state.BindingRecord) {
-	return "github-token", []state.BindingRecord{
+	return GitHubDefaultLogical, []state.BindingRecord{
 		{
-			LogicalName:       "github-token",
+			LogicalName:       GitHubDefaultLogical,
 			HeaderName:        "Authorization",
 			TargetHostPattern: "api.github.com",
 			Scheme:            "token",
 		},
 		{
-			LogicalName:       "github-token",
+			LogicalName:       GitHubDefaultLogical,
 			HeaderName:        "Authorization",
 			TargetHostPattern: "github.com",
 			Scheme:            "basic",
 			BasicUsername:     "x-access-token",
 		},
 		{
-			LogicalName:       "github-token",
+			LogicalName:       GitHubDefaultLogical,
 			HeaderName:        "Authorization",
 			TargetHostPattern: "codeload.github.com",
 			Scheme:            "basic",
@@ -50,6 +127,13 @@ func PresetGH() (logical string, bindings []state.BindingRecord) {
 // PresetFor resolves a preset name to its logical name + bindings; ok=false
 // for an unknown name (the caller keeps the generic <scope> <name> form).
 func PresetFor(name string) (logical string, bindings []state.BindingRecord, ok bool) {
+	if owner, isOwner, err := ParseGitHubOwnerPreset(name); isOwner {
+		if err != nil {
+			return "", nil, false
+		}
+		logical, bindings = PresetGitHubOwner(owner)
+		return logical, bindings, true
+	}
 	switch name {
 	case "claude":
 		logical, bindings = PresetClaude()
@@ -98,17 +182,18 @@ func MergeBindingsSource(sandbox, global []state.BindingRecord) ([]state.Binding
 	return MergeBindings(sandbox, global), src
 }
 
-// FilterForProfile drops github-token when the profile has
+// FilterForProfile drops GitHub tokens when the profile has
 // injectGitCredentials=false (drop from BOTH sets at create AND
 // warm refresh; explicit per-sandbox binding ALSO dropped — hard block + warn).
+// Owner-scoped `gh:<owner>` tokens are GitHub credentials too.
 func FilterForProfile(bindings []state.BindingRecord, injectGitCredentials bool) (out []state.BindingRecord, warnings []string) {
 	if injectGitCredentials {
 		return bindings, nil
 	}
 	for _, b := range bindings {
-		if b.LogicalName == "github-token" {
+		if b.LogicalName == GitHubDefaultLogical || b.GitHubOwner != "" {
 			warnings = append(warnings,
-				"profile injectGitCredentials=false: github-token binding dropped (profile forbids it)")
+				"profile injectGitCredentials=false: "+b.LogicalName+" binding dropped (profile forbids it)")
 			continue
 		}
 		out = append(out, b)

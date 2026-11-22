@@ -38,8 +38,16 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	store := secrets.NewStore(env.StateRoot)
 	f := cmd.Flags()
 	if len(args) == 0 {
-		c.WriteError("usage: asb secret add gh|claude | add global gh | add <id> gh | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
+		c.WriteError("usage: asb secret add gh | gh:<owner> | claude | add global|id gh[:owner] | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
+	}
+	// A gh:<owner> preset with an invalid owner must fail loudly here, not
+	// fall through to the generic form and be treated as a scope/name pair.
+	for _, a := range args {
+		if _, isOwner, err := secrets.ParseGitHubOwnerPreset(a); isOwner && err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
 	}
 	// Preset forms: the preset name alone targets the CURRENT sandbox; a
 	// scope token before it targets that scope (global or a sandbox id).
@@ -252,6 +260,7 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 			HeaderName        string `json:"headerName"`
 			Scheme            string `json:"scheme"`
 			BasicUsername     string `json:"basicUsername,omitempty"`
+			GitHubOwner       string `json:"githubOwner,omitempty"`
 			Source            string `json:"source,omitempty"`
 		}
 		type jsonSecret struct {
@@ -278,7 +287,7 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 			}
 			js.Bindings = append(js.Bindings, jsonBinding{
 				TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
-				Scheme: b.Scheme, BasicUsername: b.BasicUsername, Source: src,
+				Scheme: b.Scheme, BasicUsername: b.BasicUsername, GitHubOwner: b.GitHubOwner, Source: src,
 			})
 		}
 		secretList := make([]jsonSecret, 0, len(order))
@@ -314,7 +323,11 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 			if effective {
 				suffix = " (" + sources[secrets.BindingKey(b)] + ")"
 			}
-			c.WriteLine("  %s → %s [%s]%s", b.HeaderName, b.TargetHostPattern, b.Scheme, suffix)
+			owner := ""
+			if b.GitHubOwner != "" {
+				owner = " owner=" + b.GitHubOwner
+			}
+			c.WriteLine("  %s → %s [%s]%s%s", b.HeaderName, b.TargetHostPattern, b.Scheme, owner, suffix)
 		}
 	}
 	return cli.ExitOK
@@ -355,6 +368,14 @@ func displayScope(scope string, effective bool) string {
 func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	store := secrets.NewStore(env.StateRoot)
+	// A gh:<owner> preset with an invalid owner must fail loudly (same rule
+	// as add), not be treated as a generic scope/name pair.
+	for _, a := range args {
+		if _, isOwner, err := secrets.ParseGitHubOwnerPreset(a); isOwner && err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
+	}
 	var scope, name string
 	switch len(args) {
 	case 1:

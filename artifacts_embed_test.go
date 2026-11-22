@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+// The GitHub owner shim is pushed to /usr/local/bin/gh by create/refresh. Pin
+// the contract markers that make it safe: public placeholders only, and a
+// delegation path that never resolves back to the shim.
+func TestGitHubWrapperArtifact(t *testing.T) {
+	b, err := fs.ReadFile(ArtifactFS(), "scripts/guest/asb-gh-wrapper.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(b)
+	for _, want := range []string{
+		"#!/usr/bin/env python3",
+		`PLACEHOLDER_PREFIX = "asb-gh-owner-"`,
+		`DEFAULT_PLACEHOLDER = "asb-gh-default"`,
+		`args[0] == "auth" and args[1] == "git-credential"`,
+		"owner_from_graphql",
+		"owner_from_api_endpoint",
+		"GH_TOKEN",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("github wrapper missing %q", want)
+		}
+	}
+	if strings.Contains(body, "github_pat_") || strings.Contains(body, "ghp_") {
+		t.Error("github wrapper must not embed token material")
+	}
+}
+
 // Parity: the embedded tree carries every pinned artifact.
 func TestEmbeddedArtifactTree(t *testing.T) {
 	root := ArtifactFS()
@@ -34,6 +61,7 @@ func TestEmbeddedArtifactTree(t *testing.T) {
 		"cloud-init/write-files.distro.kali.yaml",
 		"cloud-init/toolchain.yaml",
 		"scripts/guest/apply-egress-masquerade.sh",
+		"scripts/guest/asb-gh-wrapper.py",
 		"scripts/guest/checkout-host-state.sh",
 		"scripts/guest/diag-capture.sh",
 		"scripts/guest/export-repo-bundle.sh",

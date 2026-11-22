@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"asb/internal/artifacts"
 	"asb/internal/guest"
 	"asb/internal/sandbox"
 )
@@ -43,6 +44,20 @@ func (s *SandboxAdapter) Configurator() *sandbox.Configurator {
 // PushProxyEnvFiles applies the sandbox proxy env configuration.
 func (s *SandboxAdapter) PushProxyEnvFiles(ctx context.Context) error {
 	return s.Configurator().Apply(ctx)
+}
+
+// PushGitHubHelper installs the owner-aware gh shim at /usr/local/bin/gh.
+// It only ever handles public `asb-gh-*` placeholders; the real PATs stay in
+// the gateway's 0600 secret include.
+func (s *SandboxAdapter) PushGitHubHelper(ctx context.Context) error {
+	body, err := artifacts.Script("scripts/guest/asb-gh-wrapper.py")
+	if err != nil {
+		return fmt.Errorf("github helper: %w", err)
+	}
+	if err := s.Guest.pushText(ctx, []byte(body), "/usr/local/bin/gh", "0755", "root:root"); err != nil {
+		return fmt.Errorf("push github helper: %w", err)
+	}
+	return nil
 }
 
 // PushCAAndTrust pushes the CA cert and adds host trust.
