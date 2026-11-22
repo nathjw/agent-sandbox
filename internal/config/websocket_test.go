@@ -71,20 +71,24 @@ func TestValidateWebSocketGrantsCoverage(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		g    WebSocketGrant
-		want []string
+		name    string
+		g       WebSocketGrant
+		want    []string
+		notWant []string
 	}{
-		{"wildcard apex", WebSocketGrant{Host: "wild.com", PathPrefix: "/"}, []string{"does not cover its apex"}},
-		{"unlisted port", WebSocketGrant{Host: "ws.example.com", Port: 8443, PathPrefix: "/"}, []string{"not covered"}},
-		{"unrelated host", WebSocketGrant{Host: "other.example.com", PathPrefix: "/"}, []string{"not covered"}},
+		{"wildcard apex", WebSocketGrant{Host: "wild.com", PathPrefix: "/"}, []string{"does not cover its apex"}, nil},
+		{"unlisted port", WebSocketGrant{Host: "ws.example.com", Port: 8443, PathPrefix: "/"}, []string{"not covered", "explicit"}, nil},
+		// An entirely unlisted host gets the add-the-host hint only: the port
+		// hint is reserved for a host that IS listed but at another port.
+		{"unrelated host", WebSocketGrant{Host: "other.example.com", PathPrefix: "/"}, []string{"not covered"}, []string{"bare entry only covers"}},
+		{"unrelated host non-443", WebSocketGrant{Host: "other.example.com", Port: 8443, PathPrefix: "/"}, []string{"not covered"}, []string{"bare entry only covers"}},
 		// A bare wildcard renders in the 80+443 group, so a non-443 grant on
 		// its subdomain can never upgrade: coverage must mirror that rule, or
 		// the loader admits a silent no-op the base deny-all then rejects.
-		{"bare wildcard, non-443", WebSocketGrant{Host: "sub.wild.com", Port: 8443, PathPrefix: "/"}, []string{"not covered", "explicit"}},
+		{"bare wildcard, non-443", WebSocketGrant{Host: "sub.wild.com", Port: 8443, PathPrefix: "/"}, []string{"not covered", "explicit"}, nil},
 		// Wildcard apex AND a port mismatch: both reasons must be named, so
 		// the hint cannot send the operator down an apex-only fix.
-		{"wildcard apex plus port", WebSocketGrant{Host: "wild.com", Port: 8443, PathPrefix: "/"}, []string{"does not cover its apex", "explicit"}},
+		{"wildcard apex plus port", WebSocketGrant{Host: "wild.com", Port: 8443, PathPrefix: "/"}, []string{"does not cover its apex", "explicit"}, nil},
 	}
 	for _, tc := range cases {
 		_, err := ValidateWebSocketGrants([]WebSocketGrant{tc.g}, allow)
@@ -95,6 +99,11 @@ func TestValidateWebSocketGrantsCoverage(t *testing.T) {
 		for _, want := range tc.want {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: got %v, want error containing %q", tc.name, err, want)
+			}
+		}
+		for _, bad := range tc.notWant {
+			if strings.Contains(err.Error(), bad) {
+				t.Errorf("%s: got %v, must NOT contain %q", tc.name, err, bad)
 			}
 		}
 	}

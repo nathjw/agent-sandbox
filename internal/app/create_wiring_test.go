@@ -68,6 +68,46 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 	}
 }
 
+// Adoption must restamp the wss audit snapshot from the CURRENT profile: the
+// pipeline pushes this profile's grants, and the warm-run allowlist hash then
+// matches, so WarmRefresh would never correct a stale adopted set. Keeping it
+// would make `asb show` report grants that are not on the gateway.
+func TestAdoptRestampsWebSocketGrants(t *testing.T) {
+	o := &CreateOrchestrator{Env: &Env{StateRoot: t.TempDir()}}
+	in := &CreateInput{
+		ID: "sbx",
+		Profile: &config.Profile{
+			Name: "default",
+			WebSocketAllow: []config.WebSocketGrant{{
+				Host: "new.example.com", Port: 443, PathPrefix: "/v2/stream",
+			}},
+		},
+		Agent: "claude",
+	}
+	// the adopted record still carries an older profile's grant
+	adopted := &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            "sbx",
+		VMS:           &state.VMS{CIDROctet: 5},
+		WebSocketGrants: []state.WebSocketGrant{{
+			Host: "old.example.com", Port: 443, PathPrefix: "/v1/stream",
+		}},
+	}
+	names := create.VMNames{SandboxVM: "asb-sbx-sbx-abc", GatewayVM: "asb-gw-sbx-abc", PrivateSw: "asb-net-sbx"}
+	ca := &gateway.CA{CertDER: []byte{1}}
+	st := o.newState(in, adopted, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "new.example.com" ||
+		st.WebSocketGrants[0].PathPrefix != "/v2/stream" {
+		t.Errorf("adopted webSocketGrants = %+v, want the current profile's grant", st.WebSocketGrants)
+	}
+	// clearing the profile's grants must CLEAR the adopted snapshot too
+	in.Profile.WebSocketAllow = nil
+	st = o.newState(in, adopted, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 0 {
+		t.Errorf("adopted webSocketGrants = %+v, want empty after the profile dropped them", st.WebSocketGrants)
+	}
+}
+
 // The hostServices pre-check must return the EXPORTED *ElevationRequired
 // (the CLI type-asserts it for the pinned exit 5); an unexported twin would
 // make the assert always-false → exit 1.

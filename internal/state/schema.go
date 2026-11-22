@@ -226,10 +226,11 @@ type State struct {
 	DirectRules []DirectRule `json:"directRules"`
 	// WebSocketGrants is the applied opt-in wss grant set (profile
 	// `webSocketAllow`): the auditable view of which endpoints may Upgrade.
-	// Stamped at create and refreshed alongside a successful warm-run
+	// Stamped at create/adopt and refreshed alongside a successful warm-run
 	// allowlist push, so it tracks the policy actually pushed. Empty = no
-	// WebSocket upgrades.
-	WebSocketGrants []WebSocketGrant `json:"webSocketGrants"`
+	// WebSocket upgrades (omitted from the file so an unused feature leaves
+	// existing records unchanged).
+	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
 	Refresh         Refresh          `json:"refresh"`
 	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM

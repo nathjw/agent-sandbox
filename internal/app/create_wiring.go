@@ -335,6 +335,12 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		}
 		adopted.Status = state.StatusProvisioning
 		adopted.CreatedAt = now
+		// The pipeline pushes THIS profile's wss grants, so the audit snapshot
+		// must follow them. Keeping the adopted record's set would leave
+		// `asb show` reporting stale grants indefinitely: the warm-run
+		// allowlist hash matches the pushed policy, so WarmRefresh skips the
+		// push that would otherwise correct it.
+		adopted.WebSocketGrants = webSocketGrantsSnapshot(in.Profile.WebSocketAllow)
 		o.adoptingOctet = octet // already stamped above
 		return adopted
 	}

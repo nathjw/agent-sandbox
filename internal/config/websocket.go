@@ -255,6 +255,27 @@ func webSocketGrantCovered(entries []AllowEntry, host string, port int) bool {
 	return false
 }
 
+// webSocketHostListed reports whether any allowlist entry names the host at
+// any port (wildcards cover subdomains only). It separates "the host is not
+// allowlisted at all" from "the host is allowlisted, but not on this port" so
+// the coverage error can name the right fix.
+func webSocketHostListed(entries []AllowEntry, host string) bool {
+	h := strings.ToLower(host)
+	for _, e := range entries {
+		eh := strings.ToLower(e.Host)
+		if e.Wild {
+			if h != eh && strings.HasSuffix(h, "."+eh) {
+				return true
+			}
+			continue
+		}
+		if eh == h {
+			return true
+		}
+	}
+	return false
+}
+
 // allowEntryCoversPort reports whether an allowlist entry's port scope admits
 // the given port. A bare entry (Port 0) is rendered in the 80+443 port group,
 // so it covers only those two; an explicit entry covers exactly its port.
@@ -288,10 +309,11 @@ func webSocketCoverageError(entries []AllowEntry, g WebSocketGrant) error {
 	if apexWildcard {
 		hint += fmt.Sprintf(" — a wildcard entry does not cover its apex %q; list the apex exactly", g.Host)
 	}
-	if g.Port != DefaultWebSocketPort && !webSocketGrantCovered(entries, g.Host, g.Port) {
-		// A bare entry (wildcard included) only reaches 80+443, so a grant on
-		// another port needs an explicit host:port entry even when the host is
-		// already listed bare.
+	if g.Port != DefaultWebSocketPort && (apexWildcard || webSocketHostListed(entries, g.Host)) {
+		// The host is named by the allowlist (directly, or as an excluded
+		// wildcard apex), but a bare entry only reaches 80+443 — so this grant
+		// still needs an explicit host:port entry. Skipped for a wholly
+		// unlisted host: the add-the-host hint above already covers that.
 		hint += fmt.Sprintf(" — a bare entry only covers 80+443, so port %d needs an explicit %q entry", g.Port, target)
 	}
 	return fmt.Errorf("webSocketAllow %s:%d (%s) is not covered by networkAllow: %s; a WebSocket grant only enables the Upgrade on an endpoint the HTTP allowlist already reaches",
