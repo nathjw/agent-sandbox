@@ -58,26 +58,34 @@ def bind(default, persistent, cli):
     if persistent.is_symlink():
         raise RuntimeError('persistent home must be a directory, not a symlink')
     backup = None
+    local_backup = None
     conflicts = 0
     if default.exists():
         conflicts = merge_missing(default, persistent)
         backups = persistent / '.asb-home-backups'
         backups.mkdir(mode=0o700, exist_ok=True)
         backup = backups / ('home-' + uuid.uuid4().hex)
+        shutil.copytree(default, backup, symlinks=True)
+        local_backup = default.with_name(default.name + '.asb-old-' + uuid.uuid4().hex)
     default.parent.mkdir(parents=True, exist_ok=True)
     temporary = default.with_name(default.name + '.asb-link-' + uuid.uuid4().hex)
     try:
         temporary.symlink_to(persistent, target_is_directory=True)
         if backup is not None:
-            default.rename(backup)
+            default.rename(local_backup)
         try:
             temporary.replace(default)
         except BaseException:
             if backup is not None and not os.path.lexists(default):
-                backup.rename(default)
+                local_backup.rename(default)
             raise
     finally:
         temporary.unlink(missing_ok=True)
+    if local_backup is not None:
+        try:
+            shutil.rmtree(local_backup)
+        except OSError:
+            print(f'old global home retained at {local_backup}', file=sys.stderr)
     if backup is not None:
         print(f'global home backup: {backup}; existing destination entries retained: {conflicts}', file=sys.stderr)
     return {'created': created}

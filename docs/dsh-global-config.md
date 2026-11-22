@@ -21,8 +21,9 @@ global configuration provisioning does not install a CLI.
 
 On migration, missing files from the old default home are copied into the
 persistent directory. Existing destination files win, and the complete original
-home is moved to `<persistent-home>/.asb-home-backups/home-<id>` before the link
-is installed. Credentials and sessions are not deleted or overwritten by the
+home is copied to `<persistent-home>/.asb-home-backups/home-<id>` before the link
+is installed. The final directory/link swap stays on the VM filesystem; the
+backup copy can live on the separate persistent disk. Credentials and sessions are not deleted or overwritten by the
 merge. Stop DSH processes using the old home before migration; ASB refuses an
 active home, a foreign symlink, a non-directory or nested home paths. A failed
 link replacement restores the original directory when possible.
