@@ -7,7 +7,8 @@ import (
 
 // ReadinessCheck is one named gateway readiness probe (ordered):
 // 1 squid active; 2 :3128 LISTEN; 3 squid -k parse; 4 bumped-HTTPS deny → 403
-// (trusting the per-sandbox CA).
+// (trusting the per-sandbox CA); 5 upstream egress; 6 DNS gate refuse;
+// 7 DNS gate forward.
 func ReadinessChecklist(gatewayIP string) []ReadinessCheck {
 	return []ReadinessCheck{
 		{

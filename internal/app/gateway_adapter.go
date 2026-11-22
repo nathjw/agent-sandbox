@@ -243,7 +243,7 @@ func (g *GatewayAdapter) pushInclude(ctx context.Context, body, finalPath, mode,
 
 func shellPath(p string) string { return "\"" + p + "\"" }
 
-// ReadinessProbe runs the four checks with poll/short-circuit.
+// ReadinessProbe runs the seven checks with poll/short-circuit.
 func (g *GatewayAdapter) ReadinessProbe(ctx context.Context) error {
 	deadline := time.Now().Add(gatewayProbeTimeout)
 	var lastErr error
