@@ -26,6 +26,8 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
+	BundlePath   string
+	Rollback     bool
 	ForceInstall bool // re-run install even when stamped
 	Reseed       bool // re-push the config seed and dance again
 }
@@ -232,12 +234,24 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err := r.ensureHarnessHome(ctx, sb, manifest.Home); err != nil {
 		return LoadResult{}, err
 	}
+	bundle, err := r.prepareHarnessBundle(ctx, sb, st, manifest, opts)
+	if err != nil {
+		return LoadResult{}, err
+	}
+	activated := false
+	if bundle != nil {
+		defer func() {
+			if !activated {
+				r.restoreHarnessBundle(sb, manifest, unitName, bundle)
+			}
+		}()
+	}
 
 	// install, stamp-gated: the stamp names the sandbox VM the pass
 	// succeeded on (delete→new recreates keep the state record but mint a
 	// new VM name → mismatch → fresh install). Health is NOT checked here —
 	// see harnessInstall.
-	if st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall {
+	if bundle != nil || (st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall) {
 		Logf("harness=%s install SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
 		r.cons().info("harness %s already installed (stamped) — skipping install", harnessName)
 	} else {
@@ -358,6 +372,15 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if !healthy {
 		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within 60s (last: %s)", harnessName, lastHealthErr)
 	}
+	if bundle != nil {
+		if err := r.verifyRunningHarnessBundle(ctx, sb, manifest, unitName, bundle); err != nil {
+			return LoadResult{}, err
+		}
+		if st.HarnessBundles == nil {
+			st.HarnessBundles = map[string]state.HarnessBundle{}
+		}
+		st.HarnessBundles[harnessName] = bundle.Receipt
+	}
 	r.cons().info("harness %s healthy", harnessName)
 
 	// stamp only now: the stamp means install verified AND the service came
@@ -371,6 +394,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
 		return LoadResult{}, err
 	}
+	activated = true
 
 	// URL capture: the manifest's log file when the harness declares one,
 	// journald otherwise (quiet exec — the captured text carries the

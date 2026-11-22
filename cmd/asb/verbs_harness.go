@@ -33,9 +33,17 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	harness := args[0]
 	// Early validation: an unknown/invalid harness fails BEFORE any VM
 	// work — the error already names the available set.
-	if _, _, err := harnesses.Load(env.StateRoot, harness); err != nil {
+	manifest, _, err := harnesses.Load(env.StateRoot, harness)
+	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
+	}
+	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
+	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
+	opts.Rollback = flagBoolOf(cmd, "rollback")
+	if err := app.ValidateHarnessBundleOptions(manifest, opts); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitUsage
 	}
 	if err := env.EnsureHostKeyWired(); err != nil {
 		c.WriteError("%v", err)
@@ -64,8 +72,7 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	var res app.LoadResult
 	err = env.Console.Task(fmt.Sprintf("Preparing harness '%s'", harness), func(t *cli.TaskHandle) error {
 		var taskErr error
-		res, taskErr = flow.LoadHarness(ctxOf(), id, harness, harnessOptionsFrom(
-			flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed")))
+		res, taskErr = flow.LoadHarness(ctxOf(), id, harness, opts)
 		return taskErr
 	})
 	if err != nil {

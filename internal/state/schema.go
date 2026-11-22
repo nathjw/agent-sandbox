@@ -218,8 +218,21 @@ type State struct {
 	// install stamp (Workspace.Agents): the load flow skips reinstall while the
 	// stamp matches the live VM name, and a recreate invalidates it naturally
 	// (the fresh clone gets a NEW VM suffix).
-	Harnesses map[string]string `json:"harnesses,omitempty"`
-	Desktop   Desktop           `json:"desktop"`
+	Harnesses      map[string]string        `json:"harnesses,omitempty"`
+	HarnessBundles map[string]HarnessBundle `json:"harnessBundles,omitempty"`
+	Desktop        Desktop                  `json:"desktop"`
+}
+
+// HarnessBundle records a pinned local artifact separately from legacy VM stamps.
+type HarnessBundle struct {
+	SHA256                string `json:"sha256"`
+	Archive               string `json:"archive"`
+	Current               string `json:"current"`
+	Previous              string `json:"previous,omitempty"`
+	PreviousArchive       string `json:"previousArchive,omitempty"`
+	PreviousSHA256        string `json:"previousSHA256,omitempty"`
+	Compatibility         string `json:"compatibility,omitempty"`
+	PreviousCompatibility string `json:"previousCompatibility,omitempty"`
 }
 
 // WorkspaceByName returns the workspace or nil.

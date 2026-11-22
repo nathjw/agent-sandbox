@@ -27,15 +27,16 @@ import (
 // optional connection credential from that log, plus optional extra env,
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
-	Name       string `json:"name"`
-	Install    string `json:"install"`
-	Serve      string `json:"serve"`
-	Health     string `json:"health"`
-	Port       int    `json:"port"`
-	Home       string `json:"home"`
-	HomeEnv    string `json:"homeEnv,omitempty"`
-	LogFile    string `json:"logFile,omitempty"`
-	URLPattern string `json:"urlPattern"`
+	Bundle     *BundleSpec `json:"bundle,omitempty"`
+	Name       string      `json:"name"`
+	Install    string      `json:"install"`
+	Serve      string      `json:"serve"`
+	Health     string      `json:"health"`
+	Port       int         `json:"port"`
+	Home       string      `json:"home"`
+	HomeEnv    string      `json:"homeEnv,omitempty"`
+	LogFile    string      `json:"logFile,omitempty"`
+	URLPattern string      `json:"urlPattern"`
 	// CredentialPattern captures a connection credential (pairing code,
 	// password) from the same startup log the URLPattern reads. The LAST
 	// match wins, like the URL; the value is stdout-only (never logged).
@@ -52,6 +53,14 @@ type Manifest struct {
 	KillMode string            `json:"killMode,omitempty"`
 	Env      map[string]string `json:"env,omitempty"`
 	Workdir  string            `json:"workdir,omitempty"`
+}
+
+// BundleSpec enables host-supplied, versioned service resources without giving
+// the guest repository credentials or delegating service ownership to an installer.
+type BundleSpec struct {
+	Root       string `json:"root"`
+	Executable string `json:"executable"`
+	Verify     string `json:"verify"`
 }
 
 // Load reads + validates a harness definition from
@@ -88,6 +97,17 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 // Install is not enforced — a harness may be pre-baked in the image. The
 // home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
+	if m.Bundle != nil {
+		if (!strings.HasPrefix(m.Bundle.Root, "/home/agent/") && !strings.HasPrefix(m.Bundle.Root, "/data/.config/harness/")) || strings.Contains(m.Bundle.Root, "..") || strings.ContainsAny(m.Bundle.Root, "\n\r") {
+			return fmt.Errorf("harness.json: bundle root must be under the agent home or persistent harness config")
+		}
+		if m.Bundle.Executable == "" || strings.HasPrefix(m.Bundle.Executable, "/") || strings.Contains(m.Bundle.Executable, "..") || strings.ContainsAny(m.Bundle.Executable, "\n\r") {
+			return fmt.Errorf("harness.json: bundle executable must be a relative path inside the release")
+		}
+		if m.Bundle.Verify == "" {
+			return fmt.Errorf("harness.json: bundle verify is required")
+		}
+	}
 	if m.Serve == "" {
 		return fmt.Errorf("harness.json: serve is required")
 	}
