@@ -78,6 +78,9 @@ func Parse(raw []byte) (*State, error) {
 	if st.DirectRules == nil {
 		st.DirectRules = []DirectRule{}
 	}
+	if st.WebSocketGrants == nil {
+		st.WebSocketGrants = []WebSocketGrant{}
+	}
 	if st.Workspaces == nil {
 		st.Workspaces = []Workspace{}
 	}

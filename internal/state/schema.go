@@ -77,6 +77,17 @@ type DirectRule struct {
 	Port int    `json:"port"`
 }
 
+// WebSocketGrant is a profile-derived opt-in wss grant snapshot: one exact
+// host/port/path endpoint the sandbox may Upgrade to WebSocket. It is the
+// audit view (`asb show`); the allowlist hash, not this snapshot, gates the
+// warm-run include re-push.
+type WebSocketGrant struct {
+	Host         string   `json:"host"`
+	Port         int      `json:"port"`
+	PathPrefix   string   `json:"pathPrefix"`
+	Subprotocols []string `json:"subprotocols,omitempty"`
+}
+
 // Security is secret/CA material — survives the recreate path.
 type Security struct {
 	CAFingerprint  string          `json:"caFingerprint"`
@@ -211,8 +222,12 @@ type State struct {
 	// the warm-run pre-check compares the resolved profile against it and
 	// re-applies the firewall on a delta. Empty = proxy-only posture.
 	DirectRules []DirectRule `json:"directRules"`
-	Refresh     Refresh      `json:"refresh"`
-	Workspaces  []Workspace  `json:"workspaces"`
+	// WebSocketGrants is the profile's opt-in wss grant set at create time
+	// (profile `webSocketAllow`): the auditable view of which endpoints may
+	// Upgrade. Empty = no WebSocket upgrades.
+	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
+	Refresh         Refresh          `json:"refresh"`
+	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM
 	// NAME at the successful install+health moment. Mirrors the per-agent
 	// install stamp (Workspace.Agents): the load flow skips reinstall while the

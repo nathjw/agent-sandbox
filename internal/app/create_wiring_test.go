@@ -24,6 +24,9 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 			Name:                 "default",
 			InjectGitCredentials: true,
 			HostServices:         []config.HostService{{Name: "litellm", Port: 4000}},
+			WebSocketAllow: []config.WebSocketGrant{{
+				Host: "ws.example.com", Port: 443, PathPrefix: "/v1/stream", Subprotocols: []string{"json"},
+			}},
 		},
 		Agent:       "claude",
 		GitIdentity: create.GitIdentity{Name: "Dev", Email: "dev@example.com"},
@@ -37,15 +40,25 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 	if len(st.HostServices) != 1 || st.HostServices[0].Name != "litellm" || st.HostServices[0].Port != 4000 {
 		t.Errorf("hostServices snapshot = %+v, want [{litellm 4000}]", st.HostServices)
 	}
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "ws.example.com" ||
+		st.WebSocketGrants[0].Port != 443 || st.WebSocketGrants[0].PathPrefix != "/v1/stream" ||
+		len(st.WebSocketGrants[0].Subprotocols) != 1 || st.WebSocketGrants[0].Subprotocols[0] != "json" {
+		t.Errorf("webSocketGrants snapshot = %+v", st.WebSocketGrants)
+	}
 	wantHash := state.GitIdentityHash("Dev", "dev@example.com")
 	if st.Refresh.GitIdentityHash != wantHash {
 		t.Errorf("gitIdentityHash = %q, want %q", st.Refresh.GitIdentityHash, wantHash)
 	}
-	// no hostServices in the profile → empty (not nil) snapshot, still stamped
+	// no hostServices/webSocketAllow in the profile → empty (not nil)
+	// snapshots, still stamped
 	in.Profile.HostServices = nil
+	in.Profile.WebSocketAllow = nil
 	st2 := o.newState(in, nil, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
 	if st2.HostServices == nil || len(st2.HostServices) != 0 {
 		t.Errorf("empty profile hostServices: want non-nil empty, got %v", st2.HostServices)
+	}
+	if st2.WebSocketGrants == nil || len(st2.WebSocketGrants) != 0 {
+		t.Errorf("empty profile webSocketAllow: want non-nil empty, got %v", st2.WebSocketGrants)
 	}
 	// injectGitCredentials=false → NO identity stamp (bootstrap skips the apply)
 	in.Profile.InjectGitCredentials = false

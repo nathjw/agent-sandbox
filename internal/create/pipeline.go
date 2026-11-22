@@ -57,6 +57,10 @@ type ProfileManifest struct {
 	// DirectAllow is the profile's non-HTTP egress surface (ip + TCP ports),
 	// already validated and normalised by the config loader.
 	DirectAllow []DirectTargetRef
+	// WebSocketAllow is the profile's opt-in wss grant set: exact
+	// host/port/path endpoints, already validated against NetworkAllow by the
+	// config loader. Empty = no WebSocket upgrades (the default).
+	WebSocketAllow []WebSocketGrantRef
 	// Distro is the sandbox guest distribution (profile.json). Required — the
 	// profile loader rejects a profile that does not name one.
 	Distro DistroRef
@@ -83,6 +87,16 @@ type HostServiceRef struct {
 type DirectTargetRef struct {
 	IP    string
 	Ports []int
+}
+
+// WebSocketGrantRef mirrors config.WebSocketGrant (exact host/port/path +
+// optional subprotocols). The pipeline stays free of the config import; the
+// CLI passes the already-validated grant set.
+type WebSocketGrantRef struct {
+	Host         string
+	Port         int
+	PathPrefix   string
+	Subprotocols []string
 }
 
 // GitIdentity: host git config → persisted → interactive.
@@ -119,6 +133,7 @@ type Context struct {
 	// stamped by the wiring for the step implementations:
 	SandboxTemplateHash string // refresh.templateImageHash source
 	allowlistEntries    []string
+	webSocketGrants     []WebSocketGrantRef
 	directRules         []DirectRuleRef
 	secretSources       []SecretBindingSource
 	gatewayMAC          string
@@ -224,6 +239,9 @@ type DirectRuleRef struct {
 // from the SAME merged entry set as the HTTP allowlist.
 type GatewayDeps interface {
 	RenderAllowlist(entries []string) (string, error)
+	// RenderAllowlistWithWebSocket renders the same allowlist plus the opt-in
+	// wss grant section (empty grants = byte-identical to RenderAllowlist).
+	RenderAllowlistWithWebSocket(entries []string, grants []WebSocketGrantRef) (string, error)
 	RenderDNSAllowlist(entries []string) (string, error)
 	// RenderDNSAllowlistWithUpstreams renders the DNS gate against explicit
 	// forwarders (nested sandboxes cannot reach the public resolvers).
@@ -363,6 +381,11 @@ var stepDescriptions = map[string]string{
 
 // SetAllowlist stamps the merged allowlist entries (wiring).
 func (c *Context) SetAllowlist(entries []string) { c.allowlistEntries = entries }
+
+// SetWebSocketGrants stamps the profile's opt-in wss grants (wiring). The
+// grants are already validated against networkAllow; the renderer re-checks
+// their shape before emitting a Squid line.
+func (c *Context) SetWebSocketGrants(grants []WebSocketGrantRef) { c.webSocketGrants = grants }
 
 // SetNestedEgress stamps the nested-egress chain (wiring): the upstream proxy
 // this gateway forwards to, the CA that proxy mints with, and the DNS

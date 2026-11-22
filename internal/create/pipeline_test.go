@@ -16,6 +16,7 @@ type fakeDeps struct {
 	calls        []string
 	fail         map[string]error // step id → error injected at the dep layer
 	gwScriptExit int              // exit code returned by GatewayPushScript
+	wsGrantCount int              // grants handed to RenderAllowlistWithWebSocket
 }
 
 func (f *fakeDeps) log(s string) { f.calls = append(f.calls, s) }
@@ -89,6 +90,11 @@ func (g *fakeGuest) FinalizeTemplate(ctx context.Context, vm string) error { ret
 type fakeGateway struct{ f *fakeDeps }
 
 func (g *fakeGateway) RenderAllowlist(entries []string) (string, error) {
+	g.f.log("render-allowlist")
+	return "allowlist-body", nil
+}
+func (g *fakeGateway) RenderAllowlistWithWebSocket(entries []string, grants []WebSocketGrantRef) (string, error) {
+	g.f.wsGrantCount = len(grants)
 	g.f.log("render-allowlist")
 	return "allowlist-body", nil
 }
@@ -261,6 +267,24 @@ func TestPipelineOrder(t *testing.T) {
 	// final state Ready
 	if c.State.Status != "Ready" {
 		t.Errorf("status = %s", c.State.Status)
+	}
+}
+
+// The gateway-proxy step must hand the profile's opt-in wss grants to the
+// renderer (empty grants = the plain allowlist body).
+func TestPipelinePassesWebSocketGrants(t *testing.T) {
+	f := &fakeDeps{}
+	c, _ := newTestContext(f)
+	c.SetWebSocketGrants([]WebSocketGrantRef{{
+		Host: "ws.example.com", Port: 443, PathPrefix: "/v1/stream", Subprotocols: []string{"json"},
+	}})
+	p := NewPipeline()
+	p.Console = c.Console.(*fakeConsole)
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if f.wsGrantCount != 1 {
+		t.Errorf("RenderAllowlistWithWebSocket grants = %d, want 1", f.wsGrantCount)
 	}
 }
 

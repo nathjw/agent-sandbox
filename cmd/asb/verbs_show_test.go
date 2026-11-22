@@ -143,6 +143,38 @@ func TestShowViewCarriesTheRecord(t *testing.T) {
 }
 
 // directEgressCell groups ports per IP and marks the proxy-only posture.
+// A sandbox created with opt-in wss grants exposes the audited grant set in
+// both views; a sandbox without grants omits the line (byte-stable pipes).
+func TestShowWebSocketGrants(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("wsdemo")
+	st.WebSocketGrants = []state.WebSocketGrant{{
+		Host: "ws.example.com", Port: 443, PathPrefix: "/v1/stream", Subprotocols: []string{"json"},
+	}}
+	if err := state.NewStore(e.SandboxDir("wsdemo")).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	plain := captureShow(t, "wsdemo")
+	if !strings.Contains(plain, "webSocket") || !strings.Contains(plain, "ws.example.com:443 /v1/stream (json)") {
+		t.Errorf("show text missing the wss grant:\n%s", plain)
+	}
+	raw := captureShow(t, "wsdemo", "--json")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("show --json is not JSON: %v\n%s", err, raw)
+	}
+	if _, ok := got["webSocketGrants"]; !ok {
+		t.Errorf("show --json missing webSocketGrants:\n%s", raw)
+	}
+	if err := state.NewStore(e.SandboxDir("nows")).Save(showState("nows")); err != nil {
+		t.Fatal(err)
+	}
+	if out := captureShow(t, "nows"); strings.Contains(out, "webSocket") {
+		t.Errorf("no-grant sandbox must omit the webSocket line:\n%s", out)
+	}
+}
+
 func TestDirectEgressCell(t *testing.T) {
 	cases := []struct {
 		in   []state.DirectRule

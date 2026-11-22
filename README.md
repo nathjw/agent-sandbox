@@ -33,7 +33,9 @@ Coding agents want broad network access and hold live credentials. `asb` inverts
    reach — even root in the VM cannot disable them.
 2. **Allowlist proxy.** The gateway runs Squid (ssl_bump) passing only allowlisted hosts;
    TLS is intercepted with a per-sandbox CA that the sandbox trusts. DNS is gated the same
-   way (dnsmasq, default-deny), and DoH/DoT providers are never allowlistable.
+   way (dnsmasq, default-deny), and DoH/DoT providers are never allowlistable. WebSocket
+   upgrades are off by default and opt-in per profile endpoint (wss only); after the
+   upgrade the tunnel is opaque, so each grant is deliberately narrow.
 3. **Credential injection.** Secrets stay on the host, encrypted at rest (DPAPI on Windows,
    age on Linux). The gateway injects auth headers into matching proxied requests (scoped
    to the sandbox's source IP and the bound host:port), so the sandbox only ever sees
@@ -313,11 +315,11 @@ service port). Everything lands under `/data`, so sessions survive
 Two independent, user-owned concepts — neither has defaults beyond the first-install seeds:
 
 - **Profiles** (`~/.asb/profiles/<name>/`) shape the **gateway** and pick the **sandbox
-  guest**: the egress allowlist (`networkAllow` groups, port-scoped), gateway-path host
-  services, the direct (non-proxy) egress set (`directAllow`), and `distro` (REQUIRED —
-  see below). The seeded `default` profile allows a broad toolchain set (Anthropic,
-  GitHub, npm, PyPI, apt, NuGet, Docker registries, VS Code update channels, …), no
-  direct egress, and `"distro": "ubuntu"`.
+  guest**: the egress allowlist (`networkAllow` groups, port-scoped), opt-in wss grants
+  (`webSocketAllow`), gateway-path host services, the direct (non-proxy) egress set
+  (`directAllow`), and `distro` (REQUIRED — see below). The seeded `default` profile
+  allows a broad toolchain set (Anthropic, GitHub, npm, PyPI, apt, NuGet, Docker
+  registries, VS Code update channels, …), no direct egress, and `"distro": "ubuntu"`.
 - **Agents** (`~/.asb/agents/<name>/`) shape the **workspace**: an `agent.json` manifest
   (`install` / `run` / `health` commands with `{agentHome}`, `{workspace}`, `{args}`
   tokens) plus a `config/` directory seeded into the workspace's agent home. First run
@@ -471,6 +473,38 @@ Two things this deliberately does not do:
 Note that allowing port 22 to a host also lets the agent open SSH tunnels through it
 (`ssh -L`/`-D`) wherever the target itself can reach — the port lock constrains the
 transport, not what the target proxies.
+
+### WebSocket (wss)
+
+WebSocket is off by default. Squid drops the `Upgrade` header unless a profile grants a
+specific endpoint:
+
+```json
+{
+  "networkAllow": { "realtime": ["ws.example.com"] },
+  "webSocketAllow": [
+    { "host": "ws.example.com", "pathPrefix": "/v1/stream", "subprotocols": ["json"] }
+  ]
+}
+```
+
+A grant is deliberately narrow: exact hostname (no wildcards or IP literals), wss only
+(port defaults 443; 80 is refused; the render also requires the `https` scheme, so a
+cleartext `ws://` request to the same port is refused), a required literal path prefix,
+and optional subprotocols. When subprotocols are set, the handshake must offer one of
+them. It must be
+covered by `networkAllow` — a grant never widens the HTTP/DNS allowlist, it only forwards
+the Upgrade on an endpoint that is already reachable. Host services are not eligible for
+WebSocket in this version. The gateway checks the handshake (host, scheme, port, path,
+subprotocol, GET, and a dot-segment guard) and denies every other Upgrade. `asb show`
+lists the grants.
+
+The boundary is the handshake: after `101` Squid is an opaque byte tunnel to that
+host:port. Frames are not inspected, secret injection applies to the handshake only, and
+there are no per-host frame/connection caps. Only grant endpoints you trust not to relay
+or store arbitrary data — a general CDN/SaaS/relay defeats the point. Revocation applies
+to new handshakes on the next `asb run`; live tunnels persist until they close or Squid
+restarts.
 
 ## Development
 
