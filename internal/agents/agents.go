@@ -20,6 +20,8 @@ type Manifest struct {
 	Install string `json:"install"`
 	Run     string `json:"run"`
 	Health  string `json:"health"`
+	// GlobalConfigHarness shares a service harness seed and persistent home.
+	GlobalConfigHarness string `json:"globalConfigHarness,omitempty"`
 }
 
 // Tokens required in the run shape. The vocabulary is
@@ -61,6 +63,11 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 // coverage (none enforced — {agentHome} is optional: TUI-first agents
 // without config seeds omit it).
 func (m *Manifest) Validate() error {
+	if m.GlobalConfigHarness != "" {
+		if err := cli.ValidateConfigName("harness", m.GlobalConfigHarness); err != nil {
+			return err
+		}
+	}
 	if m.Run == "" {
 		return fmt.Errorf("agent.json: run is required")
 	}

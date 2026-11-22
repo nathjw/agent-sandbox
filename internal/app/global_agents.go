@@ -8,13 +8,17 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"asb/internal/agents"
+	"asb/internal/harnesses"
 	"asb/internal/state"
 )
 
@@ -25,14 +29,16 @@ var globalAgentDestinations = map[string]string{
 	"claude":   "/home/agent/.claude",
 	"opencode": "/home/agent/.config/opencode",
 	"codex":    "/home/agent/.codex",
+	"dsh":      "/home/agent/.dsh",
 }
 
 // globalAgentTarget is one resolved CLI→agent→destination triple.
 type globalAgentTarget struct {
-	CLI   string
-	Agent string
-	Dest  string
-	Files map[string][]byte
+	CLI            string
+	Agent          string
+	Dest           string
+	Files          map[string][]byte
+	PersistentHome string
 }
 
 // globalAgentPlan validates a profile's CLI→agent mapping and reads every
@@ -54,10 +60,10 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 	for _, cliName := range clis {
 		dest, ok := globalAgentDestinations[cliName]
 		if !ok {
-			return nil, "", fmt.Errorf("globalAgents[%q]: unsupported CLI harness (supported: claude, opencode, codex)", cliName)
+			return nil, "", fmt.Errorf("globalAgents[%q]: unsupported CLI harness (supported: claude, opencode, codex, dsh)", cliName)
 		}
 		agent := mapping[cliName]
-		_, dir, err := agents.Load(stateRoot, agent)
+		definition, dir, err := agents.Load(stateRoot, agent)
 		if err != nil {
 			return nil, "", fmt.Errorf("globalAgents[%q]: %w", cliName, err)
 		}
@@ -80,7 +86,27 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 		if err != nil {
 			return nil, "", fmt.Errorf("globalAgents[%q] agent %q config: %w", cliName, agent, err)
 		}
-		targets = append(targets, globalAgentTarget{CLI: cliName, Agent: agent, Dest: dest, Files: files})
+		target := globalAgentTarget{CLI: cliName, Agent: agent, Dest: dest, Files: files}
+		if source := definition.GlobalConfigHarness; source != "" {
+			if len(files) != 0 {
+				return nil, "", fmt.Errorf("globalAgents[%q]: config and globalConfigHarness are mutually exclusive", cliName)
+			}
+			harness, _, err := harnesses.Load(stateRoot, source)
+			if err != nil {
+				return nil, "", fmt.Errorf("globalAgents[%q]: %w", cliName, err)
+			}
+			home := harness.Home
+			if !strings.HasPrefix(home, "/data/.config/harness/") || path.Clean(home) != home || strings.ContainsAny(home, "\x00\r\n") {
+				return nil, "", fmt.Errorf("globalAgents[%q]: harness home must be a canonical directory under /data/.config/harness/", cliName)
+			}
+			if err := collectConfigFiles(harnesses.ConfigDir(stateRoot, source), "", files); err != nil {
+				return nil, "", err
+			}
+			target.PersistentHome = home
+			sum := sha256.Sum256([]byte(source + "\x00" + home + "\x00" + state.AgentConfigHash(files)))
+			hash = fmt.Sprintf("%x", sum)
+		}
+		targets = append(targets, target)
 		hashes[cliName] = hash
 	}
 	return targets, state.GlobalAgentsHash(mapping, hashes), nil
@@ -92,6 +118,13 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 // are overwritten, never deleted.
 func pushGlobalAgentTargets(ctx context.Context, sb *GuestAdapter, targets []globalAgentTarget) error {
 	for _, t := range targets {
+		if _, err := bindGlobalAgentHome(ctx, sb, t); err != nil {
+			return err
+		}
+		destination := t.Dest
+		if t.PersistentHome != "" {
+			destination = t.PersistentHome
+		}
 		names := make([]string, 0, len(t.Files))
 		for rel := range t.Files {
 			names = append(names, rel)
@@ -102,7 +135,7 @@ func pushGlobalAgentTargets(ctx context.Context, sb *GuestAdapter, targets []glo
 			if filepath.Base(rel) == ".env" {
 				mode = "0600"
 			}
-			if err := sb.pushText(ctx, t.Files[rel], t.Dest+"/"+rel, mode, "agent:agent"); err != nil {
+			if err := sb.pushText(ctx, t.Files[rel], destination+"/"+rel, mode, "agent:agent"); err != nil {
 				return fmt.Errorf("global agent %s (%s) push %s: %w", t.CLI, t.Agent, rel, err)
 			}
 		}

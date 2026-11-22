@@ -532,3 +532,9 @@ Key invariants worth knowing before hacking: cloud-init runs only at template bu
 everything per-sandbox is pushed over SSH post-clone; clones are differencing disks off a
 stopped template; every Squid include push is validate-before-swap; netplan applies are
 detached (`systemd-run`); all in-guest scripts are parameterized positionally.
+
+### Shared DSH configuration
+
+Use the profile’s `globalAgents` mapping with the DSH agent definition to share
+one persistent DSH home between its Web service, Orchestrator and direct CLI
+launches. See [configuration, migration and validation](docs/dsh-global-config.md).

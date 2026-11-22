@@ -32,7 +32,7 @@ type Profile struct {
 	WebSocketAllow []WebSocketGrant
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
-	// GlobalAgents maps a CLI harness name ("claude", "opencode", "codex")
+	// GlobalAgents maps a CLI harness name ("claude", "opencode", "codex", "dsh")
 	// to the agent definition whose config is seeded into that CLI's default
 	// global location inside every sandbox of this profile. The mapping is
 	// harness-independent: whichever process launches the CLI (Orchestrator,
