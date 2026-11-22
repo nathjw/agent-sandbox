@@ -36,6 +36,64 @@ func TestPresets(t *testing.T) {
 	}
 }
 
+// Owner-scoped GitHub presets: one token per personal/org login, with the
+// logical name owner-qualified so global and sandbox scopes can coexist.
+func TestGitHubOwnerPresets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		owner   string
+		logical string
+	}{
+		{"gh:nathjw", "nathjw", "github-token-nathjw"},
+		{"gh:OctopusDeploy", "octopusdeploy", "github-token-octopusdeploy"},
+		{"gh:my-org", "my-org", "github-token-my-org"},
+	} {
+		owner, isPreset, err := ParseGitHubOwnerPreset(tc.name)
+		if err != nil || !isPreset || owner != tc.owner {
+			t.Fatalf("%s: owner=%q isPreset=%v err=%v", tc.name, owner, isPreset, err)
+		}
+		logical, bindings, ok := PresetFor(tc.name)
+		if !ok || logical != tc.logical || len(bindings) != 3 {
+			t.Fatalf("%s: %s %+v ok=%v", tc.name, logical, bindings, ok)
+		}
+		for _, b := range bindings {
+			if b.GitHubOwner != tc.owner {
+				t.Errorf("%s binding owner = %q", tc.name, b.GitHubOwner)
+			}
+			if b.LogicalName != tc.logical {
+				t.Errorf("%s binding logical = %q", tc.name, b.LogicalName)
+			}
+		}
+	}
+	// Invalid owners are recognised as the gh: preset family (loud error),
+	// not silently treated as a generic scope/name pair.
+	for _, name := range []string{"gh:", "gh:-leading", "gh:trailing-", "gh:has space", "gh:a/b"} {
+		if _, isPreset, err := ParseGitHubOwnerPreset(name); !isPreset || err == nil {
+			t.Errorf("%q: isPreset=%v err=%v (want preset + error)", name, isPreset, err)
+		}
+	}
+	// Non-gh names are not the owner family.
+	if _, isPreset, err := ParseGitHubOwnerPreset("gh"); isPreset || err != nil {
+		t.Errorf("gh: isPreset=%v err=%v", isPreset, err)
+	}
+}
+
+// The profile filter drops owner-scoped GitHub tokens too.
+func TestFilterForProfileOwnerTokens(t *testing.T) {
+	in := []state.BindingRecord{
+		{LogicalName: "github-token", HeaderName: "Authorization", TargetHostPattern: "api.github.com", Scheme: "token"},
+		{LogicalName: "github-token-nathjw", HeaderName: "Authorization", TargetHostPattern: "api.github.com", Scheme: "token", GitHubOwner: "nathjw"},
+		{LogicalName: "other", HeaderName: "X-A", TargetHostPattern: "a.com", Scheme: "raw"},
+	}
+	out, warns := FilterForProfile(in, false)
+	if len(out) != 1 || out[0].LogicalName != "other" {
+		t.Errorf("filter: %+v", out)
+	}
+	if len(warns) != 2 {
+		t.Errorf("warnings: %v", warns)
+	}
+}
+
 // Merge (sandbox-over-global per triple) + profile filter hard-block.
 func TestMergeAndFilter(t *testing.T) {
 	g := []state.BindingRecord{

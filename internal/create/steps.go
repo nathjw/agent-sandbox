@@ -430,6 +430,12 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	if err := c.Sandbox.PushProxyEnvFiles(ctx); err != nil {
 		return fmt.Errorf("proxy env files: %w", err)
 	}
+	// Owner-aware gh shim: public placeholders only, real tokens stay on the
+	// gateway. Installed at create; the warm refresh re-pushes it when owner
+	// tokens are configured.
+	if err := c.Sandbox.PushGitHubHelper(ctx); err != nil {
+		return fmt.Errorf("github helper: %w", err)
+	}
 	if err := c.Sandbox.PushCAAndTrust(ctx); err != nil {
 		return fmt.Errorf("CA trust: %w", err)
 	}

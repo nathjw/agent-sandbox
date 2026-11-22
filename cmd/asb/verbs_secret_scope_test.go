@@ -129,6 +129,50 @@ func TestSecretPresetExplicitSandboxScope(t *testing.T) {
 	}
 }
 
+func TestSecretGitHubOwnerPreset(t *testing.T) {
+	withEnv(t, testEnv(t))
+	ensureStoreKey(t)
+	add := findChild(t, newSecretCmd(), "add")
+	if got := mapExit(runWithValue(t, add, "github_pat_personal", "global", "gh:nathjw")); got != cli.ExitOK {
+		t.Fatalf("add global gh:nathjw exit = %d, want 0", got)
+	}
+	if got := mapExit(runWithValue(t, add, "github_pat_org", "global", "gh:OctopusDeploy")); got != cli.ExitOK {
+		t.Fatalf("add global gh:OctopusDeploy exit = %d, want 0", got)
+	}
+	if !hasName(t, secrets.GlobalScope, "github-token-nathjw") {
+		t.Errorf("owner preset must store github-token-nathjw; got %v", storedNames(t, secrets.GlobalScope))
+	}
+	if !hasName(t, secrets.GlobalScope, "github-token-octopusdeploy") {
+		t.Errorf("owner preset must lowercase the logical name; got %v", storedNames(t, secrets.GlobalScope))
+	}
+	list := findChild(t, newSecretCmd(), "list")
+	list.SetOut(os.Stdout)
+	got := captureList(t, list)
+	if !strings.Contains(got, "owner=nathjw") || !strings.Contains(got, "owner=octopusdeploy") {
+		t.Errorf("list must label owner-scoped bindings:\n%s", got)
+	}
+	rm := findChild(t, newSecretCmd(), "remove")
+	if got := mapExit(runLeaf(t, rm, "global", "gh:nathjw")); got != cli.ExitOK {
+		t.Fatalf("remove global gh:nathjw exit = %d, want 0", got)
+	}
+	if hasName(t, secrets.GlobalScope, "github-token-nathjw") {
+		t.Errorf("remove gh:nathjw must delete the owner logical")
+	}
+}
+
+func TestSecretGitHubOwnerInvalid(t *testing.T) {
+	withEnv(t, testEnv(t))
+	ensureStoreKey(t)
+	add := findChild(t, newSecretCmd(), "add")
+	if got := mapExit(runWithValue(t, add, "github_pat", "global", "gh:bad/owner")); got != cli.ExitUsage {
+		t.Errorf("add gh:bad/owner exit = %d, want %d", got, cli.ExitUsage)
+	}
+	rm := findChild(t, newSecretCmd(), "remove")
+	if got := mapExit(runLeaf(t, rm, "global", "gh:")); got != cli.ExitUsage {
+		t.Errorf("remove gh: exit = %d, want %d", got, cli.ExitUsage)
+	}
+}
+
 // A bare preset from a directory with no sandbox state must FAIL rather than
 // silently create an orphan scope named after an unrelated cwd.
 func TestSecretPresetBareRequiresSandboxState(t *testing.T) {

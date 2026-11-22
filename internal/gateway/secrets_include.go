@@ -22,6 +22,23 @@ const (
 	SchemeBasic  = "basic"
 )
 
+// GitHub owner-scoped token constants. A fine-grained PAT is owned by one
+// user or organization; the gateway selects the owner from the repo path.
+const (
+	githubAPIHost = "api.github.com"
+	githubWebHost = "github.com"
+	githubCDNHost = "codeload.github.com"
+	// githubOwnerPlaceholderPrefix is public (never a secret): the sandbox-side
+	// gh helper sends it as the token value, and the gateway swaps it for the
+	// owner's real token. It lets GraphQL calls (endpoint /graphql, owner only
+	// in the body) select an owner without Squid inspecting the body.
+	githubOwnerPlaceholderPrefix = "asb-gh-owner-"
+)
+
+// githubOwnerRE mirrors secrets.ValidateGitHubOwner; renderer-side
+// defense-in-depth because the owner rides UNQUOTED into urlpath_regex.
+var githubOwnerRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+
 // headerTokenRE is the RFC 7230 token charset. The header name is
 // interpolated UNQUOTED into request_header_access/add — a name outside this
 // charset (embedded space, quote, newline) is a config-injection vector.
@@ -31,6 +48,12 @@ var headerTokenRE = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$
 // (RFC 7230 token). Enforced at ingest AND render (the name
 // rides unquoted into the Squid include).
 func ValidHeaderToken(name string) bool { return headerTokenRE.MatchString(name) }
+
+// GitHubOwnerPlaceholder is the public value the sandbox-side gh helper sends
+// for owner-scoped GraphQL/REST calls.
+func GitHubOwnerPlaceholder(owner string) string {
+	return githubOwnerPlaceholderPrefix + strings.ToLower(owner)
+}
 
 // escapeQuoted escapes s for a double-quoted Squid token (Squid honors
 // backslash escapes inside quoted tokens): \ → \\ and " → \".
@@ -78,11 +101,40 @@ type SecretSource struct {
 	Missing bool
 }
 
+// ownerPlan is one owner's surviving GitHub token bindings.
+type ownerPlan struct {
+	owner string
+	value string
+	api   []SecretSource // api.github.com
+	web   []SecretSource // github.com / codeload.github.com
+}
+
+// hasDefaultGitHubBinding reports whether the ordinary set carries a usable
+// unscoped GitHub token (the context-free fallback).
+func hasDefaultGitHubBinding(normal []SecretSource) bool {
+	for _, b := range normal {
+		if b.Missing || b.Value == "" || b.Binding.GitHubOwner != "" {
+			continue
+		}
+		switch strings.ToLower(b.Binding.TargetHostPattern) {
+		case githubAPIHost, githubWebHost, githubCDNHost:
+			return true
+		}
+	}
+	return false
+}
+
 // RenderSecretInclude renders the single-pass secret include from the FULL
-// merged set. Sandbox source IP ACL once before the first
-// surviving binding; target UNQUOTED; header VALUE QUOTED; trailing asb_src
-// scopes injection to THIS sandbox. Missing credential → warn + skip
-// (fingerprint only). Deterministic order.
+// merged set. Sandbox source IP ACL once before the first surviving binding;
+// target UNQUOTED; header VALUE QUOTED; trailing asb_src scopes injection to
+// THIS sandbox. Missing credential → warn + skip (fingerprint only).
+// Deterministic order.
+//
+// GitHub owner-scoped tokens add a second selection axis: a repo path
+// (github.com/<owner>/…, api.github.com/repos/<owner>/…) picks that owner's
+// token, while a public owner placeholder in Authorization picks it for
+// GraphQL (where the owner is only in the POST body). A plain github-token
+// binding remains the fallback when no owner matches.
 func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []string, error) {
 	if strings.TrimSpace(sandboxIP) == "" {
 		return "", nil, fmt.Errorf("sandbox IP required for source-scoped injection")
@@ -106,8 +158,134 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		"# asb secret include (generated; injected into matching proxied requests)",
 		fmt.Sprintf("acl asb_src src %s", sandboxIP),
 	}
-	emitted := 0
-	for i, b := range src {
+
+	// Partition GitHub owner-scoped bindings from the ordinary set.
+	ownerGroups := map[string][]SecretSource{}
+	normal := make([]SecretSource, 0, len(src))
+	for _, b := range src {
+		if b.Binding.GitHubOwner != "" {
+			owner := strings.ToLower(b.Binding.GitHubOwner)
+			ownerGroups[owner] = append(ownerGroups[owner], b)
+			continue
+		}
+		normal = append(normal, b)
+	}
+	owners := make([]string, 0, len(ownerGroups))
+	for o := range ownerGroups {
+		owners = append(owners, o)
+	}
+	sort.Strings(owners)
+
+	plans := make([]ownerPlan, 0, len(owners))
+	for _, owner := range owners {
+		if !githubOwnerRE.MatchString(owner) {
+			warnings = append(warnings, fmt.Sprintf(
+				"secret owner %q is not a valid GitHub account/org — owner bindings skipped", owner))
+			continue
+		}
+		group := ownerGroups[owner]
+		var value string
+		haveValue := false
+		var api, web []SecretSource
+		for _, b := range group {
+			if b.Binding.HeaderName != "Authorization" {
+				warnings = append(warnings, fmt.Sprintf(
+					"secret %q: GitHub owner binding header %q is not Authorization — binding skipped",
+					b.Binding.LogicalName, b.Binding.HeaderName))
+				continue
+			}
+			if b.Missing || b.Value == "" {
+				continue
+			}
+			if haveValue && b.Value != value {
+				return "", nil, fmt.Errorf(
+					"GitHub owner %q has conflicting token values across bindings — store one token per owner", owner)
+			}
+			value, haveValue = b.Value, true
+			switch strings.ToLower(b.Binding.TargetHostPattern) {
+			case githubAPIHost:
+				api = append(api, b)
+			case githubWebHost, githubCDNHost:
+				web = append(web, b)
+			default:
+				warnings = append(warnings, fmt.Sprintf(
+					"secret %q: GitHub owner binding target %q is not a supported GitHub host — binding skipped",
+					b.Binding.LogicalName, b.Binding.TargetHostPattern))
+			}
+		}
+		if !haveValue || (len(api) == 0 && len(web) == 0) {
+			warnings = append(warnings, fmt.Sprintf(
+				"secret %q has no usable GitHub owner bindings — owner %q skipped (len=<n> sha256_8=%s)",
+				group[0].Binding.LogicalName, owner, Fingerprint8(group[0].Binding.LogicalName)))
+			continue
+		}
+		plans = append(plans, ownerPlan{owner: owner, value: value, api: api, web: web})
+	}
+	if len(plans) > 0 && !hasDefaultGitHubBinding(normal) {
+		warnings = append(warnings, "GitHub owner tokens are configured without a plain github-token default; context-free GitHub calls will be unauthenticated (add `asb secret add global gh`)")
+	}
+
+	// Owner ACLs (only when at least one owner survives). The alternation is
+	// built from validated owner logins, so it cannot inject regex syntax.
+	if len(plans) > 0 {
+		ownersAlt := make([]string, 0, len(plans))
+		for i, p := range plans {
+			ownersAlt = append(ownersAlt, p.owner)
+			lines = append(lines,
+				fmt.Sprintf("acl gh_owner_%s_%d_api urlpath_regex -i ^/repos/%s(/|$) ^/orgs/%s(/|$) ^/users/%s(/|$)",
+					sanitize(p.owner), i, p.owner, p.owner, p.owner),
+				fmt.Sprintf("acl gh_owner_%s_%d_web urlpath_regex -i ^/%s(/|$)",
+					sanitize(p.owner), i, p.owner),
+				fmt.Sprintf("acl gh_ph_%s_%d req_header Authorization %s",
+					sanitize(p.owner), i, GitHubOwnerPlaceholder(p.owner)),
+			)
+		}
+		lines = append(lines,
+			fmt.Sprintf("acl gh_owner_any urlpath_regex -i ^/(repos/|orgs/|users/)?(%s)(/|$)", strings.Join(ownersAlt, "|")),
+			"acl gh_api dstdomain "+githubAPIHost,
+			"acl gh_web dstdomain "+githubWebHost+" "+githubCDNHost,
+			"acl ghhosts dstdomain "+githubAPIHost+" "+githubWebHost+" "+githubCDNHost,
+			// Any owner placeholder suppresses the path/default fallbacks.
+			// An UNKNOWN owner placeholder then adds nothing (fail closed)
+			// instead of silently sending the default token to that owner.
+			"acl gh_ph_prefix req_header Authorization "+githubOwnerPlaceholderPrefix,
+			"request_header_access Authorization deny ghhosts",
+		)
+	}
+
+	// Owner-specific injection. The path line yields to a matching owner
+	// placeholder; the placeholder line is the GraphQL path.
+	for i, p := range plans {
+		if len(p.api) > 0 {
+			b := p.api[0]
+			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, p.value)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("secret %q: %v — owner binding skipped", b.Binding.LogicalName, err))
+			} else {
+				lines = append(lines, fmt.Sprintf(
+					`request_header_add Authorization "%s" gh_api gh_owner_%s_%d_api !gh_ph_prefix asb_src`,
+					rendered, sanitize(p.owner), i))
+				lines = append(lines, fmt.Sprintf(
+					`request_header_add Authorization "token %s" gh_api gh_ph_%s_%d asb_src`,
+					escapeQuoted(p.value), sanitize(p.owner), i))
+			}
+		}
+		if len(p.web) > 0 {
+			b := p.web[0]
+			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, p.value)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("secret %q: %v — owner binding skipped", b.Binding.LogicalName, err))
+				continue
+			}
+			lines = append(lines, fmt.Sprintf(
+				`request_header_add Authorization "%s" gh_web gh_owner_%s_%d_web asb_src`,
+				rendered, sanitize(p.owner), i))
+		}
+	}
+
+	// Ordinary bindings (default GitHub token + all non-GitHub secrets).
+	emitted := len(plans)
+	for i, b := range normal {
 		if b.Missing || b.Value == "" {
 			warnings = append(warnings, fmt.Sprintf(
 				"secret %q has no stored value — binding skipped (len=<n> sha256_8=%s)",
@@ -179,9 +357,21 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if portACL != "" {
 			matchACL = name + " " + portACL
 		}
+		// When owner-scoped tokens exist, the default GitHub bindings must
+		// not fire on an owner path (or an owner placeholder); the owner
+		// lines above own those requests.
+		extra := ""
+		if len(plans) > 0 {
+			switch strings.ToLower(target) {
+			case githubAPIHost:
+				extra = " !gh_owner_any !gh_ph_prefix"
+			case githubWebHost, githubCDNHost:
+				extra = " !gh_owner_any"
+			}
+		}
 		lines = append(lines,
 			fmt.Sprintf("request_header_access %s deny %s", b.Binding.HeaderName, matchACL),
-			fmt.Sprintf("request_header_add %s \"%s\" %s asb_src", b.Binding.HeaderName, rendered, matchACL))
+			fmt.Sprintf("request_header_add %s \"%s\" %s%s asb_src", b.Binding.HeaderName, rendered, matchACL, extra))
 		emitted++
 	}
 	if emitted == 0 {

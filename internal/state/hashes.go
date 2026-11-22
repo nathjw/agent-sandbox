@@ -16,6 +16,10 @@ type BindingRecord struct {
 	TargetPort        int    `json:"targetPort,omitempty"`
 	Scheme            string `json:"scheme"` // raw|bearer|token|basic
 	BasicUsername     string `json:"basicUsername,omitempty"`
+	// GitHubOwner scopes a GitHub token to one account or organization: the
+	// top-level path segment of github.com/<owner>/* and
+	// api.github.com/repos/<owner>/*. Empty = an unscoped/default binding.
+	GitHubOwner string `json:"githubOwner,omitempty"`
 }
 
 // GitIdentity is the host git identity (name + email, preflight-checked).

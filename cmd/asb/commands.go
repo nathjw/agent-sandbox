@@ -684,18 +684,26 @@ func newSecretCmd() *cobra.Command {
 		RunE:  parentRun,
 	}
 	add := &cobra.Command{
-		Use:   "add gh|claude | add global gh|claude | add <id> gh|claude | add <scope> <name>",
+		Use:   "add gh|gh:<owner>|claude | add global gh[:owner] | add <id> gh[:owner] | add <scope> <name>",
 		Short: "store a secret (value read from stdin; never argv)",
 		Long: `Store a secret in the encrypted store. The value is read from stdin
 (piped or prompted).
 
 Presets — the bare form targets the CURRENT sandbox (local-only); pass a
 scope to target global (every sandbox) or another sandbox:
-  asb secret add gh                 this sandbox only (overrides the global gh)
+  asb secret add gh                 this sandbox's default GitHub token
+  asb secret add gh:nathjw          this sandbox's token for github.com/nathjw/*
+  asb secret add gh:OctopusDeploy   this sandbox's token for github.com/OctopusDeploy/*
   asb secret add global gh          every sandbox (the shared default)
-  asb secret add mybox gh           sandbox 'mybox' only
+  asb secret add global gh:nathjw   every sandbox's token for the nathjw owner
+  asb secret add mybox gh:OctopusDeploy   sandbox 'mybox' only
   asb secret add claude             this sandbox (ANTHROPIC_AUTH_TOKEN → api.anthropic.com)
   asb secret add global claude      every sandbox
+
+Owner-scoped tokens exist because a fine-grained PAT is limited to resources
+owned by ONE user or organization. The gateway picks the token from the repo
+path (git and REST) and from an owner placeholder for gh GraphQL calls; a
+plain 'gh' token is the fallback when no owner is known.
 
 Scopes: global (all sandboxes) or a sandbox id. A sandbox-scoped secret
 overrides the global secret of the same name for that sandbox only.
@@ -728,12 +736,12 @@ Pass a sandbox id for that sandbox's effective view.`,
 	list.Flags().Bool("json", false, "machine-readable output")
 	list.RunE = runVerb(verbSecretList)
 	rm := &cobra.Command{
-		Use:   "remove gh|claude | remove global gh|claude | remove <scope> <name>",
+		Use:   "remove gh|gh:<owner>|claude | remove global gh[:owner] | remove <scope> <name>",
 		Short: "remove a secret",
 		Long: `Remove a secret. The bare preset form removes the CURRENT sandbox's
 local preset; pass 'global' or a sandbox id to target another scope. A preset
-token maps to its stored name (gh → github-token, claude →
-anthropic-auth-token).`,
+token maps to its stored name (gh → github-token, gh:nathjw →
+github-token-nathjw, claude → anthropic-auth-token).`,
 		Args: cobra.ArbitraryArgs,
 	}
 	rm.RunE = runVerb(verbSecretRemove)

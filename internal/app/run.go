@@ -480,6 +480,18 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=secrets unchanged (skipped)")
 	}
+	// Owner-scoped GitHub tokens need the sandbox-side gh shim: it emits the
+	// public owner placeholder that selects the token for GraphQL calls.
+	// Pushed on every run that has owner tokens (the shim is small, carries no
+	// secrets, and re-pushing converges sandboxes created before the feature).
+	if hasOwnerGitHubSecrets(src) {
+		sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, StateRoot: r.Env.StateRoot}
+		if err := r.SubStep("refresh", "github-helper", "GitHub owner helper install (gh shim)", func() error {
+			return sa.PushGitHubHelper(ctx)
+		}); err != nil {
+			return fmt.Errorf("github helper refresh: %w", err)
+		}
+	}
 	// allowlist gate: re-rendered every run, but PUSHED only when the
 	// rendered body changed (hash of BOTH rendered includes — they derive
 	// from the same entry set, so one hash gates the lockstep pair). An
@@ -633,6 +645,18 @@ func sortedAgentNames(m map[string]state.AgentStamp) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// hasOwnerGitHubSecrets reports whether any effective binding is
+// owner-scoped. Owner tokens need the sandbox-side gh shim (GraphQL has no
+// owner in the URL); plain github-token does not.
+func hasOwnerGitHubSecrets(src []gateway.SecretSource) bool {
+	for _, s := range src {
+		if s.Binding.GitHubOwner != "" && !s.Missing && s.Value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // mergedSecrets for the warm path (same merge as create).
