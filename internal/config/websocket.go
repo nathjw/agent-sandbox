@@ -228,9 +228,10 @@ func normalizeWebSocketSubprotocols(in []string) ([]string, error) {
 }
 
 // webSocketGrantCovered reports whether an HTTP allowlist entry already
-// reaches host:port. Bare entries cover 80+443; wildcard entries cover
-// subdomains only (the renderer excludes their apex unless the apex is listed
-// exactly). Port-scoped entries cover exactly their port.
+// reaches host:port. A bare entry (Port 0) renders in the 80+443 port group,
+// so it covers only those two ports — wildcards included. An explicit entry
+// covers exactly its port. Wildcards cover subdomains only (the renderer
+// excludes their apex unless the apex is listed exactly).
 func webSocketGrantCovered(entries []AllowEntry, host string, port int) bool {
 	h := strings.ToLower(host)
 	for _, e := range entries {
@@ -239,7 +240,7 @@ func webSocketGrantCovered(entries []AllowEntry, host string, port int) bool {
 			if h == eh || !strings.HasSuffix(h, "."+eh) {
 				continue
 			}
-			if e.Port == 0 || e.Port == port {
+			if allowEntryCoversPort(e.Port, port) {
 				return true
 			}
 			continue
@@ -247,14 +248,23 @@ func webSocketGrantCovered(entries []AllowEntry, host string, port int) bool {
 		if eh != h {
 			continue
 		}
-		if e.Port == 0 && (port == 80 || port == 443) {
-			return true
-		}
-		if e.Port == port {
+		if allowEntryCoversPort(e.Port, port) {
 			return true
 		}
 	}
 	return false
+}
+
+// allowEntryCoversPort reports whether an allowlist entry's port scope admits
+// the given port. A bare entry (Port 0) is rendered in the 80+443 port group,
+// so it covers only those two; an explicit entry covers exactly its port.
+// This mirrors RenderAllowlist's grouping, so a grant can never pass coverage
+// while the HTTP policy's trailing deny rejects the CONNECT first.
+func allowEntryCoversPort(entryPort, port int) bool {
+	if entryPort == 0 {
+		return port == 80 || port == 443
+	}
+	return entryPort == port
 }
 
 // webSocketCoverageError names the missing allowlist entry and calls out the
@@ -266,11 +276,23 @@ func webSocketCoverageError(entries []AllowEntry, g WebSocketGrant) error {
 	if g.Port == DefaultWebSocketPort {
 		hint = fmt.Sprintf("add %q (or %q) to networkAllow first", g.Host, target)
 	}
+	// Name every reason the existing entries fall short, so a wildcard apex
+	// combined with a port mismatch is not reported as an apex problem alone.
+	apexWildcard := false
 	for _, e := range entries {
 		if e.Wild && strings.EqualFold(e.Host, g.Host) {
-			hint += fmt.Sprintf(" — a wildcard entry does not cover its apex %q; list the apex exactly", g.Host)
+			apexWildcard = true
 			break
 		}
+	}
+	if apexWildcard {
+		hint += fmt.Sprintf(" — a wildcard entry does not cover its apex %q; list the apex exactly", g.Host)
+	}
+	if g.Port != DefaultWebSocketPort && !webSocketGrantCovered(entries, g.Host, g.Port) {
+		// A bare entry (wildcard included) only reaches 80+443, so a grant on
+		// another port needs an explicit host:port entry even when the host is
+		// already listed bare.
+		hint += fmt.Sprintf(" — a bare entry only covers 80+443, so port %d needs an explicit %q entry", g.Port, target)
 	}
 	return fmt.Errorf("webSocketAllow %s:%d (%s) is not covered by networkAllow: %s; a WebSocket grant only enables the Upgrade on an endpoint the HTTP allowlist already reaches",
 		g.Host, g.Port, g.PathPrefix, hint)

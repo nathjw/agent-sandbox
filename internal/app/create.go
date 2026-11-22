@@ -259,7 +259,6 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 				GlobalAgents:         in.Profile.GlobalAgents,
 				HostServices:         toServiceRefs(in.Profile.HostServices),
 				DirectAllow:          toDirectTargetRefs(in.Profile.DirectAllow),
-				WebSocketAllow:       toWebSocketGrantRefs(in.Profile.WebSocketAllow),
 				Distro:               create.DistroRef{ID: in.Profile.Distro.ID, Name: in.Profile.Distro.Name},
 			},
 			Agent:             in.Agent,
@@ -351,9 +350,20 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// push, so the first `asb run` must not re-push identical bodies). Both
 	// rendered includes derive from the same entry set — one hash gates the
 	// lockstep pair. Re-render here (the renderers are deterministic).
+	//
+	// The pipeline's final save already happened, so this stamp must be
+	// persisted explicitly: an unsaved stamp is discarded by the reload below
+	// and every first warm run would re-push identical bodies.
+	stamped := false
 	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
+			stamped = true
+		}
+	}
+	if stamped {
+		if err := store.Save(st); err != nil {
+			Logf("allowlist hash stamp write failed (first warm run will re-push): %v", err)
 		}
 	}
 	_ = secretsHash

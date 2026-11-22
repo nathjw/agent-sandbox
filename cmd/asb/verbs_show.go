@@ -44,7 +44,7 @@ type showView struct {
 	Workspaces      []listWorkspace        `json:"workspaces"`
 	HostServices    []state.HostService    `json:"hostServices"`
 	DirectRules     []state.DirectRule     `json:"directRules"`
-	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants,omitempty"`
+	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
 	Harnesses       []string               `json:"harnesses"`
 }
 
@@ -142,6 +142,11 @@ func buildShowView(id string, st *state.State) showView {
 	}
 	if v.DirectRules == nil {
 		v.DirectRules = []state.DirectRule{}
+	}
+	// always present in JSON (matching directRules), omitted from the text
+	// renderers when empty so an unused feature leaves output byte-stable
+	if v.WebSocketGrants == nil {
+		v.WebSocketGrants = []state.WebSocketGrant{}
 	}
 	if st.WorkspaceDisk != nil {
 		v.WorkspaceDisk = &showWorkspaceDisk{

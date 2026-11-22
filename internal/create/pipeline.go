@@ -57,10 +57,6 @@ type ProfileManifest struct {
 	// DirectAllow is the profile's non-HTTP egress surface (ip + TCP ports),
 	// already validated and normalised by the config loader.
 	DirectAllow []DirectTargetRef
-	// WebSocketAllow is the profile's opt-in wss grant set: exact
-	// host/port/path endpoints, already validated against NetworkAllow by the
-	// config loader. Empty = no WebSocket upgrades (the default).
-	WebSocketAllow []WebSocketGrantRef
 	// Distro is the sandbox guest distribution (profile.json). Required — the
 	// profile loader rejects a profile that does not name one.
 	Distro DistroRef

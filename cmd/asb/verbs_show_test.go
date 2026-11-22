@@ -170,8 +170,23 @@ func TestShowWebSocketGrants(t *testing.T) {
 	if err := state.NewStore(e.SandboxDir("nows")).Save(showState("nows")); err != nil {
 		t.Fatal(err)
 	}
+	// text: the line is omitted when empty (byte-stable output for an unused
+	// feature)...
 	if out := captureShow(t, "nows"); strings.Contains(out, "webSocket") {
 		t.Errorf("no-grant sandbox must omit the webSocket line:\n%s", out)
+	}
+	// ...JSON: the key is ALWAYS present (matching directRules), as an empty
+	// array rather than an absent field.
+	raw = captureShow(t, "nows", "--json")
+	got = map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("show --json is not JSON: %v\n%s", err, raw)
+	}
+	arr, ok := got["webSocketGrants"].([]any)
+	if !ok {
+		t.Errorf("show --json must always carry a webSocketGrants array:\n%s", raw)
+	} else if len(arr) != 0 {
+		t.Errorf("no-grant webSocketGrants = %v, want []", arr)
 	}
 }
 

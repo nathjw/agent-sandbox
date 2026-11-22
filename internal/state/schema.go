@@ -100,11 +100,13 @@ type Security struct {
 type Refresh struct {
 	TemplateImageHash string `json:"templateImageHash"`
 	GitIdentityHash   string `json:"gitIdentityHash"`
-	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push:
-	// sha256 of the RENDERED includes (merged effective entries + host-service
-	// hostnames + sandbox IP). Both includes derive from the SAME entry set,
+	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push: sha256 of
+	// the RENDERED includes — the HTTP include (merged effective entries +
+	// host-service hostnames + the opt-in WebSocket grant section) and the DNS
+	// include rendered from the same entry set. Both derive from one policy,
 	// so ONE hash gates the lockstep pair; empty = not yet pushed → push
-	// once, then converge.
+	// once, then converge. A grant change changes the HTTP render and
+	// therefore the hash, so it re-pushes on the next warm run.
 	AllowlistHash string `json:"allowlistHash,omitempty"`
 	// GlobalAgentsHash gates the warm-run global-agent config re-push:
 	// sha256 of the profile's CLI→agent mapping plus every referenced agent
@@ -222,10 +224,12 @@ type State struct {
 	// the warm-run pre-check compares the resolved profile against it and
 	// re-applies the firewall on a delta. Empty = proxy-only posture.
 	DirectRules []DirectRule `json:"directRules"`
-	// WebSocketGrants is the profile's opt-in wss grant set at create time
-	// (profile `webSocketAllow`): the auditable view of which endpoints may
-	// Upgrade. Empty = no WebSocket upgrades.
-	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
+	// WebSocketGrants is the applied opt-in wss grant set (profile
+	// `webSocketAllow`): the auditable view of which endpoints may Upgrade.
+	// Stamped at create and refreshed alongside a successful warm-run
+	// allowlist push, so it tracks the policy actually pushed. Empty = no
+	// WebSocket upgrades.
+	WebSocketGrants []WebSocketGrant `json:"webSocketGrants"`
 	Refresh         Refresh          `json:"refresh"`
 	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM

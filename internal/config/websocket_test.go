@@ -73,16 +73,37 @@ func TestValidateWebSocketGrantsCoverage(t *testing.T) {
 	cases := []struct {
 		name string
 		g    WebSocketGrant
-		want string
+		want []string
 	}{
-		{"wildcard apex", WebSocketGrant{Host: "wild.com", PathPrefix: "/"}, "does not cover its apex"},
-		{"unlisted port", WebSocketGrant{Host: "ws.example.com", Port: 8443, PathPrefix: "/"}, "not covered"},
-		{"unrelated host", WebSocketGrant{Host: "other.example.com", PathPrefix: "/"}, "not covered"},
+		{"wildcard apex", WebSocketGrant{Host: "wild.com", PathPrefix: "/"}, []string{"does not cover its apex"}},
+		{"unlisted port", WebSocketGrant{Host: "ws.example.com", Port: 8443, PathPrefix: "/"}, []string{"not covered"}},
+		{"unrelated host", WebSocketGrant{Host: "other.example.com", PathPrefix: "/"}, []string{"not covered"}},
+		// A bare wildcard renders in the 80+443 group, so a non-443 grant on
+		// its subdomain can never upgrade: coverage must mirror that rule, or
+		// the loader admits a silent no-op the base deny-all then rejects.
+		{"bare wildcard, non-443", WebSocketGrant{Host: "sub.wild.com", Port: 8443, PathPrefix: "/"}, []string{"not covered", "explicit"}},
+		// Wildcard apex AND a port mismatch: both reasons must be named, so
+		// the hint cannot send the operator down an apex-only fix.
+		{"wildcard apex plus port", WebSocketGrant{Host: "wild.com", Port: 8443, PathPrefix: "/"}, []string{"does not cover its apex", "explicit"}},
 	}
 	for _, tc := range cases {
-		if _, err := ValidateWebSocketGrants([]WebSocketGrant{tc.g}, allow); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: got %v, want error containing %q", tc.name, err, tc.want)
+		_, err := ValidateWebSocketGrants([]WebSocketGrant{tc.g}, allow)
+		if err == nil {
+			t.Errorf("%s: must error", tc.name)
+			continue
 		}
+		for _, want := range tc.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: got %v, want error containing %q", tc.name, err, want)
+			}
+		}
+	}
+	// The bare wildcard DOES cover a 443 grant on a subdomain (the normal
+	// case) — the port rule must not over-narrow.
+	if _, err := ValidateWebSocketGrants([]WebSocketGrant{
+		{Host: "sub.wild.com", Port: 443, PathPrefix: "/socket"},
+	}, allow); err != nil {
+		t.Errorf("bare wildcard must cover a 443 subdomain grant: %v", err)
 	}
 }
 
