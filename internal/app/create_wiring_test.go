@@ -106,6 +106,23 @@ func TestAdoptRestampsWebSocketGrants(t *testing.T) {
 	if len(st.WebSocketGrants) != 0 {
 		t.Errorf("adopted webSocketGrants = %+v, want empty after the profile dropped them", st.WebSocketGrants)
 	}
+
+	// A PRE-FEATURE record has no snapshot at all (nil, not empty): adopting it
+	// into a profile that grants wss must stamp the current set, or `asb show`
+	// would keep reporting none while the gateway enforces the grant.
+	in.Profile.WebSocketAllow = []config.WebSocketGrant{{
+		Host: "new.example.com", Port: 443, PathPrefix: "/v2/stream",
+	}}
+	preFeature := &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            "sbx",
+		VMS:           &state.VMS{CIDROctet: 5},
+		// WebSocketGrants nil: the record predates the feature
+	}
+	st = o.newState(in, preFeature, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "new.example.com" {
+		t.Errorf("pre-feature adopt webSocketGrants = %+v, want the current profile's grant", st.WebSocketGrants)
+	}
 }
 
 // The hostServices pre-check must return the EXPORTED *ElevationRequired
