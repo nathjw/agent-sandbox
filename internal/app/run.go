@@ -661,41 +661,19 @@ func hasOwnerGitHubSecrets(src []gateway.SecretSource) bool {
 
 // mergedSecrets for the warm path (same merge as create).
 func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gateway.SecretSource, string, error) {
-	store := secrets.NewStore(r.Env.StateRoot)
-	globalList, _ := store.List(secrets.GlobalScope)
-	sandboxList, _ := store.List(st.ID)
-	merged := secrets.MergeBindings(sandboxList, globalList)
-	filtered, warns := secrets.FilterForProfile(merged, profile.InjectGitCredentials)
+	resolved, warns, hash, err := secrets.ResolveEffective(
+		secrets.NewStore(r.Env.StateRoot), st.ID, profile.InjectGitCredentials)
 	for _, w := range warns {
 		r.cons().warn("%s", w)
 	}
-	values := map[string]string{}
-	var src []gateway.SecretSource
-	for _, b := range filtered {
-		// sandbox-scope value FIRST, global fallback (a per-sandbox override
-		// of a globally-known logical name must win; global-first ordering
-		// would render the GLOBAL value instead)
-		sec, err := store.Get(st.ID, b.LogicalName)
-		if err != nil {
-			return nil, "", err
-		}
-		if sec == nil {
-			sec, err = store.Get(secrets.GlobalScope, b.LogicalName)
-			if err != nil {
-				return nil, "", err
-			}
-		}
-		missing := sec == nil
-		v := ""
-		if !missing {
-			v = sec.Reveal()
-		}
-		if v != "" {
-			values[b.LogicalName] = v
-		}
-		src = append(src, gateway.SecretSource{Binding: b, Value: v, Missing: missing})
+	if err != nil {
+		return nil, "", err
 	}
-	return src, state.SecretCanonicalHash(filtered, values), nil
+	var src []gateway.SecretSource
+	for _, rb := range resolved {
+		src = append(src, gateway.SecretSource{Binding: rb.Binding, Value: rb.Value, Missing: rb.Missing})
+	}
+	return src, hash, nil
 }
 
 // provisionAgentForRun prepares ONE agent for launch on this run: manifest

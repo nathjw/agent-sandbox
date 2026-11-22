@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"asb/internal/cli"
@@ -170,40 +171,12 @@ func sortServices(s []HostService) {
 
 // List returns available profile names (directory listing).
 func List(stateRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(stateRoot, "profiles"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	sort.Strings(out)
-	return out, nil
+	return cli.ListSubdirs(stateRoot, "profiles")
 }
 
 // ListAgents returns available agent names.
 func ListAgents(stateRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(stateRoot, "agents"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	sort.Strings(out)
-	return out, nil
+	return cli.ListSubdirs(stateRoot, "agents")
 }
 
 // EffectiveAllowlist computes the profile-resolved render input: the
@@ -233,7 +206,7 @@ func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 		}
 	}
 	for _, s := range p.HostServices {
-		if err := add(hostHostname + ":" + itoa(s.Port)); err != nil {
+		if err := add(hostHostname + ":" + strconv.Itoa(s.Port)); err != nil {
 			return nil, err
 		}
 	}
@@ -243,26 +216,4 @@ func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
 }

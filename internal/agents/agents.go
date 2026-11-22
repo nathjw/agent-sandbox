@@ -98,20 +98,7 @@ func (m *Manifest) RenderRun(agentHome, workspace string, args []string, quote f
 
 // List returns available agent names.
 func List(stateRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(stateRoot, "agents"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
+	return cli.ListSubdirs(stateRoot, "agents")
 }
 
 // ---- first-install seeds (content-addressed-if-absent, never overwrite) ----

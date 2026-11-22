@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"asb/internal/config"
@@ -90,20 +91,9 @@ func resolveHostServices(p *config.Profile) []state.HostService {
 
 // sameServices compares resolved vs persisted (order-insensitive on name+port).
 func sameServices(a, b []state.HostService) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	key := func(s state.HostService) string { return s.Name + ":" + itoa(s.Port) }
-	ma := map[string]bool{}
-	for _, s := range a {
-		ma[key(s)] = true
-	}
-	for _, s := range b {
-		if !ma[key(s)] {
-			return false
-		}
-	}
-	return true
+	return sameSet(a, b, func(s state.HostService) string {
+		return s.Name + ":" + strconv.Itoa(s.Port)
+	})
 }
 
 // directRules flattens config targets into the neutral (ip, port) pairs the
@@ -142,34 +132,27 @@ func directRulesSnapshot(targets []config.DirectTarget) []state.DirectRule {
 
 // sameDirectRules compares resolved vs persisted (order-insensitive on ip+port).
 func sameDirectRules(a, b []state.DirectRule) bool {
+	return sameSet(a, b, func(r state.DirectRule) string {
+		return r.IP + ":" + strconv.Itoa(r.Port)
+	})
+}
+
+// sameSet compares two slices as unordered sets keyed by key: equal lengths
+// and every element of b present in a.
+func sameSet[T any](a, b []T, key func(T) string) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	key := func(r state.DirectRule) string { return r.IP + ":" + itoa(r.Port) }
-	ma := map[string]bool{}
-	for _, r := range a {
-		ma[key(r)] = true
+	seen := make(map[string]bool, len(a))
+	for _, v := range a {
+		seen[key(v)] = true
 	}
-	for _, r := range b {
-		if !ma[key(r)] {
+	for _, v := range b {
+		if !seen[key(v)] {
 			return false
 		}
 	}
 	return true
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 // vmfactoryAlias computes template hashes for drift advisories without
