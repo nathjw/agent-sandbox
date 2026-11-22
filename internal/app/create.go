@@ -69,6 +69,21 @@ func toDirectTargetRefs(in []config.DirectTarget) []create.DirectTargetRef {
 	return out
 }
 
+// toWebSocketGrantRefs maps the profile's validated wss grants to the create
+// pipeline's shape (the pipeline stays free of the config import).
+func toWebSocketGrantRefs(in []config.WebSocketGrant) []create.WebSocketGrantRef {
+	out := make([]create.WebSocketGrantRef, 0, len(in))
+	for _, g := range in {
+		out = append(out, create.WebSocketGrantRef{
+			Host:         g.Host,
+			Port:         g.Port,
+			PathPrefix:   g.PathPrefix,
+			Subprotocols: append([]string(nil), g.Subprotocols...),
+		})
+	}
+	return out
+}
+
 // CreateInput is the CLI-resolved input for vm new.
 type CreateInput struct {
 	ID                string
@@ -270,6 +285,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		GitIdentity:     in.GitIdentity,
 	}
 	c.SetAllowlist(entries)
+	c.SetWebSocketGrants(toWebSocketGrantRefs(in.Profile.WebSocketAllow))
 	c.SetSecrets(secretSrc)
 
 	// Nested egress: when this host is ITSELF a sandbox, its own egress is a
@@ -334,9 +350,20 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// push, so the first `asb run` must not re-push identical bodies). Both
 	// rendered includes derive from the same entry set — one hash gates the
 	// lockstep pair. Re-render here (the renderers are deterministic).
-	if httpBody, rerr := gateway.RenderAllowlist(entries); rerr == nil {
+	//
+	// The pipeline's final save already happened, so this stamp must be
+	// persisted explicitly: an unsaved stamp is discarded by the reload below
+	// and every first warm run would re-push identical bodies.
+	stamped := false
+	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
+			stamped = true
+		}
+	}
+	if stamped {
+		if err := store.Save(st); err != nil {
+			Logf("allowlist hash stamp write failed (first warm run will re-push): %v", err)
 		}
 	}
 	_ = secretsHash

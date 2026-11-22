@@ -24,6 +24,9 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 			Name:                 "default",
 			InjectGitCredentials: true,
 			HostServices:         []config.HostService{{Name: "litellm", Port: 4000}},
+			WebSocketAllow: []config.WebSocketGrant{{
+				Host: "ws.example.com", Port: 443, PathPrefix: "/v1/stream", Subprotocols: []string{"json"},
+			}},
 		},
 		Agent:       "claude",
 		GitIdentity: create.GitIdentity{Name: "Dev", Email: "dev@example.com"},
@@ -37,21 +40,88 @@ func TestNewStateStampsHostServicesAndIdentityHash(t *testing.T) {
 	if len(st.HostServices) != 1 || st.HostServices[0].Name != "litellm" || st.HostServices[0].Port != 4000 {
 		t.Errorf("hostServices snapshot = %+v, want [{litellm 4000}]", st.HostServices)
 	}
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "ws.example.com" ||
+		st.WebSocketGrants[0].Port != 443 || st.WebSocketGrants[0].PathPrefix != "/v1/stream" ||
+		len(st.WebSocketGrants[0].Subprotocols) != 1 || st.WebSocketGrants[0].Subprotocols[0] != "json" {
+		t.Errorf("webSocketGrants snapshot = %+v", st.WebSocketGrants)
+	}
 	wantHash := state.GitIdentityHash("Dev", "dev@example.com")
 	if st.Refresh.GitIdentityHash != wantHash {
 		t.Errorf("gitIdentityHash = %q, want %q", st.Refresh.GitIdentityHash, wantHash)
 	}
-	// no hostServices in the profile → empty (not nil) snapshot, still stamped
+	// no hostServices/webSocketAllow in the profile → empty (not nil)
+	// snapshots, still stamped
 	in.Profile.HostServices = nil
+	in.Profile.WebSocketAllow = nil
 	st2 := o.newState(in, nil, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
 	if st2.HostServices == nil || len(st2.HostServices) != 0 {
 		t.Errorf("empty profile hostServices: want non-nil empty, got %v", st2.HostServices)
+	}
+	if st2.WebSocketGrants == nil || len(st2.WebSocketGrants) != 0 {
+		t.Errorf("empty profile webSocketAllow: want non-nil empty, got %v", st2.WebSocketGrants)
 	}
 	// injectGitCredentials=false → NO identity stamp (bootstrap skips the apply)
 	in.Profile.InjectGitCredentials = false
 	st3 := o.newState(in, nil, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
 	if st3.Refresh.GitIdentityHash != "" {
 		t.Errorf("identity hash stamped despite injectGitCredentials=false: %q", st3.Refresh.GitIdentityHash)
+	}
+}
+
+// Adoption must restamp the wss audit snapshot from the CURRENT profile: the
+// pipeline pushes this profile's grants, and the warm-run allowlist hash then
+// matches, so WarmRefresh would never correct a stale adopted set. Keeping it
+// would make `asb show` report grants that are not on the gateway.
+func TestAdoptRestampsWebSocketGrants(t *testing.T) {
+	o := &CreateOrchestrator{Env: &Env{StateRoot: t.TempDir()}}
+	in := &CreateInput{
+		ID: "sbx",
+		Profile: &config.Profile{
+			Name: "default",
+			WebSocketAllow: []config.WebSocketGrant{{
+				Host: "new.example.com", Port: 443, PathPrefix: "/v2/stream",
+			}},
+		},
+		Agent: "claude",
+	}
+	// the adopted record still carries an older profile's grant
+	adopted := &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            "sbx",
+		VMS:           &state.VMS{CIDROctet: 5},
+		WebSocketGrants: []state.WebSocketGrant{{
+			Host: "old.example.com", Port: 443, PathPrefix: "/v1/stream",
+		}},
+	}
+	names := create.VMNames{SandboxVM: "asb-sbx-sbx-abc", GatewayVM: "asb-gw-sbx-abc", PrivateSw: "asb-net-sbx"}
+	ca := &gateway.CA{CertDER: []byte{1}}
+	st := o.newState(in, adopted, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "new.example.com" ||
+		st.WebSocketGrants[0].PathPrefix != "/v2/stream" {
+		t.Errorf("adopted webSocketGrants = %+v, want the current profile's grant", st.WebSocketGrants)
+	}
+	// clearing the profile's grants must CLEAR the adopted snapshot too
+	in.Profile.WebSocketAllow = nil
+	st = o.newState(in, adopted, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 0 {
+		t.Errorf("adopted webSocketGrants = %+v, want empty after the profile dropped them", st.WebSocketGrants)
+	}
+
+	// A PRE-FEATURE record has no snapshot at all (nil, not empty): adopting it
+	// into a profile that grants wss must stamp the current set, or `asb show`
+	// would keep reporting none while the gateway enforces the grant.
+	in.Profile.WebSocketAllow = []config.WebSocketGrant{{
+		Host: "new.example.com", Port: 443, PathPrefix: "/v2/stream",
+	}}
+	preFeature := &state.State{
+		SchemaVersion: state.SchemaVersion,
+		ID:            "sbx",
+		VMS:           &state.VMS{CIDROctet: 5},
+		// WebSocketGrants nil: the record predates the feature
+	}
+	st = o.newState(in, preFeature, names, 5, vmfactory.Sizing{CPUs: 2}, ca, "pw")
+	if len(st.WebSocketGrants) != 1 || st.WebSocketGrants[0].Host != "new.example.com" {
+		t.Errorf("pre-feature adopt webSocketGrants = %+v, want the current profile's grant", st.WebSocketGrants)
 	}
 }
 

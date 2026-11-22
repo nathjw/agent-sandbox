@@ -27,24 +27,25 @@ import (
 // showView is the JSON shape AND the single source the text renderer reads:
 // one struct, so `--json` cannot drift from the human output.
 type showView struct {
-	ID            string              `json:"id"`
-	Status        string              `json:"status"`
-	CreatedAt     time.Time           `json:"createdAt"`
-	UpdatedAt     time.Time           `json:"updatedAt"`
-	Profile       string              `json:"profile"`
-	Distro        string              `json:"distro"`
-	Agent         string              `json:"agent"`
-	Nested        bool                `json:"nested"`
-	Network       showNetwork         `json:"network"`
-	VMs           showVMs             `json:"vms"`
-	Sizing        state.Sizing        `json:"sizing"`
-	WorkspaceDisk *showWorkspaceDisk  `json:"workspaceDisk,omitempty"`
-	CAFingerprint string              `json:"caFingerprint"`
-	Secrets       []string            `json:"secrets"`
-	Workspaces    []listWorkspace     `json:"workspaces"`
-	HostServices  []state.HostService `json:"hostServices"`
-	DirectRules   []state.DirectRule  `json:"directRules"`
-	Harnesses     []string            `json:"harnesses"`
+	ID              string                 `json:"id"`
+	Status          string                 `json:"status"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	UpdatedAt       time.Time              `json:"updatedAt"`
+	Profile         string                 `json:"profile"`
+	Distro          string                 `json:"distro"`
+	Agent           string                 `json:"agent"`
+	Nested          bool                   `json:"nested"`
+	Network         showNetwork            `json:"network"`
+	VMs             showVMs                `json:"vms"`
+	Sizing          state.Sizing           `json:"sizing"`
+	WorkspaceDisk   *showWorkspaceDisk     `json:"workspaceDisk,omitempty"`
+	CAFingerprint   string                 `json:"caFingerprint"`
+	Secrets         []string               `json:"secrets"`
+	Workspaces      []listWorkspace        `json:"workspaces"`
+	HostServices    []state.HostService    `json:"hostServices"`
+	DirectRules     []state.DirectRule     `json:"directRules"`
+	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
+	Harnesses       []string               `json:"harnesses"`
 }
 
 // showNetwork is the private-network wiring: the subnet is derived from the
@@ -120,26 +121,32 @@ func verbShow(cmd *cobra.Command, args []string) int {
 // provider spawn covers both VM states and both mgmt IPs).
 func buildShowView(id string, st *state.State) showView {
 	v := showView{
-		ID:            id,
-		Status:        st.Status,
-		CreatedAt:     st.CreatedAt,
-		UpdatedAt:     st.UpdatedAt,
-		Profile:       st.Config.ProfileName,
-		Distro:        st.Config.Distro,
-		Nested:        st.Config.Nested,
-		Sizing:        st.Config.Sizing,
-		CAFingerprint: st.Security.CAFingerprint,
-		Secrets:       effectiveSecretLabels(id),
-		Workspaces:    make([]listWorkspace, 0, len(st.Workspaces)),
-		HostServices:  st.HostServices,
-		DirectRules:   st.DirectRules,
-		Harnesses:     make([]string, 0, len(st.Harnesses)),
+		ID:              id,
+		Status:          st.Status,
+		CreatedAt:       st.CreatedAt,
+		UpdatedAt:       st.UpdatedAt,
+		Profile:         st.Config.ProfileName,
+		Distro:          st.Config.Distro,
+		Nested:          st.Config.Nested,
+		Sizing:          st.Config.Sizing,
+		CAFingerprint:   st.Security.CAFingerprint,
+		Secrets:         effectiveSecretLabels(id),
+		Workspaces:      make([]listWorkspace, 0, len(st.Workspaces)),
+		HostServices:    st.HostServices,
+		DirectRules:     st.DirectRules,
+		WebSocketGrants: st.WebSocketGrants,
+		Harnesses:       make([]string, 0, len(st.Harnesses)),
 	}
 	if v.HostServices == nil {
 		v.HostServices = []state.HostService{}
 	}
 	if v.DirectRules == nil {
 		v.DirectRules = []state.DirectRule{}
+	}
+	// always present in JSON (matching directRules), omitted from the text
+	// renderers when empty so an unused feature leaves output byte-stable
+	if v.WebSocketGrants == nil {
+		v.WebSocketGrants = []state.WebSocketGrant{}
 	}
 	if st.WorkspaceDisk != nil {
 		v.WorkspaceDisk = &showWorkspaceDisk{
@@ -334,6 +341,9 @@ func renderShow(v showView, plain bool) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", joinOrNone(v.Secrets))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if len(v.WebSocketGrants) > 0 {
+		kv("webSocket", webSocketCell(v.WebSocketGrants))
+	}
 
 	if len(v.Workspaces) > 0 {
 		section("WORKSPACES")
@@ -390,6 +400,9 @@ func renderShowPlain(v showView) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", joinOrNone(v.Secrets))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if len(v.WebSocketGrants) > 0 {
+		kv("webSocket", webSocketCell(v.WebSocketGrants))
+	}
 
 	if len(v.Workspaces) > 0 {
 		b.WriteString("\n  workspaces\n")
@@ -415,6 +428,22 @@ func renderShowPlain(v showView) string {
 	}
 	fmt.Fprintf(&b, "\n  state file     %s\n", state.NewStore(env.SandboxDir(v.ID)).Path())
 	return b.String()
+}
+
+// webSocketCell renders the opt-in wss grants: host:port path (subprotocols).
+// The grant set is omitted from the renderers when empty (the default posture),
+// so existing sandboxes' output stays byte-stable.
+func webSocketCell(grants []state.WebSocketGrant) string {
+	parts := make([]string, 0, len(grants))
+	for _, g := range grants {
+		s := fmt.Sprintf("%s:%d %s", g.Host, g.Port, g.PathPrefix)
+		if len(g.Subprotocols) > 0 {
+			s += " (" + strings.Join(g.Subprotocols, ",") + ")"
+		}
+		parts = append(parts, s)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ", ")
 }
 
 // directEgressCell renders the direct-egress pairs (the non-proxy surface):

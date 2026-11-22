@@ -25,6 +25,11 @@ type Profile struct {
 	// its private NIC. Empty = no direct egress (the proxy is the only way
 	// out), which is the default posture.
 	DirectAllow []DirectTarget
+	// WebSocketAllow is the opt-in wss grant list: exact host/port/path
+	// endpoints the sandbox may Upgrade to WebSocket. Every grant must be
+	// covered by NetworkAllow (a grant never widens HTTP/DNS policy). Empty =
+	// no WebSocket upgrades, which is the default posture.
+	WebSocketAllow []WebSocketGrant
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
 	// GlobalAgents maps a CLI harness name ("claude", "opencode", "codex")
@@ -62,9 +67,10 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, err
 	}
 	var doc struct {
-		HostServices []HostService       `json:"hostServices"`
-		NetworkAllow map[string][]string `json:"networkAllow"`
-		DirectAllow  []DirectTarget      `json:"directAllow"`
+		HostServices   []HostService       `json:"hostServices"`
+		NetworkAllow   map[string][]string `json:"networkAllow"`
+		DirectAllow    []DirectTarget      `json:"directAllow"`
+		WebSocketAllow []WebSocketGrant    `json:"webSocketAllow"`
 	}
 	if err := json.Unmarshal(portsRaw, &doc); err != nil {
 		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
@@ -86,6 +92,14 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
 	}
 	p.DirectAllow = direct
+	// wss grants are validated against networkAllow here, not later: a grant
+	// that is not covered by the HTTP allowlist would be a silent no-op (or,
+	// worse, invite an operator to widen the allowlist to "fix" it).
+	wsGrants, err := ValidateWebSocketGrants(doc.WebSocketAllow, p.NetworkAllow)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
+	}
+	p.WebSocketAllow = wsGrants
 
 	// profile.json manifest (injectGitCredentials + distro). The file is
 	// REQUIRED: it carries the distro, and there is no implicit default — a

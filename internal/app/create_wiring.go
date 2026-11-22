@@ -335,6 +335,12 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		}
 		adopted.Status = state.StatusProvisioning
 		adopted.CreatedAt = now
+		// The pipeline pushes THIS profile's wss grants, so the audit snapshot
+		// must follow them. Keeping the adopted record's set would leave
+		// `asb show` reporting stale grants indefinitely: the warm-run
+		// allowlist hash matches the pushed policy, so WarmRefresh skips the
+		// push that would otherwise correct it.
+		adopted.WebSocketGrants = webSocketGrantsSnapshot(in.Profile.WebSocketAllow)
 		o.adoptingOctet = octet // already stamped above
 		return adopted
 	}
@@ -382,8 +388,9 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		// stamp would make every first `vm run` see a delta); the identity
 		// hash gates the warm-run git-identity re-push (an empty stamp
 		// would force the re-apply on first run).
-		HostServices: hostServicesSnapshot(in.Profile.HostServices),
-		DirectRules:  directRulesSnapshot(in.Profile.DirectAllow),
+		HostServices:    hostServicesSnapshot(in.Profile.HostServices),
+		DirectRules:     directRulesSnapshot(in.Profile.DirectAllow),
+		WebSocketGrants: webSocketGrantsSnapshot(in.Profile.WebSocketAllow),
 		Workspaces: []state.Workspace{{
 			Name:     "default",
 			InVmPath: "/data/workspace/default",
@@ -411,6 +418,22 @@ func hostServicesSnapshot(refs []config.HostService) []state.HostService {
 	out := make([]state.HostService, 0, len(refs))
 	for _, r := range refs {
 		out = append(out, state.HostService{Name: r.Name, Port: r.Port})
+	}
+	return out
+}
+
+// webSocketGrantsSnapshot maps the profile's validated wss grants to the
+// persisted audit shape (`asb show`). The allowlist hash, not this snapshot,
+// gates the actual include re-push.
+func webSocketGrantsSnapshot(in []config.WebSocketGrant) []state.WebSocketGrant {
+	out := make([]state.WebSocketGrant, 0, len(in))
+	for _, g := range in {
+		out = append(out, state.WebSocketGrant{
+			Host:         g.Host,
+			Port:         g.Port,
+			PathPrefix:   g.PathPrefix,
+			Subprotocols: append([]string(nil), g.Subprotocols...),
+		})
 	}
 	return out
 }

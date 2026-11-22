@@ -496,14 +496,14 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// rendered body changed (hash of BOTH rendered includes — they derive
 	// from the same entry set, so one hash gates the lockstep pair). An
 	// every-run push would cost ~2s (two staged swaps + HUPs) for work a
-	// healthy gateway doesn't need; a profile edit or a changed host-services
-	// hostname lands on the NEXT run via the hash miss. Empty stamped hash =
-	// push once, then converge.
+	// healthy gateway doesn't need; a profile edit (including a webSocketAllow
+	// grant change) or a changed host-services hostname lands on the NEXT run
+	// via the hash miss. Empty stamped hash = push once, then converge.
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
 	}
-	body, err := gateway.RenderAllowlist(entries)
+	body, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
 	if err != nil {
 		return err
 	}
@@ -529,6 +529,10 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 		st.Refresh.AllowlistHash = allowHash
+		// The audit view follows the successfully pushed policy, not the
+		// profile on disk: a failed push returns above and leaves the old
+		// snapshot in place.
+		st.WebSocketGrants = webSocketGrantsSnapshot(profile.WebSocketAllow)
 		refreshed = true
 		Logf("allowlist pushed (%d entries)", len(entries))
 	} else {

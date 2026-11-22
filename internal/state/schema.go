@@ -77,6 +77,17 @@ type DirectRule struct {
 	Port int    `json:"port"`
 }
 
+// WebSocketGrant is a profile-derived opt-in wss grant snapshot: one exact
+// host/port/path endpoint the sandbox may Upgrade to WebSocket. It is the
+// audit view (`asb show`); the allowlist hash, not this snapshot, gates the
+// warm-run include re-push.
+type WebSocketGrant struct {
+	Host         string   `json:"host"`
+	Port         int      `json:"port"`
+	PathPrefix   string   `json:"pathPrefix"`
+	Subprotocols []string `json:"subprotocols,omitempty"`
+}
+
 // Security is secret/CA material — survives the recreate path.
 type Security struct {
 	CAFingerprint  string          `json:"caFingerprint"`
@@ -89,11 +100,13 @@ type Security struct {
 type Refresh struct {
 	TemplateImageHash string `json:"templateImageHash"`
 	GitIdentityHash   string `json:"gitIdentityHash"`
-	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push:
-	// sha256 of the RENDERED includes (merged effective entries + host-service
-	// hostnames + sandbox IP). Both includes derive from the SAME entry set,
+	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push: sha256 of
+	// the RENDERED includes — the HTTP include (merged effective entries +
+	// host-service hostnames + the opt-in WebSocket grant section) and the DNS
+	// include rendered from the same entry set. Both derive from one policy,
 	// so ONE hash gates the lockstep pair; empty = not yet pushed → push
-	// once, then converge.
+	// once, then converge. A grant change changes the HTTP render and
+	// therefore the hash, so it re-pushes on the next warm run.
 	AllowlistHash string `json:"allowlistHash,omitempty"`
 	// GlobalAgentsHash gates the warm-run global-agent config re-push:
 	// sha256 of the profile's CLI→agent mapping plus every referenced agent
@@ -211,8 +224,15 @@ type State struct {
 	// the warm-run pre-check compares the resolved profile against it and
 	// re-applies the firewall on a delta. Empty = proxy-only posture.
 	DirectRules []DirectRule `json:"directRules"`
-	Refresh     Refresh      `json:"refresh"`
-	Workspaces  []Workspace  `json:"workspaces"`
+	// WebSocketGrants is the applied opt-in wss grant set (profile
+	// `webSocketAllow`): the auditable view of which endpoints may Upgrade.
+	// Stamped at create/adopt and refreshed alongside a successful warm-run
+	// allowlist push, so it tracks the policy actually pushed. Empty = no
+	// WebSocket upgrades (omitted from the file so an unused feature leaves
+	// existing records unchanged).
+	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
+	Refresh         Refresh          `json:"refresh"`
+	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM
 	// NAME at the successful install+health moment. Mirrors the per-agent
 	// install stamp (Workspace.Agents): the load flow skips reinstall while the

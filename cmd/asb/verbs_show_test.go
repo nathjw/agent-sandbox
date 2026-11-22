@@ -143,6 +143,53 @@ func TestShowViewCarriesTheRecord(t *testing.T) {
 }
 
 // directEgressCell groups ports per IP and marks the proxy-only posture.
+// A sandbox created with opt-in wss grants exposes the audited grant set in
+// both views; a sandbox without grants omits the line (byte-stable pipes).
+func TestShowWebSocketGrants(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("wsdemo")
+	st.WebSocketGrants = []state.WebSocketGrant{{
+		Host: "ws.example.com", Port: 443, PathPrefix: "/v1/stream", Subprotocols: []string{"json"},
+	}}
+	if err := state.NewStore(e.SandboxDir("wsdemo")).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	plain := captureShow(t, "wsdemo")
+	if !strings.Contains(plain, "webSocket") || !strings.Contains(plain, "ws.example.com:443 /v1/stream (json)") {
+		t.Errorf("show text missing the wss grant:\n%s", plain)
+	}
+	raw := captureShow(t, "wsdemo", "--json")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("show --json is not JSON: %v\n%s", err, raw)
+	}
+	if _, ok := got["webSocketGrants"]; !ok {
+		t.Errorf("show --json missing webSocketGrants:\n%s", raw)
+	}
+	if err := state.NewStore(e.SandboxDir("nows")).Save(showState("nows")); err != nil {
+		t.Fatal(err)
+	}
+	// text: the line is omitted when empty (byte-stable output for an unused
+	// feature)...
+	if out := captureShow(t, "nows"); strings.Contains(out, "webSocket") {
+		t.Errorf("no-grant sandbox must omit the webSocket line:\n%s", out)
+	}
+	// ...JSON: the key is ALWAYS present (matching directRules), as an empty
+	// array rather than an absent field.
+	raw = captureShow(t, "nows", "--json")
+	got = map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("show --json is not JSON: %v\n%s", err, raw)
+	}
+	arr, ok := got["webSocketGrants"].([]any)
+	if !ok {
+		t.Errorf("show --json must always carry a webSocketGrants array:\n%s", raw)
+	} else if len(arr) != 0 {
+		t.Errorf("no-grant webSocketGrants = %v, want []", arr)
+	}
+}
+
 func TestDirectEgressCell(t *testing.T) {
 	cases := []struct {
 		in   []state.DirectRule

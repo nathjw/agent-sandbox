@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"asb/internal/cli"
+	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/guest"
@@ -211,6 +212,21 @@ func (g *createGatewayDeps) DiskHealth(ctx context.Context) (bool, string) {
 
 func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
 	return gateway.RenderAllowlist(entries)
+}
+
+// RenderAllowlistWithWebSocket renders the allowlist plus the profile's
+// opt-in wss grants (already validated against networkAllow by the loader).
+func (g *createGatewayDeps) RenderAllowlistWithWebSocket(entries []string, grants []create.WebSocketGrantRef) (string, error) {
+	gs := make([]config.WebSocketGrant, 0, len(grants))
+	for _, r := range grants {
+		gs = append(gs, config.WebSocketGrant{
+			Host:         r.Host,
+			Port:         r.Port,
+			PathPrefix:   r.PathPrefix,
+			Subprotocols: append([]string(nil), r.Subprotocols...),
+		})
+	}
+	return gateway.RenderAllowlistWithWebSocket(entries, gs)
 }
 
 // RenderDNSAllowlist renders the dnsmasq include from the SAME merged set

@@ -10,6 +10,13 @@ enforced by the hypervisor ACL on the sandbox private NIC (§hyperv-firewall), w
 gateway forwarding the flow. The two surfaces are independent — a direct target does not
 widen the proxy allowlist, and the DNS gate is untouched (direct targets are IP literals).
 
+WebSocket is an HTTP Upgrade, not a second proxy: it is an OPT-IN exception to the
+HTTP(S)-only scope (§WebSocket grants). The default is deny — Squid drops the `Upgrade`
+header unless a profile grants a specific exact host:port/path. After `101` the gateway is
+an opaque byte tunnel to the granted endpoint. HTTP/2 and gRPC remain out of scope:
+Squid 6.6/7.x has no h2 on `http_port`, and a `ssl_bump splice` would be the blind-tunnel
+model this spec excludes.
+
 ## Squid (baked by the gateway template; §cloud-init-templates)
 
 Contract-critical bits (all in the template):
@@ -64,6 +71,67 @@ Per port group (default group always rendered first, then explicit ports ascendi
   checks the whole merged set: a domain present in both wildcard and exact form across
   different groups → typed error naming both entries ("align the entries"); no silent
   widen/narrow. Same-group behavior is unchanged.
+
+## WebSocket grants (opt-in wss; handshake-scoped)
+
+The default is DENY: with no `http_upgrade_request_protocols` rule Squid drops the
+`Upgrade` header. A profile opts a specific endpoint in via `webSocketAllow`:
+
+```
+"webSocketAllow": [
+  {"host": "ws.example.com", "port": 443, "pathPrefix": "/v1/stream", "subprotocols": ["json"]}
+]
+```
+
+Loader rules (loud errors, no silent widening):
+- `host` is an EXACT bare hostname: no wildcards, IP literals, ports, URLs, or loopback
+  names. `port` defaults 443; **80 is refused** (wss only); 53/3128 are reserved.
+- `pathPrefix` is REQUIRED, starts with `/`, literal (letters/digits/`/ - . _`), no `..`
+  or `//`; `/` is the explicit whole-host grant.
+- `subprotocols` are optional tokens from the safe subset letters/digits/`. - _ +`
+  (case-sensitive). When set, the handshake must offer one of the listed tokens; a grant
+  with no subprotocols allows any/no `Sec-WebSocket-Protocol`. The narrower subset keeps
+  `#`, `;`, quotes and backslashes out of an UNQUOTED Squid `req_header` token.
+- The grant must be COVERED by `networkAllow` (host+port): a bare entry covers 443;
+  `host:port` covers that port; a wildcard covers subdomains only (its apex is excluded,
+  matching the HTTP render). A grant never widens HTTP/DNS policy — it only forwards the
+  Upgrade on an endpoint the allowlist already reaches. Host services are not eligible in
+  this version: `hostServices` entries are proxy-path services, not `networkAllow`
+  entries; a cleartext host-service WebSocket is a separate follow-up.
+- Grants are deduped and sorted (deterministic render = the warm-run hash input).
+
+Render (in the hot-pushed allowlist include; no template rebuild):
+- Per grant: `acl wsN_host dstdom_regex -i ^<quoted host>$`, `acl wsN_proto proto https`
+  (the TLS guard: a cleartext `ws://` request to the same non-443 port has an `http://`
+  URL scheme and must not Upgrade), `acl wsN_port port <port>`,
+  `acl wsN_path urlpath_regex ^<quoted path>([/?].*)?$` (or `^/` for root), optional
+  `acl wsN_sub req_header Sec-WebSocket-Protocol <first-or-later token>`, and
+  `acl wsN_method method GET`. The host is a `dstdom_regex`, NOT `dstdomain`: a grant
+  host is routinely a subdomain of an allowlisted wildcard, and Squid's `dstdomain` tree
+  is global across ACLs (listing `.example.com` and `sub.example.com` anywhere is the
+  "'X' is a subdomain of 'Y'" FATAL). The regex ACL is fast and lives outside that tree.
+- `http_upgrade_request_protocols websocket deny ws_bad_path` FIRST: a dot-segment guard
+  (`/(\.\.|%2e%2e|\.%2e|%2e\.)(/|%2f|$)`) blocks path-normalisation bypasses.
+- `http_upgrade_request_protocols websocket allow <acl...>` per grant, then
+  `websocket deny all` and `OTHER deny all` (never `OTHER allow`). The protocol token is
+  lowercase `websocket`: RFC 6455 clients offer that token and Squid compares names
+  case-sensitively.
+- `acl ws_101 http_status 101` + `http_reply_access deny ws_101 !ws_all_hosts` +
+  `http_reply_access allow all` (the trailing allow is load-bearing: a reply rule flips
+  the default for every reply). `ws_all_hosts` is one `dstdom_regex` line per granted
+  host, same reason as `wsN_host`.
+- No grants → the include is byte-identical to the plain allowlist (no hash churn).
+
+Enforcement boundary: the grant controls the HANDSHAKE only. After `101` Squid is an
+opaque byte tunnel to the granted host:port — frames are not inspected, secret injection
+applies to the handshake only, and there is no per-host connection/frame cap. A granted
+host that relays or stores arbitrary data is an exfil path; each grant is a reviewed
+exception, not a general capability. Revocation applies to new handshakes on the next warm
+run; live tunnels persist until they close or Squid restarts (`client_lifetime` caps at
+one day). Frame-level limits require a WebSocket-aware proxy, not Squid.
+
+`asb show` audits the grant set (`webSocket: host:port path (subprotocols)`); the JSON view
+carries `webSocketGrants`.
 
 ## Secret include render
 
