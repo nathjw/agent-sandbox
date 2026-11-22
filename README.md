@@ -1,4 +1,4 @@
-# asb — agent sandbox
+# asb — agent sandbox CLI
 
 `asb` is a CLI that runs TUI coding agents (Claude Code by default; any agent
 definable via an agent definition) inside **disposable VM pairs** with
