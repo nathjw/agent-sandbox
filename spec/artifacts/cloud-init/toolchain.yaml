@@ -1,19 +1,16 @@
 # Ensure the modern apt keyring dir exists before any vendor snippet writes into it.
 - 'install -m 0755 -d /etc/apt/keyrings'
 
-# NodeSource (Node.js 22) — vendor-official one-liner.
+# NodeSource (Node.js 24) — vendor-official one-liner.
 # cloud-init runs each runcmd string under /bin/sh (dash on Ubuntu); dash rejects
 # `set -o pipefail` and aborts the whole runcmd. Wrap each pipefail pipeline in
 # `bash -c '...'` so the option-enabled pipeline runs under bash.
 - |
   set -eu
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-# Pin NodeSource ABOVE the distro's own nodejs. APT picks the highest
-# version across repositories, and both Kali rolling and Ubuntu 26.04 ship a
-# NEWER nodejs (24.x) than NodeSource's node_22.x — without the pin the
-# distro package wins, and (Debian/Kali) that package carries no npm, so the
-# later `npm install -g pnpm` dies with "npm: not found".
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+# Prefer NodeSource's nodejs package, which includes npm, over the distro
+# package even when the distro offers a newer version.
 - |
   set -eu
   printf 'Package: nodejs\nPin: release n=nodistro\nPin-Priority: 900\n' > /etc/apt/preferences.d/nodesource

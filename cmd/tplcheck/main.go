@@ -13,7 +13,7 @@ import (
 	"os"
 
 	"asb/internal/app"
-	"asb/internal/artifacts"
+	"asb/internal/state"
 	"asb/internal/vmfactory"
 
 	"gopkg.in/yaml.v3"
@@ -51,19 +51,14 @@ func main() {
 }
 
 func check(name, provider string, nested bool, root fs.FS) error {
-	file, err := fs.ReadFile(root, name)
-	if err != nil {
-		return fmt.Errorf("read: %w", err)
+	key := state.ImageKeySandbox
+	if name == "gateway-template.user-data.yaml.template" {
+		key = state.ImageKeyGateway
 	}
-	// Resolve the build-option token BEFORE Render (Render's guard exists to
-	// catch callers that forget; tplcheck must exercise the resolved shape).
-	// The gateway template never carries the token, so the flag is a no-op
-	// there and both iterations render the same body.
-	// Resolve the build-option tokens (nested packages + build proxy) before
-	// Render: they are build choices, not provider choices, and Render's guard
-	// rejects a survivor. "" proxy = the direct-egress shape.
-	body := vmfactory.ExpandBuildTokensForRender(string(file), nested, "", "")
-	rendered, err := artifacts.Render(artifacts.SubstituteProvider(body, provider), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", root)
+	// Use the builder's renderer so provider, distro and build-option tokens
+	// resolve through the same path as a template build.
+	rendered, _, err := vmfactory.ExpandTemplateNested(root, key, name,
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIplaceholder-for-tplcheck placeholder@asb", provider, nested)
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}

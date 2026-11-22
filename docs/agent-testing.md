@@ -164,7 +164,7 @@ the tunnel; the harness keeps running in the sandbox.
 
 Prerequisites:
 
-- Node 22 in the guest — template-baked, nothing to do.
+- Node 24 in the guest — template-baked, nothing to do.
 - A config repo whose root carries `harnesses/` — required on every sync
   (even harness-free repos). The dsh seed tree `harnesses/dsh/config/`
   (`profiles/web/*` + `.env`) rides the same repo; without a seed dsh boots
@@ -233,7 +233,7 @@ Troubleshooting (the agent user has passwordless sudo):
 Verify on a fresh sandbox (once per template/manifest change):
 
 1. `asb harness dsh` — the install pass runs; native addons (dsh-pty) build on
-   Ubuntu 24.04 / Node 22.
+   Ubuntu 24.04 / Node 24.
 2. `asb exec <id> -- tail -5 /data/.config/harness/dsh/web.log` ends with a
    fresh `dsh web:` line (the systemd `append:` capture works).
 3. Occupy host 3080 (e.g. `python -m http.server 3080`) and re-run (wrap a
