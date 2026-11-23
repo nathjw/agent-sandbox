@@ -149,6 +149,28 @@ def owner_from_graphql(args):
     return ""
 
 
+# `gh repo <sub>` flags that take a separate value, so the value is not
+# mistaken for the OWNER or OWNER/REPO positional.
+REPO_VALUE_FLAGS = {
+    "list": frozenset({"-q", "--jq", "--json", "-l", "--language", "-L",
+                       "--limit", "-t", "--template", "--topic",
+                       "--visibility"}),
+    "create": frozenset({"-d", "--description", "-g", "--gitignore", "-h",
+                         "--homepage", "-l", "--license", "-r", "--remote",
+                         "-s", "--source", "-t", "--team", "-p",
+                         "--template"}),
+    "view": frozenset({"-b", "--branch", "-q", "--jq", "--json", "-t",
+                       "--template"}),
+    "clone": frozenset({"-u", "--upstream-remote-name"}),
+    "fork": frozenset({"--fork-name", "--org", "--remote-name"}),
+    "edit": frozenset({"--add-topic", "--default-branch", "-d",
+                       "--description", "-h", "--homepage", "--remove-topic",
+                       "--squash-merge-commit-message", "--visibility"}),
+    "sync": frozenset({"-b", "--branch", "-s", "--source"}),
+}
+REPO_VALUE_FLAGS["ls"] = REPO_VALUE_FLAGS["list"]
+
+
 def owner_from_args(args):
     env_repo = os.environ.get("GH_REPO", "").strip()
     if env_repo:
@@ -191,8 +213,16 @@ def owner_from_args(args):
 
     if command == "repo" and rest:
         sub = rest[0]
+        value_flags = REPO_VALUE_FLAGS.get(sub, frozenset())
+        skip = False
         for arg in rest[1:]:
+            if skip:
+                skip = False
+                continue
+            if arg == "--":
+                break
             if arg.startswith("-"):
+                skip = arg in value_flags
                 continue
             if "/" in arg:
                 return owner_from_repo(arg)

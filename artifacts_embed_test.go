@@ -2,6 +2,10 @@ package asb
 
 import (
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -30,6 +34,53 @@ func TestGitHubWrapperArtifact(t *testing.T) {
 	}
 	if strings.Contains(body, "github_pat_") || strings.Contains(body, "ghp_") {
 		t.Error("github wrapper must not embed token material")
+	}
+}
+
+// Flag values (`--limit 5`) are not the OWNER positional: a wrong owner
+// selects a placeholder the gateway has no PAT for, and the call goes out
+// unauthenticated.
+func TestGitHubWrapperRepoOwnerSkipsFlagValues(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shim runs in the Linux guest")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	b, err := fs.ReadFile(ArtifactFS(), "scripts/guest/asb-gh-wrapper.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "gh")
+	fake := filepath.Join(dir, "real-gh")
+	if err := os.WriteFile(shim, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf %s \"$GH_TOKEN\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"repo", "list", "OctopusDeploy", "--limit", "5"}, "asb-gh-owner-octopusdeploy"},
+		{[]string{"repo", "list", "--limit", "5", "--visibility", "private", "nathjw"}, "asb-gh-owner-nathjw"},
+		{[]string{"repo", "list", "--limit", "5"}, "asb-gh-default"},
+		{[]string{"repo", "create", "--template", "OctopusDeploy/base", "nathjw/new"}, "asb-gh-owner-nathjw"},
+		{[]string{"repo", "sync", "-s", "OctopusDeploy/upstream", "nathjw/fork"}, "asb-gh-owner-nathjw"},
+	} {
+		cmd := exec.Command(python, append([]string{shim}, tc.args...)...)
+		cmd.Dir = dir // no git remote to fall back on
+		cmd.Env = append(os.Environ(), "ASB_REAL_GH="+fake, "GH_TOKEN=", "GH_REPO=")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if got := string(out); got != tc.want {
+			t.Errorf("%v: placeholder %q, want %q", tc.args, got, tc.want)
+		}
 	}
 }
 
