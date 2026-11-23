@@ -471,16 +471,15 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 	return nil
 }
 
-// ensureHarnessHome creates the manifest's persistent home as root and
-// hands it to the agent user. The home is the harness contract's state dir;
+// ensureHarnessHome creates the manifest's persistent home and hands it to
+// the agent user. The home is the harness contract's state dir;
 // manifest-only harnesses (no config seed) have no other creator, and
 // /data/.config itself is root-owned. Idempotent.
 func (r *RunFlow) ensureHarnessHome(ctx context.Context, sb *GuestAdapter, home string) error {
 	if home == "" {
 		return nil
 	}
-	body := "mkdir -p " + guest.POSIXSingleQuote(home) + " && chown agent:agent " + guest.POSIXSingleQuote(home)
-	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-home", body), 30*time.Second)
+	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-home", harnessHomeScript(home, "agent")), 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("harness home mkdir: %w", err)
 	}
@@ -488,6 +487,19 @@ func (r *RunFlow) ensureHarnessHome(ctx context.Context, sb *GuestAdapter, home 
 		return fmt.Errorf("harness home mkdir failed (exit %d): %s", exit, stderr)
 	}
 	return nil
+}
+
+// harnessHomeScript creates home's missing directories as user when the
+// nearest existing ancestor belongs to user, so a home such as
+// /home/agent/.ao/host leaves no root-owned parent (/home/agent/.ao) that the
+// harness cannot write. Under a root-owned ancestor such as /data/.config the
+// directories are created as root. The home itself always ends up user-owned.
+func harnessHomeScript(home, user string) string {
+	h, u := guest.POSIXSingleQuote(home), guest.POSIXSingleQuote(user)
+	return "set -eu\nparent=" + h + "\n" +
+		"while [ ! -e \"$parent\" ]; do parent=$(dirname -- \"$parent\"); done\n" +
+		"if [ \"$(stat -c %U -- \"$parent\")\" = " + u + " ]; then runuser -u " + u + " -- mkdir -p -- " + h + "; else mkdir -p -- " + h + "; fi\n" +
+		"chown " + u + ":" + u + " -- " + h
 }
 
 // pushHarnessSeed pushes every host seed file into the guest harness home,
