@@ -37,6 +37,31 @@ func TestGitHubWrapperArtifact(t *testing.T) {
 	}
 }
 
+// Guest-side artifacts run under Linux interpreters: a CR in the shebang line
+// makes the kernel look for `python3\r`, and a CR anywhere else breaks bash.
+// A Windows checkout with core.autocrlf only keeps these LF when
+// .gitattributes pins them.
+func TestGuestArtifactsHaveLFLineEndings(t *testing.T) {
+	for _, dir := range []string{"scripts/guest", "shared"} {
+		err := fs.WalkDir(ArtifactFS(), dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := fs.ReadFile(ArtifactFS(), path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(b), "\r") {
+				t.Errorf("%s contains CR line endings; add it to .gitattributes with eol=lf and re-checkout", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Flag values (`--limit 5`) are not the OWNER positional: a wrong owner
 // selects a placeholder the gateway has no PAT for, and the call goes out
 // unauthenticated.
