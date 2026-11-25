@@ -286,13 +286,15 @@ func TestRenderSecretIncludeGitHubOwnerPaths(t *testing.T) {
 		"acl gh_owner_nathjw_0_api urlpath_regex -i ^/repos/nathjw(/|$) ^/orgs/nathjw(/|$) ^/users/nathjw(/|$)",
 		"acl gh_owner_nathjw_0_web urlpath_regex -i ^/nathjw(/|$)",
 		"acl gh_owner_octopusdeploy_1_api",
-		"acl gh_owner_any urlpath_regex -i ^/(repos/|orgs/|users/)?(nathjw|octopusdeploy)(/|$)",
-		"acl gh_ph_nathjw_0 req_header Authorization asb-gh-owner-nathjw",
+		"acl gh_owner_api urlpath_regex -i ^/(repos/|orgs/|users/)(nathjw|octopusdeploy)(/|$)",
+		"acl gh_ph_nathjw_0 req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?asb-gh-owner-nathjw$",
+		"acl gh_ph_known req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?asb-gh-owner-nathjw$",
 		"acl gh_ph_prefix req_header Authorization asb-gh-owner-",
 		`request_header_add Authorization "token owner-value" gh_api gh_owner_nathjw_0_api !gh_ph_prefix asb_src`,
 		`request_header_add Authorization "token owner-value" gh_api gh_ph_nathjw_0 asb_src`,
-		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_any !gh_ph_prefix asb_src`,
-		`request_header_add Authorization "Basic ` + b64("x-access-token:default-value") + `" inject_github_com_authorization_1 !gh_owner_any asb_src`,
+		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_api !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 gh_ph_prefix !gh_ph_known asb_src`,
+		`request_header_add Authorization "Basic ` + b64("x-access-token:default-value") + `" inject_github_com_authorization_1 !gh_owner_web asb_src`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
@@ -321,7 +323,7 @@ func TestRenderSecretIncludeGitHubOwnerWebOnlyNoPlaceholderACL(t *testing.T) {
 	if strings.Contains(out, "gh_ph_any") {
 		t.Errorf("web-only owner emitted an undefined gh_ph_any ACL:\n%s", out)
 	}
-	if !strings.Contains(out, `request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_any !gh_ph_prefix asb_src`) {
+	if !strings.Contains(out, `request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_api !gh_ph_prefix asb_src`) {
 		t.Errorf("default API line missing or wrong:\n%s", out)
 	}
 }

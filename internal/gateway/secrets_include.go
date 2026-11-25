@@ -228,26 +228,36 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 	// Owner ACLs (only when at least one owner survives). The alternation is
 	// built from validated owner logins, so it cannot inject regex syntax.
 	if len(plans) > 0 {
-		ownersAlt := make([]string, 0, len(plans))
+		apiOwners, webOwners := []string{}, []string{}
 		for i, p := range plans {
-			ownersAlt = append(ownersAlt, p.owner)
+			if len(p.api) > 0 {
+				apiOwners = append(apiOwners, p.owner)
+			}
+			if len(p.web) > 0 {
+				webOwners = append(webOwners, p.owner)
+			}
 			lines = append(lines,
 				fmt.Sprintf("acl gh_owner_%s_%d_api urlpath_regex -i ^/repos/%s(/|$) ^/orgs/%s(/|$) ^/users/%s(/|$)",
 					sanitize(p.owner), i, p.owner, p.owner, p.owner),
 				fmt.Sprintf("acl gh_owner_%s_%d_web urlpath_regex -i ^/%s(/|$)",
 					sanitize(p.owner), i, p.owner),
-				fmt.Sprintf("acl gh_ph_%s_%d req_header Authorization %s",
+				fmt.Sprintf("acl gh_ph_%s_%d req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?%s$",
 					sanitize(p.owner), i, GitHubOwnerPlaceholder(p.owner)),
 			)
+			if len(p.api) > 0 {
+				lines = append(lines, fmt.Sprintf("acl gh_ph_known req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?%s$", GitHubOwnerPlaceholder(p.owner)))
+			}
 		}
+		// An empty known-owner expression keeps the ACL defined for web-only bindings.
+		lines = append(lines, "acl gh_ph_known req_header Authorization ^$")
 		lines = append(lines,
-			fmt.Sprintf("acl gh_owner_any urlpath_regex -i ^/(repos/|orgs/|users/)?(%s)(/|$)", strings.Join(ownersAlt, "|")),
+			fmt.Sprintf("acl gh_owner_api urlpath_regex -i ^/(repos/|orgs/|users/)(%s)(/|$)", strings.Join(apiOwners, "|")),
+			fmt.Sprintf("acl gh_owner_web urlpath_regex -i ^/(%s)(/|$)", strings.Join(webOwners, "|")),
 			"acl gh_api dstdomain "+githubAPIHost,
 			"acl gh_web dstdomain "+githubWebHost+" "+githubCDNHost,
 			"acl ghhosts dstdomain "+githubAPIHost+" "+githubWebHost+" "+githubCDNHost,
-			// Any owner placeholder suppresses the path/default fallbacks.
-			// An UNKNOWN owner placeholder then adds nothing (fail closed)
-			// instead of silently sending the default token to that owner.
+			// Placeholders select an owner before path matching. Unknown owners
+			// use the default token when one is available.
 			"acl gh_ph_prefix req_header Authorization "+githubOwnerPlaceholderPrefix,
 			"request_header_access Authorization deny ghhosts",
 		)
@@ -364,14 +374,17 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if len(plans) > 0 {
 			switch strings.ToLower(target) {
 			case githubAPIHost:
-				extra = " !gh_owner_any !gh_ph_prefix"
+				extra = " !gh_owner_api !gh_ph_prefix"
 			case githubWebHost, githubCDNHost:
-				extra = " !gh_owner_any"
+				extra = " !gh_owner_web"
 			}
 		}
 		lines = append(lines,
 			fmt.Sprintf("request_header_access %s deny %s", b.Binding.HeaderName, matchACL),
 			fmt.Sprintf("request_header_add %s \"%s\" %s%s asb_src", b.Binding.HeaderName, rendered, matchACL, extra))
+		if len(plans) > 0 && strings.EqualFold(target, githubAPIHost) && b.Binding.HeaderName == "Authorization" {
+			lines = append(lines, fmt.Sprintf("request_header_add Authorization \"%s\" %s gh_ph_prefix !gh_ph_known asb_src", rendered, matchACL))
+		}
 		emitted++
 	}
 	if emitted == 0 {
