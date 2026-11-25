@@ -113,6 +113,8 @@ type Refresh struct {
 	// definition's config hash. A changed mapping or agent config re-seeds
 	// the CLI default locations on the next warm run.
 	GlobalAgentsHash string `json:"globalAgentsHash,omitempty"`
+	// OAuthConfigHash records the deployed public login shape and managed homes.
+	OAuthConfigHash string `json:"oauthConfigHash,omitempty"`
 }
 
 // AgentStamp records one agent's provisioning state within a workspace.

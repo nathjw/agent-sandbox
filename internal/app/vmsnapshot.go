@@ -38,22 +38,24 @@ type VMSnapshot struct {
 func NewVMSnapshot(ctx context.Context, svc virt.Provider, names ...string) *VMSnapshot {
 	s := &VMSnapshot{svc: svc, byName: map[string]virt.VMInfo{}}
 	if info, err := svc.SnapshotVMs(ctx, names); err == nil {
-		// Negative-cache empty IPs ONLY for non-Running VMs: a
-		// stopped/off VM will not grow an adapter IP mid-verb, so re-querying
-		// it is pure spawn waste (the status-on-stopped-gateway pathology).
-		// A RUNNING VM with an empty IP is booting/KVP-lagging - the next
-		// lookup must stay live-query-able (the start-then-dial contract).
-		for name, inf := range info {
-			if inf.IP == "" && inf.State != virt.StateRunning {
-				inf.IPChecked = true
-			}
-			info[name] = inf
-		}
-		s.byName = info
+		return snapshotFromFacts(svc, info)
 	} else {
 		Logf("vm-snapshot failed (falling back to per-call resolution): %v", err)
 	}
 	return s
+}
+
+// snapshotFromFacts reuses a batch query for subsequent management SSH dials.
+func snapshotFromFacts(svc virt.Provider, facts map[string]virt.VMInfo) *VMSnapshot {
+	byName := make(map[string]virt.VMInfo, len(facts))
+	for name, info := range facts {
+		// Running guests without an IP remain queryable while they boot.
+		if info.IP == "" && info.State != virt.StateRunning {
+			info.IPChecked = true
+		}
+		byName[name] = info
+	}
+	return &VMSnapshot{svc: svc, byName: byName}
 }
 
 // State returns the VM's state (live query on a cache miss; the miss result

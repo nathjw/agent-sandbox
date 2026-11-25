@@ -111,7 +111,8 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 				return nil, err
 			}
 			if manifest.UsesCLI("claude") {
-				if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+				sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+				if err := configureSandboxOAuth(ctx, r.Env, st, sb); err != nil {
 					r.endStep()
 					return nil, err
 				}

@@ -248,7 +248,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 			continue
 		}
 		states = append(states, st)
-		names = append(names, st.VMS.Gateway.Name)
+		names = append(names, st.VMS.Gateway.Name, st.VMS.Sandbox.Name)
 	}
 	if len(names) == 0 {
 		return renewalErr
@@ -257,6 +257,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 	if err != nil {
 		return err
 	}
+	snap := snapshotFromFacts(env.VMRuntime(), facts)
 	for _, st := range states {
 		fact := facts[st.VMS.Gateway.Name]
 		if fact.State != virt.StateRunning {
@@ -268,7 +269,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 			continue
 		}
 		if t == nil {
-			if err := ActivateOAuthSandbox(ctx, env, st); err != nil {
+			if err := activateOAuthSandbox(ctx, env, st, snap); err != nil {
 				renewalErr = errors.Join(renewalErr, err)
 			}
 			continue
@@ -282,7 +283,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		if previous, ok := applied[st.VMS.Gateway.Name]; ok && previous == hash {
 			continue
 		}
-		g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}}
+		g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadGuestKey(env), ResolveIP: snap.ResolveIP()}}
 		g.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials) }
 		if err := g.PushSecretInclude(ctx, body); err != nil {
 			renewalErr = errors.Join(renewalErr, fmt.Errorf("OAuth access-token deployment to %s failed", st.ID))

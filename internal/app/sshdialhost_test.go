@@ -38,6 +38,30 @@ func (f *dialFake) GetVMIP(context.Context, string) (string, error) {
 	return f.ip, nil
 }
 
+func TestSnapshotFromFactsReusesWorkerIPs(t *testing.T) {
+	fake := &dialFake{ipErr: errors.New("unexpected live IP query")}
+	facts := map[string]virt.VMInfo{
+		"gateway": {Found: true, State: virt.StateRunning, IP: "192.0.2.5"},
+		"sandbox": {Found: true, State: virt.StateRunning, IP: "192.0.2.6"},
+	}
+	snap := snapshotFromFacts(fake, facts)
+	resolve := snap.ResolveIP()
+	for i := 0; i < 4; i++ {
+		for name, fact := range facts {
+			if ip, err := resolve(name); err != nil || ip != fact.IP {
+				t.Fatalf("cached %s IP=%q err=%v", name, ip, err)
+			}
+		}
+	}
+	if fake.snapCalls != 0 || fake.ipCalls != 0 {
+		t.Fatalf("reused facts trigger provider queries: snapshots=%d IPs=%d", fake.snapCalls, fake.ipCalls)
+	}
+	snap.Invalidate("sandbox")
+	if _, err := resolve("sandbox"); err == nil || fake.ipCalls != 1 {
+		t.Fatal("invalidation does not restore live IP resolution")
+	}
+}
+
 // sshDialHost is IP-first: a provider-reported mgmt IP wins verbatim; a
 // resolution miss (failed query, or a VM found with no adapter IP) renders
 // the caller's name fallback instead of failing - the block/one-liner must

@@ -48,6 +48,11 @@ Custom agent definitions whose `agent.json` declares `"name": "claude"` receive
 the same managed login in their workspace config directory. This includes an
 alias such as `asb run mybox --agent octopus` on its first launch.
 
+Setup checks all Claude homes in one guest operation, reuses the invocation's
+management-address snapshot, and leaves matching credential and metadata files
+untouched. Missing credentials are repaired on the next run. See
+[startup performance](startup-performance.md) for timings and diagnostics.
+
 The worker checks every 30 seconds and renews within five minutes of expiry.
 Temporary failures retain credentials for retry. The next asb session checks
 the login with the provider; an access-token rejection gets one renewal attempt.

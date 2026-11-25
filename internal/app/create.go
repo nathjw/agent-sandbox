@@ -375,7 +375,10 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	if t, err := oauthManager(o.Env).Load(); err != nil {
 		return nil, err
 	} else if t != nil {
-		if err := configureSandboxOAuth(ctx, o.Env, st); err != nil {
+		if err := configureSandboxOAuth(ctx, o.Env, st, o.sbAdapter.Guest); err != nil {
+			return nil, err
+		}
+		if err := store.Save(st); err != nil {
 			return nil, err
 		}
 		if err := registerOAuthSandbox(o.Env, st); err != nil {

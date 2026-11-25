@@ -563,7 +563,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if t, err := oauthManager(r.Env).Load(); err != nil {
 		return err
 	} else if t != nil {
-		if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+		if err := r.SubStep("refresh", "oauth", "OAuth placeholder check and repair (one guest exec)", func() error {
+			return configureSandboxOAuth(ctx, r.Env, st, sb)
+		}); err != nil {
 			return err
 		}
 		if err := registerOAuthSandbox(r.Env, st); err != nil {
@@ -573,7 +575,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 	} else if oauthSandboxRegistered(r.Env, st) {
-		if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+		if err := configureSandboxOAuth(ctx, r.Env, st, sb); err != nil {
 			return err
 		}
 		if err := os.Remove(filepath.Join(r.Env.StateRoot, "oauth", "targets", st.ID)); err != nil && !os.IsNotExist(err) {

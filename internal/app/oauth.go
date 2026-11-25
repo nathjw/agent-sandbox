@@ -2,19 +2,14 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
-	"asb/internal/agents"
 	"asb/internal/config"
 	"asb/internal/gateway"
-	"asb/internal/guest"
 	"asb/internal/oauth"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -109,95 +104,6 @@ func decorateOAuthPolicy(root, ip, body string) (string, error) {
 	return oauthPolicy(body, ip), nil
 }
 
-// configureSandboxOAuth installs a full-login credential shape with public
-// placeholders. It overrides the template's inference-only environment token.
-func configureSandboxOAuth(ctx context.Context, env *Env, st *state.State) error {
-	t, err := oauthManager(env).Load()
-	if err != nil {
-		return err
-	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
-	if t == nil {
-		// The file is owned by asb; an absent file is already the disabled state.
-		_, _, _, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("disable-oauth", `if test -f /etc/profile.d/zz-asb-oauth.sh; then rm -f /etc/profile.d/zz-asb-oauth.sh; fi`), 30*time.Second)
-		return err
-	}
-	credentials, err := oauth.SandboxCredentials(*t)
-	if err != nil {
-		return err
-	}
-	dirs, err := claudeOAuthHomes(env.StateRoot, st)
-	if err != nil {
-		return err
-	}
-	const profile = `unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
-`
-	if err := sb.pushText(ctx, []byte(profile), "/etc/profile.d/zz-asb-oauth.sh", "0644", "root:root"); err != nil {
-		return err
-	}
-	for _, dir := range dirs {
-		// Claude may use its default config directory or an agent's configured
-		// home. Both receive the same non-secret login representation.
-		exit, _, _, err := sb.execAgent(ctx, "mkdir -p "+guest.POSIXSingleQuote(dir), 30*time.Second)
-		if err != nil {
-			return err
-		}
-		if exit != 0 {
-			return fmt.Errorf("create Claude OAuth config directory")
-		}
-		if err := sb.pushText(ctx, credentials, dir+"/.credentials.json", "0600", "agent:agent"); err != nil {
-			return err
-		}
-	}
-	// Onboarding metadata accompanies the public credential. Existing user
-	// preferences survive; only account and first-launch fields are managed.
-	metadata, _ := json.Marshal(map[string]any{"accountUuid": t.AccountUUID, "organizationUuid": t.OrganizationUUID})
-	paths := []string{"/home/agent/.claude.json"}
-	for _, dir := range dirs {
-		paths = append(paths, dir+"/.claude.json")
-	}
-	pathJSON, _ := json.Marshal(paths)
-	script := `import json,pathlib,sys
-for path in json.loads(sys.argv[1]):
- p=pathlib.Path(path)
- try: d=json.loads(p.read_text())
- except FileNotFoundError: d={}
- d["hasCompletedOnboarding"]=True
- d["oauthAccount"]=json.loads(sys.argv[2])
- p.write_text(json.dumps(d))
- p.chmod(0o600)
-`
-	exit, _, _, err := sb.execAgent(ctx, guest.PythonStdin(script, string(pathJSON), string(metadata)), 30*time.Second)
-	if err != nil {
-		return err
-	}
-	if exit != 0 {
-		return fmt.Errorf("Claude OAuth onboarding setup failed")
-	}
-	return nil
-}
-
-func claudeOAuthHomes(root string, st *state.State) ([]string, error) {
-	dirSet := map[string]bool{"/home/agent/.claude": true}
-	for _, ws := range st.Workspaces {
-		for name := range ws.Agents {
-			manifest, _, err := agents.Load(root, name)
-			if err != nil {
-				return nil, err
-			}
-			if manifest.UsesCLI("claude") {
-				dirSet[ws.AgentHomePath(name)] = true
-			}
-		}
-	}
-	dirs := make([]string, 0, len(dirSet))
-	for dir := range dirSet {
-		dirs = append(dirs, dir)
-	}
-	sort.Strings(dirs)
-	return dirs, nil
-}
-
 func registerOAuthSandbox(env *Env, st *state.State) error {
 	if st.VMS == nil {
 		return nil
@@ -219,6 +125,10 @@ func oauthSandboxRegistered(env *Env, st *state.State) bool {
 
 // ActivateOAuthSandbox applies an enabled login to a started VM pair.
 func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error {
+	return activateOAuthSandbox(ctx, env, st, nil)
+}
+
+func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot) error {
 	t, err := oauthManager(env).Load()
 	if err != nil && !errors.Is(err, oauth.ErrReauthRequired) {
 		return err
@@ -244,7 +154,11 @@ func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error 
 	if err != nil {
 		return err
 	}
-	g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}}
+	if snap == nil {
+		snap = snapshotFor(ctx, env, st)
+	}
+	key := loadGuestKey(env)
+	g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: key, ResolveIP: snap.ResolveIP()}}
 	g.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials) }
 	if active {
 		body = oauthPolicy(body, st.VMS.Sandbox.IP)
@@ -259,7 +173,8 @@ func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error 
 	if err := g.PushSecretInclude(ctx, secretBody); err != nil {
 		return err
 	}
-	if err := configureSandboxOAuth(ctx, env, st); err != nil {
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
+	if err := configureSandboxOAuth(ctx, env, st, sb); err != nil {
 		return err
 	}
 	if !active {
