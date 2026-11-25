@@ -100,6 +100,45 @@ fetch claude.ai connectors. The managed full-login placeholders override that
 environment setting. See [Claude Code authentication](https://code.claude.com/docs/en/authentication)
 and [claude.ai connectors](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claudeai).
 
+### Choose connectors per agent
+
+Put connector preferences in `agents/<agent>/config/settings.json` in the config
+repo. Claude's `deniedMcpServers` setting blocks individual connectors by their
+display names, including the `claude.ai ` prefix:
+
+```json
+{
+  "disableClaudeAiConnectors": false,
+  "deniedMcpServers": [
+    { "serverName": "claude.ai Gmail" },
+    { "serverName": "claude.ai Google Calendar" }
+  ]
+}
+```
+
+Other connectors remain available. Remove an entry to stop blocking that
+connector, or set `disableClaudeAiConnectors` to `true` to disable all of them.
+See Claude's [deniedMcpServers reference](https://code.claude.com/docs/en/settings-reference#deniedmcpservers).
+
+`asb run --agent claude` receives `agents/claude/config/settings.json` in its
+workspace agent home. A global Claude process, including one launched by
+`asb harness orchestrator`, receives the definition selected by the sandbox
+profile's `globalAgents.claude` mapping at `/home/agent/.claude/settings.json`.
+For example, `"globalAgents": { "claude": "octopus" }` uses
+`agents/octopus/config/settings.json` for global Claude. Each definition can
+carry its own list.
+
+Publish the config repo changes and run `asb config pull` to sync them to the
+host. The next `asb run` or `asb harness` refreshes the guest's settings. Restart
+existing Claude sessions to load the changes.
+
+The `/mcp` toggle stores a separate, project-specific `disabledMcpServers` list
+in Claude's `.claude.json`. It still applies alongside the settings denylist;
+if a connector remains disabled after removing its denylist entry, re-enable
+the project toggle too. Keep `.claude.json` as local state: it also holds
+onboarding, account, trust, and other project preferences. The settings seed
+does not replace that file.
+
 ## Live verification
 
 With cached templates and a host Claude login on Linux:
