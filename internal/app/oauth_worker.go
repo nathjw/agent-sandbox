@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,9 +19,12 @@ import (
 )
 
 type OAuthWorkerStatus struct {
-	PID       int       `json:"pid"`
-	Heartbeat time.Time `json:"heartbeat"`
-	LastError string    `json:"lastError,omitempty"`
+	PID        int       `json:"pid"`
+	BuildHash  string    `json:"buildHash,omitempty"`
+	InstanceID string    `json:"instanceId,omitempty"`
+	Stopping   bool      `json:"stopping,omitempty"`
+	Heartbeat  time.Time `json:"heartbeat"`
+	LastError  string    `json:"lastError,omitempty"`
 }
 
 func ReadOAuthWorkerStatus(root string) OAuthWorkerStatus {
@@ -32,90 +36,115 @@ func ReadOAuthWorkerStatus(root string) OAuthWorkerStatus {
 	return s
 }
 
-// EnsureOAuthWorker starts one detached renewal process per state root.
-// The worker's OS lock is authoritative; heartbeat files only report liveness.
+// EnsureOAuthWorker keeps one renewal worker running the invoking CLI build.
 func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if env.testOAuthWorker != nil {
 		return env.testOAuthWorker(ctx)
-	}
-	status := ReadOAuthWorkerStatus(env.StateRoot)
-	if status.PID > 0 && time.Since(status.Heartbeat) < 20*time.Second {
-		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(env.StateRoot, "oauth")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	// A versioned worker copy survives go-run cleanup and lets Windows
-	// replace the CLI executable while renewal continues in the background.
 	binary, err := os.ReadFile(exe)
 	if err != nil {
 		return err
 	}
-	digest := sha256.Sum256(binary)
-	binDir := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
+	digest := fmt.Sprintf("%x", sha256.Sum256(binary))
+	workerExe, err := prepareOAuthWorker(env.StateRoot, exe, digest, binary)
+	if err != nil {
 		return err
 	}
-	workerExe := filepath.Join(binDir, fmt.Sprintf("asb-%x%s", digest[:8], filepath.Ext(exe)))
-	if _, err := os.Stat(workerExe); os.IsNotExist(err) {
-		tmp := fmt.Sprintf("%s.%d.tmp", workerExe, os.Getpid())
-		if err := os.WriteFile(tmp, binary, 0o700); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, workerExe); err != nil {
-			_ = os.Remove(tmp)
-			if _, statErr := os.Stat(workerExe); statErr != nil {
-				return err
-			}
-		}
-	} else if err != nil {
-		return err
+	return ensureOAuthWorker(ctx, env, digest, func() error {
+		return startOAuthWorker(env, workerExe)
+	}, stopLegacyOAuthWorker)
+}
+
+func prepareOAuthWorker(root, exe, digest string, binary []byte) (string, error) {
+	dir := filepath.Join(root, "oauth", "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
 	}
-	log, err := os.OpenFile(filepath.Join(dir, "worker.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	path := filepath.Join(dir, "asb-"+digest[:16]+filepath.Ext(exe))
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, ".asb-worker-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if err = f.Chmod(0o700); err == nil {
+		_, err = f.Write(binary)
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return "", err
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		if _, statErr := os.Stat(path); statErr != nil {
+			return "", err
+		}
+	}
+	return path, nil
+}
+
+func startOAuthWorker(env *Env, exe string) error {
+	log, err := os.OpenFile(filepath.Join(env.StateRoot, "oauth", "worker.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
-	cmd := exec.Command(workerExe, "__oauth-worker", env.StateRoot, env.DiskRoot)
-	cmd.Stdout = log
-	cmd.Stderr = log
+	root, err := filepath.Abs(env.StateRoot)
+	if err != nil {
+		return err
+	}
+	diskRoot, err := filepath.Abs(env.DiskRoot)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "__oauth-worker", root, diskRoot)
+	cmd.Stdout, cmd.Stderr = log, log
 	detachOAuthWorker(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start OAuth renewal worker: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
-	deadline := time.NewTimer(35 * time.Second)
-	defer deadline.Stop()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return fmt.Errorf("OAuth renewal worker does not report ready; inspect %s", filepath.Join(dir, "worker.log"))
-		case <-tick.C:
-			if s := ReadOAuthWorkerStatus(env.StateRoot); s.PID > 0 && time.Since(s.Heartbeat) < 20*time.Second {
-				return nil
-			}
-		}
-	}
+	return nil
 }
 
 // RunOAuthWorker renews the shared session and distributes access tokens to
 // registered, running gateways through their host-only SSH management channel.
 func RunOAuthWorker(ctx context.Context, env *Env) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	return runOAuthWorker(ctx, env, fmt.Sprintf("%x", sha256.Sum256(binary)), refreshOAuthGateways)
+}
+
+func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(context.Context, *Env, map[string][32]byte) error) error {
 	release, err := state.AcquireFileLock(filepath.Join(env.StateRoot, "oauth", "worker.lock"))
 	if err != nil {
 		return err
 	}
 	defer release()
-	status := OAuthWorkerStatus{PID: os.Getpid()}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	status := OAuthWorkerStatus{PID: os.Getpid(), BuildHash: buildHash, InstanceID: fmt.Sprintf("%x", nonce)}
+	stopPath, _ := oauthWorkerStopPath(env.StateRoot, status.InstanceID)
+	defer os.Remove(stopPath)
+	stopRequested := make(chan struct{})
 	var mu sync.Mutex
 	writeStatus := func() {
 		mu.Lock()
@@ -134,20 +163,38 @@ func RunOAuthWorker(ctx context.Context, env *Env) error {
 		defer close(heartbeatDone)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
+		control := time.NewTicker(100 * time.Millisecond)
+		defer control.Stop()
 		for {
 			select {
 			case <-heartbeatCtx.Done():
 				return
 			case <-ticker.C:
 				writeStatus()
+			case <-control.C:
+				if _, err := os.Stat(stopPath); err == nil {
+					mu.Lock()
+					status.Stopping = true
+					mu.Unlock()
+					close(stopRequested)
+					control.Stop()
+					writeStatus()
+				}
 			}
 		}
 	}()
 	defer func() { cancel(); <-heartbeatDone; _ = os.Remove(filepath.Join(env.StateRoot, "oauth", "worker.json")) }()
 	applied := map[string][32]byte{}
 	for {
+		select {
+		case <-stopRequested:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
 		cycleCtx, cycleCancel := context.WithTimeout(ctx, 4*time.Minute)
-		err := refreshOAuthGateways(cycleCtx, env, applied)
+		err := cycle(cycleCtx, env, applied)
 		cycleCancel()
 		mu.Lock()
 		if err != nil {
@@ -160,6 +207,8 @@ func RunOAuthWorker(ctx context.Context, env *Env) error {
 			return nil
 		}
 		select {
+		case <-stopRequested:
+			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(30 * time.Second):

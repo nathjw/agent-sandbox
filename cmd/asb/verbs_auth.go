@@ -87,7 +87,14 @@ func newAuthCmd() *cobra.Command {
 		}
 		s := app.ReadOAuthWorkerStatus(env.StateRoot)
 		if s.PID > 0 && time.Since(s.Heartbeat) < 20*time.Second {
-			env.Console.WriteLine("Gateway renewal: running (PID %d)", s.PID)
+			if s.Stopping {
+				env.Console.WriteLine("Gateway renewal: finishing its current cycle before an upgrade (PID %d)", s.PID)
+			} else {
+				env.Console.WriteLine("Gateway renewal: running (PID %d)", s.PID)
+			}
+			if s.BuildHash != "" {
+				env.Console.WriteLine("Worker build: %.12s", s.BuildHash)
+			}
 		} else {
 			env.Console.WriteLine("Gateway renewal: starts with asb start or run")
 		}

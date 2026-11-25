@@ -56,6 +56,20 @@ Worker diagnostics are under `~/.asb/oauth/worker.log`; the heartbeat is
 `worker.json`. The worker uses a versioned copy of the CLI executable so it
 survives `go run` cleanup and does not lock the installed Windows CLI binary.
 
+After rebuilding or installing asb, the next `asb start`, `asb run`, or
+`asb new` compares the worker's binary fingerprint with the invoking CLI.
+An unchanged build reuses the worker. A changed build requests shutdown,
+allows the current refresh and gateway-update cycle to finish, then starts
+the current executable after the old worker releases its lifetime lock.
+Saved credentials and gateway registrations survive the handoff.
+
+Concurrent commands coordinate through a separate startup lock, so they
+converge on one worker. A crashed worker's stale heartbeat does not prevent
+recovery: the lifetime lock determines whether a worker is actually active.
+The first upgrade of a worker without the shutdown protocol waits for the
+credential lock before stopping a verified process, protecting any token
+rotation already in progress. No new login is required for a worker upgrade.
+
 ```sh
 asb auth logout claude
 ```

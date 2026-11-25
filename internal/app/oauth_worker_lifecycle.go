@@ -1,0 +1,171 @@
+package app
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"asb/internal/state"
+)
+
+const oauthWorkerHandoffTimeout = 5 * time.Minute
+
+func oauthWorkerStopPath(root, instance string) (string, error) {
+	b, err := hex.DecodeString(instance)
+	if err != nil || len(b) != 16 {
+		return "", fmt.Errorf("OAuth worker instance identity is invalid")
+	}
+	return filepath.Join(root, "oauth", "worker-stop-"+instance), nil
+}
+
+func oauthWorkerReady(status OAuthWorkerStatus, buildHash string) bool {
+	age := time.Since(status.Heartbeat)
+	_, identityErr := oauthWorkerStopPath("", status.InstanceID)
+	return status.PID > 0 && status.BuildHash == buildHash && identityErr == nil && !status.Stopping && age >= 0 && age < 20*time.Second
+}
+
+// ensureOAuthWorker serializes startup and upgrades independently of the
+// lifetime lock. A replacement starts only after the previous owner releases it.
+func ensureOAuthWorker(ctx context.Context, env *Env, buildHash string, start func() error, stopLegacy func(context.Context, *Env, OAuthWorkerStatus) error) error {
+	ctx, cancel := context.WithTimeout(ctx, oauthWorkerHandoffTimeout)
+	defer cancel()
+	release, err := state.AcquireFileLockContext(ctx, filepath.Join(env.StateRoot, "oauth", "worker-start.lock"))
+	if err != nil {
+		return fmt.Errorf("coordinate OAuth worker: %w", err)
+	}
+	defer release()
+	lifetimePath := filepath.Join(env.StateRoot, "oauth", "worker.lock")
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		lifetimeRelease, err := state.TryAcquireFileLock(lifetimePath)
+		if err != nil {
+			return err
+		}
+		if lifetimeRelease != nil {
+			// The lock proves there is no active owner, even if a crashed
+			// worker leaves a recent heartbeat or its PID is reused.
+			_ = os.Remove(filepath.Join(env.StateRoot, "oauth", "worker.json"))
+			lifetimeRelease()
+			if err := start(); err != nil {
+				return err
+			}
+			return waitOAuthWorkerReady(ctx, env.StateRoot, buildHash)
+		}
+		status := ReadOAuthWorkerStatus(env.StateRoot)
+		if oauthWorkerReady(status, buildHash) {
+			return nil
+		}
+		if status.PID <= 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+				continue
+			}
+		}
+		if status.InstanceID != "" {
+			if err := stopOAuthWorkerInstance(ctx, env.StateRoot, status); err != nil {
+				return err
+			}
+		} else {
+			// A worker without the control protocol receives a process stop
+			// only while the credential lock excludes token rotation.
+			guard, err := state.AcquireFileLockContext(ctx, filepath.Join(env.StateRoot, "oauth", "claude.lock"))
+			if err != nil {
+				return fmt.Errorf("wait for OAuth refresh before worker upgrade: %w", err)
+			}
+			err = stopLegacyWorkerLocked(ctx, env, status, stopLegacy)
+			guard()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func stopOAuthWorkerInstance(ctx context.Context, root string, status OAuthWorkerStatus) error {
+	path, err := oauthWorkerStopPath(root, status.InstanceID)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	release, err := state.AcquireFileLockContext(ctx, filepath.Join(root, "oauth", "worker.lock"))
+	if err != nil {
+		return fmt.Errorf("wait for OAuth worker to finish its current refresh and stop: %w", err)
+	}
+	release()
+	return nil
+}
+
+func stopLegacyWorkerLocked(ctx context.Context, env *Env, status OAuthWorkerStatus, stop func(context.Context, *Env, OAuthWorkerStatus) error) error {
+	lifetimePath := filepath.Join(env.StateRoot, "oauth", "worker.lock")
+	release, err := state.TryAcquireFileLock(lifetimePath)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		release()
+		return nil
+	}
+	current := ReadOAuthWorkerStatus(env.StateRoot)
+	if current.PID != status.PID || current.InstanceID != "" {
+		return nil
+	}
+	if err := stop(ctx, env, current); err != nil {
+		return fmt.Errorf("stop legacy OAuth worker safely: %w", err)
+	}
+	release, err = state.AcquireFileLockContext(ctx, lifetimePath)
+	if err != nil {
+		return fmt.Errorf("wait for legacy OAuth worker to exit: %w", err)
+	}
+	release()
+	return nil
+}
+
+func waitOAuthWorkerReady(ctx context.Context, root, buildHash string) error {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	for {
+		if oauthWorkerReady(ReadOAuthWorkerStatus(root), buildHash) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("OAuth renewal worker for the current build does not report ready; inspect %s: %w", filepath.Join(root, "oauth", "worker.log"), ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// isOAuthWorkerExecutable binds a legacy process to this state's private
+// worker cache before a platform-specific process handle receives a stop.
+func isOAuthWorkerExecutable(root, exe string) bool {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Join(root, "oauth", "bin"))
+	if err != nil {
+		return false
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return false
+	}
+	name := filepath.Base(exe)
+	if len(name) < 20 || name[:4] != "asb-" {
+		return false
+	}
+	if _, err := hex.DecodeString(name[4:20]); err != nil {
+		return false
+	}
+	return sameOAuthWorkerDirectory(dir, filepath.Dir(exe))
+}
