@@ -44,6 +44,10 @@ running gateways over their SSH management channel. One host process owns
 renewal; gateways persist only access tokens in their restricted Squid include.
 The sandbox never receives a real access token or refresh token.
 
+Custom agent definitions whose `agent.json` declares `"name": "claude"` receive
+the same managed login in their workspace config directory. This includes an
+alias such as `asb run mybox --agent octopus` on its first launch.
+
 The worker checks every 30 seconds and renews within five minutes of expiry.
 Temporary failures retain credentials for retry. The next asb session checks
 the login with the provider; an access-token rejection gets one renewal attempt.
@@ -104,7 +108,8 @@ With cached templates and a host Claude login on Linux:
 ASB_OAUTH_LIVE_TEST=1 go test ./internal/app -run '^TestOAuthLive$' -v -count=1 -timeout 20m
 ```
 
-The test creates a disposable VM pair, checks full-login recognition and real
+The test creates a disposable VM pair, checks full-login recognition for the
+default CLI and a custom alias on its first launch and warm refresh, checks real
 connector connections, applies the renewal deployment, grows root and workspace
 filesystems, and removes its VM and disk resources. It uses the cached template
 disks directly without rebuilding or sweeping shared templates. Unit tests use

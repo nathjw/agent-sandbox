@@ -41,6 +41,31 @@ func TestLoadAndValidate(t *testing.T) {
 	}
 }
 
+func TestLoadPreservesCLIIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, manifest, declared, cli string
+	}{
+		{"octopus", validClaude, "claude", "claude"},
+		{"claude", `{"run":"claude {args}","health":"claude --version"}`, "", "claude"},
+		{"claude", `{"name":"opencode","run":"opencode {args}","health":"opencode --version"}`, "opencode", "opencode"},
+	} {
+		t.Run(tc.name+"-"+tc.declared, func(t *testing.T) {
+			root := t.TempDir()
+			writeAgent(t, root, tc.name, tc.manifest)
+			m, _, err := Load(root, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Name != tc.name || m.CLIName != tc.declared || !m.UsesCLI(tc.cli) || m.UsesCLI("other") {
+				t.Fatalf("agent identity=%q declared CLI=%q expected CLI=%q", m.Name, m.CLIName, tc.cli)
+			}
+			if tc.name != tc.cli && m.UsesCLI(tc.name) {
+				t.Fatal("directory name overrides the declared CLI")
+			}
+		})
+	}
+}
+
 func TestValidateFailures(t *testing.T) {
 	cases := []struct{ name, manifest, want string }{
 		{"no-run", `{"name":"x","health":"h"}`, "run is required"},

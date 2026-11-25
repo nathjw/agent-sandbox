@@ -9,9 +9,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -63,24 +61,12 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 			return nil, "", fmt.Errorf("globalAgents[%q]: unsupported CLI harness (supported: claude, opencode, codex, dsh)", cliName)
 		}
 		agent := mapping[cliName]
-		definition, dir, err := agents.Load(stateRoot, agent)
+		definition, _, err := agents.Load(stateRoot, agent)
 		if err != nil {
 			return nil, "", fmt.Errorf("globalAgents[%q]: %w", cliName, err)
 		}
-		// agents.Load makes the directory name authoritative; the raw
-		// agent.json name is the CLI identity the mapping keys on.
-		raw, err := os.ReadFile(filepath.Join(dir, "agent.json"))
-		if err != nil {
-			return nil, "", fmt.Errorf("globalAgents[%q]: read %s/agent.json: %w", cliName, dir, err)
-		}
-		var manifest struct {
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(raw, &manifest); err != nil {
-			return nil, "", fmt.Errorf("globalAgents[%q]: parse %s/agent.json: %w", cliName, dir, err)
-		}
-		if manifest.Name != cliName {
-			return nil, "", fmt.Errorf("globalAgents[%q] references agent %q, whose agent.json name is %q", cliName, agent, manifest.Name)
+		if definition.CLIName != cliName {
+			return nil, "", fmt.Errorf("globalAgents[%q] references agent %q, whose agent.json name is %q", cliName, agent, definition.CLIName)
 		}
 		files, hash, err := agentConfigFilesAt(stateRoot, agent)
 		if err != nil {

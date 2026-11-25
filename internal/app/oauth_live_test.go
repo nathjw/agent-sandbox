@@ -12,10 +12,12 @@ import (
 	"time"
 
 	asb "asb"
+	"asb/internal/agents"
 	"asb/internal/cli"
 	"asb/internal/config"
 	"asb/internal/create"
 	"asb/internal/firstrun"
+	"asb/internal/guest"
 	"asb/internal/oauth"
 	"asb/internal/state"
 	"asb/internal/vmfactory"
@@ -118,6 +120,45 @@ func TestOAuthLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: env.ResolveVMIP()}
+	t.Run("ClaudeAlias", func(t *testing.T) {
+		aliasDir := filepath.Join(root, "agents", "octopus")
+		if err := os.MkdirAll(aliasDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"name":"claude","install":"true","run":"CLAUDE_CONFIG_DIR={agentHome} claude {args}","health":"claude --version"}`
+		if err := os.WriteFile(filepath.Join(aliasDir, "agent.json"), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		definition, _, err := agents.Load(root, "octopus")
+		if err != nil {
+			t.Fatal(err)
+		}
+		flow := &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
+		for _, phase := range []string{"first launch", "warm refresh"} {
+			updated, err := flow.RunInteractive(ctx, RunOptions{ID: id, Workspace: "default", Agent: "octopus", Launch: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws := updated.WorkspaceByName("default")
+			run := definition.RenderRun(ws.AgentHomePath("octopus"), ws.InVmPath, []string{"auth", "status", "--json"}, guest.POSIXSingleQuote)
+			exit, out, _, err := sb.execAgent(ctx, run, 30*time.Second)
+			var status struct {
+				LoggedIn bool   `json:"loggedIn"`
+				Method   string `json:"authMethod"`
+			}
+			if err != nil || exit != 0 || json.Unmarshal([]byte(out), &status) != nil || !status.LoggedIn || status.Method != "claude.ai" {
+				t.Fatalf("Claude alias %s is not authenticated: exit=%d err=%v", phase, exit, err)
+			}
+			t.Logf("Claude alias is authenticated on %s", phase)
+			if phase == "first launch" {
+				// A subsequent warm run repairs a missing public credential.
+				exit, _, _, err = sb.execAgent(ctx, "rm -- "+guest.POSIXSingleQuote(ws.AgentHomePath("octopus")+"/.credentials.json"), 30*time.Second)
+				if err != nil || exit != 0 {
+					t.Fatal("cannot remove the test alias credential")
+				}
+			}
+		}
+	})
 	exit, out, stderr, err := sb.execAgent(ctx, "claude auth status --json", 30*time.Second)
 	if err != nil || exit != 0 {
 		t.Fatalf("Claude auth status: exit=%d err=%v stderr=%s", exit, err, stderr)

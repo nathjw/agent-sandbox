@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"asb/internal/agents"
 	"asb/internal/config"
 	"asb/internal/state"
 )
@@ -92,6 +93,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	// agent immediately after this returns; a missing binary would die in
 	// ssh with "command not found" (codex/opencode installs ride here).
 	if opts.Launch {
+		_, provisioned := ws.Agents[agent]
 		r.stepTimed("agent", "Verifying agent install ("+agent+")")
 		Logf("launch agent=%s workspace=%s args=%d", agent, ws.Name, len(opts.AgentArgs))
 		if err := r.SubStep("agent", "install-health", "agent config seed + install + health (seed hash-gated; install+health in ONE 10-min-budget exec)", func() error {
@@ -99,6 +101,21 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		}); err != nil {
 			r.endStep()
 			return nil, err
+		}
+		// Warm refresh covers existing homes; a first-run override gets its
+		// OAuth credentials after provisioning creates its workspace entry.
+		if !provisioned {
+			manifest, _, err := agents.Load(r.Env.StateRoot, agent)
+			if err != nil {
+				r.endStep()
+				return nil, err
+			}
+			if manifest.UsesCLI("claude") {
+				if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+					r.endStep()
+					return nil, err
+				}
+			}
 		}
 		// persist the agent stamp (set inside provisionAgentForRun AFTER
 		// WarmRefresh's save; a skipped pass leaves the workspace untouched

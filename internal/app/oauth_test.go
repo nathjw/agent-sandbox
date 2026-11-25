@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,37 @@ import (
 	"asb/internal/state"
 	"asb/internal/virt"
 )
+
+func TestClaudeOAuthHomesIncludeAliasesAcrossWorkspaces(t *testing.T) {
+	root := t.TempDir()
+	writeAgentDef(t, root, "claude", "claude", nil)
+	writeAgentDef(t, root, "octopus", "claude", nil)
+	writeAgentDef(t, root, "opencode", "opencode", nil)
+	st := &state.State{Workspaces: []state.Workspace{
+		{Name: "default", Agents: map[string]state.AgentStamp{"claude": {}, "octopus": {}, "opencode": {}}},
+		{Name: "second", Agents: map[string]state.AgentStamp{"octopus": {}}},
+	}}
+	dirs, err := claudeOAuthHomes(root, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"/data/.config/workspace/default/agent-home/claude",
+		"/data/.config/workspace/default/agent-home/octopus",
+		"/data/.config/workspace/second/agent-home/octopus",
+		"/home/agent/.claude",
+	}
+	if !reflect.DeepEqual(dirs, want) {
+		t.Fatalf("OAuth homes=%v, want %v", dirs, want)
+	}
+	delete(st.Workspaces[0].Agents, "claude")
+	delete(st.Workspaces[0].Agents, "octopus")
+	delete(st.Workspaces[1].Agents, "octopus")
+	dirs, err = claudeOAuthHomes(root, st)
+	if err != nil || !reflect.DeepEqual(dirs, []string{"/home/agent/.claude"}) {
+		t.Fatalf("OAuth homes without Claude workspace agents=%v, err=%v", dirs, err)
+	}
+}
 
 func TestOAuthSecretsAgreeAcrossCreateAndWarm(t *testing.T) {
 	root := t.TempDir()

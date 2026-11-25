@@ -126,28 +126,15 @@ func configureSandboxOAuth(ctx context.Context, env *Env, st *state.State) error
 	if err != nil {
 		return err
 	}
+	dirs, err := claudeOAuthHomes(env.StateRoot, st)
+	if err != nil {
+		return err
+	}
 	const profile = `unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
 `
 	if err := sb.pushText(ctx, []byte(profile), "/etc/profile.d/zz-asb-oauth.sh", "0644", "root:root"); err != nil {
 		return err
 	}
-	dirSet := map[string]bool{"/home/agent/.claude": true}
-	for _, ws := range st.Workspaces {
-		for name := range ws.Agents {
-			manifest, _, err := agents.Load(env.StateRoot, name)
-			if err != nil {
-				return err
-			}
-			if manifest.Name == "claude" {
-				dirSet[ws.AgentHomePath(name)] = true
-			}
-		}
-	}
-	dirs := make([]string, 0, len(dirSet))
-	for dir := range dirSet {
-		dirs = append(dirs, dir)
-	}
-	sort.Strings(dirs)
 	for _, dir := range dirs {
 		// Claude may use its default config directory or an agent's configured
 		// home. Both receive the same non-secret login representation.
@@ -188,6 +175,27 @@ for path in json.loads(sys.argv[1]):
 		return fmt.Errorf("Claude OAuth onboarding setup failed")
 	}
 	return nil
+}
+
+func claudeOAuthHomes(root string, st *state.State) ([]string, error) {
+	dirSet := map[string]bool{"/home/agent/.claude": true}
+	for _, ws := range st.Workspaces {
+		for name := range ws.Agents {
+			manifest, _, err := agents.Load(root, name)
+			if err != nil {
+				return nil, err
+			}
+			if manifest.UsesCLI("claude") {
+				dirSet[ws.AgentHomePath(name)] = true
+			}
+		}
+	}
+	dirs := make([]string, 0, len(dirSet))
+	for dir := range dirSet {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	return dirs, nil
 }
 
 func registerOAuthSandbox(env *Env, st *state.State) error {

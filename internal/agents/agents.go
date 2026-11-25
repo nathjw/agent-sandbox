@@ -16,7 +16,9 @@ import (
 
 // Manifest is agent.json: config seed + install + run + health.
 type Manifest struct {
-	Name    string `json:"name"`
+	Name string `json:"name"`
+	// CLIName preserves the declared name while Name identifies the agent directory.
+	CLIName string `json:"-"`
 	Install string `json:"install"`
 	Run     string `json:"run"`
 	Health  string `json:"health"`
@@ -52,11 +54,22 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, "", fmt.Errorf("parse %s/agent.json: %w", dir, err)
 	}
+	m.CLIName = m.Name
 	m.Name = name // directory name is authoritative
 	if err := m.Validate(); err != nil {
 		return nil, "", fmt.Errorf("agent %q: %w", name, err)
 	}
 	return &m, dir, nil
+}
+
+// UsesCLI identifies the underlying CLI, with the directory name as the
+// fallback for definitions that omit the declared name.
+func (m *Manifest) UsesCLI(name string) bool {
+	cli := m.CLIName
+	if cli == "" {
+		cli = m.Name
+	}
+	return cli == name
 }
 
 // Validate enforces the agent.json contract: required run/health; token
