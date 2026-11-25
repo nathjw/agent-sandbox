@@ -56,6 +56,12 @@ func DirectAgentArgs(inner string) []string {
 	return []string{"bash", "-lc", inner}
 }
 
+// PlainAgentArgs runs file maintenance without sourcing login profiles.
+// Application launches use DirectAgentArgs to load the guest environment.
+func PlainAgentArgs(inner string) []string {
+	return []string{"bash", "-c", inner}
+}
+
 // POSIXSingleQuote: ' + value with each embedded ' backslash-escaped
 // (guest-shell strings; distinct from the PowerShell-boundary escaper).
 func POSIXSingleQuote(v string) string {

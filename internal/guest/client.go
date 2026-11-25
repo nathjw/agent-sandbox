@@ -227,7 +227,7 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
 	cleanup := func() {
-		_, _ = c.RunCaptured(cleanupCtx, DirectAgentArgs("rm -f "+shellQuote(staging)), 15*time.Second)
+		_, _ = c.RunCaptured(cleanupCtx, PlainAgentArgs("rm -f "+shellQuote(staging)), 15*time.Second)
 	}
 	sftpC, err := sftp.NewClient(c.conn)
 	if err != nil {
@@ -271,7 +271,7 @@ func (c *Client) PushFile(ctx context.Context, content []byte, finalPath string,
 	if opt.Owner != "" {
 		finalize += fmt.Sprintf(" && sudo chown %s %s", opt.Owner, shellQuote(finalPath))
 	}
-	res, err := c.RunCaptured(ctx, DirectAgentArgs(finalize), 60*time.Second)
+	res, err := c.RunCaptured(ctx, PlainAgentArgs(finalize), 60*time.Second)
 	if err != nil {
 		cleanup() // mv never ran — the staging file is still in /tmp
 		return err

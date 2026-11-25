@@ -32,7 +32,7 @@ func bindGlobalAgentHome(ctx context.Context, sb *GuestAdapter, target globalAge
 	}
 	created := strings.TrimSpace(stdout) == "created"
 	command := "python3 - " + guest.POSIXSingleQuote(target.Dest) + " " + guest.POSIXSingleQuote(target.PersistentHome) + " " + guest.POSIXSingleQuote(target.CLI) + " <<'ASB_GLOBAL_HOME'\n" + globalAgentHomeScript + "\nASB_GLOBAL_HOME"
-	code, stdout, stderr, err = sb.execAgent(ctx, command, 2*time.Minute)
+	code, stdout, stderr, err = sb.execDirect(ctx, guest.PlainAgentArgs(command), 2*time.Minute)
 	if err != nil {
 		return false, fmt.Errorf("bind %s global home: %w", target.CLI, err)
 	}

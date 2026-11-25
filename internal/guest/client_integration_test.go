@@ -23,7 +23,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-func pemEncode(typ string, der []byte) []byte {
+func testPEMEncode(typ string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
 }
 
@@ -97,7 +97,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	testPrivPEM = pemEncode("PRIVATE KEY", der)
+	testPrivPEM = testPEMEncode("PRIVATE KEY", der)
 	// wire pubkey for the server
 	pubWire, err := openSSHPubkey(pub)
 	if err != nil {
@@ -293,7 +293,15 @@ func TestIntegrationPushRestrictedStagingSetattr(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &ssh.Server{
-		Handler: func(s ssh.Session) { fmt.Fprintln(s, "done") },
+		Handler: func(s ssh.Session) {
+			argv := s.Command()
+			if len(argv) < 3 || argv[0] != "bash" || argv[1] != "-c" {
+				fmt.Fprintln(s.Stderr(), "file maintenance must not run login profiles")
+				_ = s.Exit(1)
+				return
+			}
+			fmt.Fprintln(s, "done")
+		},
 		SubsystemHandlers: map[string]ssh.SubsystemHandler{
 			"sftp": func(s ssh.Session) {
 				handlers := sftp.Handlers{
