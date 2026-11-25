@@ -12,6 +12,11 @@ The manifest opts in with:
 }
 ```
 
+`verifyTimeoutSeconds` optionally bounds prerequisite/executable checks from 1
+to 600 seconds; omitted or zero keeps the one-minute default. Use a longer bound
+when a bundle installs trusted native prerequisites before activation. Verification
+failure still leaves the selected service release unchanged.
+
 Archives contain only `resources/`. ASB caches the exact archive by SHA-256,
 checks the upload digest, rejects escaping paths/links and special files, stages
 an immutable release, runs `verify`, atomically switches `current`, and uses the

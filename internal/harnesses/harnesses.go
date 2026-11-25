@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"asb/internal/cli"
 	"asb/internal/guest"
@@ -58,9 +59,18 @@ type Manifest struct {
 // BundleSpec enables host-supplied, versioned service resources without giving
 // the guest repository credentials or delegating service ownership to an installer.
 type BundleSpec struct {
-	Root       string `json:"root"`
-	Executable string `json:"executable"`
-	Verify     string `json:"verify"`
+	Root                 string `json:"root"`
+	Executable           string `json:"executable"`
+	Verify               string `json:"verify"`
+	VerifyTimeoutSeconds int    `json:"verifyTimeoutSeconds,omitempty"`
+}
+
+// VerificationTimeout bounds a bundle's prerequisite and executable checks.
+func (b BundleSpec) VerificationTimeout() time.Duration {
+	if b.VerifyTimeoutSeconds == 0 {
+		return time.Minute
+	}
+	return time.Duration(b.VerifyTimeoutSeconds) * time.Second
 }
 
 // Load reads + validates a harness definition from
@@ -106,6 +116,9 @@ func (m *Manifest) Validate() error {
 		}
 		if m.Bundle.Verify == "" {
 			return fmt.Errorf("harness.json: bundle verify is required")
+		}
+		if m.Bundle.VerifyTimeoutSeconds < 0 || m.Bundle.VerifyTimeoutSeconds > 600 {
+			return fmt.Errorf("harness.json: bundle verifyTimeoutSeconds must be between 0 and 600")
 		}
 	}
 	if m.Serve == "" {

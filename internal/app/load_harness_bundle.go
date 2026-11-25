@@ -233,7 +233,7 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 		return nil, fmt.Errorf("bundle stage response: %w", err)
 	}
 	verify := strings.ReplaceAll(m.Bundle.Verify, "{release}", guest.POSIXSingleQuote(staged.Release))
-	if code, _, stderr, err := sb.execAgent(ctx, verify, time.Minute); err != nil || code != 0 {
+	if code, _, stderr, err := sb.execAgent(ctx, verify, m.Bundle.VerificationTimeout()); err != nil || code != 0 {
 		return nil, fmt.Errorf("bundle verification (exit %d): %v %s", code, err, stderr)
 	}
 	previousCompatibility := receipt.Compatibility

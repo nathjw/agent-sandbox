@@ -7,7 +7,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestBundleVerificationTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		seconds  int
+		valid    bool
+		duration time.Duration
+	}{{0, true, time.Minute}, {1, true, time.Second}, {600, true, 10 * time.Minute}, {-1, false, 0}, {601, false, 0}} {
+		m := Manifest{Serve: "ao daemon", Health: "ao status", Port: 3011, URLPattern: `Address:\s*(http://\S+)`, Bundle: &BundleSpec{Root: "/home/agent/.ao/host", Executable: "resources/daemon/ao", Verify: "verify", VerifyTimeoutSeconds: tc.seconds}}
+		err := m.Validate()
+		if (err == nil) != tc.valid {
+			t.Fatal(tc.seconds, err)
+		}
+		if tc.valid && m.Bundle.VerificationTimeout() != tc.duration {
+			t.Fatal(tc.seconds, m.Bundle.VerificationTimeout())
+		}
+	}
+}
 
 func writeHarness(t *testing.T, root, name, manifest string) {
 	t.Helper()
