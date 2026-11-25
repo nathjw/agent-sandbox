@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -277,10 +278,9 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	// idempotent prepare-disks pass in-guest (growpart+resize2fs no-ops when
 	// already full-size; covers BOTH the root disk after --disk and the data
 	// disk after --workspace-disk), then stop again — the verb's stopped-only
-	// contract holds after it returns. A grow failure warns but does not fail
-	// the resize (the host-side VHDX is already applied; the next successful
-	// grow converges).
-	resizedAny := wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
+	// contract holds after it returns. A guest grow failure returns an error;
+	// repeating the same command retries growth after the host resize.
+	resizedAny := disk != "" || wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
 	// persist the APPLIED values
 	st.Config.Sizing.CPUs = newSizing.CPUs
 	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes
@@ -293,10 +293,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		return nil
 	}
 	if err := growGuestDisks(ctx, env, st); err != nil {
-		// host VHDX already applied - the guest ext4 grow failed; surface it
-		// to the user (the log line alone is easy to miss until the next
-		// successful grow)
-		env.Console.WriteWarning("host VHDX resized but the in-guest filesystem grow failed (converges on the next successful resize/grow): %v", err)
+		return fmt.Errorf("host disk resized but guest filesystem growth failed; retry the same resize command: %w", err)
 	}
 	return nil
 }
@@ -305,7 +302,7 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 // run the idempotent prepare-disks pass on the sandbox, stop again. The
 // gateway must be up for the sandbox's SSH channel (privnet DNS/gateway
 // route). Grow-only, so this also covers the root disk when --disk changed.
-func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
+func growGuestDisks(ctx context.Context, env *Env, st *state.State) (growErr error) {
 	svc := env.VMRuntime()
 	// The networks must be live before either VM starts (the private
 	// network is not autostarted — a resize after a host reboot would
@@ -316,6 +313,15 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 	if err := svc.StartVM(ctx, st.VMS.Gateway.Name); err != nil {
 		return fmt.Errorf("start gateway: %w", err)
 	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		for _, vm := range []string{st.VMS.Sandbox.Name, st.VMS.Gateway.Name} {
+			if err := svc.StopVM(cleanupCtx, vm); err != nil {
+				growErr = errors.Join(growErr, fmt.Errorf("stop %s: %w", vm, err))
+			}
+		}
+	}()
 	if err := svc.StartVM(ctx, st.VMS.Sandbox.Name); err != nil {
 		return fmt.Errorf("start sandbox: %w", err)
 	}
@@ -323,19 +329,7 @@ func growGuestDisks(ctx context.Context, env *Env, st *state.State) error {
 	if err := sb.Guest.WaitSSH(ctx, st.VMS.Sandbox.Name, 180*time.Second); err != nil {
 		return fmt.Errorf("ssh wait: %w", err)
 	}
-	prepErr := sb.PrepDisks(ctx)
-	// stop in BOTH cases: the resize contract leaves the sandbox stopped
-	// even when the in-guest grow failed (a half-applied resize must not
-	// leave VMs running the operator thinks are still stopped).
-	if err := svc.StopVM(ctx, st.VMS.Sandbox.Name); err != nil {
-		if prepErr == nil {
-			prepErr = fmt.Errorf("stop sandbox: %w", err)
-		}
-	}
-	if err := svc.StopVM(ctx, st.VMS.Gateway.Name); err != nil && prepErr == nil {
-		prepErr = fmt.Errorf("stop gateway: %w", err)
-	}
-	return prepErr
+	return sb.PrepDisks(ctx)
 }
 
 // RunHostNATFix runs the host egress-stack repair (`asb host natfix`):

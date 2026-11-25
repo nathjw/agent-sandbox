@@ -59,14 +59,19 @@ fstab_line="LABEL=$disk_label $mount_point ext4 defaults,nofail 0 2"
 #    growpart is a NOCHANGE NO-OP when the partition already ends at the disk end —
 #    template-sized clones and `vm resize` re-preps re-run this safely; resize2fs likewise
 #    grows an online ext4 (mounted /) and is a no-op when already full-size. growpart exit
-#    codes: 0 = grown, 1 = NOCHANGE (expected on re-runs — tolerated), 2+ = real failure.
+#    output identifies NOCHANGE on re-runs; other failures abort the pass.
 #    Only a genuine failure aborts the prep (§22 fail-fast): a failed root grow on a fresh
 #    50G clone is a provisioning defect that starves every later step. The device must be
 #    passed as /dev/<name> — growpart rejects the bare sysfs name ("sda: does not exist").
-    rootsrc="$(findmnt -no SOURCE /)"
+    rootsrc="$(readlink -f "$(findmnt -no SOURCE /)")"
     rootdisk="$(lsblk -no PKNAME "$rootsrc")"
     partnum="$(cat "/sys/class/block/$(basename "$rootsrc")/partition")"
-    growpart "/dev/$rootdisk" "$partnum" || [ "$?" -eq 1 ]
+    grow_output="$(growpart "/dev/$rootdisk" "$partnum" 2>&1)" || {
+        if [[ "$grow_output" != NOCHANGE:* ]]; then
+            printf '%s\n' "$grow_output" >&2
+            exit 1
+        fi
+    }
     resize2fs "$rootsrc"
 
 # 1-2 guarded inline; the data disk is ALWAYS present (Hyper-V attaches the dedicated VHDX)
@@ -75,7 +80,7 @@ fstab_line="LABEL=$disk_label $mount_point ext4 defaults,nofail 0 2"
     #    TYPE=disk entry with an empty FSTYPE that is NOT the disk backing / — this skips the sr0
     #    cidata CD-ROM.
     if ! blkid -L "$disk_label" >/dev/null 2>&1; then
-        rootsrc="$(findmnt -no SOURCE /)"
+        rootsrc="$(readlink -f "$(findmnt -no SOURCE /)")"
         rootdisk="$(lsblk -no PKNAME "$rootsrc")"
         datadisk=""
         while read -r name type fstype; do
@@ -105,7 +110,7 @@ mkdir -p "$workspace_dir"
 
 # 3b. Grow the filesystem into a resized VHDX (vm resize --workspace-disk): grow-only and
 #     idempotent — resize2fs on an already-full ext4 is a no-op, so this runs at every prep.
-resize2fs "$mount_point" 2>/dev/null || true
+resize2fs "$(blkid -L "$disk_label")"
 
 # 4. Restore ownership of the mount point and the workspace root.
 chown "$agent_owner" "$mount_point"
