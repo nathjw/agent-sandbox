@@ -226,7 +226,11 @@ func (g *createGatewayDeps) RenderAllowlistWithWebSocket(entries []string, grant
 			Subprotocols: append([]string(nil), r.Subprotocols...),
 		})
 	}
-	return gateway.RenderAllowlistWithWebSocket(entries, gs)
+	body, err := gateway.RenderAllowlistWithWebSocket(entries, gs)
+	if err != nil {
+		return "", err
+	}
+	return decorateOAuthPolicy(g.o.Env.StateRoot, g.o.gwAdapter.SandboxIP, body)
 }
 
 // RenderDNSAllowlist renders the dnsmasq include from the SAME merged set
@@ -254,6 +258,7 @@ func (g *createGatewayDeps) RenderSecretInclude(bindings []create.SecretBindingS
 				LogicalName: b.LogicalName, HeaderName: b.HeaderName,
 				TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort,
 				Scheme: b.Scheme, BasicUsername: b.BasicUsername,
+				GitHubOwner: b.GitHubOwner,
 			},
 			Value: b.Value, Missing: b.Missing,
 		})

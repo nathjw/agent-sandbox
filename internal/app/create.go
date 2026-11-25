@@ -190,6 +190,9 @@ func validateDirectEgressPlacement(nested bool, profile *config.Profile) error {
 
 // Run executes the whole create flow (preflight + pipeline + tail).
 func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.State, error) {
+	if err := EnsureOAuthLogin(ctx, o.Env); err != nil {
+		return nil, err
+	}
 	if err := validateDirectEgressPlacement(in.Nested, in.Profile); err != nil {
 		return nil, err
 	}
@@ -315,9 +318,11 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	o.multi.gw.ResolveIP = o.resolveVMIP
 	o.caPEM = ca.CertPEM + "\n" + ca.KeyPEM
 	o.gwAdapter = &GatewayAdapter{
-		Guest:     &GuestAdapter{VMName: names.GatewayVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
-		GatewayIP: network.GatewayIP(octet),
-		SandboxIP: network.SandboxIP(octet),
+		CurrentSecretInclude: func() (string, error) { return renderOAuthGatewaySecrets(o.Env, st, in.Profile.InjectGitCredentials) },
+		HostStateRoot:        o.Env.StateRoot,
+		Guest:                &GuestAdapter{VMName: names.GatewayVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
+		GatewayIP:            network.GatewayIP(octet),
+		SandboxIP:            network.SandboxIP(octet),
 		// Nested egress: the readiness probe must know the chain, because the
 		// upstream-egress check differs by topology (no direct path exists).
 		ParentProxyHost: nestedParentHost,
@@ -367,6 +372,19 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		}
 	}
 	_ = secretsHash
+	if t, err := oauthManager(o.Env).Load(); err != nil {
+		return nil, err
+	} else if t != nil {
+		if err := configureSandboxOAuth(ctx, o.Env, st); err != nil {
+			return nil, err
+		}
+		if err := registerOAuthSandbox(o.Env, st); err != nil {
+			return nil, err
+		}
+		if err := EnsureOAuthWorker(ctx, o.Env); err != nil {
+			return nil, err
+		}
+	}
 	return o.loadState(in.ID)
 }
 

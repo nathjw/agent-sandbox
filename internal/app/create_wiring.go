@@ -12,7 +12,6 @@ import (
 	"asb/internal/create"
 	"asb/internal/gateway"
 	"asb/internal/network"
-	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/virt"
 	"asb/internal/vmfactory"
@@ -269,8 +268,7 @@ func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 
 // mergedSecrets computes the merged binding set + canonical hash.
 func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, sandboxIP string) ([]create.SecretBindingSource, string, error) {
-	resolved, warns, hash, err := secrets.ResolveEffective(
-		secrets.NewStore(o.Env.StateRoot), in.ID, in.Profile.InjectGitCredentials)
+	resolved, warns, hash, err := resolveGatewaySecrets(o.Env.StateRoot, in.ID, in.Profile.InjectGitCredentials)
 	for _, w := range warns {
 		o.Console.Warn("%s", w)
 	}
@@ -283,7 +281,8 @@ func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, san
 			LogicalName: rb.Binding.LogicalName, HeaderName: rb.Binding.HeaderName,
 			TargetHostPattern: rb.Binding.TargetHostPattern, TargetPort: rb.Binding.TargetPort,
 			Scheme: rb.Binding.Scheme, BasicUsername: rb.Binding.BasicUsername,
-			Value: rb.Value, Missing: rb.Missing,
+			GitHubOwner: rb.Binding.GitHubOwner,
+			Value:       rb.Value, Missing: rb.Missing,
 		})
 	}
 	return src, hash, nil

@@ -169,6 +169,7 @@ asb new                       # sandbox "myslice" (cwd basename) — requires a 
 asb new --profile default --agent claude
 asb build                     # base image (upstream-checked) + VM templates (idempotent)
 asb secret add global claude  # store ANTHROPIC_AUTH_TOKEN for every sandbox (DPAPI/age)
+asb auth login claude --import-local  # reuse the host Claude login, including claude.ai connectors
 asb secret add gh             # GITHUB_PAT for THIS sandbox (overrides the global gh)
 asb run                       # boot the VM pair + Claude Code in tmux tabs (agent + shell)
 asb run --no-tabs             # plain agent only, no tmux tabs
@@ -285,8 +286,9 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
 | `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox, `add gh:<owner>` = one GitHub account/org; `list` shows the effective view with each binding's source |
+| `asb auth login\|status\|logout` | Host OAuth login and gateway renewal for Claude Code; `login claude --import-local` shares the native host login. See [Claude OAuth](docs/claude-oauth.md) |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
-| `asb resize` | Resize a stopped sandbox — disks are grow-only; cpus/memory move freely |
+| `asb resize` | Resize a stopped sandbox and grow its guest filesystems; disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |
 | `asb gateway logs\|shell\|ssh\|diag` | Squid access log stream, gateway inspection, DNS/proxy diagnostics |
 | `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated. `diag` also dumps the guest mgmt plane (Default Switch, per-VM IPs as reported via KVP, Key-Value Pair Exchange status) |
@@ -362,6 +364,8 @@ The gateway selects the token from the request:
   shim sends a public `asb-gh-owner-<owner>` placeholder in `Authorization`;
   the gateway swaps it for that owner's PAT.
 - no owner context (`/user/repos`, `gh repo list`, …): the plain `gh` token.
+- an owner without a usable token, including an unknown `gh` placeholder:
+  the plain `gh` token, when configured.
 
 Real tokens never enter the sandbox; the shim only handles public
 placeholders. A fine-grained token still needs the organization's approval

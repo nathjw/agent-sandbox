@@ -39,7 +39,8 @@ type Env struct {
 	Console  *cli.Console
 	// testProvider overrides VMRuntime() when set (app-package tests
 	// injecting fakes; production code never sets it).
-	testProvider virt.Provider
+	testProvider    virt.Provider
+	testOAuthWorker func(context.Context) error
 }
 
 // ResolveEnv applies the debug surface: ASB_STATE_ROOT override,

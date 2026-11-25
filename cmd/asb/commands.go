@@ -44,6 +44,7 @@ func verbCommands() []*cobra.Command {
 		newHostCmd(),
 		newSyncCmd(),
 		newSecretCmd(),
+		newAuthCmd(),
 		newMountCmd("mount"),
 		newMountCmd("unmount"),
 	}

@@ -1,0 +1,211 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	asb "asb"
+	"asb/internal/cli"
+	"asb/internal/config"
+	"asb/internal/create"
+	"asb/internal/firstrun"
+	"asb/internal/oauth"
+	"asb/internal/state"
+	"asb/internal/vmfactory"
+)
+
+// TestOAuthLive exercises a disposable pair using cached templates and a local
+// Claude login. It does not rebuild or sweep shared template resources.
+func TestOAuthLive(t *testing.T) {
+	if os.Getenv("ASB_OAUTH_LIVE_TEST") != "1" {
+		t.Skip("set ASB_OAUTH_LIVE_TEST=1 for live gateway, connector, and resize checks")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(home, ".asb")
+	root := t.TempDir()
+	copyFile := func(from, to string) {
+		t.Helper()
+		b, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".build-info.json", "ssh/id_ed25519", "ssh/id_ed25519.pub"} {
+		copyFile(filepath.Join(cache, filepath.FromSlash(name)), filepath.Join(root, filepath.FromSlash(name)))
+	}
+	// Existing state records reserve their network octets; only this test's
+	// explicitly named VM pair is created, modified, or removed.
+	_ = filepath.WalkDir(filepath.Join(cache, "sandboxes"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "state.json" {
+			rel, _ := filepath.Rel(cache, path)
+			copyFile(path, filepath.Join(root, rel))
+		}
+		return nil
+	})
+	if err := firstrun.Ensure(root, asb.ArtifactFS()); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{StateRoot: root, DiskRoot: ResolveDiskRootFor("linux", root, os.Getenv("ASB_DISK_ROOT")), Console: cli.NewConsole(), testOAuthWorker: func(context.Context) error { return nil }}
+	if err := env.EnsureHostKeyWired(); err != nil {
+		t.Fatal(err)
+	}
+	provider := env.VMRuntime()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	if err := provider.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(filepath.Join(root, "ssh", "id_ed25519"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := os.ReadFile(filepath.Join(root, "ssh", "id_ed25519.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := &vmfactory.Builder{Hyperv: provider, StateRoot: root, DiskRoot: env.DiskRoot, ArtifactsFS: asb.ArtifactFS(), HostPubkey: strings.TrimSpace(string(pub))}
+	profile, err := config.Load(root, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "oauth-live-" + strconv.FormatInt(time.Now().Unix(), 36)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		st, err := state.NewStore(env.SandboxDir(id)).Load()
+		if err != nil || st.VMS == nil {
+			return
+		}
+		if err := provider.TeardownSandbox(cleanupCtx, st.VMS.Sandbox.Name, st.VMS.Gateway.Name, provider.PrivateNetworkName(id), 10); err != nil {
+			t.Errorf("cleanup VMs: %v", err)
+		}
+		for _, path := range []string{filepath.Join(env.SandboxDiskDir(id), "sandbox.vhdx"), filepath.Join(env.SandboxDiskDir(id), "gateway.vhdx")} {
+			if err := provider.DeleteCloneDisk(cleanupCtx, path, vmfactory.TemplateDir(env.DiskRoot)); err != nil {
+				t.Errorf("cleanup disk: %v", err)
+			}
+		}
+		if err := os.Remove(env.WorkspaceVHDX(id)); err != nil && !os.IsNotExist(err) {
+			t.Errorf("cleanup workspace: %v", err)
+		}
+	})
+	m := oauthManager(env)
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(home, ".claude")
+	}
+	if err := m.LinkClaude(dir); err != nil {
+		t.Fatal(err)
+	}
+	orch := NewCreateOrchestrator(env, provider, factory, key, string(pub), env.Console, nil, nil)
+	st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: "claude", MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: env.ResolveVMIP()}
+	exit, out, stderr, err := sb.execAgent(ctx, "claude auth status --json", 30*time.Second)
+	if err != nil || exit != 0 {
+		t.Fatalf("Claude auth status: exit=%d err=%v stderr=%s", exit, err, stderr)
+	}
+	var status struct {
+		LoggedIn bool   `json:"loggedIn"`
+		Method   string `json:"authMethod"`
+	}
+	if json.Unmarshal([]byte(out), &status) != nil || !status.LoggedIn || status.Method != "claude.ai" {
+		t.Fatalf("placeholder login is not recognized as claude.ai: %s", out)
+	}
+	t.Log("Claude recognizes the public placeholder as a full login")
+	exit, out, _, err = sb.execAgent(ctx, "claude mcp list", 90*time.Second)
+	if err != nil || exit != 0 {
+		t.Fatalf("Claude connector listing: exit=%d err=%v", exit, err)
+	}
+	connected := strings.Count(out, "Connected")
+	if connected == 0 {
+		t.Fatalf("no connectors connect (output contains authentication error: %t)", strings.Contains(strings.ToLower(out), "auth"))
+	}
+	t.Logf("Claude connector listing connects %d servers through the gateway", connected)
+	// The worker distributes a new access token independently of CLI sessions.
+	if err := refreshOAuthGateways(ctx, env, map[string][32]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	sizes := func() []int64 {
+		t.Helper()
+		exit, out, _, err := sb.execAgent(ctx, "df -B1 --output=size / /data | tail -n +2", 30*time.Second)
+		if err != nil || exit != 0 {
+			t.Fatal("filesystem size probe fails")
+		}
+		fields := strings.Fields(out)
+		if len(fields) != 2 {
+			t.Fatalf("filesystem sizes=%q", out)
+		}
+		v := make([]int64, 2)
+		for i, f := range fields {
+			v[i], err = strconv.ParseInt(f, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return v
+	}
+	before := sizes()
+	for _, vm := range []string{st.VMS.Sandbox.Name, st.VMS.Gateway.Name} {
+		if err := provider.StopVM(ctx, vm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ResizeSandbox(ctx, env, id, 0, "", "24G", "54G"); err != nil {
+		t.Fatal(err)
+	}
+	for _, vm := range []string{st.VMS.Sandbox.Name, st.VMS.Gateway.Name} {
+		power, err := provider.GetVMState(ctx, vm)
+		if err != nil || power != "Stopped" {
+			t.Fatal("resize does not leave VM stopped")
+		}
+	}
+	flow := &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
+	if _, err := flow.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.WaitSSH(ctx, st.VMS.Sandbox.Name, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	after := sizes()
+	for i := range before {
+		if after[i]-before[i] < 3<<30 {
+			t.Fatalf("filesystem %d fails to grow: before=%d after=%d", i, before[i], after[i])
+		}
+	}
+	t.Logf("root and workspace filesystems grow: %v -> %v", before, after)
+	if err := m.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearOAuthGateways(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	exit, out, _, err = sb.execAgent(ctx, "test ! -e /etc/profile.d/zz-asb-oauth.sh && echo cleared", 30*time.Second)
+	if err != nil || exit != 0 || strings.TrimSpace(out) != "cleared" {
+		t.Fatal("logout does not clear the sandbox OAuth override")
+	}
+	if oauthSandboxRegistered(env, st) {
+		t.Fatal("logout leaves a running gateway registered")
+	}
+	if _, err := oauth.ReadClaudeCredentials(dir); err != nil {
+		t.Fatal("asb logout alters the native host login")
+	}
+	t.Log("logout clears gateway deployment and keeps the native host login")
+}

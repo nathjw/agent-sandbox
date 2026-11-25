@@ -157,3 +157,7 @@ func withLock(path string, fn func() error) error {
 	defer release()
 	return fn()
 }
+
+// AcquireFileLock takes an exclusive host file lock. The operating system
+// releases it when its process exits; callers release it after a transaction.
+func AcquireFileLock(path string) (func(), error) { return acquireLock(path) }

@@ -4,8 +4,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"asb/internal/app"
 	"asb/internal/cli"
@@ -14,6 +17,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "__oauth-worker" {
+		e := &app.Env{StateRoot: os.Args[2], DiskRoot: os.Args[3]}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := app.RunOAuthWorker(ctx, e); err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	root := newRoot()
 	err := fang.Execute(context.Background(), root,
 		fang.WithVersion(cli.Version()),

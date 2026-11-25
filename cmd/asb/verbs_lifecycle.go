@@ -222,8 +222,11 @@ func verbStart(cmd *cobra.Command, args []string) int {
 	// task TUI on a tty (spinner + the flow's [step-id] lines as live
 	// status); the same plain step lines when piped.
 	err = c.Task(fmt.Sprintf("Starting sandbox '%s'", id), func(t *cli.TaskHandle) error {
-		_, err := flow.Start(ctxOf(), id)
-		return err
+		st, err := flow.Start(ctxOf(), id)
+		if err != nil {
+			return err
+		}
+		return app.ActivateOAuthSandbox(ctxOf(), env, st)
 	})
 	if err != nil {
 		c.WriteError("%v", err)

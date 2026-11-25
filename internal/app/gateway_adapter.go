@@ -5,20 +5,24 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"asb/internal/gateway"
 	"asb/internal/guest"
+	"asb/internal/state"
 )
 
 // GatewayAdapter implements create.GatewayDeps against the gateway VM
 // (include deployment pattern: render → push candidate → `squid -k parse`
 // validate → swap → reconfigure).
 type GatewayAdapter struct {
-	Guest     *GuestAdapter // gateway VM channel
-	GatewayIP string        // privnet IP (proxy port target)
-	SandboxIP string        // for source-scoped injection ACL
+	CurrentSecretInclude func() (string, error) // reload under the deployment lock to serialize logout
+	HostStateRoot        string                 // host lock namespace for concurrent secret deployments
+	Guest                *GuestAdapter          // gateway VM channel
+	GatewayIP            string                 // privnet IP (proxy port target)
+	SandboxIP            string                 // for source-scoped injection ACL
 	// ParentProxyHost is the upstream proxy this gateway chains to (nested
 	// sandboxes only; "" = direct egress). The readiness probe needs it: the
 	// upstream-egress check differs by topology (a raw dial can never succeed
@@ -122,6 +126,20 @@ func (g *GatewayAdapter) PushAllowlistInclude(ctx context.Context, body string) 
 
 // PushSecretInclude: mode 0600 root:proxy (secret bytes inline).
 func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) error {
+	if g.HostStateRoot != "" {
+		release, err := state.AcquireFileLock(filepath.Join(g.HostStateRoot, "oauth", "deploy-"+g.Guest.VMName+".lock"))
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if g.CurrentSecretInclude != nil {
+		var err error
+		body, err = g.CurrentSecretInclude()
+		if err != nil {
+			return err
+		}
+	}
 	return g.pushInclude(ctx, body, squidSecretPath, "0600", "root:proxy", true)
 }
 

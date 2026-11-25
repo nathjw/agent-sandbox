@@ -114,14 +114,14 @@ func (s *Store) Set(scope, logical string, value *Secret, bindings []state.Bindi
 	if err != nil {
 		return fmt.Errorf("%s protect: %w", cryptoName, err)
 	}
-	if err := os.WriteFile(s.valuePath(scope, logical), enc, 0o600); err != nil {
+	if err := writeFileAtomic(s.valuePath(scope, logical), enc, 0o600); err != nil {
 		return err
 	}
 	meta, err := jsonMarshalIndent(bindings)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.metaPath(scope, logical), meta, 0o600)
+	return writeFileAtomic(s.metaPath(scope, logical), meta, 0o600)
 }
 
 // Get loads + decrypts the value. Scope + logical validated (the path is a

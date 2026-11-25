@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -11,7 +13,6 @@ import (
 	"asb/internal/gateway"
 	"asb/internal/guest"
 	"asb/internal/network"
-	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -407,9 +408,13 @@ func networkPlanForState(st *state.State) virt.NetworkPlan {
 // git identity, secrets; allowlist re-rendered + pushed EVERY run; hash
 // persisted ONLY after success.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
+		return err
+	}
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	ga := &GatewayAdapter{Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
+	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
+	ga.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(r.Env, st, profile.InjectGitCredentials) }
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -507,6 +512,10 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
+	body, err = decorateOAuthPolicy(r.Env.StateRoot, st.VMS.Sandbox.IP, body)
+	if err != nil {
+		return err
+	}
 	dnsBody, err2 := gateway.RenderDNSAllowlist(entries)
 	if err2 != nil {
 		return fmt.Errorf("dns allowlist render: %w", err2)
@@ -550,6 +559,26 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// changed, so whichever process launches the CLI sees the same config.
 	if err := r.refreshGlobalAgents(ctx, st, profile); err != nil {
 		return err
+	}
+	if t, err := oauthManager(r.Env).Load(); err != nil {
+		return err
+	} else if t != nil {
+		if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+			return err
+		}
+		if err := registerOAuthSandbox(r.Env, st); err != nil {
+			return err
+		}
+		if err := EnsureOAuthWorker(ctx, r.Env); err != nil {
+			return err
+		}
+	} else if oauthSandboxRegistered(r.Env, st) {
+		if err := configureSandboxOAuth(ctx, r.Env, st); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(r.Env.StateRoot, "oauth", "targets", st.ID)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	Logf("warm-refresh complete")
 	// persist gate hashes ONLY after successful pushes (invariant:
@@ -665,8 +694,7 @@ func hasOwnerGitHubSecrets(src []gateway.SecretSource) bool {
 
 // mergedSecrets for the warm path (same merge as create).
 func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gateway.SecretSource, string, error) {
-	resolved, warns, hash, err := secrets.ResolveEffective(
-		secrets.NewStore(r.Env.StateRoot), st.ID, profile.InjectGitCredentials)
+	resolved, warns, hash, err := resolveGatewaySecrets(r.Env.StateRoot, st.ID, profile.InjectGitCredentials)
 	for _, w := range warns {
 		r.cons().warn("%s", w)
 	}

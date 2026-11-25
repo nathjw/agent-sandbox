@@ -1,0 +1,97 @@
+# Claude Code OAuth
+
+`asb auth` signs in on the host and supplies access tokens to gateways. Claude
+Code in the sandbox receives public placeholders with the full login scopes,
+so it can discover and use claude.ai connectors.
+
+## Use an existing host login
+
+```sh
+asb auth login claude --import-local
+asb run mybox
+asb auth status
+```
+
+The import links the native credential directory (`CLAUDE_CONFIG_DIR`, or
+`~/.claude`). Claude Code on the host owns refresh and its cross-process locks.
+When renewal is due, asb runs `claude mcp list` in that directory, without a
+model request, then reads the updated credential. This avoids competing copies
+of a rotating refresh token. Keep the host `claude` executable installed.
+
+## Use a dedicated asb login
+
+```sh
+asb auth login claude
+asb new --profile default --agent claude --name mybox
+asb run mybox
+```
+
+The login opens the browser on the host. A loopback callback validates state
+and exchanges the authorization code with S256 PKCE. Access and refresh tokens
+are stored in asb's encrypted host credential store (DPAPI on Windows, age on
+Linux). The provider endpoints, scopes, PKCE client, and token store are separate
+from the Claude-specific sandbox setup.
+
+`asb auth login claude --force` opens a new authorization flow. If a local login
+is linked, it uses the host Claude Code login flow. To switch from a linked login
+to a dedicated login, run `asb auth logout claude` first.
+
+## Renewal and recovery
+
+`asb new`, `asb start`, and the warm refresh used by `asb run` deploy the login.
+A detached host worker renews the session before expiry and updates registered,
+running gateways over their SSH management channel. One host process owns
+renewal; gateways persist only access tokens in their restricted Squid include.
+The sandbox never receives a real access token or refresh token.
+
+The worker checks every 30 seconds and renews within five minutes of expiry.
+Temporary failures retain credentials for retry. The next asb session checks
+the login with the provider; an access-token rejection gets one renewal attempt.
+An expired or revoked login brings browser authorization back to that host
+command. The background worker never opens a browser. After a host restart,
+`asb start` or `asb run` restarts renewal.
+
+`asb auth status` reports expiry and worker health without printing credentials.
+Worker diagnostics are under `~/.asb/oauth/worker.log`; the heartbeat is
+`worker.json`. The worker uses a versioned copy of the CLI executable so it
+survives `go run` cleanup and does not lock the installed Windows CLI binary.
+
+```sh
+asb auth logout claude
+```
+
+Logout removes asb's login and updates running registered gateways. Stopped
+gateways converge on their next start. It does not remove or revoke a linked
+native host login. Restart an already-open Claude session after changing login
+mode so it reloads its environment and credential placeholders.
+
+## Connectors and network policy
+
+The profile still controls egress. Allow `api.anthropic.com` for inference and
+connector discovery, and `mcp-proxy.anthropic.com` for connector traffic. Both
+are in the seeded default profile. OAuth does not add allowlist entries or
+grant direct network access.
+
+Token injection uses HTTPS port 443 and the sandbox's source address. An enabled
+OAuth login takes precedence over static Claude header bindings. Native token
+exchanges and API-key creation are blocked in the sandbox; authorize through
+the host command.
+
+The inference-only `claude setup-token` / `CLAUDE_CODE_OAUTH_TOKEN` path does not
+fetch claude.ai connectors. The managed full-login placeholders override that
+environment setting. See [Claude Code authentication](https://code.claude.com/docs/en/authentication)
+and [claude.ai connectors](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claudeai).
+
+## Live verification
+
+With cached templates and a host Claude login on Linux:
+
+```sh
+ASB_OAUTH_LIVE_TEST=1 go test ./internal/app -run '^TestOAuthLive$' -v -count=1 -timeout 20m
+```
+
+The test creates a disposable VM pair, checks full-login recognition and real
+connector connections, applies the renewal deployment, grows root and workspace
+filesystems, and removes its VM and disk resources. It uses the cached template
+disks directly without rebuilding or sweeping shared templates. Unit tests use
+local HTTP servers for PKCE, refresh rotation, revocation, and failure recovery.

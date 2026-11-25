@@ -162,18 +162,28 @@ func tightenKeyfilePerms(keyPath string) {
 	}
 }
 
-// writeFileAtomic rewrites path crash-safely (the internal/guest pattern):
-// write to path+".asb-tmp" then rename over the target — the keyfile is the
+// writeFileAtomic rewrites path crash-safely: write a private temporary
+// file then rename over the target. The keyfile is the
 // ONLY copy of the identity, and a truncate-then-write crash would orphan
 // every stored secret. perm applies to newly created files.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".asb-tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".asb-secret-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	defer os.Remove(f.Name())
+	if err = f.Chmod(perm); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
 		return err
 	}
-	return nil
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }

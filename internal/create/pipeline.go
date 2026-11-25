@@ -263,6 +263,7 @@ type GatewayDeps interface {
 
 // SecretBindingSource mirrors gateway.SecretSource.
 type SecretBindingSource struct {
+	GitHubOwner       string
 	LogicalName       string
 	HeaderName        string
 	TargetHostPattern string
