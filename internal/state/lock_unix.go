@@ -12,6 +12,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func tryAcquireLock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open state lock %s: %w", path, err)
+	}
+	err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == nil {
+		return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
+	}
+	_ = f.Close()
+	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("flock state lock %s: %w", path, err)
+}
+
 // acquireLock (POSIX): flock(2) LOCK_EX on the lock file — the kernel owns
 // the lock, so a killed holder releases automatically and no stale-file
 // steal is ever needed. Same 30 s timeout / 100 ms poll budget as the

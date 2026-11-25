@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,3 +162,28 @@ func withLock(path string, fn func() error) error {
 // AcquireFileLock takes an exclusive host file lock. The operating system
 // releases it when its process exits; callers release it after a transaction.
 func AcquireFileLock(path string) (func(), error) { return acquireLock(path) }
+
+// TryAcquireFileLock checks an exclusive host lock without waiting. A nil
+// release function reports contention; other failures return an error.
+func TryAcquireFileLock(path string) (release func(), err error) { return tryAcquireLock(path) }
+
+// AcquireFileLockContext waits for an exclusive host lock until ctx ends.
+func AcquireFileLockContext(ctx context.Context, path string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		release, err := tryAcquireLock(path)
+		if err != nil {
+			return nil, err
+		}
+		if release != nil {
+			return release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(LockPollInterval):
+		}
+	}
+}

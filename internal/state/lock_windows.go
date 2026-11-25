@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+func tryAcquireLock(path string) (func(), error) {
+	if err := os.MkdirAll(filepathDir(path), 0o755); err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(windows.StringToUTF16Ptr(path), windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err == nil {
+		return func() { _ = windows.CloseHandle(h) }, nil
+	}
+	if err == windows.ERROR_SHARING_VIOLATION {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("open state lock %s: %w", path, err)
+}
+
 // acquireLock: <path>.lock opened with GENERIC_READ|WRITE and NO sharing
 // (exclusive); poll 100 ms; timeout 30 s.
 func acquireLock(path string) (release func(), err error) {

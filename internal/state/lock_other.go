@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+func tryAcquireLock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		return func() { _ = f.Close(); _ = os.Remove(path) }, nil
+	}
+	if os.IsExist(err) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("open state lock %s: %w", path, err)
+}
+
 // acquireLock (generic fallback for GOOS values with neither Windows
 // CreateFile semantics nor flock — js/wasip1, plan9): an O_EXCL create is
 // the only exclusive primitive available. The Linux gate targets flock
