@@ -19,9 +19,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
+
+	"asb/internal/hostexec"
 )
 
 // Runner timeout: Hyper-V host operations are bounded (probe
@@ -110,7 +111,7 @@ func (r *Runner) Run(ctx context.Context, scriptBody string, args ...string) (st
 	start := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, runnerBinary(), argv...)
+	cmd := hostexec.CommandContext(cctx, runnerBinary(), argv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

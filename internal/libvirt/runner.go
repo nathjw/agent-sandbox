@@ -23,9 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
+
+	"asb/internal/hostexec"
 )
 
 // defaultRunTimeout is the outer bound for ONE invocation (hyperv parity:
@@ -121,7 +122,7 @@ func SetQemuImgBinaryForTests(b string) (reset func()) {
 func runBinary(ctx context.Context, binary string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, binary, args...)
+	cmd := hostexec.CommandContext(cctx, binary, args...)
 	// Pin the C locale: virsh translates state strings AND error wordings
 	// (gettext) — a host with a non-English LANG would map every state to
 	// Unknown (parseListAll) and defeat isNotFound/isNotRunning. The C

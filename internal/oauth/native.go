@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"asb/internal/hostexec"
 )
 
 type nativeSource struct {
@@ -95,6 +97,9 @@ func runNativeClaude(ctx context.Context, dir string, login bool) error {
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "claude", args...)
+	if !login {
+		hostexec.HideWindow(cmd)
+	}
 	if login {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
