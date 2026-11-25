@@ -1,8 +1,10 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -93,6 +95,11 @@ func runNativeClaude(ctx context.Context, dir string, login bool) error {
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "claude", args...)
+	if login {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
 	cmd.Dir = dir
 	for _, e := range os.Environ() {
 		key, _, _ := strings.Cut(e, "=")
@@ -108,8 +115,40 @@ func runNativeClaude(ctx context.Context, dir string, login bool) error {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 	}
-	if err := cmd.Run(); err != nil {
+	var diagnostics limitedDiagnostics
+	if !login {
+		cmd.Stdout = &diagnostics
+		cmd.Stderr = &diagnostics
+	}
+	err := cmd.Run()
+	if !login {
+		message := strings.ToLower(diagnostics.String())
+		for _, marker := range []string{"invalid_grant", "oauth token has expired", "not logged in", "please run /login"} {
+			if strings.Contains(message, marker) {
+				return ErrReauthRequired
+			}
+		}
+		if _, readErr := ReadClaudeCredentials(dir); errors.Is(readErr, ErrReauthRequired) {
+			return ErrReauthRequired
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("Claude Code could not %s the local login", map[bool]string{true: "authorize", false: "renew"}[login])
 	}
 	return nil
+}
+
+// limitedDiagnostics classifies native failures without exposing captured output.
+type limitedDiagnostics struct{ bytes.Buffer }
+
+func (d *limitedDiagnostics) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := (1 << 20) - d.Len()
+	if remaining > 0 {
+		if len(p) > remaining {
+			p = p[:remaining]
+		}
+		_, _ = d.Buffer.Write(p)
+	}
+	return n, nil
 }

@@ -320,3 +320,38 @@ cp "$CLAUDE_CONFIG_DIR/refreshed.json" "$CLAUDE_CONFIG_DIR/.credentials.json"
 		t.Fatal("native rotation is not read back from its credential source")
 	}
 }
+
+func TestNativeRenewalClassifiesRevocationWithoutLeakingDiagnostics(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("host shell fixture runs on Unix")
+	}
+	for _, tc := range []struct {
+		name, output string
+		reauth       bool
+	}{{"revoked", `invalid_grant refresh-secret`, true}, {"network", "ETIMEDOUT refresh-secret", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := testManager(t, Claude())
+			dir := t.TempDir()
+			token := testToken()
+			token.ExpiresAt = 1
+			body, _ := json.Marshal(map[string]Token{"claudeAiOauth": token})
+			if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho '"+tc.output+"' >&2\nexit 1\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err := m.LinkClaude(dir); err != nil {
+				t.Fatal(err)
+			}
+			_, err := m.Access(context.Background())
+			if err == nil || errors.Is(err, ErrReauthRequired) != tc.reauth {
+				t.Fatalf("classification: %v", err)
+			}
+			if strings.Contains(err.Error(), "refresh-secret") {
+				t.Fatal("native diagnostics leak credentials")
+			}
+		})
+	}
+}
