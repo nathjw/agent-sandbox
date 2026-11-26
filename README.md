@@ -514,6 +514,7 @@ restarts.
 
 ```powershell
 .\build.ps1                 # dev build -> bin\asb.exe + bin\asb-e2e.exe
+go vet ./...                # static checks
 go test ./... -count=1      # unit + integration
 ```
 
