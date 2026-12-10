@@ -1,6 +1,5 @@
-// Package asb pins the go:embed of the spec artifact tree:
-// templates/, scripts/guest/*, scripts/hyperv/*, scripts/windows/*, shared/* —
-// rooted at spec/artifacts. Template include resolution reads the same tree.
+// Package asb embeds the runtime scripts, templates and cloud-init fragments
+// in assets/. Template include resolution reads the same tree.
 package asb
 
 import (
@@ -8,13 +7,13 @@ import (
 	"io/fs"
 )
 
-//go:embed all:spec/artifacts
+//go:embed all:assets
 var embeddedArtifacts embed.FS
 
-// ArtifactFS returns the artifact tree rooted at artifacts/ (logical names
+// ArtifactFS returns the artifact tree rooted at assets/ (logical names
 // like "scripts/hyperv/create-vm.ps1", "sandbox-template.user-data.yaml.template").
 func ArtifactFS() fs.FS {
-	sub, err := fs.Sub(embeddedArtifacts, "spec/artifacts")
+	sub, err := fs.Sub(embeddedArtifacts, "assets")
 	if err != nil {
 		panic(err) // embed pattern guarantees the subdir exists
 	}

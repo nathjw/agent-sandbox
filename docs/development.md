@@ -15,9 +15,63 @@ The fingerprint hashes the diff against HEAD and the blobs of untracked files, s
 same dirty state always produces the same suffix, staging order is irrelevant, and any
 single edit produces a different one.
 
-The code and tests are authoritative. [`spec/`](../spec/README.md), `docs/plan-*`
-and task lists are historical design notes; they are not the current user guide.
+The code and tests are authoritative. [Archived design records](archive/README.md)
+are historical context, not current requirements or an active backlog.
 See [the testing guide](agent-testing.md) for unit, contract and live VM checks.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `cmd/asb/`, `internal/` | CLI and implementation |
+| `assets/` | Embedded runtime scripts, templates and cloud-init fragments |
+| `docs/` | Current user and contributor guides |
+| `docs/archive/` | Historical plans, task journals, investigations and specs |
+| `scripts/` | Host-side development utilities; not embedded in ASB |
+
+The runtime loads files relative to the root of `assets/`. Template hashes and
+guest line endings are pinned by tests and `.gitattributes`; moving documentation
+does not require changing these assets or their hashes.
+
+## Developer tools
+
+Run these from the repository root. Go tools use the same implementation and
+embedded assets as the CLI.
+
+| Tool | Purpose |
+|---|---|
+| `./build.sh` / `./build.ps1` | Build the CLI and e2e harness into `bin/` |
+| `go run ./cmd/tplcheck` | Render and parse templates for both providers and nested modes |
+| `go run ./cmd/dnsprobe readiness <gatewayIP>` | Print the gateway readiness script for manual diagnosis |
+| `go run ./cmd/mkisotool -o seed.iso user-data=path/to/user-data meta-data=path/to/meta-data` | Build a NoCloud seed ISO for a development VM |
+| `cmd/asb-e2e` | Run live VM checks; see [testing](agent-testing.md#4-e2e-cmdasb-e2e) |
+| `pwsh ./scripts/ci-crosscompile.ps1` | Build and vet Windows and Linux targets |
+| `scripts/devvm/vm.ps1` | Connect to and sync a separately provisioned Hyper-V development VM; see [setup](agent-testing.md#6-cross-os-testing-via-a-vm-the-dev-vm-pattern) |
+| `scripts/dev/fix-firewall-blocks.ps1` | Repair Windows development-binary firewall rules; see below |
+
+For product egress problems on Windows, use `asb host diag` and, from an elevated
+shell, `asb host natfix`. These are the supported diagnostics and repair commands.
+
+### Windows development firewall rules
+
+If a dismissed Windows Firewall prompt blocks e2e guest-to-host connections,
+preview the development helper from PowerShell:
+
+```powershell
+./scripts/dev/fix-firewall-blocks.ps1 -WhatIf
+```
+
+Run the same command without `-WhatIf` in an elevated shell to apply it. By
+default it targets only this checkout's `bin/asb.exe` and `bin/asb-e2e.exe`,
+allows TCP from the ASB egress subnet (`192.168.64.0/24`), and removes only
+automatic `TCP Query User` inbound block rules for those exact programs.
+Custom block rules are left in place. Re-running updates the same named allow
+rules. It does not clean up rules made by older versions of this helper.
+
+For a test listener in another executable, explicitly supply its absolute path
+with `-Program`; this replaces the default program list. Use `-RemoteAddress`
+to select a different test-network CIDR. Python and PowerShell are never added
+automatically. Preview these overrides with `-WhatIf` before applying them.
 
 Key invariants worth knowing before hacking: cloud-init runs only at template build;
 everything per-sandbox is pushed over SSH post-clone; clones are differencing disks off a

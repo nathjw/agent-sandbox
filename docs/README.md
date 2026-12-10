@@ -21,6 +21,6 @@ Detailed references: [Claude OAuth](claude-oauth.md),
 [DSH shared home](dsh-global-config.md), [service bundles](harness-bundles.md),
 and [startup performance](startup-performance.md).
 
-Files named `plan-*`, `tasks-*`, `*-tasks.md`, historical diagnosis notes, and
-[`spec/`](../spec/README.md) record past design work. They are not maintained
-setup instructions; the guides above and the code describe current behaviour.
+[Archived design records](archive/README.md) contain past plans, task lists,
+specifications and investigations. They are not current setup instructions or
+an active backlog; the guides above and the code describe current behaviour.

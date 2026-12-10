@@ -1,5 +1,6 @@
-# Dev-VM helper for devkvm-host (the nested-KVM Linux development VM on this
-# Hyper-V host). NOT part of the asb CLI - developer convenience only.
+# Helper for a separately provisioned Hyper-V development VM.
+# Setup: docs/agent-testing.md, "Cross-OS testing via a VM".
+# Override -VmName, -User, -Key and -RepoRoot for your own setup.
 #
 # Usage:
 #   .\scripts\devvm\vm.ps1 ip                 print the VM's current IPv4
@@ -11,25 +12,37 @@
 #
 # Key: .e2e-run\devvm\id_ed25519 (gitignored scratch). The VM is named
 # devkvm-host deliberately WITHOUT the asb- prefix so orphan-sweeps never eat it.
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Position = 0)]
+    [ValidateSet('ip', 'ssh', 'exec', 'sync', 'health', 'wait')]
     [string]$Command,
 
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
-    [string[]]$Rest
+    [string[]]$Rest,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$VmName = 'devkvm-host',
+
+    [ValidateNotNullOrEmpty()]
+    [string]$User = 'asb',
+
+    [string]$Key,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 )
 
 $ErrorActionPreference = 'Stop'
 
-$VmName  = 'devkvm-host'
-$User    = 'asb'
-$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$Key     = Join-Path $RepoRoot '.e2e-run\devvm\id_ed25519'
+if (-not $Key) { $Key = Join-Path $RepoRoot '.e2e-run\devvm\id_ed25519' }
+if ($VmName -like 'asb-*') {
+    throw "Choose a dev VM name without the 'asb-' prefix; ASB reserves that prefix for managed VMs."
+}
 
 function Get-DevVmIP {
     if (-not (Get-VM -Name $VmName -ErrorAction SilentlyContinue)) {
-        throw "VM '$VmName' does not exist (run .e2e-run\devvm\create-devvm.ps1 first)."
+        throw "VM '$VmName' does not exist. Create it using docs/agent-testing.md (Cross-OS testing via a VM), or pass -VmName."
     }
     # @() forces an array: a single passing IP would otherwise assign a
     # scalar String, and $ips[0] would index its first CHARACTER ("1"), not
@@ -59,7 +72,9 @@ function Invoke-Remote {
     return $LASTEXITCODE
 }
 
-if (-not (Test-Path $Key)) { throw "ssh key not found: $Key" }
+if ($Command -and $Command -ne 'ip' -and -not (Test-Path -LiteralPath $Key -PathType Leaf)) {
+    throw "SSH key not found: $Key. Pass -Key with the private key for the dev VM."
+}
 
 switch ($Command) {
     'ip' {
@@ -130,7 +145,7 @@ switch ($Command) {
         exit ($(if ($failed) { 1 } else { 0 }))
     }
     default {
-        Write-Host "usage: .\scripts\devvm\vm.ps1 {ip|ssh [args]|exec <cmd...>|sync|health|wait}"
+        Write-Host "usage: .\vm.ps1 [-VmName <name>] [-User <user>] [-Key <path>] [-RepoRoot <path>] {ip|ssh [args]|exec <cmd...>|sync|health|wait}"
         exit 2
     }
 }

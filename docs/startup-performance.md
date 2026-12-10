@@ -46,7 +46,7 @@ invalidates only the default workspace's `octopus` config stamp and the global
 agent stamp, then lets warm refresh restore both from the same source files.
 OAuth verification takes about 200 ms with no guest writes on unchanged runs.
 
-The [other host's diagnostic](diagnosis-oauth-warm-refresh.md) records a separate
+The [other host's diagnostic](archive/diagnosis-oauth-warm-refresh.md) records a separate
 Hyper-V workload with more Claude homes. Its per-operation PowerShell lookups
 and login-shell probes explain the larger cost there. The Windows build and
 tests cross-compile; these measurements describe the Linux host.
