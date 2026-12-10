@@ -84,7 +84,7 @@ USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
 bin_is_stale() {
     [ -f "$BIN_SRC" ] || return 0
     local newer
-    newer="$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" "$SCRIPT_DIR/spec" \
+    newer="$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" "$SCRIPT_DIR/assets" \
                   "$SCRIPT_DIR/go.mod" "$SCRIPT_DIR/go.sum" \
                   -newer "$BIN_SRC" -print -quit 2>/dev/null || true)"
     [ -z "$newer" ] || return 0
