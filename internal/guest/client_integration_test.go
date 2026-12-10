@@ -396,3 +396,34 @@ func (f *recFileList) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 type listerAt struct{}
 
 func (listerAt) ListAt([]os.FileInfo, int64) (int, error) { return 0, io.EOF }
+
+func TestIntegrationStreamingCancellation(t *testing.T) {
+	started := make(chan struct{})
+	addr := startTestServer(t, testPub, func(s ssh.Session) {
+		fmt.Fprintln(s, "stream ready")
+		<-s.Context().Done()
+	})
+	c := testClient(t, addr, mustPriv(t))
+	defer c.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.RunStreaming(ctx, "tail", func(string) { close(started) })
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream never starts")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("stream error=%v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled stream hangs")
+	}
+}

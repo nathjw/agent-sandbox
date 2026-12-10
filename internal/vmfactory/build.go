@@ -141,6 +141,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 		// and the template was built from the base this build resolved.
 		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force &&
 			b.templateVhdxExists(existing.TemplateVmName) && b.templateBaseMatches(existing, base) {
+			b.statusf("%s template is current (%s)", key, existing.TemplateVmName)
 			continue // up to date
 		}
 		if err := b.buildOne(ctx, key, rendered, hash, base, bi); err != nil {
@@ -226,18 +227,30 @@ func (b *Builder) templateVhdxExists(liveName string) bool {
 }
 
 // buildOne builds ONE template (render → … → stop + build-info).
-func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base BaseImage, bi *state.BuildInfo) error {
+func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base BaseImage, bi *state.BuildInfo) (err error) {
 	baseName, ok := TemplateBaseNameFor(key)
 	if !ok {
 		return fmt.Errorf("no template base name for image key %q", key)
 	}
 	liveName := baseName + "-" + NewSuffix()
+	start := time.Now()
+	stage := func(label string) {
+		b.statusf("%s: %s (elapsed %s)", liveName, label, time.Since(start).Round(time.Second))
+	}
+	defer func() {
+		if err != nil {
+			stage("build failed")
+		} else {
+			stage("template ready")
+		}
+	}()
 	tplDir := TemplateDir(b.DiskRoot)
 	vhdxPath := filepath.Join(tplDir, liveName+".vhdx")
 	isoPath := filepath.Join(tplDir, liveName+"-seed.iso")
 	sizeBytes, memoryBytes, cpus := imageSizing(key)
 
 	// render
+	stage("writing seed ISO")
 	d, derr := DistroForImageKey(key)
 	if derr != nil {
 		return derr
@@ -256,6 +269,7 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 		MemoryBytes:    memoryBytes,
 		CPUs:           cpus,
 	}
+	stage("creating and booting VM")
 	if err := b.Hyperv.CreateVM(ctx, spec); err != nil {
 		return fmt.Errorf("build-template %s: %w", key, err)
 	}
@@ -268,7 +282,9 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 	// 120 s per attempt: a healthy guest leases and answers SSH within ~15-30 s
 	// (measured), so five minutes only delayed the failure report. The recreate
 	// retry covers a slow first boot.
+	stage("waiting for SSH")
 	if err := b.SSHKey.WaitSSH(ctx, liveName, templateSSHWait); err != nil {
+		stage("SSH unavailable; recreating VM for retry")
 		if rerr := b.recreateForRetry(ctx, liveName, spec); rerr != nil {
 			return b.failTemplate(key, liveName, fmt.Errorf("ssh wait: %w (recreate retry failed: %v)", err, rerr))
 		}
@@ -277,24 +293,28 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 		}
 	}
 	// cloud-init wait
+	stage("waiting for cloud-init (timeout 30m)")
 	clean, degraded, diag, err := b.SSHKey.WaitCloudInit(ctx, liveName, 1800*time.Second)
 	if err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("cloud-init: %w\n%s", err, diag))
 	}
 	if degraded {
-		_ = diag // warn at console layer; continue on degraded cloud-init
+		b.statusf("%s: cloud-init is degraded:\n%s", liveName, diag)
 	}
 	_ = clean
 	// host-IP gate: KVP-reported Default-Switch IPv4, bounded 60 s
+	stage("waiting for management IP")
 	if err := b.waitVMIP(ctx, liveName, 60*time.Second); err != nil {
 		return b.failTemplate(key, liveName, err)
 	}
 	// finalize: the guest-agent assertion is provider-specific —
 	// the builder owns the provider and passes its package ("" = skip)
+	stage("finalizing template")
 	if err := b.SSHKey.FinalizeTemplate(ctx, liveName, b.GuestAgentPackage()); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("finalize: %w", err))
 	}
 	// stop (graceful; template VMs always left Stopped)
+	stage("stopping template")
 	if err := b.Hyperv.StopVM(ctx, liveName); err != nil {
 		return b.failTemplate(key, liveName, fmt.Errorf("stop: %w", err))
 	}
@@ -311,6 +331,12 @@ func (b *Builder) buildOne(ctx context.Context, key, rendered, hash string, base
 		BaseImageHash:  base.SHA256,
 	})
 	return nil
+}
+
+func (b *Builder) statusf(format string, args ...any) {
+	if b.Status != nil {
+		b.Status(fmt.Sprintf(format, args...))
+	}
 }
 
 // recreateForRetry destroys a template VM that never came up and creates it

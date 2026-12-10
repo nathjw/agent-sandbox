@@ -49,8 +49,8 @@ type Builder struct {
 	Version     string
 	SSHKey      GuestDeps // guest channel dependency surface (below)
 	HostPubkey  string    // CLI-managed ed25519 pubkey body (template token)
-	// Status (optional) receives one progress line per base-image step
-	// (download %, convert, verify). Nil = silent.
+	// Status receives base-image progress and template stages with timings.
+	// Nil = silent.
 	Status func(string)
 	// Nested mirrors BuildOptions.Nested for the TemplateHashes() path (the
 	// build-if-changed gate must hash the SAME body a build would produce).

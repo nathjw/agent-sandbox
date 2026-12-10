@@ -145,6 +145,9 @@ func runTemplateTask(env *app.Env, fn func() (map[string]string, error)) (map[st
 	var hashes map[string]string
 	err := env.Console.Task("Preparing template images", func(t *cli.TaskHandle) error {
 		hs, ferr := fn()
+		if ferr != nil {
+			app.Logf("template build failed: %v", ferr)
+		}
 		hashes = hs
 		return ferr
 	})
@@ -169,7 +172,10 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 		// apt/npm without this. "" on a host with direct egress.
 		BuildProxy:   app.BuildHostProxy(),
 		BuildProxyCA: app.BuildHostProxyCA(),
-		Status:       func(line string) { env.Console.Info("%s", line) },
+		Status: func(line string) {
+			app.Logf("build: %s", line)
+			env.Console.Info("%s", line)
+		},
 	}
 }
 

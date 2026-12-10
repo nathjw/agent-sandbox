@@ -80,6 +80,7 @@ func SetRunnerBinaryForTests(b string) (reset func()) {
 // *runnerError carrying the argv + stderr (classification happens at call
 // sites: domstate "not found", destroy "is not running", …).
 func (r *Runner) Run(ctx context.Context, args ...string) (string, error) {
+	start := time.Now()
 	if r.DebugLog != nil {
 		r.DebugLog(fmt.Sprintf("virsh subcommand=%q args=%d timeout=%s", argsSubcommand(args), len(args), defaultRunTimeout))
 	}
@@ -87,6 +88,9 @@ func (r *Runner) Run(ctx context.Context, args ...string) (string, error) {
 	argv = append(argv, "-c", uriSystem)
 	argv = append(argv, args...)
 	out, err := runBinary(ctx, runnerBinary(), argv...)
+	if r.DebugLog != nil {
+		r.DebugLog(fmt.Sprintf("virsh took=%s subcommand=%q args=%d failed=%t", time.Since(start).Round(time.Millisecond), argsSubcommand(args), len(args), err != nil))
+	}
 	if err != nil && r.DebugLog != nil {
 		r.DebugLog(fmt.Sprintf("virsh subcommand=%q failed: %v", argsSubcommand(args), err))
 	}
