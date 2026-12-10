@@ -19,11 +19,21 @@ sandbox on that lineage is gone.
 `asb run` checks upstream at most once a day (a ~1 KB request, 5 s budget) and,
 when the templates are behind the published image, warns:
 
+```text
+! a newer Ubuntu base image is available ...
 ```
-! a newer Ubuntu base image is available (upstream 1a2b3c4d5e6f, templates
-  built from 9f8e7d6c5b4a) — run 'asb build' to fetch it, then recreate the
-  sandbox ('asb delete sbx' + 'asb new sbx') to run on it
+
+After syncing your work back, rebuild and recreate explicitly:
+
+```sh
+asb build --distro ubuntu
+asb delete sandbox-demo
+asb new --name sandbox-demo --profile development --agent claude --cpus 2 --memory 4G
 ```
+
+Run the recreate from the project's host checkout, using your own sandbox,
+profile, agent and sizing. The retained workspace disk is reused.
+
 
 `asb start` prints the same advisory from the cached observation without any
 network access. An offline build falls back to the newest local base instead of

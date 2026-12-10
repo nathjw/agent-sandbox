@@ -24,9 +24,9 @@ its actual header explicitly as below.
 Store a key on the host, with the destination and header its client uses:
 
 ```sh
-asb secret add sandbox-demo anthropic-key --host api.anthropic.com --header x-api-key --scheme raw
-asb secret add sandbox-demo openai-key --host api.openai.com --header Authorization --scheme bearer
-asb secret add sandbox-demo deepseek-key --host api.deepseek.com --header Authorization --scheme bearer
+asb secret add sandbox-demo anthropic-key --host api.anthropic.com --port 443 --header x-api-key --scheme raw
+asb secret add sandbox-demo openai-key --host api.openai.com --port 443 --header Authorization --scheme bearer
+asb secret add sandbox-demo deepseek-key --host api.deepseek.com --port 443 --header Authorization --scheme bearer
 ```
 
 These are alternatives for the providers you choose, not three prerequisites.

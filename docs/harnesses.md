@@ -12,7 +12,7 @@ the example and create the sandbox as in the [walkthrough](../README.md).
 For a DeepSeek API key kept on the host, run:
 
 ```sh
-asb secret add sandbox-demo deepseek --host api.deepseek.com --header Authorization --scheme bearer
+asb secret add sandbox-demo deepseek --host api.deepseek.com --port 443 --header Authorization --scheme bearer
 asb harness dsh sandbox-demo
 ```
 

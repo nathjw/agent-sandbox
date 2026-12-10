@@ -138,7 +138,7 @@ git-identity check). After a hard-killed run: `virsh list --all` +
 asb build                          # template pair (cold: ~8 min Ubuntu, longer Windows)
 asb new --profile default --agent claude --name demo
 asb status demo                    # both VMs Running + all [ok] readiness lines
-asb ssh demo                       # into the sandbox
+asb shell demo                     # interactive shell in the sandbox
 ```
 
 In-guest probes (inside the sandbox via ssh) — the egress gate is the product:
@@ -149,7 +149,7 @@ curl -s -o /dev/null -w '%{http_code}' -x 10.42.<N>.2:3128 https://example.com  
 env -i curl -s https://github.com                                               # hangs/blocked (no direct egress)
 ```
 
-Then `asb sync demo push|pull`, `asb exec demo -- <cmd>`, and
+Then `asb sync push demo` / `asb sync pull demo`, `asb exec demo -- <cmd>`, and
 `asb delete demo` (verify no hypervisor leftovers). Windows-only surfaces:
 `asb mount`/`unmount` (SMB), `asb host diag`, `asb host natfix`; on Linux the
 workspace rides `sync` (mount is unsupported by design).
