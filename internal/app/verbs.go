@@ -357,7 +357,15 @@ type TemplateGuestDeps struct{ Env *Env }
 // degrades to the DNS-name fallback whenever KVP has not yet
 // reported (pre-KVP generic image).
 func (t *TemplateGuestDeps) adapter(vmName string) *GuestAdapter {
-	return &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env), ResolveIP: t.Env.ResolveVMIP()}
+	g := &GuestAdapter{VMName: vmName, Key: loadGuestKey(t.Env), ResolveIP: t.Env.ResolveVMIP(),
+		TemplateLogDir: filepath.Join(t.Env.StateRoot, "logs")}
+	if !t.Env.Debug && t.Env.Console != nil {
+		g.TemplateProgress = func(line string) {
+			Logf("build: %s", line)
+			t.Env.Console.Info("%s", line)
+		}
+	}
+	return g
 }
 
 func (t *TemplateGuestDeps) WaitSSH(ctx context.Context, vmName string, timeout time.Duration) error {

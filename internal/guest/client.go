@@ -132,11 +132,16 @@ func (c *Client) RunCaptured(ctx context.Context, argv []string, timeout time.Du
 // RunStreaming executes cmd, invoking onLine per stdout line (in-process log
 // tails). Returns when the command exits.
 func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(line string)) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	sess, err := c.conn.NewSession()
 	if err != nil {
 		return 0, fmt.Errorf("open session on %s: %w", c.addr, err)
 	}
 	defer sess.Close()
+	stopCancel := context.AfterFunc(ctx, func() { _ = sess.Close() })
+	defer stopCancel()
 	pipe, err := sess.StdoutPipe()
 	if err != nil {
 		return 0, err
@@ -175,6 +180,9 @@ func (c *Client) RunStreaming(ctx context.Context, command string, onLine func(l
 	}()
 	waitErr := sess.Wait()
 	<-readerDone
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if waitErr == nil {
 		return 0, nil
 	}

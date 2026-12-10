@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"asb/internal/artifacts"
@@ -17,6 +20,10 @@ type GuestAdapter struct {
 	VMName string
 	Key    []byte // host private key PEM
 	Warnf  func(format string, args ...any)
+	// TemplateLogDir enables live provisioning output and full host log copies.
+	TemplateLogDir string
+	// TemplateProgress receives concise activity updates during provisioning.
+	TemplateProgress func(string)
 
 	// ResolveIP returns the VM's management IPv4 from the provider
 	// (after any detached netplan apply the management address must be
@@ -131,7 +138,66 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 		return false, false, "", err
 	}
 	defer c.Close()
+	return g.waitCloudInit(ctx, c, vmName, timeout)
+}
+
+type cloudInitClient interface {
+	RunCaptured(context.Context, []string, time.Duration) (guest.RunResult, error)
+	RunStreaming(context.Context, string, func(string)) (int, error)
+}
+
+func (g *GuestAdapter) waitCloudInit(ctx context.Context, c cloudInitClient, vmName string, timeout time.Duration) (bool, bool, string, error) {
+	ctx, cancelWait := context.WithTimeout(ctx, timeout)
+	defer cancelWait()
 	deadline := time.Now().Add(timeout)
+	if g.TemplateLogDir != "" {
+		streamCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		progressDone := make(chan struct{})
+		var mu sync.Mutex
+		latest := "waiting for guest output"
+		go func() {
+			defer close(progressDone)
+			if g.TemplateProgress == nil {
+				return
+			}
+			start := time.Now()
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-streamCtx.Done():
+					return
+				case <-ticker.C:
+					mu.Lock()
+					activity := latest
+					mu.Unlock()
+					g.TemplateProgress(fmt.Sprintf("%s: provisioning (%s): %s", vmName, time.Since(start).Round(time.Second), activity))
+				}
+			}
+		}()
+		go func() {
+			defer close(done)
+			_, err := c.RunStreaming(streamCtx, "sudo tail -n +1 -F /var/log/cloud-init-output.log 2>&1", func(line string) {
+				Logf("guest=%s cloud-init> %s", vmName, line)
+				debugConsolef("[%s cloud-init] %s", vmName, line)
+				if activity := cloudInitActivity(line); activity != "" {
+					mu.Lock()
+					latest = activity
+					mu.Unlock()
+				}
+			})
+			if err != nil && streamCtx.Err() == nil {
+				Logf("guest=%s cloud-init stream: %v", vmName, err)
+			}
+		}()
+		defer func() {
+			cancel()
+			<-done
+			<-progressDone
+			g.saveCloudInitLogs(c)
+		}()
+	}
 	// cloud-init status --wait can race the status file (exit 1 while a run
 	// is mid-flight); poll for a TERMINAL status (done|degraded|error) before
 	// trusting the exit code (exit 0 clean; exit 2 degraded →
@@ -145,11 +211,12 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 			switch {
 			case status == "done" && exitCode == 0:
 				return true, false, "", nil
-			case status == "done" && exitCode == 2:
+			case (status == "done" || status == "degraded") && exitCode == 2:
 				long, _ := c.RunCaptured(ctx, guest.DirectAgentArgs("sudo cloud-init status --long"), 30*time.Second)
 				return true, true, long.Stdout, nil
 			case status == "error":
 				diag := captureDiagnostics(c)
+				Logf("guest=%s cloud-init failure:\n%s", vmName, diag)
 				return false, false, diag, fmt.Errorf("cloud-init finished with errors (exit %d)", exitCode)
 			}
 			// still running → keep polling
@@ -165,6 +232,50 @@ func (g *GuestAdapter) WaitCloudInit(ctx context.Context, vmName string, timeout
 		case <-ctx.Done():
 			return false, false, "", ctx.Err()
 		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+func cloudInitActivity(line string) string {
+	// Keep terminal control characters and long installer lines out of status UI.
+	line = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return ' '
+		}
+		return r
+	}, line)
+	line = strings.Join(strings.Fields(line), " ")
+	runes := []rune(line)
+	if len(runes) > 160 {
+		line = string(runes[:160]) + "…"
+	}
+	return line
+}
+
+// saveCloudInitLogs preserves complete guest logs before template cleanup.
+// A fresh context also permits diagnostics after the build is canceled.
+func (g *GuestAdapter) saveCloudInitLogs(c cloudInitClient) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := os.MkdirAll(g.TemplateLogDir, 0o700); err != nil {
+		Logf("guest=%s save cloud-init logs: %v", g.VMName, err)
+		return
+	}
+	for _, name := range []string{"cloud-init-output.log", "cloud-init.log"} {
+		res, err := c.RunCaptured(ctx, guest.DirectAgentArgs("sudo cat /var/log/"+name), 15*time.Second)
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("cat %s: exit %d: %s", name, res.ExitCode, res.Stderr)
+		}
+		path := filepath.Join(g.TemplateLogDir, g.VMName+"-"+name)
+		if err == nil {
+			err = os.WriteFile(path, []byte(res.Stdout), 0o600)
+		}
+		if err != nil {
+			Logf("guest=%s save %s: %v", g.VMName, name, err)
+			debugConsolef("[%s] save %s: %v", g.VMName, name, err)
+		} else {
+			Logf("guest=%s log=%s bytes=%d", g.VMName, path, len(res.Stdout))
+			debugConsolef("[%s] log saved: %s", g.VMName, path)
 		}
 	}
 }
@@ -224,7 +335,7 @@ func statusState(out string) string {
 
 // captureDiagnostics grabs the failure module + the last 100 lines of the
 // cloud-init output log (failure handling).
-func captureDiagnostics(c *guest.Client) string {
+func captureDiagnostics(c cloudInitClient) string {
 	var b strings.Builder
 	if res, err := c.RunCaptured(context.Background(),
 		guest.DirectAgentArgs("sudo cloud-init status --long 2>&1 || true"), 30*time.Second); err == nil {
@@ -267,6 +378,7 @@ func (g *GuestAdapter) FinalizeTemplate(ctx context.Context, vmName, agentPackag
 	// (the client connects as agent; the finalizer asserts root)
 	argv := guest.RootBashScriptInvocation("finalize-template.sh", finalizeInvocation(body, agentPackage))
 	res, err := c.RunCaptured(ctx, argv, 120*time.Second)
+	Logf("guest=%s finalize exit=%d err=%v\nstdout:\n%s\nstderr:\n%s", vmName, res.ExitCode, err, res.Stdout, res.Stderr)
 	if err != nil {
 		return err
 	}

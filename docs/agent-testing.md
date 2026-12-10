@@ -367,6 +367,23 @@ when the content hash says it lacks the toolchain).
 | `finalize: no artifact loader wired` | libvirt Service constructed without artifact FS | use the app's construction path (env.go wires it) |
 | sync push "destination has uncommitted changes" forever | no git identity on the host → silent hostGit failure | `git config --global user.name/email` (install.sh warns) |
 
+### Template build diagnostics
+
+`asb build` reports template stages and elapsed time. While cloud-init runs,
+normal output includes a provisioning update every 15 seconds with the latest
+installer activity. `--debug` prints the live cloud-init output and provider
+command timings.
+
+Every build records stages and provisioning output in `~/.asb/logs/*-build.log`.
+Before the template is finalized or a failed VM is removed, the host also saves
+complete `<template-vm>-cloud-init-output.log` and `<template-vm>-cloud-init.log`
+files in that directory. These captures use mode 0600 and do not require
+`--debug`. Capture failures appear in the invocation log.
+
+The sandbox installs PowerShell from the 7.6 release line to match its .NET 10
+SDK. Update that compatibility bound together with the SDK channel; retries
+handle transient downloads, not an incompatible tool package.
+
 ### Guest diagnostics (wedge forensics)
 
 A wedged guest cannot be reached over SSH, so every sandbox writes bounded

@@ -444,7 +444,12 @@ func newHypervService(e *Env) *hyperv.Service {
 func newLibvirtService(e *Env) *libvirt.Service {
 	r := libvirt.NewRunner()
 	if e.Debug {
-		r.DebugLog = func(line string) { invLogLine(e, line) }
+		r.DebugLog = func(line string) {
+			invLogLine(e, line)
+			if e.Console != nil && strings.HasPrefix(line, "virsh took=") {
+				e.Console.Info("[virsh] %s", strings.TrimPrefix(line, "virsh took="))
+			}
+		}
 	}
 	// the embedded-artifact loader (guest scripts: finalize-template.sh,
 	// apply-egress-masquerade.sh, …) — the hyperv wiring sets it in
