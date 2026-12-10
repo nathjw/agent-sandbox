@@ -31,8 +31,7 @@ packages:
   - unzip
   # dig (the egress-guard's DNS probe: allowlisted name resolves, random name
   # NXDOMAINs, direct upstream is dropped — §gateway DNS gate hardening) comes
-  # from the distro fragment: Ubuntu packages it as `dnsutils`, Kali/Debian as
-  # `bind9-dnsutils` (the transitional `dnsutils` name is gone from Kali).
+  # from the distro fragment as `bind9-dnsutils` on Ubuntu and Kali.
   # tmux: `asb run` attaches one session with the agent TUI in the first
   # window and a workspace shell in the second — one terminal serves both,
   # from Windows Terminal or a Linux terminal alike. Baked into the template
@@ -471,16 +470,29 @@ runcmd:
   # bogus syntax error.
   - "sudo -iu agent bash -lc 'set -o pipefail; for i in 1 2 3; do if curl -fsSL -o /tmp/claude-install.sh https://claude.ai/install.sh; then break; fi; echo \"claude installer attempt $i failed\"; sleep ${i}0; done; test -s /tmp/claude-install.sh && bash /tmp/claude-install.sh; rm -f /tmp/claude-install.sh'"
 
-  # dotnet global tools (csharpier, pwsh) — installed as the agent user so the shims land under
-  # ~agent/.dotnet/tools (already on PATH via asb-env.sh). No pipeline here, so no pipefail wrapper.
-  #
-  # Bounded retry, deliberately: nuget.org intermittently truncates a response
-  # mid-body ("The response ended prematurely, with at least N additional bytes
-  # expected (ResponseEnded)"). One flake used to abort the WHOLE template build
-  # through runcmd's nonzero exit — a network hiccup turning into a build
-  # failure for an optional convenience tool. The retry keeps a genuine outage a
-  # failure after a bounded wait, while a transient cut recovers.
-  - "sudo -iu agent bash -lc 'for i in 1 2 3; do if dotnet tool install -g csharpier && dotnet tool install -g powershell; then exit 0; fi; echo \"dotnet tool install attempt $i failed; retrying in ${i}0s\"; sleep ${i}0; done; dotnet tool install -g csharpier && dotnet tool install -g powershell'"
+  # PowerShell 7.6 targets the .NET 10 SDK installed by the toolchain.
+  # Keep patch updates within that compatible release line. Retry each tool
+  # independently; argv form keeps loop variables inside the agent's shell.
+  - - sudo
+    - -u
+    - agent
+    - -H
+    - bash
+    - -lc
+    - |
+      set -eu
+      dotnet --info
+      install_tool() {
+        for i in 1 2 3 4; do
+          if dotnet tool install -g "$@"; then return 0; fi
+          if [ "$i" -eq 4 ]; then return 1; fi
+          echo "dotnet tool install $1 attempt $i failed; retrying in ${i}0s"
+          sleep "${i}0"
+        done
+      }
+      install_tool csharpier
+      install_tool powershell --version '7.6.*'
+      pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
   # git → HTTPS + gh protocol + credential.helper (ALL constants; all under agent).
   # Single login-shell invocation so PATH is populated and the gh binary resolves.
