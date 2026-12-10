@@ -14,7 +14,7 @@ import (
 // `asb secret add global gh` targets the global scope (every sandbox).
 //
 // `gh:<owner>` stores an owner-scoped GitHub token: one value per personal
-// account or organization (e.g. `gh:nathjw`, `gh:OctopusDeploy`). The gateway
+// account or organization (e.g. `gh:example-user`, `gh:example-org`). The gateway
 // selects it from the repository path, so a fine-grained PAT only ever sees
 // the repos it was created for.
 
@@ -30,7 +30,7 @@ var githubOwnerRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z
 // charset is deliberately narrow.
 func ValidateGitHubOwner(owner string) error {
 	if owner == "" {
-		return fmt.Errorf("GitHub owner required (e.g. gh:nathjw or gh:OctopusDeploy)")
+		return fmt.Errorf("GitHub owner required (e.g. gh:example-user or gh:example-org)")
 	}
 	if len(owner) > 39 || !githubOwnerRE.MatchString(owner) {
 		return fmt.Errorf("invalid GitHub owner %q: use the account/org login (letters, digits, hyphens; 1-39 chars, not starting/ending with a hyphen)", owner)

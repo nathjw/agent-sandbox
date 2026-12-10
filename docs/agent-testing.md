@@ -167,7 +167,7 @@ Prerequisites:
 - Node 24 in the guest — template-baked, nothing to do.
 - A config repo whose root carries `harnesses/` — required on every sync
   (even harness-free repos). The dsh seed tree `harnesses/dsh/config/`
-  (`profiles/web/*` + `.env`) rides the same repo; without a seed dsh boots
+  (portable settings only; no credentials) rides the same repo; without a seed dsh boots
   with its own defaults. The `harnesses/dsh/harness.json` manifest is seeded
   into the state root on first run either way.
 
@@ -225,7 +225,7 @@ Troubleshooting (the agent user has passwordless sudo):
 |---|---|
 | harness not up | `asb exec <id> -- tail -40 /data/.config/harness/dsh/web.log` and `asb exec <id> -- sudo journalctl -u asb-harness-dsh --no-pager -n 40` |
 | install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
-| not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the `litellm` entry is allowlisted for dsh's model/MCP traffic |
+| not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the selected provider endpoints are allowlisted |
 | token lost | `asb harness dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
 | `InvalidURL: Invalid port ':1]'` (or `[::1]` appearing in `no_proxy`) | dsh itself: its `dsh-http-proxy` boot rewrites `process.env` `no_proxy`/`NO_PROXY`, always appending `localhost,127.0.0.1,::1,[::1]` (deliberate — undici's matcher needs the bracketed form). asb's provisioned env stays clean (`localhost,127.0.0.1`); a consumer that chokes on the bracketed entry is outside dsh's own stack — fix it there (strip brackets before parsing). Verified in-sandbox: a headless model round-trip runs clean through the proxy |
 | stop it | `asb exec <id> -- sudo systemctl stop asb-harness-dsh` |
@@ -243,7 +243,7 @@ Verify on a fresh sandbox (once per template/manifest change):
 4. The web UI directory picker lists `/data/workspace/*`.
 5. `asb delete <id>` → `asb new …` → `asb harness dsh <id>`: the dsh home
    survives; install re-runs (stamp invalidated by the new VM name).
-6. dsh model/MCP traffic reaches the `litellm` host in the profile's
+6. DSH model traffic reaches the chosen provider in the profile's
    `networkAllow`.
 
 ## 6. Cross-OS testing via a VM (the dev-VM pattern)
@@ -335,7 +335,7 @@ worth knowing:
 
 **Sizing.** The sandbox defaults (8 CPU / 16 GiB / 50 GB) do not fit inside a
 typical dev VM; pass explicit flags, e.g.
-`asb new --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
+`asb new --profile default --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
 A nested sandbox needs the KVM/libvirt toolchain baked into the template:
 `asb build --nested` (or just `asb new --nested`, which rebuilds the template
 when the content hash says it lacks the toolchain).

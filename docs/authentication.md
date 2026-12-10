@@ -1,0 +1,85 @@
+# Authentication and credentials
+
+## Claude login
+
+For the README walkthrough, use one host-managed OAuth login:
+
+```sh
+asb auth login claude
+asb auth status
+```
+
+This opens a browser on the host. To share an existing host Claude Code login,
+use `asb auth login claude --import-local` instead and keep the host Claude CLI
+installed for renewal. Choose one path; you do not need both. See
+[Claude OAuth](claude-oauth.md) for renewal, connectors and logout.
+
+The `claude` secret preset is a separate bearer-token path:
+`asb secret add global claude`. It is not a universal API-key preset, and an
+enabled managed OAuth login takes precedence. For a provider API key, bind
+its actual header explicitly as below.
+
+## API keys through the gateway
+
+Store a key on the host, with the destination and header its client uses:
+
+```sh
+asb secret add sandbox-demo anthropic-key --host api.anthropic.com --header x-api-key --scheme raw
+asb secret add sandbox-demo openai-key --host api.openai.com --header Authorization --scheme bearer
+asb secret add sandbox-demo deepseek-key --host api.deepseek.com --header Authorization --scheme bearer
+```
+
+These are alternatives for the providers you choose, not three prerequisites.
+Values are read interactively; never put a real key on the command line or in
+the config repo. Configure the client to send a non-secret placeholder using
+that header. Injection only operates on a matching proxied request; it does
+not configure the client's provider, model or authentication mode for you.
+The profile must allow the destination. New bindings reach the gateway on the
+next create/start/warm run. [DSH setup](harnesses.md#dsh-browser-interface) gives
+a complete provider example.
+
+The first argument is a sandbox ID. Replace it with `global` only when the
+credential should be available to every sandbox. Sandbox-scoped bindings take
+precedence over matching global bindings. Inspect names and scopes with
+`asb secret list sandbox-demo`; values are not printed.
+
+`asb auth` manages Claude OAuth only. Other agents can use their own native
+login, but credentials entered inside the sandbox are stored there. See
+[agent setup](agents.md) and [credential boundaries](networking.md).
+
+## GitHub credentials per owner
+
+A fine-grained personal access token is owned by **one** user or organization:
+GitHub's docs state each token "is limited to access resources owned by a
+single user or organization", and the fine-grained limitations include
+"access multiple organizations at once". One token therefore cannot cover both
+`github.com/example-user/*` and `github.com/example-org/*`.
+
+The example profile disables GitHub injection. To use these bindings, set
+`injectGitCredentials: true` in your own profile and refresh the sandbox.
+
+asb supports one token per top-level owner plus a default:
+
+```bash
+asb secret add global gh                 # default token (context-free calls)
+asb secret add global gh:example-user          # token for github.com/example-user/*
+asb secret add global gh:example-org   # token for github.com/example-org/*
+asb secret add mybox gh:example-user           # sandbox-scoped override
+```
+
+The gateway selects the token from the request:
+
+- git/REST paths: `github.com/<owner>/…`, `api.github.com/repos/<owner>/…`,
+  `/orgs/<owner>/…`, `/users/<owner>/…`
+- `gh` GraphQL: the endpoint is always `/graphql`, so the sandbox-side `gh`
+  shim sends a public `asb-gh-owner-<owner>` placeholder in `Authorization`;
+  the gateway swaps it for that owner's PAT.
+- no owner context (`/user/repos`, `gh repo list`, …): the plain `gh` token.
+- an owner without a usable token, including an unknown `gh` placeholder:
+  the plain `gh` token, when configured.
+
+Real tokens never enter the sandbox; the shim only handles public
+placeholders. A fine-grained token still needs the organization's approval
+policy satisfied, and its repository/permission selection is unchanged.
+
+[Documentation index](README.md) · [Getting started](../README.md)

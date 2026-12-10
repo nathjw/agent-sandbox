@@ -703,11 +703,11 @@ func newSecretCmd() *cobra.Command {
 Presets — the bare form targets the CURRENT sandbox (local-only); pass a
 scope to target global (every sandbox) or another sandbox:
   asb secret add gh                 this sandbox's default GitHub token
-  asb secret add gh:nathjw          this sandbox's token for github.com/nathjw/*
-  asb secret add gh:OctopusDeploy   this sandbox's token for github.com/OctopusDeploy/*
+  asb secret add gh:example-user          this sandbox's token for github.com/example-user/*
+  asb secret add gh:example-org   this sandbox's token for github.com/example-org/*
   asb secret add global gh          every sandbox (the shared default)
-  asb secret add global gh:nathjw   every sandbox's token for the nathjw owner
-  asb secret add mybox gh:OctopusDeploy   sandbox 'mybox' only
+  asb secret add global gh:example-user   every sandbox's token for the example-user owner
+  asb secret add mybox gh:example-org   sandbox 'mybox' only
   asb secret add claude             this sandbox (ANTHROPIC_AUTH_TOKEN → api.anthropic.com)
   asb secret add global claude      every sandbox
 
@@ -751,8 +751,8 @@ Pass a sandbox id for that sandbox's effective view.`,
 		Short: "remove a secret",
 		Long: `Remove a secret. The bare preset form removes the CURRENT sandbox's
 local preset; pass 'global' or a sandbox id to target another scope. A preset
-token maps to its stored name (gh → github-token, gh:nathjw →
-github-token-nathjw, claude → anthropic-auth-token).`,
+token maps to its stored name (gh → github-token, gh:example-user →
+github-token-example-user, claude → anthropic-auth-token).`,
 		Args: cobra.ArbitraryArgs,
 	}
 	rm.RunE = runVerb(verbSecretRemove)

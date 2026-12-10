@@ -6,9 +6,9 @@ The manifest opts in with:
 
 ```json
 "bundle": {
-  "root": "/home/agent/.ao/host",
-  "executable": "resources/daemon/ao",
-  "verify": "{release}/resources/daemon/ao version"
+  "root": "/data/.config/harness/example-host",
+  "executable": "resources/bin/example-service",
+  "verify": "{release}/resources/bin/example-service version"
 }
 ```
 

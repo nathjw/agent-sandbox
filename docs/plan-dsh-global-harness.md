@@ -322,7 +322,7 @@ my-asb-config/            (the user's git repo)
 One commit now provisions dsh identically on every sandbox (and reinstalls it after
 every recreate). Local state-root copies of `harnesses/` follow the same
 content-addressed rules as agents (seed-if-absent, repo sync for distribution).
-The user's repo is `github.com/nathjw/agent-sandbox-config` (profile `agent`, not
+An example private repo is `github.com/example-user/sandbox-config` (profile `agent`, not
 `default`), and its `harnesses/dsh/` is already committed and pushed.
 
 ### 4.5 Credentials in the seed — accepted (all litellm services are local)
@@ -354,7 +354,7 @@ proxy**, not the DeepSeek API — the POC proves the pattern (provider
 `apiKeyEnv`/`baseURL` in `cordis.patch.yml`; MCP bridge to the same proxy).
 
 The user's profile (`profiles/agent` in the config repo) **already** carries
-`"litellm": ["192.168.0.189:4000"]` in `networkAllow` — the same entry opencode and
+`"litellm": ["203.0.113.10:4000"]` in `networkAllow` — the same entry opencode and
 claude ride. The seed's `baseURL`/MCP `url` point at that IP:port, so dsh needs
 **zero** egress changes on any sandbox provisioned from this config repo. npm
 install egress is already covered (`node-python` group). A future HostService
@@ -453,7 +453,7 @@ asb harness dsh <id> --reseed     # re-apply the config seed over the guest copy
    worked on its layout; confirm asb's paths.
 5. Delete + `asb new` → confirm `/data/.config/harness/dsh` survived and `load`
    reinstalls/re-seeds cleanly (the recreate story, end to end).
-6. Litellm reachability: dsh → `192.168.0.189:4000` (the existing `litellm`
+6. Litellm reachability: dsh → `203.0.113.10:4000` (the existing `litellm`
    allowlist entry) for both `/v1` and `/mcp` — same entry opencode rides; and the
    seed `.env` lands at `$DSH_HOME/.env` with the key resolving per request.
 
@@ -491,7 +491,7 @@ asb harness dsh <id> --reseed     # re-apply the config seed over the guest copy
 ## 11. What we are explicitly NOT doing in v1
 
 - **No `api.deepseek.com` egress group** — dsh rides the user's LiteLLM proxy
-  (`192.168.0.189:4000`, already allowlisted); nothing new opens to the DeepSeek API.
+  (`203.0.113.10:4000`, already allowlisted); nothing new opens to the DeepSeek API.
 - No per-workspace dsh wiring anywhere (create pipeline untouched — no new step).
 - No template/cloud-init changes (no pinned-hash re-derivation).
 - No default `config/` seed shipped by firstrun — the user's seed rides the config

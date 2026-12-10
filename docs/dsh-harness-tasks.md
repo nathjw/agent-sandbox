@@ -151,7 +151,7 @@ Final HEAD at review time: `2b914f4` (2026-10-13).*
 ## Notes / decisions log
 
 - T1: seed ships manifest only — no default `config/` (the user's config repo
-  `nathjw/agent-sandbox-config` carries it).
+  `example-user/sandbox-config` carries it).
 - Concurrency: max 3 sub-agents; implementer→validator serialized per task.
 - Dev-VM learnings worth keeping: templates are PER-DISK-ROOT (a fresh root pays
   ~12 min cold — image download + template build); the default 16 GiB sandbox

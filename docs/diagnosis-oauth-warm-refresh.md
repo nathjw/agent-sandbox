@@ -1,6 +1,6 @@
 # Diagnosis: slow warm refresh after Claude OAuth support
 
-Point-in-time investigation (2026-11-25) of `asb run OctopusDeploy` spending
+Point-in-time investigation (2026-11-25) of `asb run example-project` spending
 minutes in the `refresh` step after `asb auth login claude` was enabled.
 
 Source log: `~/.asb/logs/20261125-232915-run.log`

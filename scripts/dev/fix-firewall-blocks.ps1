@@ -5,12 +5,16 @@
 # helpers) from VMs, while host-local self-connects work.
 # Run ELEVATED once:  sudo pwsh -File scripts/dev/fix-firewall-blocks.ps1
 $ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $targets = @(
-  'C:\code\agent-sandbox\bin\asb-e2e.exe',
-  'C:\code\agent-sandbox\bin\asb.exe',
-  'C:\users\nathanw\appdata\local\programs\python\python312\python.exe',
-  'C:\program files\windowsapps\microsoft.powershell_7.6.6.0_x64__8wekyb3d8bbwe\pwsh.exe'
+  (Join-Path $repoRoot 'bin\asb-e2e.exe'),
+  (Join-Path $repoRoot 'bin\asb.exe')
 )
+foreach ($name in @('python.exe', 'pwsh.exe')) {
+  $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($command) { $targets += $command.Source }
+}
 foreach ($app in $targets) {
   $rules = Get-NetFirewallApplicationFilter -Program $app -ErrorAction SilentlyContinue |
     Get-NetFirewallRule -ErrorAction SilentlyContinue |

@@ -36,15 +36,16 @@ created persistent destination. It does not reapply unchanged seed files merely
 because the VM's default-home link needs repair. Create the same profile after
 VM recreation to restore the link to the retained disk.
 
-DSH uses different profiles: Web uses `web`, Orchestrator Chat uses `acp`, and
-Orchestrator Terminal uses the one-shot `headless` runner. Put shared provider
-and default-model configuration in the home-level `cordis.patch.yml`; keep Web
-UI and its isolated agent preset in `profiles/web/cordis.patch.yml`. Automation
-mounts LiteLLM MCP tools at root; Web keeps its MCP client inside its preset.
-The common patch disables both telemetry plugins and the built-in web tool.
+DSH uses separate Web, ACP and headless profiles. Portable home-wide settings
+belong in `cordis.patch.yml`; Web-specific overrides belong in
+`profiles/web/cordis.patch.yml`. The public example leaves provider and model
+selection to DSH's setup UI and includes only telemetry opt-outs. It does not
+copy private gateways, MCP tools, Web presets or account details.
+
 `DSH_TELEMETRY_DISABLED` is a launching-environment setting, not a `.env` key.
-The service manifests supply it separately. Shared configuration does not copy
-Web's `danger-full-access` permission mode into other launchers.
+The example supplies it in the harness environment and headless launcher.
+Permission settings remain DSH defaults; selecting a different policy is an
+explicit customization in your own configuration.
 
 After updating ASB and the config repository, `asb config pull` updates the host
 seed. The next `asb harness dsh <id> --no-tunnel` or normal warm run applies the
@@ -60,10 +61,8 @@ idempotency, missing-link repair and refusal to migrate an active home. The
 migration executable is tested on Linux, matching both providers' Ubuntu guests;
 Windows hosts retain platform-independent planner tests.
 
-The configured Web, ACP and headless trees are composed with the actual installed
-DSH. Isolated ACP and headless requests use the local DeepSeek route with low
-effort and fixed replies, without tools. The host's Ubuntu 26.10 package list
-lacks the Noble `dnsutils` name: the unchanged package-availability guard fails
-there and passes as a compiled test on the actual Ubuntu 24.04 guest. Record this
-separately from the host suite, which otherwise passes; no pinned template or
-availability guard is weakened.
+For a fresh public setup, follow the [DSH walkthrough](harnesses.md). Check the
+composed profiles with the installed DSH version before adding custom patches,
+and validate a model request separately: composing config does not prove
+provider access or credentials. Shared-home support requires a DSH version
+with home-wide patches (validated previously with 0.2.2-rc.5).
