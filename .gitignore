@@ -1,16 +1,12 @@
-# nothing excluded — full history of analysis, review, specs, artifacts
+# Local builds
 bin/
-.e2e-state/
+asb.exe
 asb-e2e.exe
 
 # e2e harness state roots (any suffix — a pinned root inside the repo tree
 # poisons the create pipeline's repo-provisioning snapshot with harness disks)
-.e2e-state/
 .e2e-state*/
 .e2e-run/
-Codeagent-sandbox.e2e-run/
-/.vs
 
-# stale root binaries (build to bin/); local copies kept for firewall-ruled e2e paths
-asb.exe
-asb-e2e.exe
+# Editor state
+/.vs/

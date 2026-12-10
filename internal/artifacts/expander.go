@@ -78,7 +78,7 @@ func Expand(template string, resolve func(path string) ([]byte, error)) (string,
 	return out, nil
 }
 
-// ExpandFromFS resolves includes against an fs.FS rooted at artifacts/.
+// ExpandFromFS resolves includes against an fs.FS rooted at assets/.
 func ExpandFromFS(template string, root fs.FS) (string, error) {
 	return Expand(template, func(path string) ([]byte, error) {
 		return fs.ReadFile(root, path)

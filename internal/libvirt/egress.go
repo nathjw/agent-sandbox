@@ -1,7 +1,7 @@
 // Egress enforcement: the four rule sections rendered as libvirt nwfilter
 // XML, one filter per NIC ROLE, attached per NIC through `virsh
 // update-device`. The EFFECTIVE-POLICY source of truth is
-// spec/artifacts/scripts/hyperv/apply-firewall.ps1 - this file renders the
+// assets/scripts/hyperv/apply-firewall.ps1 - this file renders the
 // same policy section by section. Where the two vocabularies differ, the
 // ps1's EFFECTIVE behaviour is the contract:
 //

@@ -48,7 +48,7 @@ var (
 	artifactFS fs.FS
 )
 
-// SetFS wires the embedded artifact tree (rooted at artifacts/; logical
+// SetFS wires the embedded artifact tree (rooted at assets/; logical
 // names like "scripts/hyperv/create-vm.ps1"). Re-wiring is allowed (the CLI
 // is single-invocation); a nil FS makes Script fail loudly.
 func SetFS(root fs.FS) {

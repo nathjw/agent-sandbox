@@ -65,7 +65,7 @@ distro are left alone.
 just that one plus the shared gateway template. `asb new` builds the profile's distro
 on demand, so a Kali profile works without a separate build step.
 
-Distro differences live in `spec/artifacts/cloud-init/`: the
+Distro differences live in `assets/cloud-init/`: the
 `packages.sandbox.<distro>.<provider>.yaml`, `runcmd.sandbox.<distro>.<provider>.yaml`
 and `write-files.distro.<distro>.yaml` fragments. The toolchain is ONE shared
 `toolchain.yaml`; the few values that differ per distro (vendor apt suite, repo

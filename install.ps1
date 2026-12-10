@@ -19,7 +19,7 @@ $dstExe = Join-Path $binDir 'asb.exe'
 function Test-BinStale {
     if (-not (Test-Path -LiteralPath $srcExe)) { return $true }
     $built = (Get-Item -LiteralPath $srcExe).LastWriteTime
-    $roots = @('cmd', 'internal', 'spec', 'go.mod', 'go.sum') |
+    $roots = @('cmd', 'internal', 'assets', 'go.mod', 'go.sum') |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
     $newer = Get-ChildItem -Path $roots -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -gt $built } | Select-Object -First 1

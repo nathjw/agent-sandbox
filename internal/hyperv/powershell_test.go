@@ -2,12 +2,12 @@ package hyperv
 
 import (
 	"context"
+	"io/fs"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"asb"
 	"asb/internal/artifacts"
 	"asb/internal/virt"
 )
@@ -123,14 +123,14 @@ func TestServiceLoudWithoutArtifactFS(t *testing.T) {
 // host-ip.ps1 reads the Default Switch's host vNIC IP (read-only; guarded by
 // skip-if-no-HyperV via a Get-Command probe), reconciles nothing.
 func TestIntegrationRunnerEmbeddedGetDefaultSwitchHostIP(t *testing.T) {
-	if err := NewService(NewRunner()).Probe(context.Background()); err != nil {
-		t.Skipf("Hyper-V not available: %v", err)
-	}
-	// the unit-test binary has no loader wired — read the spec tree directly
-	// (same bytes the embed carries; the parity test pins them equal)
-	raw, err := os.ReadFile(filepath.Join("..", "..", "spec", "artifacts", "scripts", "hyperv", "get-default-switch-host-ip.ps1"))
+	// Load the real embedded script before the host probe so missing assets
+	// fail even when the live Hyper-V portion cannot run on this host.
+	raw, err := fs.ReadFile(asb.ArtifactFS(), "scripts/hyperv/get-default-switch-host-ip.ps1")
 	if err != nil {
 		t.Fatalf("embedded script: %v", err)
+	}
+	if err := NewService(NewRunner()).Probe(context.Background()); err != nil {
+		t.Skipf("Hyper-V not available: %v", err)
 	}
 	s := string(raw)
 	r := NewRunner()

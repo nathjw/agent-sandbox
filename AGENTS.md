@@ -14,7 +14,7 @@ provisioning is shared.
 2. **Comments and user-facing strings are present-tense, spec-free.** Git holds
    history; the code is the authoritative spec. Never edit string literals to
    "fix" a comment problem — tests pin them.
-3. **`spec/artifacts/**` is pinned.** Embedded scripts/templates with hash
+3. **`assets/**` is pinned.** Embedded scripts/templates with hash
    drift-guards (`TestExpandTemplatePinnedHyperVHashes` and friends). Do not
    edit without understanding the pin; never weaken a test to pass.
 4. **The two backends are peers.** New concepts go on `internal/virt.Provider`
@@ -34,8 +34,8 @@ provisioning is shared.
 | `internal/app` | Orchestration, provider selection, verbs' implementations. |
 | `internal/create` | The create pipeline (provider-neutral steps). |
 | `cmd/asb`, `cmd/asb-e2e` | The CLI; the tier-3 e2e harness. |
-| `spec/artifacts` | Embedded scripts, cloud-init templates + per-provider fragments. **Pinned.** |
-| `docs/plan-*.md`, `spec/ASB-SPEC-*.md` | Historical plans/specs — point-in-time snapshots, not maintained truth. |
+| `assets` | Embedded scripts, cloud-init templates + per-provider fragments. **Pinned.** |
+| `docs/archive/` | Historical plans/specs — point-in-time snapshots, not maintained truth. |
 
 ## Testing at a glance
 

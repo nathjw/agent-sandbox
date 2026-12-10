@@ -80,11 +80,11 @@ USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
 [ -n "$USER_HOME" ] || die "cannot resolve the home directory of user '$INVOKING_USER'"
 
 # bin/asb is the only install source. Rebuild when it is missing or older than
-# anything that ends up in the binary (sources + embedded spec/artifacts).
+# anything that ends up in the binary (sources + embedded assets).
 bin_is_stale() {
     [ -f "$BIN_SRC" ] || return 0
     local newer
-    newer="$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" "$SCRIPT_DIR/spec" \
+    newer="$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" "$SCRIPT_DIR/assets" \
                   "$SCRIPT_DIR/go.mod" "$SCRIPT_DIR/go.sum" \
                   -newer "$BIN_SRC" -print -quit 2>/dev/null || true)"
     [ -z "$newer" ] || return 0

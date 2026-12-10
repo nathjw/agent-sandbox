@@ -49,7 +49,7 @@ go test ./... -count=1     # hermetic: no Hyper-V, no libvirt, ~10-15 s
   (Windows `os.Rename` contention) — re-run that package in isolation.
 - Template pins: `TestExpandTemplatePinnedHyperVHashes` /
   `TestExpandTemplatePinnedLibvirtHashes`. If these break, you changed
-  `spec/artifacts/**` or the render pipeline. `spec/artifacts/**` is pinned —
+  `assets/**` or the render pipeline. `assets/**` is pinned —
   read AGENTS.md rule 3 before touching it.
 
 ## 3. Contract tests (real hypervisor, env-gated)
@@ -259,8 +259,18 @@ Linux test bench. `scripts/devvm/vm.ps1` manages it:
 .\scripts\devvm\vm.ps1 health    # kvm-ok, virsh uri, nwfilter-list, pools
 ```
 
-After ANY code change on Windows: `vm.ps1 sync` → rebuild in-VM → run there.
-Contract/e2e runs on the VM follow the Ubuntu sections above.
+The helper defaults to VM `devkvm-host`, SSH user `asb`, key
+`.e2e-run/devvm/id_ed25519` under the checkout, and this checkout as the sync
+source. Override `-VmName`, `-User`, `-Key` or `-RepoRoot` for your setup:
+
+```powershell
+./scripts/devvm/vm.ps1 -VmName linux-dev -User developer -Key "$HOME/.ssh/asb-dev" ip
+```
+
+The `ip` command does not require an SSH key. Other commands require the private
+key matching the public key installed in the guest. The helper connects to an
+existing VM; it does not provision one. After code changes on Windows, sync and
+rebuild before testing in the VM. Contract/e2e runs follow the Ubuntu sections above.
 
 **Creating a new dev VM from scratch** (the recipe that works):
 
@@ -276,6 +286,10 @@ Contract/e2e runs on the VM follow the Ubuntu sections above.
    packages per `install.sh`, `usermod -aG libvirt,kvm`.
 4. Boot, then **`sudo kvm-ok` MUST pass before investing more setup** — if
    nested virt is unavailable, stop and use a real Ubuntu host instead.
+
+Keep the generated seed files and private key outside Git. The default
+`.e2e-run/devvm/` scratch directory is ignored; alternatively use your own SSH key
+path with `-Key`. No local VM-creation script is required by this helper.
 
 **Gotchas learned the hard way:**
 
