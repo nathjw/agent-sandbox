@@ -71,88 +71,88 @@ DSH harness. Run these commands on your **host**, not inside a VM:
 ```sh
 asb config set nathjw/agent-sandbox-config-example
 asb auth login claude
+asb auth status
 ```
 
-The second command opens a host browser to authorize Claude Code. You need a
-Claude account with Claude Code access. This walkthrough uses that one login;
-it needs no GitHub token. For an existing host Claude login, API credentials,
-or another agent, see [authentication](docs/authentication.md) and
-[agent setup](docs/agents.md).
+The login command opens a host browser to authorize Claude Code. Complete the
+sign-in, then check the saved login with `asb auth status`. You need a Claude
+account with Claude Code access. If you already use Claude Code on the host,
+you can use `asb auth login claude --import-local` instead of the login command
+above to reuse that session; keep the host Claude CLI installed for renewal.
+
+The gateway supplies this authentication to Claude inside the sandbox. You do
+not need to copy credentials into the VM or sign in again there. This workflow
+uses your local checkout, so it needs no GitHub token. See
+[authentication](docs/authentication.md) for API credentials and
+[agent setup](docs/agents.md) for other agents.
 
 The CLI also seeds a built-in `default` profile on first use. Here we explicitly
 use the example's `development` profile so the configuration is visible and
 easy to copy. Config repos follow their `main` branch and are checked on each
 command; [fork the example](docs/configuration.md) when you want your own policy.
 
-## 3. Give an agent a real task
+## 3. Start Claude in your project
 
-The included [expense-report demo](examples/expense-report) is a small Python
-CLI that totals a CSV file. It uses only Python's standard library, available
-in the sandbox. Copy it out of this checkout to make an independent project.
+Open a terminal on your host in the **existing Git repository you want Claude
+to work on**. Use your project's checkout, not the `agent-sandbox` installation
+directory. The repo needs at least one commit and a
+[configured Git identity](docs/installation.md#git-identity).
 
-From the `agent-sandbox` directory on Linux:
-
-```bash
-cp -r examples/expense-report ../sandbox-demo
-cd ../sandbox-demo
-```
-
-Or from the same directory in PowerShell:
-
-```powershell
-Copy-Item -Recurse examples/expense-report ../sandbox-demo
-Set-Location ../sandbox-demo
-```
-
-In either shell, initialize the demo and create its sandbox:
+Create the project's sandbox once, check that it is ready, then launch Claude:
 
 ```sh
-git init -b main
-git add .
-git commit -m "Start expense report demo"
 asb new --profile development --agent claude --cpus 2 --memory 4G
-asb exec -- python3 -m unittest -v
+asb status
 asb run
 ```
 
-If Git asks for your name/email, [configure your identity](docs/installation.md#git-identity)
-and retry the commit first. `asb new` names the sandbox `sandbox-demo` from the
-directory, builds the required templates, and copies the Git project into
-`/data/workspace/default`. You do not need a separate build or initial sync.
+`asb new` uses your repository directory's name as the sandbox ID, builds the
+required templates, and copies the project into `/data/workspace/default`.
+You do not need a separate build or initial sync. `asb status` shows the two
+VMs and the gateway readiness checks.
 
-When Claude opens, give it this task:
+`asb run` opens Claude in that sandbox with your project and the host-managed
+login. To check the connection, ask it to summarize the repository and explain
+how to run its tests. A successful response confirms it can reach the model
+provider with your authentication. You can then give it work on your project.
 
-> Add an optional `--category` argument to `expenses.py` so I can report only
-> one category. Preserve the current behaviour when omitted. Add tests for a
-> matching category, an unknown category, and the unfiltered total. Run the
-> tests and show me the result. Leave the changes uncommitted for my review.
+On later visits, **run `asb run` from the same repository directory**. It starts
+the VM pair if needed and reconnects to an existing agent session; you do not
+repeat `asb new` or the login setup. The terminal has agent and shell tabs:
+`Ctrl-b n` switches tabs, and `Ctrl-b d` detaches while leaving the session running.
 
-The terminal has agent and shell tabs. Use `Ctrl-b n` to switch and `Ctrl-b d`
-to detach; `asb run` reconnects. Exit Claude when the task is finished.
+## 4. Sync your work and review it
 
-## 4. Check the result and bring it home
-
-Back on the host, still in `sandbox-demo`:
+When the agent finishes, exit it or detach to return to your host terminal.
+From the same project repository, bring its changes back and inspect them:
 
 ```sh
-asb exec -- python3 -m unittest -v
-asb exec -- python3 expenses.py sample.csv --category travel
 asb sync pull
 git status --short
 git diff
 ```
 
-The filtered example should print `travel: 27.50` and `total: 27.50`.
-Review the changes, then commit them yourself. Keep the host checkout unchanged
-while the agent works: sync refuses a dirty or diverged destination. See
-[workspace sync](docs/workspaces.md) for conflicts, committed changes and
-sending later host edits back with `asb sync push`.
+Uncommitted agent edits appear in `git diff`. If the agent made commits, use
+`git log` and `git show` to review them. Review the result before publishing it.
+Keep the host checkout unchanged while the agent works: sync refuses a dirty
+or diverged destination. See [workspace sync](docs/workspaces.md) for conflicts
+and how committed and uncommitted changes are transferred.
+
+If you later edit the project on your host, send those changes into the sandbox
+before resuming the agent:
+
+```sh
+asb sync push
+asb run
+```
+
+When you are finished, stop the VM pair:
 
 ```sh
 asb stop
 ```
 
-`asb run` starts the pair again. When you want to remove the VMs, use
+The next `asb run` starts it again. When you want to remove the VMs, use
 `asb delete`: the workspace disk and configuration remain for reuse. Explicit
 disk deletion is separate; see [lifecycle and storage](docs/workspaces.md).
 

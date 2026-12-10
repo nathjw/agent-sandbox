@@ -41,10 +41,15 @@ to that directory with `globalAgents.dsh` and `globalConfigHarness`. Web and
 headless launches share provider settings and sessions. It survives VM
 recreation while the workspace disk is retained.
 
-The only seed is a small `cordis.patch.yml` disabling the two telemetry plugins.
-`DSH_TELEMETRY_DISABLED=1` is also supplied by the launchers. DSH supplies its
-own Web profile, provider UI and permission defaults; the example contains no
-private services or blanket permission override.
+The shared `cordis.patch.yml` disables the two telemetry plugins, built-in web
+tools and plugin-management tools. `DSH_TELEMETRY_DISABLED=1` is also supplied
+by the launchers. The Web seed retains a trimmed standard coding preset with
+planning/compaction defaults and those restrictions in its isolated plugin
+list. It includes no private services or MCP substitute.
+
+The Web service uses `danger-full-access` for coding inside the VM, matching
+the source configuration. ASB's hypervisor and gateway enforce the isolation
+and network policy. Headless/ACP retain their own launch permission policy.
 
 Keep credentials, sessions and generated profiles out of the config repo.
 Only portable settings belong under `harnesses/dsh/config/`. Shared seed files

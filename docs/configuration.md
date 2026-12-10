@@ -60,14 +60,15 @@ A minimal Ubuntu manifest is:
 ```json
 {
   "distro": "ubuntu",
-  "injectGitCredentials": false
+  "injectGitCredentials": true
 }
 ```
 
 `distro` is required. It selects the guest at creation; editing it does not
-convert an existing VM. `injectGitCredentials: false` prevents both global and
-sandbox-scoped GitHub tokens from being injected for that profile. Enable it
-explicitly when you want authenticated GitHub access.
+convert an existing VM. `injectGitCredentials: true` enables injection of
+configured host-stored GitHub tokens, including sandbox-scoped overrides.
+The example enables this so authenticated GitHub operations remain usable;
+no token is included. See [authentication](authentication.md).
 
 `ports.json` is the complete policy, not an overlay on a hidden default list:
 
@@ -94,13 +95,19 @@ installs and checks the agent; later runs reuse it. Configuration changes
 refresh seeded files, while runtime files remain on the workspace disk.
 
 `globalAgents` is optional. It maps a CLI name to an agent definition for tools
-launched outside the normal workspace launcher. The example maps only DSH:
+launched outside the normal workspace launcher. The example maps all four
+CLIs so direct launches also receive their configured defaults:
 
 ```json
 {
   "distro": "ubuntu",
-  "injectGitCredentials": false,
-  "globalAgents": { "dsh": "dsh" }
+  "injectGitCredentials": true,
+  "globalAgents": {
+    "claude": "claude",
+    "codex": "codex",
+    "opencode": "opencode",
+    "dsh": "dsh"
+  }
 }
 ```
 

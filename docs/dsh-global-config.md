@@ -39,13 +39,16 @@ VM recreation to restore the link to the retained disk.
 DSH uses separate Web, ACP and headless profiles. Portable home-wide settings
 belong in `cordis.patch.yml`; Web-specific overrides belong in
 `profiles/web/cordis.patch.yml`. The public example leaves provider and model
-selection to DSH's setup UI and includes only telemetry opt-outs. It does not
-copy private gateways, MCP tools, Web presets or account details.
+selection to DSH's setup UI and retains telemetry, built-in web-tool and
+plugin-tool restrictions. Its trimmed Web preset carries the portable planning
+and compaction defaults, without a private gateway, MCP substitute or account
+details.
 
 `DSH_TELEMETRY_DISABLED` is a launching-environment setting, not a `.env` key.
 The example supplies it in the harness environment and headless launcher.
-Permission settings remain DSH defaults; selecting a different policy is an
-explicit customization in your own configuration.
+The Web service retains `danger-full-access` for coding within the VM.
+Headless and ACP keep their own launch permission defaults. ASB still enforces
+the network boundary independently of those harness permission modes.
 
 After updating ASB and the config repository, `asb config pull` updates the host
 seed. The next `asb harness dsh <id> --no-tunnel` or normal warm run applies the

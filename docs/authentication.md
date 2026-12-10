@@ -55,8 +55,9 @@ single user or organization", and the fine-grained limitations include
 "access multiple organizations at once". One token therefore cannot cover both
 `github.com/example-user/*` and `github.com/example-org/*`.
 
-The example profile disables GitHub injection. To use these bindings, set
-`injectGitCredentials: true` in your own profile and refresh the sandbox.
+The example profile enables GitHub injection with `injectGitCredentials: true`.
+Add a host-stored token using the commands below; the next run refreshes the
+gateway bindings. The example does not include a token.
 
 asb supports one token per top-level owner plus a default:
 

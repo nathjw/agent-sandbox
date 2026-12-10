@@ -29,8 +29,10 @@ asb run sandbox-demo --agent claude
 ```
 
 To reuse an existing host login, use `asb auth login claude --import-local`.
-The example disables Claude.ai connectors; enable the connectors you need in
-your own settings and allow their endpoints. See [Claude OAuth](claude-oauth.md).
+The example retains feature switches and auxiliary-tool deny rules while
+allowing normal in-VM coding with `bypassPermissions`. It disables
+nonessential traffic, bundled skills, remote control, workflows, artifacts and
+Claude.ai connectors. Enable connectors deliberately and allow their endpoints. See [Claude OAuth](claude-oauth.md).
 
 ## Codex
 
@@ -55,8 +57,9 @@ them, add an exact endpoint/path grant as described in [WebSockets](networking.m
 
 The definition installs `@opencode/cli`. It keeps configuration, data, state
 and cache under the workspace's persistent agent home and assigns a service
-port per workspace. Its shipped settings are empty, so it carries no personal
-provider, model, theme or plugin preferences.
+port per workspace. The example retains LSP, broad in-VM permissions and
+portable CLI theme defaults. It includes no private provider, pinned model
+catalogue or MCP connection.
 
 Choose a provider using [OpenCode's setup guide](https://opencode.ai/docs/).
 Add that provider's API and authentication destinations to your profile; the
@@ -80,7 +83,9 @@ asb run sandbox-demo --agent dsh -- "Inspect the project and run its tests"
 
 Set up the model provider through the browser interface first. DSH headless
 runs a task and exits; it is not an interactive terminal chat. The example
-uses DSH's default permission behaviour and disables telemetry. It includes no
-private model gateway, MCP server or account-specific model catalogue.
+retains a trimmed Web coding preset and disables telemetry, built-in web tools
+and plugin-management tools. DSH Web uses `danger-full-access` inside the VM;
+headless/ACP retain their launch permission defaults. There is no private
+model gateway, MCP server or account-specific model catalogue.
 
 [Documentation index](README.md) · [Getting started](../README.md)

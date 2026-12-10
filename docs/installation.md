@@ -78,7 +78,7 @@ applies. Verify with `asb version`.
 
 ## Git identity
 
-The demo needs an initial Git commit. ASB also derives the guest's Git identity
+Your project needs an initial Git commit. ASB derives the guest's Git identity
 from the host repository or global Git settings. If none are configured, set
 these **inside your project**, replacing both values with your identity:
 

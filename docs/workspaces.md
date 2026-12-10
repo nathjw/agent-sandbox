@@ -24,8 +24,8 @@ host work before pulling and inspect both sides before resolving a conflict.
 Do not use `--force` as the normal workflow: it stashes a destination where
 possible and overrides guards. `--full` is for deliberate complete transfers.
 
-For the README task, the agent leaves edits uncommitted, so `git diff` shows
-what came back. If the agent committed instead, use `git log`/`git show` or
+For uncommitted agent edits, `git diff` shows what came back. If the agent
+committed instead, use `git log`/`git show` or
 compare against your starting commit; an empty working-tree diff does not
 mean no work was transferred. Review before publishing any changes.
 
