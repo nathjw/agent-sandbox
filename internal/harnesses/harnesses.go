@@ -9,6 +9,8 @@ package harnesses
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,22 +24,27 @@ import (
 
 // Manifest is harness.json: idempotent install, the long-lived serve
 // command and its health check (both may carry {port}), the guest loopback
-// port the service listens on, the home knobs (the harness's persistent
-// state dir, the optional env var name that points at it, the startup-log
-// file name under it), the regexes that capture the launch URL and an
-// optional connection credential from that log, plus optional extra env,
-// working directory, post-start hook, and unit kill mode.
+// port, the persistent home, the launch URL or capture pattern, and optional
+// service settings.
 type Manifest struct {
-	Bundle     *BundleSpec `json:"bundle,omitempty"`
-	Name       string      `json:"name"`
-	Install    string      `json:"install"`
-	Serve      string      `json:"serve"`
-	Health     string      `json:"health"`
-	Port       int         `json:"port"`
-	Home       string      `json:"home"`
-	HomeEnv    string      `json:"homeEnv,omitempty"`
-	LogFile    string      `json:"logFile,omitempty"`
-	URLPattern string      `json:"urlPattern"`
+	Bundle                *BundleSpec `json:"bundle,omitempty"`
+	Name                  string      `json:"name"`
+	Install               string      `json:"install"`
+	Serve                 string      `json:"serve"`
+	Health                string      `json:"health"`
+	Port                  int         `json:"port"`
+	Home                  string      `json:"home"`
+	HomeEnv               string      `json:"homeEnv,omitempty"`
+	LogFile               string      `json:"logFile,omitempty"`
+	URLPattern            string      `json:"urlPattern"`
+	// URL supplies a fixed loopback browser address when startup logs do not print one.
+	URL                   string      `json:"url,omitempty"`
+	// A oneshot service may leave containers running after its start command exits.
+	ServiceType           string      `json:"serviceType,omitempty"`
+	// SkipFirstBoot keeps seeded config in place without a preliminary service restart.
+	SkipFirstBoot         bool        `json:"skipFirstBoot,omitempty"`
+	InstallTimeoutSeconds int         `json:"installTimeoutSeconds,omitempty"`
+	StartupTimeoutSeconds int         `json:"startupTimeoutSeconds,omitempty"`
 	// CredentialPattern captures a connection credential (pairing code,
 	// password) from the same startup log the URLPattern reads. The LAST
 	// match wins, like the URL; the value is stdout-only (never logged).
@@ -103,7 +110,7 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 }
 
 // Validate enforces the harness.json contract: required serve/health, a
-// guest loopback port in 1..65535, and the launch-URL capture pattern.
+// guest loopback port in 1..65535, and one launch URL source.
 // Install is not enforced — a harness may be pre-baked in the image. The
 // home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
@@ -130,8 +137,26 @@ func (m *Manifest) Validate() error {
 	if m.Port < 1 || m.Port > 65535 {
 		return fmt.Errorf("harness.json: port must be in 1..65535")
 	}
-	if m.URLPattern == "" {
-		return fmt.Errorf("harness.json: urlPattern is required (the launch-URL capture needs it) — refresh the manifest (asb config pull) or add urlPattern to harness.json")
+	if m.URLPattern == "" && m.URL == "" {
+		return fmt.Errorf("harness.json: urlPattern or url is required")
+	}
+	if m.URLPattern != "" && m.URL != "" {
+		return fmt.Errorf("harness.json: set either urlPattern or url")
+	}
+	if m.URL != "" {
+		u, err := url.Parse(m.URL)
+		if err != nil || u.Scheme != "http" || u.Host != net.JoinHostPort("127.0.0.1", strconv.Itoa(m.Port)) || u.User != nil {
+			return fmt.Errorf("harness.json: url must use http://127.0.0.1:<port>")
+		}
+	}
+	if m.ServiceType != "" && m.ServiceType != "oneshot" {
+		return fmt.Errorf("harness.json: serviceType must be oneshot or empty")
+	}
+	if m.InstallTimeoutSeconds < 0 || m.InstallTimeoutSeconds > 3600 {
+		return fmt.Errorf("harness.json: installTimeoutSeconds must be between 0 and 3600")
+	}
+	if m.StartupTimeoutSeconds < 0 || m.StartupTimeoutSeconds > 1800 {
+		return fmt.Errorf("harness.json: startupTimeoutSeconds must be between 0 and 1800")
 	}
 	if m.LogFile != "" && m.Home == "" {
 		return fmt.Errorf("harness.json: logFile requires home")
@@ -158,6 +183,20 @@ func (m *Manifest) RenderServe(port int) string {
 // RenderHealth substitutes {port} in the health check.
 func (m *Manifest) RenderHealth(port int) string {
 	return strings.ReplaceAll(m.Health, "{port}", strconv.Itoa(port))
+}
+
+func (m *Manifest) InstallTimeout() time.Duration {
+	if m.InstallTimeoutSeconds == 0 {
+		return 10 * time.Minute
+	}
+	return time.Duration(m.InstallTimeoutSeconds) * time.Second
+}
+
+func (m *Manifest) StartupTimeout() time.Duration {
+	if m.StartupTimeoutSeconds == 0 {
+		return time.Minute
+	}
+	return time.Duration(m.StartupTimeoutSeconds) * time.Second
 }
 
 // LogPath is the startup-log path in the guest: Home joined with LogFile
@@ -189,6 +228,12 @@ func (m *Manifest) RenderUnit(unitName string) string {
 	b.WriteString("After=network.target\n")
 	b.WriteString("\n[Service]\n")
 	b.WriteString("User=agent\n")
+	if m.ServiceType == "oneshot" {
+		b.WriteString("Type=oneshot\nRemainAfterExit=yes\n")
+	}
+	if m.StartupTimeoutSeconds > 0 {
+		fmt.Fprintf(&b, "TimeoutStartSec=%d\n", m.StartupTimeoutSeconds)
+	}
 	env := make(map[string]string, len(m.Env)+1)
 	for k, v := range m.Env {
 		env[k] = v

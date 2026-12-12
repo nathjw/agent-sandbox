@@ -212,9 +212,12 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 	// The launch-URL capture pattern is manifest data — compile it once for
 	// the first-boot poll, the post-start capture, and the inactive diag.
-	urlRe, err := regexp.Compile(manifest.URLPattern)
-	if err != nil {
-		return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
+	var urlRe *regexp.Regexp
+	if manifest.URLPattern != "" {
+		urlRe, err = regexp.Compile(manifest.URLPattern)
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
+		}
 	}
 	var credRe *regexp.Regexp
 	if manifest.CredentialPattern != "" {
@@ -324,10 +327,10 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// may generate/normalize config under its home on first run), then
 	// stop + re-push the pristine seed. URL detection during the dance is
 	// best-effort — the authoritative capture happens after the real start.
-	if freshSeeded && home != "" {
+	if freshSeeded && home != "" && !manifest.SkipFirstBoot {
 		r.stepTimed("harness", "first-boot dance (boot → stop → re-seed)")
 		if err := r.SubStep("harness", "first-boot", "first-boot dance (boot → stop → re-seed)", func() error {
-			return r.harnessFirstBoot(ctx, sb, home, manifest.LogPath(), unitName, cfgDir, seedFiles, urlRe)
+			return r.harnessFirstBoot(ctx, sb, home, manifest.LogPath(), unitName, cfgDir, seedFiles, urlRe, manifest.StartupTimeout())
 		}); err != nil {
 			return LoadResult{}, err
 		}
@@ -339,7 +342,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if lp := manifest.LogPath(); lp != "" {
 		startBody = "rm -f " + guest.POSIXSingleQuote(lp) + "\n" + startBody
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), 60*time.Second); err != nil || exit != 0 {
+	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), manifest.StartupTimeout()); err != nil || exit != 0 {
 		return LoadResult{}, fmt.Errorf("harness start failed (exit %d): %v %s", exit, err, stderr)
 	}
 
@@ -349,7 +352,8 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// prefix — loopback (no_proxy covers 127.0.0.1 regardless).
 	healthy := false
 	var lastHealthErr string
-	for i := 0; i < 30; i++ {
+	deadline := time.Now().Add(manifest.StartupTimeout())
+	for time.Now().Before(deadline) {
 		if exit, out, _, err := sb.execAgent(ctx, "systemctl is-active "+unitName, 15*time.Second); err == nil && (exit != 0 || strings.TrimSpace(out) != "active") {
 			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, manifest.LogPath(), unitName, urlRe, credRe)
 		}
@@ -370,7 +374,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		}
 	}
 	if !healthy {
-		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within 60s (last: %s)", harnessName, lastHealthErr)
+		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within %s (last: %s)", harnessName, manifest.StartupTimeout(), lastHealthErr)
 	}
 	if bundle != nil {
 		if err := r.verifyRunningHarnessBundle(ctx, sb, manifest, unitName, bundle); err != nil {
@@ -401,7 +405,9 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// tokenized URL and, when declared, the connection credential).
 	urlSrc := "journalctl"
 	var captured string
-	if lp := manifest.LogPath(); lp != "" {
+	if manifest.URLPattern == "" && credRe == nil {
+		captured = ""
+	} else if lp := manifest.LogPath(); lp != "" {
 		urlSrc = lp
 		_, uOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
 			"cat "+guest.POSIXSingleQuote(lp)+" 2>/dev/null"), 30*time.Second)
@@ -417,7 +423,10 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		}
 		captured = jOut
 	}
-	raw := extractHarnessURL(captured, urlRe)
+	raw := manifest.URL
+	if urlRe != nil {
+		raw = extractHarnessURL(captured, urlRe)
+	}
 	if raw == "" {
 		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no urlPattern match in %s", harnessName, urlSrc)
 	}
@@ -460,7 +469,7 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 	// only the subshell, so the sentinel never reaches the caller's status
 	// (harmless while this is the only line, but the wrong shape to spread).
 	installScript := "{ " + pfx + " " + manifest.Install + "; } || exit 41"
-	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), 10*time.Minute)
+	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), manifest.InstallTimeout())
 	if err != nil {
 		return fmt.Errorf("harness install: %w", err)
 	}
@@ -561,15 +570,15 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, c
 // awaited best-effort), stops it, and re-pushes the pristine seed. The
 // poll reads the manifest's log file when the harness declares one,
 // journald otherwise — mirroring the post-start capture.
-func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, logPath, unitName, cfgDir string, files []string, urlRe *regexp.Regexp) error {
+func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, logPath, unitName, cfgDir string, files []string, urlRe *regexp.Regexp, startupTimeout time.Duration) error {
 	bootBody := "systemctl restart " + unitName
 	if logPath != "" {
 		bootBody = "rm -f " + guest.POSIXSingleQuote(logPath) + "\n" + bootBody
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-boot", bootBody), 60*time.Second); err != nil || exit != 0 {
+	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-boot", bootBody), startupTimeout); err != nil || exit != 0 {
 		return fmt.Errorf("harness first-boot restart failed (exit %d): %v %s", exit, err, stderr)
 	}
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(startupTimeout)
 	for {
 		var out string
 		if logPath != "" {
@@ -585,7 +594,7 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, 
 				out = jOut
 			}
 		}
-		if extractHarnessURL(out, urlRe) != "" {
+		if urlRe == nil || extractHarnessURL(out, urlRe) != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -619,7 +628,9 @@ func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, log
 	if err != nil {
 		return fmt.Errorf("harness unit %s is inactive (diagnostics unavailable: %v)", unitName, err)
 	}
-	diag = redactURLs(diag, urlRe)
+	if urlRe != nil {
+		diag = redactURLs(diag, urlRe)
+	}
 	if credRe != nil {
 		diag = redactURLs(diag, credRe)
 	}

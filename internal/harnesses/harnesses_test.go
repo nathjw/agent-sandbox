@@ -103,7 +103,12 @@ func TestValidateFailures(t *testing.T) {
 		{"port-zero", `{"name":"x","serve":"s","health":"h","port":0}`, "port must be in 1..65535"},
 		{"port-negative", `{"name":"x","serve":"s","health":"h","port":-1}`, "port must be in 1..65535"},
 		{"port-too-big", `{"name":"x","serve":"s","health":"h","port":70000}`, "port must be in 1..65535"},
-		{"no-urlPattern", `{"name":"x","serve":"s","health":"h","port":3080}`, "urlPattern is required"},
+		{"no-urlPattern", `{"name":"x","serve":"s","health":"h","port":3080}`, "urlPattern or url is required"},
+		{"url-conflict", `{"serve":"s","health":"h","port":3080,"urlPattern":"u","url":"http://127.0.0.1:3080/"}`, "set either"},
+		{"remote-url", `{"serve":"s","health":"h","port":3080,"url":"http://example.com:3080/"}`, "url must use"},
+		{"bad-service-type", `{"serve":"s","health":"h","port":3080,"url":"http://127.0.0.1:3080/","serviceType":"simple"}`, "serviceType must"},
+		{"bad-install-timeout", `{"serve":"s","health":"h","port":3080,"url":"http://127.0.0.1:3080/","installTimeoutSeconds":3601}`, "installTimeoutSeconds"},
+		{"bad-startup-timeout", `{"serve":"s","health":"h","port":3080,"url":"http://127.0.0.1:3080/","startupTimeoutSeconds":1801}`, "startupTimeoutSeconds"},
 		{"logFile-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","logFile":"l.log"}`, "logFile requires home"},
 		{"homeEnv-without-home", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","homeEnv":"H"}`, "homeEnv requires home"},
 		{"bad-killMode", `{"name":"x","serve":"s","health":"h","port":3080,"urlPattern":"u","killMode":"bogus"}`, "killMode must be"},
@@ -131,6 +136,23 @@ func TestValidateFailures(t *testing.T) {
 		if err := m.Validate(); err != nil {
 			t.Errorf("killMode %q must pass validation: %v", km, err)
 		}
+	}
+}
+
+func TestRenderOneshotHarness(t *testing.T) {
+	m := &Manifest{Serve: "docker compose up -d", Health: "curl -fsS http://127.0.0.1:{port}/api/ready", Port: 8787,
+		URL: "http://127.0.0.1:8787/", ServiceType: "oneshot", StartupTimeoutSeconds: 300, InstallTimeoutSeconds: 1200}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	unit := m.RenderUnit("asb-harness-artex.service")
+	for _, want := range []string{"Type=oneshot", "RemainAfterExit=yes", "TimeoutStartSec=300", "ExecStart=/bin/bash -lc 'docker compose up -d'"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit missing %q:\n%s", want, unit)
+		}
+	}
+	if m.InstallTimeout() != 20*time.Minute || m.StartupTimeout() != 5*time.Minute {
+		t.Errorf("timeouts = %s, %s", m.InstallTimeout(), m.StartupTimeout())
 	}
 }
 

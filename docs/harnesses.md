@@ -76,12 +76,24 @@ tokenized URLs, so redact it before sharing.
 
 ## Define another harness
 
-A `harness.json` provides `serve`, `health`, `port`, `urlPattern`, and optional
-`install`, `home`, `homeEnv`, `logFile`, `env` and `workdir`. `{port}` is
-substituted in the serve and health commands. Configure the service to bind
-to guest loopback; expose it through the SSH tunnel rather than a public
-listener. No workspace-specific substitution occurs: select a project inside
-the service UI.
+A `harness.json` provides `serve`, `health`, `port`, either `urlPattern` or
+`url`, and optional `install`, `home`, `homeEnv`, `logFile`, `env` and `workdir`.
+`{port}` is substituted in the serve and health commands. A fixed `url` must
+use `http://127.0.0.1:<port>`. Configure the service to bind to guest loopback;
+ASB opens an SSH tunnel and rewrites the URL if the preferred host port is in
+use. No workspace-specific substitution occurs: select a project inside the
+service UI.
+
+For a launcher such as `docker compose up -d` that exits after starting the
+service, set `serviceType` to `oneshot`. ASB keeps the systemd unit active after
+the command exits and checks the `health` command before opening the tunnel.
+Set `skipFirstBoot` when config files under `home` should be seeded once without
+the first-boot start, stop and re-seed sequence. Use
+`installTimeoutSeconds` and `startupTimeoutSeconds` for large first-time pulls
+or slower startup. Defaults are 600 and 60 seconds; maximums are 3600 and 1800
+seconds. The install command runs before config seeding, so it should fetch
+images or prerequisites without relying on files under `config/`. Put persistent
+service data, including any database files and encryption keys, under `/data`.
 
 For host-supplied service artifacts, see [harness bundles](harness-bundles.md).
 
