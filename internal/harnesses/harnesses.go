@@ -43,6 +43,7 @@ type Manifest struct {
 	ServiceType           string      `json:"serviceType,omitempty"`
 	// SkipFirstBoot keeps seeded config in place without a preliminary service restart.
 	SkipFirstBoot         bool        `json:"skipFirstBoot,omitempty"`
+	SeedBeforeInstall     bool        `json:"seedBeforeInstall,omitempty"`
 	InstallTimeoutSeconds int         `json:"installTimeoutSeconds,omitempty"`
 	StartupTimeoutSeconds int         `json:"startupTimeoutSeconds,omitempty"`
 	// CredentialPattern captures a connection credential (pairing code,

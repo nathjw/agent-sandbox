@@ -91,8 +91,8 @@ Set `skipFirstBoot` when config files under `home` should be seeded once without
 the first-boot start, stop and re-seed sequence. Use
 `installTimeoutSeconds` and `startupTimeoutSeconds` for large first-time pulls
 or slower startup. Defaults are 600 and 60 seconds; maximums are 3600 and 1800
-seconds. The install command runs before config seeding, so it should fetch
-images or prerequisites without relying on files under `config/`. Put persistent
+seconds. The install command runs before config seeding by default. Set
+`seedBeforeInstall` when installation uses scripts from `config/`. Put persistent
 service data, including any database files and encryption keys, under `/data`.
 
 For host-supplied service artifacts, see [harness bundles](harness-bundles.md).

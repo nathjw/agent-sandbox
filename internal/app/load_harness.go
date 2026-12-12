@@ -254,17 +254,22 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	// succeeded on (delete→new recreates keep the state record but mint a
 	// new VM name → mismatch → fresh install). Health is NOT checked here —
 	// see harnessInstall.
-	if bundle != nil || (st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall) {
-		Logf("harness=%s install SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
-		r.cons().info("harness %s already installed (stamped) — skipping install", harnessName)
-	} else {
+	install := func() error {
+		if bundle != nil || (st.Harnesses[harnessName] == st.VMS.Sandbox.Name && !opts.ForceInstall) {
+			Logf("harness=%s install SKIPPED (stamped vm=%s matches; --force-harness-install re-verifies)", harnessName, st.Harnesses[harnessName])
+			r.cons().info("harness %s already installed (stamped) — skipping install", harnessName)
+			return nil
+		}
 		if opts.ForceInstall {
 			Logf("harness=%s install FORCED (--force-harness-install)", harnessName)
 		}
 		r.stepTimed("harness", "installing "+harnessName)
-		if err := r.SubStep("harness", "install", "harness install", func() error {
+		return r.SubStep("harness", "install", "harness install", func() error {
 			return r.harnessInstall(ctx, sb, st, manifest)
-		}); err != nil {
+		})
+	}
+	if !manifest.SeedBeforeInstall {
+		if err := install(); err != nil {
 			return LoadResult{}, err
 		}
 	}
@@ -301,6 +306,11 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 				return LoadResult{}, err
 			}
 			freshSeeded = true
+		}
+	}
+	if manifest.SeedBeforeInstall {
+		if err := install(); err != nil {
+			return LoadResult{}, err
 		}
 	}
 
