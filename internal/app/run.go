@@ -773,6 +773,7 @@ func (r *RunFlow) provisionAgentForRun(ctx context.Context, st *state.State, ws 
 	// A HEALTH failure (42) is NOT retried: that is a real, deterministic
 	// problem (binary missing/unusable), and retrying only hides it.
 	inner := agentInstallHealthScript(guest.ProxyAwarePrefix(st.VMS.Gateway.IP), manifest.Install, manifest.Health)
+	inner = recordFreshInstall(inner, manifest.Software)
 	var res int
 	var hErrOut string
 	const installAttempts = 2

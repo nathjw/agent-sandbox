@@ -228,7 +228,7 @@ func (r *RunFlow) DaemonSchedule(ctx context.Context, id, action, binding string
 	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Minute)
 	defer cancel()
-	return r.serviceDaemon(ctx, st, m, j, false)
+	return r.serviceDaemon(ctx, st, m, j, false, nil)
 }
 
 // Automatic cleanup preserves an explicit user disable across recreation.

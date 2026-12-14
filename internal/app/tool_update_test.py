@@ -1,0 +1,210 @@
+"""Exercise the embedded guest transaction with local npm and binary fixtures."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+module = importlib.util.spec_from_file_location("update", Path(__file__).with_name("tool_update.py"))
+update = importlib.util.module_from_spec(module)
+module.loader.exec_module(update)
+
+NPM = r'''#!/bin/bash
+set -eu
+test "$https_proxy" = http://gateway:3128
+test "$npm_config_registry" = https://registry.npmjs.org/
+base=$(dirname "$0")
+mode=$(cat "$base/mode")
+if [ "$1" = view ]; then
+    test "$mode" != unavailable
+    test "$3" = version
+    cat "$base/version"
+    exit
+fi
+test "$1" = install && test "$2" = --global && test "$3" = --prefix
+prefix="$4"
+name=${7%@*}
+cli=${name##*/}
+case "$cli" in
+    cli) cli=opencode ;;
+    claude-code) cli=claude ;;
+esac
+version=${7##*@}
+pkg="$prefix/lib/node_modules/$name"
+mkdir -p "$pkg" "$prefix/bin"
+echo "{\"name\":\"$name\",\"bin\":{\"$cli\":\"cli\"},\"version\":\"$version\"}" > "$pkg/package.json"
+if [ "$mode" = mismatch ]; then version=9.9.9; fi
+cat > "$pkg/cli" <<EOF
+#!/bin/sh
+test "\$HOME" != "$base" || exit 17
+if [ "\$1" = --version ]; then echo "tool $version"; exit; fi
+test "\$1" = --help || exit 1
+if [ "$mode" = bad ] || { [ "$mode" = rollback ] && [ "\$0" = "$base/$cli" ]; }; then exit 1; fi
+exit 0
+EOF
+chmod +x "$pkg/cli"
+ln -s "$pkg/cli" "$prefix/bin/$cli"
+'''
+
+
+class Transaction(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.bin = self.home / ".local/bin"
+        self.bin.mkdir(parents=True)
+        self.live = self.bin / "dsh"
+        self.version = self.bin / "version"
+        self.version.write_text('"0.2.2-rc.5"')
+        self.mode = self.bin / "mode"
+        self.mode.write_text("good")
+        (self.bin / "npm").write_text(NPM)
+        (self.bin / "npm").chmod(0o700)
+        self.enterContext(patch.dict(os.environ, HOME=tmp.name, PATH=f"{self.bin}:/usr/bin:/bin",
+                                     https_proxy="http://gateway:3128"))
+        self.spec = dict(package="@deepseek-ai/dsh", executable="dsh", desired="latest",
+                         probe="--version", health="--help", update="npm-stage")
+        self.work = self.home / "isolated"
+        self.work.mkdir()
+        self.idle = self.enterContext(patch.object(update, "activity", return_value="idle"))
+
+    def check(self, expected=None, bulk=False, adopt=False):
+        result = {}
+        update.transaction(dict(spec=self.spec, bulk=bulk, expected=expected, adopt=adopt),
+                           result, str(self.work))
+        return result
+
+    def install(self):
+        plan = self.check()
+        self.assertEqual(plan, self.check())
+        self.assertFalse((self.home / ".local/share").exists())
+        self.assertEqual(self.check(plan)["action"], "installed")
+        self.assertEqual(self.check()["action"], "current")
+        self.version.write_text('"0.3.0"')
+        return self.live.resolve(strict=True)
+
+    def test_npm_variants(self):
+        for cli, package in (("opencode", "@opencode/cli"), ("codex", "@openai/codex"),
+                             ("claude", "@anthropic-ai/claude-code")):
+            with self.subTest(cli=cli):
+                self.spec.update(executable=cli, package=package)
+                self.assertEqual(self.check(self.check())["action"], "installed")
+                self.assertEqual(self.check()["action"], "current")
+
+    def test_native_claude_is_not_converted(self):
+        self.spec.update(executable="claude", package="@anthropic-ai/claude-code")
+        native = self.home / ".local/share/claude/versions/2.1.332"
+        native.parent.mkdir(parents=True)
+        native.write_text("#!/bin/sh\necho '2.1.332 (Claude Code)'")
+        native.chmod(0o700)
+        (self.bin / "claude").symlink_to(native)
+        plan = self.check(adopt=True)
+        self.assertIn("unsupported", plan["action"])
+        self.assertEqual(plan["installed"], "2.1.332")
+        self.assertEqual((self.bin / "claude").readlink(), native)
+
+    def test_home_retention_and_previous(self):
+        persistent = self.home / "persistent"
+        persistent.mkdir()
+        (self.home / ".dsh").symlink_to(persistent)
+        for f in ["session", "credentials", "config"]:
+            (persistent / f).write_text("original")
+        old = self.install()
+        plan = self.check(bulk=True)
+        self.assertEqual(self.check(plan, bulk=True)["action"], "updated")
+        self.assertEqual(self.check()["installed"], "0.3.0")
+        self.assertEqual((self.live.readlink().parents[1] / "previous").resolve(strict=True), old)
+        self.assertEqual((self.home / ".dsh").readlink(), persistent)
+        self.assertEqual([f.read_text() for f in persistent.iterdir()], ["original"] * 3)
+
+    def test_busy_and_unknown(self):
+        old = self.install()
+        for state in ["busy", "unknown"]:
+            self.idle.return_value = state
+            self.assertIn("deferred", self.check()["action"])
+        self.idle.return_value = "idle"
+        plan = self.check()
+        root = self.live.readlink().parents[2]
+        retained = set(root.iterdir())
+        for state in ["busy", "unknown", "busy"]:
+            self.idle.side_effect = ["idle", state]
+            self.assertIn("pending", self.check(plan)["action"])
+            self.assertEqual(self.live.resolve(strict=True), old)
+            self.assertEqual(set(root.iterdir()), retained)
+
+    def test_explicit_check_unavailable_registry(self):
+        old = self.install()
+        self.mode.write_text("unavailable")
+        with self.assertRaisesRegex(update.Failure, "version unavailable.*gateway policy"):
+            self.check(bulk=False)
+        self.assertEqual(self.live.resolve(strict=True), old)
+
+    def test_failed_first_install(self):
+        plan = self.check()
+        self.mode.write_text("bad")
+        with self.assertRaisesRegex(update.Failure, "health"):
+            self.check(plan)
+        self.assertFalse(os.path.lexists(self.live))
+        self.assertEqual(list((self.home / ".local/share/asb-tools/dsh").iterdir()), [])
+
+    def test_failures_preserve_version(self):
+        previous = self.install()
+        self.assertEqual(self.check(self.check())["action"], "updated")
+        old = self.live.resolve(strict=True)
+        self.version.write_text('"0.4.0"')
+        plan = self.check()
+        root = self.live.readlink().parents[2]
+        retained = set(root.iterdir())
+        for mode, error in [("mismatch", "version"), ("bad", "health"), ("rollback", "rolled back"),
+                            ("unavailable", "unavailable")]:
+            self.mode.write_text(mode)
+            with self.assertRaisesRegex(update.Failure, error):
+                self.check(plan)
+            self.assertEqual(self.live.resolve(strict=True), old)
+            self.assertEqual(set(root.iterdir()), retained, mode)
+            self.assertEqual((self.live.readlink().parents[1] / "previous").resolve(strict=True), previous)
+        self.mode.write_text("good")
+        self.version.write_text('"1.0.0"')
+        with self.assertRaisesRegex(update.Failure, "plan changed"):
+            self.check(plan)
+
+    def test_absent_pinned_and_unmanaged(self):
+        self.assertIn("not installed", self.check(bulk=True)["action"])
+        self.spec["pinned"] = True
+        self.assertEqual(self.check()["action"], "pinned")
+        self.live.write_text("#!/bin/sh\nexit 1")
+        self.live.chmod(0o700)
+        self.assertIn("unmanaged", self.check(adopt=True)["action"])
+
+    def test_legacy_adoption_requires_verified_entry(self):
+        update.run(["npm", "install", "--global", "--prefix", self.home / ".local", "--no-audit",
+                    "--no-fund", self.spec["package"] + "@0.2.2-rc.5"], str(self.work))
+        self.assertIn("unmanaged", self.check()["action"])
+        plan = self.check(adopt=True)
+        self.assertEqual(self.check(plan, adopt=True)["action"], "adopted")
+        self.assertEqual(self.check()["action"], "current")
+        self.live.write_text("changed")
+        self.assertIn("unmanaged", self.check()["action"])
+
+
+class Activity(unittest.TestCase):
+    def test_active_cli(self):
+        with subprocess.Popen(["codex", "10"], executable="/bin/sleep") as process:
+            try:
+                self.assertEqual(update.activity("codex", "@openai/codex"), "busy")
+            finally:
+                process.terminate()
+
+    def test_web_or_unknown(self):
+        with patch.object(subprocess, "check_output", return_value="active"):
+            self.assertEqual(update.activity("dsh", "@deepseek-ai/dsh"), "busy")
+        with patch.object(subprocess, "check_output", side_effect=OSError):
+            self.assertEqual(update.activity("dsh", "@deepseek-ai/dsh"), "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()

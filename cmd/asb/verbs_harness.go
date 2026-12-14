@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -160,18 +161,27 @@ func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
 }
 
 func newUpdateCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "update [<id>]", Short: "check or update a managed harness", Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
+	cmd := &cobra.Command{Use: "update [<id>]", Short: "inspect or upgrade sandbox software without opening a workspace",
+		Example: `  asb update dev --check
+  asb update dev --agent codex
+  asb update dev --harness dsh
+  asb update dev --all`, Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
 	cmd.Flags().String("schedule", "", "Orchestrator user task: register, status, run, disable or remove")
 	cmd.Flags().String("schedule-binding", "", "scheduled installation identity")
 	cmd.Flags().String("schedule-root", "", "encoded ASB state root")
 	_ = cmd.Flags().MarkHidden("schedule-binding")
 	_ = cmd.Flags().MarkHidden("schedule-root")
 
-	cmd.Flags().Bool("check", false, "inspect release metadata without starting a VM or downloading a bundle")
+	cmd.Flags().Bool("check", false, "preview versions and activity without switching software (start the sandbox first for CLI probes)")
 	cmd.Flags().String("harness", "", "managed harness to check or update")
+	cmd.Flags().String("agent", "", "agent definition or global CLI name to check or update")
+	cmd.Flags().Bool("all", false, "confirm and apply updates to installed profile, workspace and harness tools")
+	cmd.Flags().Bool("adopt", false, "take ownership of a verified legacy npm link for one selected tool")
+	cmd.MarkFlagsMutuallyExclusive("agent", "harness", "all")
+	cmd.MarkFlagsMutuallyExclusive("adopt", "all")
 	cmd.Flags().Bool("stable", false, "explicitly switch a pinned bundle to the stable release")
 	cmd.Flags().Bool("resume", false, "retry the exact interrupted deployment with its retained backup")
-	for _, flag := range []string{"check", "resume", "stable", "harness"} {
+	for _, flag := range []string{"check", "resume", "stable", "harness", "agent", "all", "adopt"} {
 		cmd.MarkFlagsMutuallyExclusive("schedule", flag)
 	}
 	cmd.MarkFlagsMutuallyExclusive("resume", "check")
@@ -216,8 +226,23 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 	name, _ := cmd.Flags().GetString("harness")
 	check := flagBoolOf(cmd, "check")
 	stable := flagBoolOf(cmd, "stable")
-	if name == "" && !check {
-		c.WriteError("specify --harness NAME to update or --check to inspect")
+	agent, _ := cmd.Flags().GetString("agent")
+	all := flagBoolOf(cmd, "all")
+	adopt := flagBoolOf(cmd, "adopt")
+	if cmd.Flags().Changed("agent") && agent == "" || cmd.Flags().Changed("harness") && name == "" {
+		c.WriteError("a selector requires a non-empty name")
+		return cli.ExitUsage
+	}
+	if (stable || flagBoolOf(cmd, "resume")) && name != "orchestrator" {
+		c.WriteError("use --stable or --resume only with --harness orchestrator")
+		return cli.ExitUsage
+	}
+	if adopt && (name == "orchestrator" || name == "" && agent == "") {
+		c.WriteError("use --adopt with one npm tool")
+		return cli.ExitUsage
+	}
+	if name == "" && agent == "" && !all && !check {
+		c.WriteError("specify --agent NAME, --harness NAME, --all or --check")
 		return cli.ExitUsage
 	}
 	id, err := resolveExistingID(env, idOf(args))
@@ -226,43 +251,13 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Console: c}
-	if check {
-		names := []string{name}
-		if name == "" {
-			names, err = harnesses.List(env.StateRoot)
-			if err != nil {
-				c.WriteError("%v", err)
-				return cli.ExitFailure
-			}
+	if name != "orchestrator" || check {
+		plans, err := flow.PlanSoftware(ctxOf(), id, app.SoftwareSelection{Agent: agent, Harness: name, Adopt: adopt, Stable: stable})
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
 		}
-		checked := 0
-		for _, n := range names {
-			if name == "" {
-				m, _, err := harnesses.Load(env.StateRoot, n)
-				if err != nil {
-					c.WriteError("%v", err)
-					return cli.ExitFailure
-				}
-				if m.Release == nil {
-					continue
-				}
-			}
-			plan, err := flow.CheckHarnessUpdate(ctxOf(), id, n, stable)
-			if err != nil {
-				c.WriteError("%v", err)
-				return cli.ExitFailure
-			}
-			c.WriteLine("%s", plan)
-			checked++
-		}
-		if checked == 0 {
-			c.WriteLine("No managed harnesses configured.")
-		}
-		return cli.ExitOK
-	}
-	if err := env.EnsureHostKeyWired(); err != nil {
-		c.WriteError("%v", err)
-		return cli.ExitFailure
+		return executePlans(cmd, plans, check, all, func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) })
 	}
 	flow.Hyperv = env.VMRuntime()
 	plan, err := flow.UpdateHarness(ctxOf(), id, name, app.HarnessUpdateOptions{Stable: stable, Resume: flagBoolOf(cmd, "resume")})
@@ -276,4 +271,49 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 	}
 	c.WriteLine("%s", plan)
 	return cli.ExitOK
+}
+
+func executePlans(cmd *cobra.Command, plans []app.SoftwarePlan, check, all bool, apply func(app.SoftwarePlan) (string, error)) int {
+	c := env.Console
+	if len(plans) == 0 {
+		c.WriteLine("No selected software.")
+		return cli.ExitOK
+	}
+	code := cli.ExitOK
+	ready := 0
+	for _, p := range plans {
+		c.WriteLine("%s", p)
+		if p.Err != nil {
+			code = cli.ExitFailure
+		}
+		if p.Ready() {
+			ready++
+		}
+	}
+	if check || ready == 0 {
+		return code
+	}
+	if all {
+		fmt.Fprintf(c.Out, "Apply %d planned change(s)? [y/N] ", ready)
+		line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+		default:
+			c.WriteLine("Cancelled, no changes applied.")
+			return code
+		}
+	}
+	for _, p := range plans {
+		if !p.Ready() {
+			continue
+		}
+		result, err := apply(p)
+		if err != nil {
+			c.WriteError("%s — failed: %v", p.Name(), err)
+			code = cli.ExitFailure
+			continue
+		}
+		c.WriteLine("%s — %s", p.Name(), result)
+	}
+	return code
 }

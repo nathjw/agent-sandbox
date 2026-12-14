@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"asb/internal/harnesses"
@@ -38,6 +39,7 @@ func (p HarnessUpdatePlan) String() string {
 }
 
 type HarnessUpdateOptions struct {
+	confirmed                   *SoftwarePlan
 	recovery                    bool
 	Stable                      bool
 	Resume                      bool
@@ -160,6 +162,11 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 	if err != nil {
 		return HarnessUpdatePlan{}, err
 	}
+	if p := opts.confirmed; p != nil {
+		if _, err := daemonBinding(id, st, m); err != nil || p.offer == nil || p.offer.Offer == nil || st.VMS.Sandbox.Name != p.vm || !reflect.DeepEqual(m, p.target.Daemon) || !reflect.DeepEqual(st.HarnessBundles[name], p.offer.Installed) {
+			return HarnessUpdatePlan{}, fmt.Errorf("confirmed daemon plan changed")
+		}
+	}
 	if name == orchestrator && opts.Claim == nil {
 		j, err := r.readJournal(id)
 		if err != nil {
@@ -173,7 +180,7 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 		stableRelease := m.HostSchedule && installed.Release != nil && m.Release.Policy == "stable"
 		confirmedPin := installed.UpdateMode == "pinned" && installed.HostID != ""
 		if j.Transaction != "" || (sameVM && stableRelease && !confirmedPin && !opts.Resume) {
-			return r.updateManagedDaemon(ctx, id, st, m, j, opts.Resume)
+			return r.updateManagedDaemon(ctx, id, st, m, j, opts)
 		}
 	}
 	plan, err := planHarnessUpdate(ctx, st, m, opts)

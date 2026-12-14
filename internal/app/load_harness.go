@@ -221,9 +221,12 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		return LoadResult{}, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
 	if opts.update == nil || (opts.update.Claim == nil && !opts.update.recovery) {
-		profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
-		if err != nil {
-			return LoadResult{}, err
+		var profile *config.Profile
+		if opts.update == nil {
+			profile, err = config.Load(r.Env.StateRoot, st.Config.ProfileName)
+			if err != nil {
+				return LoadResult{}, err
+			}
 		}
 		// ONE provider snapshot for the whole invocation (the run flow's hot
 		// path: every dialer resolves its IP from this cache instead of paying
@@ -232,8 +235,10 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if _, err := r.Start(ctx, id); err != nil {
 			return LoadResult{}, err
 		}
-		if err := r.WarmRefresh(ctx, st, profile); err != nil {
-			return LoadResult{}, err
+		if profile != nil {
+			if err := r.WarmRefresh(ctx, st, profile); err != nil {
+				return LoadResult{}, err
+			}
 		}
 	}
 	// The launch-URL capture pattern is manifest data — compile it once for
@@ -308,7 +313,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	hasCfg := harnesses.HasConfig(r.Env.StateRoot, harnessName)
 	freshSeeded := false
 	var seedFiles []string
-	if home != "" && hasCfg {
+	if opts.update == nil && home != "" && hasCfg {
 		seedFiles, err = walkHostFiles(cfgDir)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("walk harness %q seed tree: %w", harnessName, err)
@@ -494,6 +499,7 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 	// only the subshell, so the sentinel never reaches the caller's status
 	// (harmless while this is the only line, but the wrong shape to spread).
 	installScript := "{ " + pfx + " " + manifest.Install + "; } || exit 41"
+	installScript = recordFreshInstall(installScript, manifest.Software)
 	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), 10*time.Minute)
 	if err != nil {
 		return fmt.Errorf("harness install: %w", err)

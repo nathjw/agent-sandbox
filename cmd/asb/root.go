@@ -181,9 +181,9 @@ Common flow:
 			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
 			env = app.ResolveEnv(debug)
 			c := env.Console
-			// A check reads existing host state only. Skip the provider probe,
-			// config sync and first-run seeding as well as SSH.
-			if cmd.Name() == "update" && (flagBoolOf(cmd, "check") || cmd.Flags().Changed("schedule")) {
+			// Updates use the existing configuration and SSH key. Never
+			// implicitly pull configuration or seed files during a software plan.
+			if cmd.Name() == "update" {
 				return nil
 			}
 			// Windows host-OS verbs (host diag/natfix) refuse on any

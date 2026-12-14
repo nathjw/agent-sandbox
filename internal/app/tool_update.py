@@ -1,0 +1,257 @@
+"""Guest-side npm transaction. Run as agent, through the configured gateway."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+REGISTRY = "https://registry.npmjs.org/"
+
+
+class Failure(Exception):
+    """A diagnostic safe to return without tool output or environment."""
+
+
+def activity(cli, package):
+    try:
+        if cli == "dsh":
+            status = subprocess.check_output(
+                ["systemctl", "show", "asb-harness-dsh.service", "-p", "ActiveState", "--value"],
+                timeout=10, text=True, stderr=subprocess.DEVNULL).strip()
+            if status not in ("inactive", "failed"):
+                return "busy" if status in ("active", "activating", "deactivating", "reloading") else "unknown"
+        if not Path("/proc/self/cmdline").is_file():
+            return "unknown"
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdigit() or int(proc.name) == os.getpid():
+                continue
+            try:
+                if proc.stat().st_uid != os.getuid():
+                    continue
+                args = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+                comm = (proc / "comm").read_text().strip()
+                if (comm == cli or comm.startswith(cli + "-") or
+                        any(Path(a).name == cli or f"/{package}/" in a for a in args[:3])):
+                    return "busy"
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # process exited
+        return "idle"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def run(argv, work, timeout=30):
+    # A probe, installer or help command must never migrate the real home.
+    env = {k: os.environ[k] for k in ("PATH", "http_proxy", "https_proxy", "HTTP_PROXY",
+           "HTTPS_PROXY", "no_proxy", "NO_PROXY", "NODE_EXTRA_CA_CERTS") if k in os.environ}
+    env.update(HOME=work, DSH_TELEMETRY_DISABLED="1", OPENCODE_DISABLE_AUTOUPDATE="1",
+               DISABLE_AUTOUPDATER="1", npm_config_registry=REGISTRY,
+               npm_config_fetch_retries="1")
+    return subprocess.check_output(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=timeout, text=True).strip()
+
+
+def package_version(prefix, binary, spec):
+    package = prefix / "lib/node_modules" / spec["package"]
+    meta = json.loads((package / "package.json").read_text())
+    entry = meta["bin"]
+    if isinstance(entry, dict):
+        entry = entry[spec["executable"]]
+    target = binary.resolve(strict=True)
+    if (not binary.is_symlink() or not target.is_relative_to(package) or
+            target != (package / entry).resolve(strict=True) or
+            meta["name"] != spec["package"] or not VERSION.fullmatch(meta["version"])):
+        raise Failure("unexpected npm package or executable")
+    return meta["version"]
+
+
+def verify(binary, version, spec, work, health=False):
+    try:
+        output = run([binary, spec["probe"]], work)
+        if VERSION.findall(output) != [version]:
+            raise Failure("executable version disagrees with npm package")
+        if health:
+            run([binary, spec["health"]], work)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Failure("executable probe or health check failed") from exc
+
+
+def fingerprint(binary):
+    with binary.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def inspect(spec, live, root, result, work, adopt):
+    found = shutil.which(spec["executable"])
+    if not found and not os.path.lexists(live):
+        result["installed"] = "absent"
+        return True
+    result["action"] = "unmanaged executable or PATH override"
+    if found != str(live) or not live.is_symlink():
+        return False
+    target = live.resolve()
+    if spec["executable"] == "claude" and target.parent == live.parents[1] / "share/claude/versions":
+        result["action"] = "unsupported native Claude installer"
+        if VERSION.fullmatch(target.name):
+            result["installed"] = target.name
+            verify(live, target.name, spec, work)
+        return False
+    staged = target.is_relative_to(root)
+    prefix = root / target.relative_to(root).parts[0] if staged else live.parents[1]
+    try:
+        version = package_version(prefix, live, spec)
+    except (OSError, KeyError, ValueError, TypeError, Failure):
+        return False
+    result["installed"] = version
+    result["identity"] = str(target) + ":" + fingerprint(live)
+    receipt = prefix / ".asb-receipt" if staged else root / "original"
+    if not receipt.is_file():
+        result["action"] = "unmanaged npm install (select explicitly with --adopt)"
+        if staged or not adopt:
+            return False
+        result["adopting"] = True
+    elif receipt.read_text().strip() != result["identity"]:
+        result["action"] = "unmanaged (executable changed outside ASB)"
+        return False
+    verify(live, version, spec, work)
+    return True
+
+
+def stage(spec, live, root, result, work):
+    root.mkdir(parents=True, exist_ok=True)
+    version = result["available"]
+    original = live.readlink() if result.get("identity") else None
+    prefix = Path(tempfile.mkdtemp(prefix=version + "-", dir=root))
+    try:
+        activate(spec, live, root, result, work, prefix)
+    finally:
+        # Reclaim only this attempt, and only if the old installation is
+        # still in place (including a verified link restoration on rollback).
+        # A new or uncertain target retains the prefix for recovery.
+        if original is None:
+            unused = not os.path.lexists(live)
+        else:
+            unused = live.is_symlink() and live.readlink() == original
+        if unused:
+            shutil.rmtree(prefix)
+
+
+def activate(spec, live, root, result, work, stage):
+    version = result["available"]
+    candidate = stage / "bin" / live.name
+    try:
+        run(["npm", "install", "--global", "--prefix", stage, "--no-audit", "--no-fund",
+             spec["package"] + "@" + version], work, 480)
+        if package_version(stage, candidate, spec) != version:
+            raise Failure("staged package version mismatch")
+        verify(candidate, version, spec, work, True)
+        identity = str(candidate.resolve()) + ":" + fingerprint(candidate)
+        (stage / ".asb-receipt").write_text(identity)
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+        raise Failure("npm staging failed (check package availability and gateway policy)") from exc
+    old = result.get("identity")
+    if old:
+        previous = live.readlink()
+        (stage / "previous").symlink_to(live.resolve(strict=True))
+    # Verify the live target and activity again after the slow network step.
+    current = {}
+    if (not inspect(spec, live, root, current, work, result.get("adopting"))
+            or current.get("identity") != old):
+        raise Failure("installation changed during staging")
+    result["busy"] = activity(live.name, spec["package"])
+    if result["busy"] != "idle":
+        result["action"] = "deferred (restart pending)"
+        return
+    live.parent.mkdir(parents=True, exist_ok=True)
+    if old:
+        pending = stage / "activate"
+        pending.symlink_to(candidate)
+        if live.readlink() != previous or str(live.resolve()) + ":" + fingerprint(live) != old:
+            raise Failure("installation changed before activation")
+        pending.replace(live)
+    else:
+        live.symlink_to(candidate)  # exclusive creation, including dangling links
+    try:
+        # A fresh Ubuntu login adds ~/.local/bin only after its creation.
+        if (old and shutil.which(live.name) != str(live)) or live.resolve() != candidate.resolve():
+            raise Failure("PATH changed")
+        verify(live, version, spec, work, True)
+    except Exception as exc:
+        if not live.is_symlink() or live.readlink() != candidate:
+            raise Failure("activation changed externally, inspect retained versions") from exc
+        if old:
+            restore = stage / "restore"
+            restore.symlink_to(previous)
+            restore.replace(live)
+        else:
+            live.unlink()
+        raise Failure("activation failed, rolled back") from exc
+    result["action"] = "updated" if old else "installed"
+
+
+def transaction(request, result, work):
+    spec = request["spec"]
+    cli = spec["executable"]
+    local = Path.home() / ".local"
+    live = local / "bin" / cli
+    root = local / "share/asb-tools" / cli
+    result["busy"] = activity(cli, spec["package"])
+    managed = inspect(spec, live, root, result, work, request["adopt"])
+    if not managed and not result["action"].startswith("unmanaged npm"):
+        return
+    if request["adopt"] and managed and not result.get("adopting"):
+        raise Failure("no unowned legacy npm link to adopt")
+    if managed and spec.get("pinned"):
+        result["action"] = "pinned"
+        return
+    if managed and result["installed"] == "absent" and request["bulk"]:
+        result["action"] = "not installed (select explicitly)"
+        return
+    try:
+        version = json.loads(run(["npm", "view", spec["package"] + "@" + spec["desired"],
+                                  "version", "--json"], work, 60))
+        if not VERSION.fullmatch(version) or spec["desired"] not in ("latest", version):
+            raise ValueError()
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+        if not managed:
+            return
+        raise Failure("version unavailable (check npm package and gateway policy)") from exc
+    result["available"] = version
+    if not managed:
+        return
+    if result["installed"] == version:
+        result["action"] = "adopt" if result.get("adopting") else "current"
+    else:
+        result["action"] = "install" if result["installed"] == "absent" else "update"
+    if result["action"] != "current" and result["busy"] != "idle":
+        result["action"] = "deferred (restart pending)"
+        return
+    expected = request.get("expected")
+    if expected is None:
+        return
+    if any(result.get(k, "") != expected.get(k, "") for k in ("installed", "identity", "available", "action")):
+        raise Failure("plan changed, check again")
+    if result["action"] in ("install", "update"):
+        stage(spec, live, root, result, work)
+    elif result["action"] == "adopt":
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / "original").open("x") as receipt:
+            receipt.write(result["identity"])
+        result["action"] = "adopted"
+
+
+if __name__ == "__main__":
+    result = {}
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            transaction(json.loads(sys.argv[1]), result, work)
+    except Failure as error:
+        result["error"] = str(error)
+    except Exception:
+        result["error"] = "cannot verify or activate installation, inspect retained versions"
+    print(json.dumps(result))

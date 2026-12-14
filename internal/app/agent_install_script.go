@@ -1,6 +1,11 @@
 package app
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"asb/internal/software"
+)
 
 // agentInstallHealthScript composes the install+health shell script for ONE
 // agent exec.
@@ -32,4 +37,23 @@ func firstLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// recordFreshInstall distinguishes an npm install made here from a
+// pre-existing binary that passed the manifest's idempotent install check.
+// The update adapter also verifies the npm entry point before trusting it.
+func recordFreshInstall(script string, spec *software.Spec) string {
+	if spec == nil {
+		return script
+	}
+	return fmt.Sprintf(`asb_bin="$HOME/.local/bin/%[1]s"
+asb_fresh=no
+if ! command -v %[1]s >/dev/null && [ ! -e "$asb_bin" ] && [ ! -L "$asb_bin" ]; then asb_fresh=yes; fi
+%[2]s
+if [ "$asb_fresh" = yes ] && [ -L "$asb_bin" ]; then
+  asb_root="$HOME/.local/share/asb-tools/%[1]s"
+  if asb_target=$(readlink -e "$asb_bin") && asb_hash=$(sha256sum "$asb_bin") && mkdir -p "$asb_root"; then
+    printf '%%s:%%s\n' "$asb_target" "${asb_hash%%%% *}" > "$asb_root/original"
+  fi
+fi`, spec.Executable, script)
 }
