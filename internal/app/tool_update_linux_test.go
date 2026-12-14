@@ -11,7 +11,11 @@ import (
 )
 
 func TestToolUpdateTransaction(t *testing.T) {
-	cmd := exec.Command("python3", "-I", "-B", "tool_update_test.py")
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("guest transaction fixtures require python3")
+	}
+	cmd := exec.Command(python, "-I", "-B", "tool_update_test.py")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

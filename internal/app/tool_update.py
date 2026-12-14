@@ -125,7 +125,24 @@ def inspect(spec, live, root, result, work, adopt):
 def stage(spec, live, root, result, work):
     root.mkdir(parents=True, exist_ok=True)
     version = result["available"]
-    stage = Path(tempfile.mkdtemp(prefix=version + "-", dir=root))
+    original = live.readlink() if result.get("identity") else None
+    prefix = Path(tempfile.mkdtemp(prefix=version + "-", dir=root))
+    try:
+        activate(spec, live, root, result, work, prefix)
+    finally:
+        # Reclaim only this attempt, and only if the old installation is
+        # still in place (including a verified link restoration on rollback).
+        # A new or uncertain target retains the prefix for recovery.
+        if original is None:
+            unused = not os.path.lexists(live)
+        else:
+            unused = live.is_symlink() and live.readlink() == original
+        if unused:
+            shutil.rmtree(prefix)
+
+
+def activate(spec, live, root, result, work, stage):
+    version = result["available"]
     candidate = stage / "bin" / live.name
     try:
         run(["npm", "install", "--global", "--prefix", stage, "--no-audit", "--no-fund",

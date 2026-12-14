@@ -128,19 +128,45 @@ class Transaction(unittest.TestCase):
             self.assertIn("deferred", self.check()["action"])
         self.idle.return_value = "idle"
         plan = self.check()
-        self.idle.side_effect = ["idle", "busy"]
-        self.assertIn("pending", self.check(plan)["action"])
-        self.assertEqual(self.live.resolve(), old)
+        root = self.live.readlink().parents[2]
+        retained = set(root.iterdir())
+        for state in ["busy", "unknown", "busy"]:
+            self.idle.side_effect = ["idle", state]
+            self.assertIn("pending", self.check(plan)["action"])
+            self.assertEqual(self.live.resolve(strict=True), old)
+            self.assertEqual(set(root.iterdir()), retained)
+
+    def test_explicit_check_unavailable_registry(self):
+        old = self.install()
+        self.mode.write_text("unavailable")
+        with self.assertRaisesRegex(update.Failure, "version unavailable.*gateway policy"):
+            self.check(bulk=False)
+        self.assertEqual(self.live.resolve(strict=True), old)
+
+    def test_failed_first_install(self):
+        plan = self.check()
+        self.mode.write_text("bad")
+        with self.assertRaisesRegex(update.Failure, "health"):
+            self.check(plan)
+        self.assertFalse(os.path.lexists(self.live))
+        self.assertEqual(list((self.home / ".local/share/asb-tools/dsh").iterdir()), [])
 
     def test_failures_preserve_version(self):
-        old = self.install()
+        previous = self.install()
+        self.assertEqual(self.check(self.check())["action"], "updated")
+        old = self.live.resolve(strict=True)
+        self.version.write_text('"0.4.0"')
         plan = self.check()
+        root = self.live.readlink().parents[2]
+        retained = set(root.iterdir())
         for mode, error in [("mismatch", "version"), ("bad", "health"), ("rollback", "rolled back"),
                             ("unavailable", "unavailable")]:
             self.mode.write_text(mode)
             with self.assertRaisesRegex(update.Failure, error):
                 self.check(plan)
             self.assertEqual(self.live.resolve(strict=True), old)
+            self.assertEqual(set(root.iterdir()), retained, mode)
+            self.assertEqual((self.live.readlink().parents[1] / "previous").resolve(strict=True), previous)
         self.mode.write_text("good")
         self.version.write_text('"1.0.0"')
         with self.assertRaisesRegex(update.Failure, "plan changed"):
