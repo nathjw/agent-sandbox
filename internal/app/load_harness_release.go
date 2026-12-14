@@ -88,9 +88,18 @@ func planHarnessUpdate(ctx context.Context, st *state.State, m *harnesses.Manife
 	if opts.ExpectedSHA256 != "" && opts.ExpectedSHA256 != offer.Release.SHA256 {
 		return plan, fmt.Errorf("daemon offer changed")
 	}
-	plan, err = selectHarnessUpdate(plan, offer)
-	if err == nil && plan.Action == "current" && st.VMS != nil && st.Harnesses[m.Name] != st.VMS.Sandbox.Name {
-		plan.Action = "reinstall"
+	return selectHarnessDeployment(st, m, offer)
+}
+
+func selectHarnessDeployment(st *state.State, m *harnesses.Manifest, offer *harnesses.Offer) (HarnessUpdatePlan, error) {
+	plan, err := selectHarnessUpdate(HarnessUpdatePlan{Name: m.Name, Installed: st.HarnessBundles[m.Name]}, offer)
+	if err == nil && plan.Action == "current" {
+		switch {
+		case st.VMS != nil && st.Harnesses[m.Name] != st.VMS.Sandbox.Name:
+			plan.Action = "reinstall"
+		case m.HostSchedule && plan.Installed.UpdateMode != desiredDaemonMode(m, plan.Installed):
+			plan.Action = "reconfigure"
+		}
 	}
 	return plan, err
 }
@@ -173,7 +182,13 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 			return plan, nil
 		}
 	}
-	_, err = r.loadHarnessLocked(ctx, id, m, LoadOptions{update: &opts, offer: plan.Offer})
+	load := LoadOptions{update: &opts, offer: plan.Offer}
+	if plan.Action == "reconfigure" {
+		// Keep the installed bytes and rollback history. The ordinary load
+		// path rewrites the unit, verifies it and reconciles the user task.
+		load.offer = nil
+	}
+	_, err = r.loadHarnessLocked(ctx, id, m, load)
 	if err == nil {
 		if opts.Resume {
 			plan.Installed = st.HarnessPending[name]

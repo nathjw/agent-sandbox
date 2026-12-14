@@ -130,7 +130,7 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 			return "Release check failed; waiting to retry host GitHub access", nil
 		}
 		age := c.now.Sub(j.Checked)
-		if !manual && !j.Checked.IsZero() && age >= 0 && age < 6*time.Hour && s.CheckedAt > 0 && s.CheckedAt == j.PublishedAt && (s.OfferedTag == "" && j.Offer == nil || c.matches(s)) {
+		if !manual && j.RetryAfter.IsZero() && !j.Checked.IsZero() && age >= 0 && age < 6*time.Hour && s.CheckedAt > 0 && s.CheckedAt == j.PublishedAt && (s.OfferedTag == "" && j.Offer == nil || c.matches(s)) {
 			return "No pending request", nil
 		}
 		offer, err = c.resolve(ctx, "")

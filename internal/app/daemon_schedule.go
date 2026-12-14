@@ -66,8 +66,15 @@ func (j *daemonJournal) save() error {
 	return os.Rename(f.Name(), j.file)
 }
 
+func desiredDaemonMode(m *harnesses.Manifest, b state.HarnessBundle) string {
+	if b.Release == nil || m.HostSchedule && m.Release.Policy != "stable" {
+		return "pinned"
+	}
+	return m.Env["AO_DAEMON_UPDATE_MODE"]
+}
+
 func managedDaemon(m *harnesses.Manifest, b state.HarnessBundle) bool {
-	return m.Name == orchestrator && m.HostSchedule && m.Release != nil && m.Release.Policy == "stable" && b.Release != nil && m.Env["AO_DAEMON_UPDATE_MODE"] == "asb"
+	return m.Name == orchestrator && m.HostSchedule && m.Release != nil && b.UpdateMode == "asb" && desiredDaemonMode(m, b) == "asb"
 }
 
 func daemonBinding(id string, st *state.State, m *harnesses.Manifest) (string, error) {

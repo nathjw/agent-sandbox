@@ -266,8 +266,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	}
 	activated := false
 	if bundle != nil {
-		if manifest.Release != nil && (bundle.Receipt.Release == nil || manifest.HostSchedule && manifest.Release.Policy != "stable") {
-			manifest.Env["AO_DAEMON_UPDATE_MODE"] = "pinned"
+		if manifest.Release != nil {
+			bundle.Receipt.UpdateMode = desiredDaemonMode(manifest, bundle.Receipt)
+			if bundle.Receipt.UpdateMode != "" {
+				manifest.Env["AO_DAEMON_UPDATE_MODE"] = bundle.Receipt.UpdateMode
+			}
 		}
 		defer func() {
 			if !activated {

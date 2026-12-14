@@ -225,7 +225,7 @@ func TestDaemonScheduleBindingAndLock(t *testing.T) {
 	root := t.TempDir()
 	r := RunFlow{Env: &Env{StateRoot: root}}
 	rel := state.HarnessRelease{Repository: "nathanw-io/agent-orchestrator", Target: harnesses.DaemonTarget, SHA256: strings.Repeat("a", 64), Tag: "v1.0.0"}
-	b := state.HarnessBundle{HostID: "host", Release: &rel, Current: "/home/agent/ao/releases/fork-" + rel.SHA256, SHA256: rel.SHA256, ExecutableSHA256: strings.Repeat("b", 64)}
+	b := state.HarnessBundle{UpdateMode: "asb", HostID: "host", Release: &rel, Current: "/home/agent/ao/releases/fork-" + rel.SHA256, SHA256: rel.SHA256, ExecutableSHA256: strings.Repeat("b", 64)}
 	st := &state.State{ID: "dev", SchemaVersion: state.SchemaVersion, VMS: &state.VMS{Sandbox: state.VMRef{Name: "vm"}}, Harnesses: map[string]string{orchestrator: "vm"}, HarnessBundles: map[string]state.HarnessBundle{orchestrator: b}}
 	m := &harnesses.Manifest{Name: orchestrator, HostSchedule: true, Env: map[string]string{"AO_DAEMON_UPDATE_MODE": "asb", "AO_DATA_DIR": "/data/ao"}, Bundle: &harnesses.BundleSpec{Root: "/home/agent/ao"}, Release: &harnesses.ReleaseSource{Policy: "stable", Repository: rel.Repository, Target: rel.Target}}
 	binding, err := daemonBinding("dev", st, m)

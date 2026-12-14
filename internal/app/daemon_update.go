@@ -164,33 +164,14 @@ func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harness
 		if err != nil {
 			return "", err
 		}
-		installed := current.HarnessBundles[orchestrator]
-		candidate, pending := current.HarnessPending[orchestrator]
-		if pending {
-			if candidate.Release == nil || *candidate.Release != *j.Offer || candidate.Previous != installed.Current || candidate.Backup == "" {
-				return "", fmt.Errorf("unrecognized pending deployment")
+		return reconcileDaemonReceipt(current, b, *j.Offer, s, state.NewStore(r.Env.SandboxDir(st.ID)), func(tx *harnessBundleTransaction) error {
+			if candidate, pending := current.HarnessPending[orchestrator]; pending {
+				if err := verifyRecoveryBackup(ctx, sb, m, candidate); err != nil {
+					return err
+				}
 			}
-			installed = candidate
-		}
-		ready := *installed.Release == *j.Offer
-		tx := &harnessBundleTransaction{Original: b, Receipt: installed, Changed: ready}
-		if err := r.verifyRunningHarnessBundle(ctx, sb, m, daemonUnit, tx); err != nil {
-			return "", err
-		}
-		if pending {
-			current.HarnessBundles[orchestrator] = tx.Receipt
-			delete(current.HarnessPending, orchestrator)
-			if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(current); err != nil {
-				return "", err
-			}
-		}
-		if ready {
-			return "ready", nil
-		}
-		if s.Phase == "switching" {
-			return "interrupted", nil
-		}
-		return "rolled-back", nil
+			return r.verifyRunningHarnessBundle(ctx, sb, m, daemonUnit, tx)
+		})
 	}
 	return c.service(ctx, manual)
 }
@@ -205,3 +186,50 @@ if (Path(root)/"current").resolve(strict=True)!=Path(current):raise SystemExit(3
 with (Path(current)/"resources/daemon/ao").open("rb") as f:
  if hashlib.file_digest(f,"sha256").hexdigest()!=digest:raise SystemExit(4)
 subprocess.run(["systemctl","start",unit],check=True)`
+
+func reconcileDaemonReceipt(current *state.State, b state.HarnessBundle, offer state.HarnessRelease, s daemonStatus, store *state.Store, verify func(*harnessBundleTransaction) error) (string, error) {
+	installed := current.HarnessBundles[orchestrator]
+	candidate, pending := current.HarnessPending[orchestrator]
+	if pending {
+		if candidate.Release == nil || *candidate.Release != offer || candidate.Previous != installed.Current || candidate.Backup == "" {
+			return "", fmt.Errorf("unrecognized pending deployment")
+		}
+		// A crash can leave the original running after a compatible restore
+		// but before its pending receipt is cleared. Verify that installation
+		// against this attempt's backup without replacing its own history.
+		if s.Phase == "switching" && s.InstalledTag == installed.Release.Tag {
+			if installed.Compatibility == "" || installed.Compatibility != candidate.Compatibility ||
+				candidate.Compatibility != offer.Schema || installed.Compatibility != installed.Release.Schema ||
+				installed.ExecutableSHA256 == "" || candidate.PreviousExecutableSHA256 != installed.ExecutableSHA256 {
+				return "", fmt.Errorf("cannot verify storage-compatible rollback")
+			}
+			restored := installed
+			restored.Backup = candidate.Backup
+			if err := verify(&harnessBundleTransaction{Original: b, Receipt: restored, Changed: true}); err != nil {
+				return "", err
+			}
+			delete(current.HarnessPending, orchestrator)
+			return "rolled-back", store.SaveHarness(current)
+		}
+		installed = candidate
+	}
+	ready := *installed.Release == offer
+	tx := &harnessBundleTransaction{Original: b, Receipt: installed, Changed: ready}
+	if err := verify(tx); err != nil {
+		return "", err
+	}
+	if pending {
+		current.HarnessBundles[orchestrator] = tx.Receipt
+		delete(current.HarnessPending, orchestrator)
+		if err := store.SaveHarness(current); err != nil {
+			return "", err
+		}
+	}
+	if ready {
+		return "ready", nil
+	}
+	if s.Phase == "switching" {
+		return "interrupted", nil
+	}
+	return "rolled-back", nil
+}

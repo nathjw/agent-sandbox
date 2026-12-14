@@ -115,7 +115,10 @@ the timer and remove both unit files. ASB does not change lingering.
   after expiry. The host CLI's `asb update dev --harness orchestrator` uses
   the same idle gate on managed installs. A busy or unknown guest defers.
   A failed version needs a new manual decision. Local bundles and exact
-  release policies do not follow the stable feed.
+  release policies do not follow the stable feed. To leave an exact pin,
+  change the manifest to stable and run `asb update dev --harness orchestrator --stable`.
+  If the version is unchanged, ASB reuses the installed bytes, restarts the
+  unit in the requested mode and reconciles the scheduled task.
 * If the host stops after a claim, the next pass checks the saved transaction,
   running executable, backup and paired listener under the deployment lock.
   It can confirm a running candidate or release an interrupted claim on the
