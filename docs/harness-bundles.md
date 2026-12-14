@@ -70,7 +70,13 @@ asb update dev --schedule status
 asb update dev --schedule run
 ```
 
-Task Scheduler runs one limited interactive task in the signed-in account.
+Task Scheduler runs `asb-update.exe` in the signed-in account with limited
+privileges and no console window. Keep it alongside `asb.exe`. Running
+`.\install.ps1` updates existing tasks for this installation and keeps
+disabled tasks disabled. If you run from the build directory, rerun
+`asb update dev --schedule register` after building to switch an existing
+task to the background updater.
+
 The task repeats every minute, skips overlaps and catches up after missed
 runs. Check the printed task name and last result in Task Scheduler. After
 a reboot sign in and start the sandbox normally. For removal run

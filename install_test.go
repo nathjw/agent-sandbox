@@ -41,32 +41,23 @@ if bin_is_stale; then printf stale; else printf current; fi`, "--"},
 			if err != nil {
 				t.Skipf("%s not available", installer.shell)
 			}
-			source, err := os.ReadFile(installer.source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Both functions end at an unindented closing brace. Extract the
-			// actual definition so this test cannot drift into a copied check.
-			_, body, ok := strings.Cut(strings.ReplaceAll(string(source), "\r\n", "\n"), installer.declaration+"\n")
-			if !ok {
-				t.Fatalf("missing %s in %s", installer.declaration, installer.source)
-			}
-			body, _, ok = strings.Cut(body, "\n}\n")
-			if !ok {
-				t.Fatalf("unterminated function in %s", installer.source)
-			}
-			harness := installer.declaration + "\n" + body + "\n}\n"
+			harness := installerFunction(t, installer.source, installer.declaration)
 			if installer.name == "windows" {
-				harness = "$ErrorActionPreference = 'Stop'\n$srcExe = Join-Path $PSScriptRoot 'bin/asb.exe'\n" + harness +
+				harness = `$ErrorActionPreference = 'Stop'
+$srcExe = Join-Path $PSScriptRoot 'bin/asb.exe'
+$srcUpdate = Join-Path $PSScriptRoot 'bin/asb-update.exe'
+` + harness +
 					"if (Test-BinStale) { 'stale' } else { 'current' }\n"
 			}
 			cases := []struct {
-				name, newer string
-				missing     bool
-				want        string
+				name, newer                           string
+				missing, missingUpdater, staleUpdater bool
+				want                                  string
 			}{
 				{name: "up_to_date", want: "current"},
 				{name: "missing_binary", missing: true, want: "stale"},
+				{name: "missing_updater", missingUpdater: true, want: "stale"},
+				{name: "stale_updater", staleUpdater: true, want: "stale"},
 				{name: "newer_guest_script", newer: "assets/scripts/guest/setup.sh", want: "stale"},
 				{name: "newer_template", newer: "assets/sandbox-template.user-data.yaml.template", want: "stale"},
 				{name: "newer_cloud_init", newer: "assets/cloud-init/packages.yaml", want: "stale"},
@@ -78,6 +69,9 @@ if bin_is_stale; then printf stale; else printf current; fi`, "--"},
 				{name: "newer_archived_notes", newer: "docs/archive/TASKS.md", want: "current"},
 			}
 			for _, tc := range cases {
+				if installer.name != "windows" && (tc.missingUpdater || tc.staleUpdater) {
+					continue
+				}
 				t.Run(tc.name, func(t *testing.T) {
 					root := filepath.Join(t.TempDir(), "checkout with spaces")
 					files := []string{installer.binary, "cmd/asb/main.go", "internal/app/app.go", "go.mod", "go.sum", "artifacts_embed.go",
@@ -112,6 +106,19 @@ if bin_is_stale; then printf stale; else printf current; fi`, "--"},
 					if err := os.Chtimes(binary, built, built); err != nil {
 						t.Fatal(err)
 					}
+					if installer.name == "windows" && !tc.missingUpdater {
+						updater := filepath.Join(root, "bin", "asb-update.exe")
+						if err := os.WriteFile(updater, nil, 0o644); err != nil {
+							t.Fatal(err)
+						}
+						stamp := built
+						if tc.staleUpdater {
+							stamp = old.Add(-time.Hour)
+						}
+						if err := os.Chtimes(updater, stamp, stamp); err != nil {
+							t.Fatal(err)
+						}
+					}
 					if tc.missing {
 						if err := os.Remove(binary); err != nil {
 							t.Fatal(err)
@@ -139,5 +146,111 @@ if bin_is_stale; then printf stale; else printf current; fi`, "--"},
 				})
 			}
 		})
+	}
+}
+
+// Extract the function up to its unindented closing brace. Tests never run
+// installation steps or access the real scheduler.
+func installerFunction(t *testing.T, file, declaration string) string {
+	t.Helper()
+	source, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(strings.ReplaceAll(string(source), "\r\n", "\n"), declaration+"\n")
+	if !ok {
+		t.Fatalf("missing %s in %s", declaration, file)
+	}
+	body, _, ok = strings.Cut(body, "\n}\n")
+	if !ok {
+		t.Fatalf("unterminated function in %s", file)
+	}
+	return declaration + "\n" + body + "\n}\n"
+}
+
+func TestInstallerUpdatesOnlyMatchingWindowsTasks(t *testing.T) {
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not available")
+	}
+	script := installerFunction(t, "install.ps1", "function Update-ScheduledActions($owner) {") + `
+$ErrorActionPreference = 'Stop'
+$dstExe = 'C:\ASB Tools\asb.exe'
+$dstUpdate = 'C:\ASB Tools\asb-update.exe'
+$owner = @{Name='host\user'; User=@{Value='S-1-5-21-123'}}
+$tick = 'update --schedule tick --schedule-root QzpcYQ --schedule-binding ' + ('a' * 64) + ' -- dev'
+function New-Fixture($n, $user=$owner.Name, $exe=$dstExe, $arguments=$tick) {
+    @{TaskName=('asb-orchestrator-' + $n.ToString('x24')); Principal=@{UserId=$user};
+      Actions=@(@{Execute=$exe; Arguments=$arguments}); State='Disabled'}
+}
+$tasks = @(
+    New-Fixture 1
+    New-Fixture 2 -user $owner.User.Value
+    New-Fixture 3 -user 'other\user'
+    New-Fixture 4 -exe 'C:\other\asb.exe'
+    New-Fixture 5 -arguments 'update dev --schedule run'
+    New-Fixture 6
+    New-Fixture 7
+    New-Fixture 8 -user 'user'
+)
+$tasks[0].State = 'Ready'
+$tasks[5].Actions += @{Execute='other.exe'}
+$tasks[6].TaskName = 'unrelated'
+function Get-ScheduledTask($TaskPath) { $tasks }
+function Set-ScheduledTask($TaskName, $TaskPath, $Action) {
+    if ($TaskPath -ne '\' -or $Action.Execute -ne $dstUpdate -or $Action.Arguments -ne $tick -or $args.Count) {
+        throw 'unexpected task change'
+    }
+    $script:changed += $TaskName
+}
+$changed = @()
+Update-ScheduledActions $owner
+Update-ScheduledActions $owner
+if (($changed -join ',') -ne ($tasks[0,1,7].TaskName -join ',')) { throw "changed tasks: $changed" }
+`
+	if out, err := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestWindowsInstallerBinaryRollback(t *testing.T) {
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not available")
+	}
+	script := installerFunction(t, "install.ps1", "function Install-Binaries {") + `
+$ErrorActionPreference = 'Stop'
+$binDir = (New-Item -ItemType Directory -Path 'installed binaries').FullName
+$srcExe = Join-Path $PWD 'asb.exe'
+$srcUpdate = Join-Path $PWD 'asb-update.exe'
+$dstExe = Join-Path $binDir 'asb.exe'
+$dstUpdate = Join-Path $binDir 'asb-update.exe'
+Set-Content $srcExe new-cli
+Set-Content $srcUpdate new-updater
+# Remove a staged file to make the real filesystem replacement fail.
+function Copy-Item($LiteralPath, $Destination) {
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+    if ($LiteralPath -eq $fail) {
+        Remove-Item -LiteralPath (Join-Path $Destination ([IO.Path]::GetFileName($LiteralPath)))
+    }
+}
+foreach ($fail in $srcExe, $srcUpdate) {
+    Set-Content $dstExe old-cli
+    Set-Content $dstUpdate old-updater
+    $failed = $false
+    try { Install-Binaries } catch { $failed = $_.Exception.GetBaseException() -is [IO.IOException] }
+    if (!$failed -or (Get-Content $dstExe) -ne 'old-cli' -or (Get-Content $dstUpdate) -ne 'old-updater') {
+        throw "failed to restore both binaries after failure on $fail"
+    }
+}
+$fail = $null
+Install-Binaries
+if ((Get-Content $dstExe) -ne 'new-cli' -or (Get-Content $dstUpdate) -ne 'new-updater' -or
+    @(Get-ChildItem $binDir).Count -ne 2) { throw 'retry did not install a clean pair' }
+`
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

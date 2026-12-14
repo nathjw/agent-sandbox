@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"asb/internal/cli"
+	"asb/internal/hostexec"
 )
 
 type Task struct {
@@ -54,7 +54,7 @@ func New(root, id, binding string) (Task, error) {
 }
 
 func run(ctx context.Context, env []string, exe string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd := hostexec.CommandContext(ctx, exe, args...)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -77,7 +77,10 @@ func (t Task) Manage(ctx context.Context, action string) (string, error) {
 	case "linux":
 		status, err = t.linux(ctx, action)
 	case "windows":
-		env := []string{"ASB_TASK_NAME=" + t.name, "ASB_TASK_EXE=" + t.exe, "ASB_TASK_ARGS=" + t.args, "ASB_TASK_ACTION=" + action}
+		// Task Scheduler allocates a console before a console executable
+		// can hide it. The GUI-subsystem build runs the same tick directly.
+		worker := filepath.Join(filepath.Dir(t.exe), "asb-update.exe")
+		env := []string{"ASB_TASK_NAME=" + t.name, "ASB_TASK_EXE=" + worker, "ASB_TASK_ARGS=" + t.args, "ASB_TASK_ACTION=" + action}
 		status, err = t.run(ctx, env, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsTask)
 	default:
 		err = fmt.Errorf("unsupported scheduler platform")
@@ -146,6 +149,9 @@ $name = $env:ASB_TASK_NAME
 $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $name
 if ($env:ASB_TASK_ACTION -eq 'register') {
+ if (!(Test-Path -LiteralPath $env:ASB_TASK_EXE -PathType Leaf)) {
+  throw "Missing $env:ASB_TASK_EXE. Run build.ps1 or install.ps1 to install the background updater."
+ }
  $principal = New-ScheduledTaskPrincipal -UserId $owner -LogonType Interactive -RunLevel Limited
  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 40) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
