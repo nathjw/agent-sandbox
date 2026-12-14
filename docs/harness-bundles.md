@@ -113,10 +113,15 @@ the timer and remove both unit files. ASB does not change lingering.
   launch the harness again to verify the retained pairing and bind the new VM.
 * Each run polls the primary guest loopback port over short-lived managed
   SSH. The worker never starts a VM, opens a tunnel or changes firewall
-  settings. It checks the release feed every six hours even with the desktop
-  closed. Failed checks retry after 15 minutes. The desktop warns after
-  eight hours without a check. Use `--schedule status` to inspect the task
-  and `--schedule run` for one foreground pass, including pending work.
+  settings. It checks the release feed every 30 minutes even with the desktop
+  closed. Failed checks retry after 15 minutes. **Settings → Remote hosts →
+  Check for updates now** queues a fresh lookup for that guest on the next
+  scheduler pass, including during retry backoff. It only publishes a result.
+  The host still wakes once a minute. Upgrade both ASB and the guest for
+  on-demand checks. If a check stays queued, verify the scheduled task.
+  The desktop warns after eight hours without a check. Use `--schedule status`
+  to inspect the task and `--schedule run` for one foreground pass, including
+  pending work.
 * **Auto-update when idle** is off by default. **Update now** requests the
   displayed stable release once. Both choices are stored on the paired
   daemon. The host checks the exact published selection again and rejects
