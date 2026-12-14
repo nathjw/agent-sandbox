@@ -31,6 +31,55 @@ function Test-BinStale {
     return [bool]$rootGo
 }
 
+# Stage on the destination volume so each replacement can keep an atomic
+# backup. A running updater can prevent the second replacement.
+function Install-Binaries {
+    $stage = Join-Path $binDir ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    $installed = @()
+    $keepBackup = $false
+    try {
+        Copy-Item -LiteralPath $srcExe -Destination $stage
+        Copy-Item -LiteralPath $srcUpdate -Destination $stage
+        foreach ($target in $dstExe, $dstUpdate) {
+            $next = Join-Path $stage ([IO.Path]::GetFileName($target))
+            $backup = "$next.old"
+            if ([IO.File]::Exists($target)) {
+                [IO.File]::Replace($next, $target, $backup)
+            } else {
+                [IO.File]::Move($next, $target)
+            }
+            $installed += $target
+        }
+    } catch {
+        $failure = $_
+        foreach ($target in $dstUpdate, $dstExe) {
+            try {
+                $backup = Join-Path $stage ([IO.Path]::GetFileName($target) + '.old')
+                if ([IO.File]::Exists($backup)) {
+                    if ([IO.File]::Exists($target)) {
+                        [IO.File]::Replace($backup, $target, "$backup.failed")
+                    } else {
+                        [IO.File]::Move($backup, $target)
+                    }
+                } elseif ($target -in $installed) {
+                    [IO.File]::Delete($target)
+                }
+            } catch {
+                $keepBackup = $true
+                Write-Warning "Could not restore $target. $_"
+            }
+        }
+        throw $failure
+    } finally {
+        if ($keepBackup) {
+            Write-Warning "Rollback failed. Recovery files remain in $stage"
+        } else {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Continue
+        }
+    }
+}
+
 # Update only the action of this installation's existing user tasks. Keep
 # triggers, disabled state, and the original root and installation binding.
 function Update-ScheduledActions($owner) {
@@ -56,8 +105,7 @@ if (-not (Test-Path -LiteralPath $srcExe)) { throw "build.ps1 did not produce $s
 if (-not (Test-Path -LiteralPath $srcUpdate)) { throw "build.ps1 did not produce $srcUpdate" }
 
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force
-Copy-Item -LiteralPath $srcUpdate -Destination $dstUpdate -Force
+Install-Binaries
 Write-Host "installed $dstExe and $dstUpdate"
 
 try {

@@ -212,3 +212,45 @@ if (($changed -join ',') -ne ($tasks[0,1,7].TaskName -join ',')) { throw "change
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestWindowsInstallerBinaryRollback(t *testing.T) {
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not available")
+	}
+	script := installerFunction(t, "install.ps1", "function Install-Binaries {") + `
+$ErrorActionPreference = 'Stop'
+$binDir = (New-Item -ItemType Directory -Path 'installed binaries').FullName
+$srcExe = Join-Path $PWD 'asb.exe'
+$srcUpdate = Join-Path $PWD 'asb-update.exe'
+$dstExe = Join-Path $binDir 'asb.exe'
+$dstUpdate = Join-Path $binDir 'asb-update.exe'
+Set-Content $srcExe new-cli
+Set-Content $srcUpdate new-updater
+# Remove a staged file to make the real filesystem replacement fail.
+function Copy-Item($LiteralPath, $Destination) {
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+    if ($LiteralPath -eq $fail) {
+        Remove-Item -LiteralPath (Join-Path $Destination ([IO.Path]::GetFileName($LiteralPath)))
+    }
+}
+foreach ($fail in $srcExe, $srcUpdate) {
+    Set-Content $dstExe old-cli
+    Set-Content $dstUpdate old-updater
+    $failed = $false
+    try { Install-Binaries } catch { $failed = $_.Exception.GetBaseException() -is [IO.IOException] }
+    if (!$failed -or (Get-Content $dstExe) -ne 'old-cli' -or (Get-Content $dstUpdate) -ne 'old-updater') {
+        throw "failed to restore both binaries after failure on $fail"
+    }
+}
+$fail = $null
+Install-Binaries
+if ((Get-Content $dstExe) -ne 'new-cli' -or (Get-Content $dstUpdate) -ne 'new-updater' -or
+    @(Get-ChildItem $binDir).Count -ne 2) { throw 'retry did not install a clean pair' }
+`
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
