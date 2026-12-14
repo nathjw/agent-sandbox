@@ -27,6 +27,7 @@ type daemonStatus struct {
 	HostID, Mode, InstalledTag, OfferedTag, Phase, Transaction, SHA256, RequestID string
 	Automatic, AutoUpdateWhenIdle                                                 bool
 	CheckedAt                                                                     int64
+	CheckState                                                                    string
 }
 
 var errConflict = errors.New("daemon update conflict")
@@ -127,11 +128,14 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 	}
 	var offer *harnesses.Offer
 	if s.Phase == "idle" {
-		if !manual && c.now.Before(j.RetryAfter) {
+		// A paired check bypasses both timers but only the local CLI can
+		// select "apply". Older guests omit checkState.
+		forceCheck := manual || s.CheckState == "queued"
+		if !forceCheck && c.now.Before(j.RetryAfter) {
 			return "Release check failed; waiting to retry host GitHub access", nil
 		}
 		age := c.now.Sub(j.Checked)
-		if !manual && j.RetryAfter.IsZero() && !j.Checked.IsZero() && age >= 0 && age < 6*time.Hour && s.CheckedAt > 0 && s.CheckedAt == j.PublishedAt && (s.OfferedTag == "" && j.Offer == nil || c.matches(s)) {
+		if !forceCheck && j.RetryAfter.IsZero() && !j.Checked.IsZero() && age >= 0 && age < 30*time.Minute && s.CheckedAt > 0 && s.CheckedAt == j.PublishedAt && (s.OfferedTag == "" && j.Offer == nil || c.matches(s)) {
 			return "No pending request", nil
 		}
 		offer, err = c.resolve(ctx, "")

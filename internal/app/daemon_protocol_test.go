@@ -312,3 +312,62 @@ func TestBulkPreservesDeferredPairedRequest(t *testing.T) {
 		t.Fatalf("expected a bulk conflict without changing the paired request, got %v, journal %+v", err, j)
 	}
 }
+
+func TestScheduledDiscoveryAndQueuedChecks(t *testing.T) {
+	ctx := t.Context()
+	now := time.Unix(100000, 0)
+	j := &daemonJournal{file: filepath.Join(t.TempDir(), "journal")}
+	status := daemonStatus{HostID: "host", Mode: "asb", Phase: "idle", InstalledTag: "v1.0.0"}
+	c := daemonCoordinator{now: now, j: j, installed: state.HarnessBundle{HostID: "host", Release: &state.HarnessRelease{Tag: status.InstalledTag}}}
+	checks := 0
+	c.resolve = func(_ context.Context, tag string) (*harnesses.Offer, error) {
+		if tag != "" {
+			t.Fatal("unexpected staging", tag)
+		}
+		checks++
+		if checks == 4 {
+			return nil, errors.New("offline")
+		}
+		return &harnesses.Offer{Release: state.HarnessRelease{Tag: "v2.0.0", SHA256: "digest"}}, nil
+	}
+	c.call = func(_ context.Context, msg hostMessage) (daemonStatus, error) {
+		switch msg.Action {
+		case "poll":
+		case "publish":
+			status.CheckState = "idle"
+			status.CheckedAt = c.now.UnixMilli()
+			status.OfferedTag, status.SHA256 = "v2.0.0", "digest"
+		case "check-failed":
+			status.CheckState = "idle"
+			status.OfferedTag, status.SHA256 = "", ""
+		default:
+			t.Fatalf("check attempted %s", msg.Action)
+		}
+		return status, nil
+	}
+	run := func(elapsed time.Duration, want int, fail bool) {
+		t.Helper()
+		c.now = now.Add(elapsed)
+		if _, err := c.service(ctx, false); (err != nil) != fail || checks != want {
+			t.Fatalf("at %s: checks=%d, err=%v", elapsed, checks, err)
+		}
+	}
+	run(0, 1, false)
+	run(30*time.Minute-time.Millisecond, 1, false)
+	run(30*time.Minute, 2, false)
+	status.CheckState = "queued"
+	run(31*time.Minute, 3, false)
+	run(32*time.Minute, 3, false)
+	status.CheckState = "queued"
+	run(33*time.Minute, 4, true)
+	if !j.Checked.Equal(now.Add(31*time.Minute)) || !j.RetryAfter.Equal(now.Add(48*time.Minute)) {
+		t.Fatal("failure changed last success or retry deadline")
+	}
+	run(34*time.Minute, 4, false)
+	status.CheckState = "queued"
+	run(35*time.Minute, 5, false)
+	run(36*time.Minute, 5, false)
+	if !j.RetryAfter.IsZero() || j.Transaction != "" {
+		t.Fatal("unexpected retry or transaction")
+	}
+}
