@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"asb/internal/hostexec"
 	"asb/internal/state"
 	"golang.org/x/mod/semver"
 )
@@ -59,7 +59,7 @@ func (s ReleaseSource) fetch(ctx context.Context, suffix string, asset bool, out
 		accept = "application/octet-stream"
 	}
 	if s.Access == "private" {
-		cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", endpoint, "-H", "Accept: "+accept)
+		cmd := hostexec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", endpoint, "-H", "Accept: "+accept)
 		cmd.Stdout = out
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("GitHub release request failed for %s (check host gh access)", s.Repository)

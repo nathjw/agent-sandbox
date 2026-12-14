@@ -22,10 +22,10 @@ Use the same user account so the state and encrypted credentials match.
 ```powershell
 git clone https://github.com/nathjw/agent-sandbox.git
 cd agent-sandbox
-.\install.ps1        # builds bin\asb.exe when missing/stale; installs to %LOCALAPPDATA%\asb\bin
+.\install.ps1        # installs asb.exe and asb-update.exe to %LOCALAPPDATA%\asb\bin
 ```
 
-`.\uninstall.ps1` removes the binary and PATH entry (host state under `~/.asb/` is kept).
+`.\uninstall.ps1` removes both binaries and the PATH entry (host state under `~/.asb/` is kept).
 
 ### Linux (KVM + libvirt; Ubuntu 22.04 / 24.04)
 
@@ -36,7 +36,7 @@ cd agent-sandbox
 ```
 
 Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
-when `bin/asb` is missing or older than the sources) and install that binary. There is
+when a required binary is missing or older than the sources). There is
 no download path and no version option — the binary reports
 `0.0.0-dev+<git short SHA>`, plus `-dirty-<fingerprint>` when the tree has uncommitted
 or untracked changes. Go must satisfy the version in `go.mod` whenever a build runs; an

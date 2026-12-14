@@ -26,10 +26,17 @@ func TestUserTaskAdapters(t *testing.T) {
 			var calls []string
 			task.run = func(ctx context.Context, env []string, exe string, args ...string) (string, error) {
 				if platform == "windows" {
-					if exe != "powershell.exe" || len(env) != 4 || env[0] != "ASB_TASK_NAME="+task.name || env[1] != "ASB_TASK_EXE="+task.exe || env[2] != "ASB_TASK_ARGS="+task.args {
+					worker := filepath.FromSlash("/user/ASB $%/asb-update.exe")
+					if exe != "powershell.exe" || len(env) != 4 || env[0] != "ASB_TASK_NAME="+task.name ||
+						env[1] != "ASB_TASK_EXE="+worker || env[2] != "ASB_TASK_ARGS="+task.args {
 						t.Fatal(exe, env)
 					}
-					for _, want := range []string{"WindowsIdentity", "Interactive", "Limited", "IgnoreNew", "StartWhenAvailable", "Register-ScheduledTask", "Unregister-ScheduledTask", "Disable-ScheduledTask", "Get-ScheduledTaskInfo"} {
+					for _, want := range []string{
+						"Test-Path -LiteralPath $env:ASB_TASK_EXE",
+						"New-ScheduledTaskAction -Execute $env:ASB_TASK_EXE -Argument $env:ASB_TASK_ARGS",
+						"WindowsIdentity", "Interactive", "Limited", "IgnoreNew", "StartWhenAvailable",
+						"Register-ScheduledTask", "Unregister-ScheduledTask", "Disable-ScheduledTask", "Get-ScheduledTaskInfo",
+					} {
 						if !strings.Contains(args[len(args)-1], want) {
 							t.Error(want)
 						}
