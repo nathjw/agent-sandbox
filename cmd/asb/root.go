@@ -183,7 +183,7 @@ Common flow:
 			c := env.Console
 			// A check reads existing host state only. Skip the provider probe,
 			// config sync and first-run seeding as well as SSH.
-			if cmd.Name() == "update" && flagBoolOf(cmd, "check") {
+			if cmd.Name() == "update" && (flagBoolOf(cmd, "check") || cmd.Flags().Changed("schedule")) {
 				return nil
 			}
 			// Windows host-OS verbs (host diag/natfix) refuse on any

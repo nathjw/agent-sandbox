@@ -478,9 +478,11 @@ finally:
 
 func (r *RunFlow) verifyRunningHarnessBundle(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest, unit string, tx *harnessBundleTransaction) error {
 	cmd := "pid=$(systemctl show -p MainPID --value " + unit + "); test \"$(readlink -f /proc/$pid/exe)\" = " + guest.POSIXSingleQuote(tx.Receipt.Current+"/"+m.Bundle.Executable)
+	link := guest.POSIXSingleQuote(m.Bundle.Root + "/current")
+	cmd += ` && test -L ` + link + ` && test "$(readlink -f ` + link + `)" = ` + guest.POSIXSingleQuote(tx.Receipt.Current)
 	code, _, stderr, err := sb.execAgent(ctx, cmd, 15*time.Second)
 	if err != nil || code != 0 {
-		return fmt.Errorf("running harness executable does not match selected bundle: %v %s", err, stderr)
+		return fmt.Errorf("running harness executable or current link does not match selected bundle: %v %s", err, stderr)
 	}
 	if tx.Receipt.ExecutableSHA256 != "" {
 		cmd = `test "$(sha256sum /proc/$(systemctl show -p MainPID --value ` + unit + `)/exe | cut -d' ' -f1)" = ` + guest.POSIXSingleQuote(tx.Receipt.ExecutableSHA256)

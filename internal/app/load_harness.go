@@ -191,6 +191,15 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	if err != nil {
 		return LoadResult{}, err
 	}
+	if harnessName == orchestrator {
+		j, err := r.readJournal(id)
+		if err != nil {
+			return LoadResult{}, err
+		}
+		if j.Transaction != "" {
+			return LoadResult{}, fmt.Errorf("daemon maintenance unresolved; run asb update %s --schedule run", id)
+		}
+	}
 	return r.loadHarnessLocked(ctx, id, manifest, opts)
 }
 
@@ -211,21 +220,22 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	if st.VMS == nil {
 		return LoadResult{}, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
-	profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
-	if err != nil {
-		return LoadResult{}, err
+	if opts.update == nil || (opts.update.Claim == nil && !opts.update.recovery) {
+		profile, err := config.Load(r.Env.StateRoot, st.Config.ProfileName)
+		if err != nil {
+			return LoadResult{}, err
+		}
+		// ONE provider snapshot for the whole invocation (the run flow's hot
+		// path: every dialer resolves its IP from this cache instead of paying
+		// a per-dial provider spawn).
+		r.Snap = snapshotFor(ctx, r.Env, st)
+		if _, err := r.Start(ctx, id); err != nil {
+			return LoadResult{}, err
+		}
+		if err := r.WarmRefresh(ctx, st, profile); err != nil {
+			return LoadResult{}, err
+		}
 	}
-	// ONE provider snapshot for the whole invocation (the run flow's hot
-	// path: every dialer resolves its IP from this cache instead of paying
-	// a per-dial provider spawn).
-	r.Snap = snapshotFor(ctx, r.Env, st)
-	if _, err := r.Start(ctx, id); err != nil {
-		return LoadResult{}, err
-	}
-	if err := r.WarmRefresh(ctx, st, profile); err != nil {
-		return LoadResult{}, err
-	}
-
 	// The launch-URL capture pattern is manifest data — compile it once for
 	// the first-boot poll, the post-start capture, and the inactive diag.
 	urlRe, err := regexp.Compile(manifest.URLPattern)
@@ -256,8 +266,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	}
 	activated := false
 	if bundle != nil {
-		if bundle.Receipt.Release == nil && manifest.Release != nil {
-			manifest.Env["AO_DAEMON_UPDATE_MODE"] = "pinned"
+		if manifest.Release != nil {
+			bundle.Receipt.UpdateMode = desiredDaemonMode(manifest, bundle.Receipt)
+			if bundle.Receipt.UpdateMode != "" {
+				manifest.Env["AO_DAEMON_UPDATE_MODE"] = bundle.Receipt.UpdateMode
+			}
 		}
 		defer func() {
 			if !activated {
@@ -408,6 +421,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		return LoadResult{}, err
 	}
 	activated = true
+	if opts.update == nil || (opts.update.Claim == nil && !opts.update.recovery) {
+		if err := r.syncSchedule(ctx, st, manifest); err != nil {
+			r.cons().warn("Daemon scheduler: %v", err)
+		}
+	}
 	if opts.update != nil {
 		return LoadResult{Harness: harnessName}, nil
 	}

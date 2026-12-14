@@ -28,17 +28,18 @@ import (
 // optional connection credential from that log, plus optional extra env,
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
-	Release    *ReleaseSource `json:"release,omitempty"`
-	Bundle     *BundleSpec    `json:"bundle,omitempty"`
-	Name       string         `json:"name"`
-	Install    string         `json:"install"`
-	Serve      string         `json:"serve"`
-	Health     string         `json:"health"`
-	Port       int            `json:"port"`
-	Home       string         `json:"home"`
-	HomeEnv    string         `json:"homeEnv,omitempty"`
-	LogFile    string         `json:"logFile,omitempty"`
-	URLPattern string         `json:"urlPattern"`
+	HostSchedule bool           `json:"hostSchedule,omitempty"`
+	Release      *ReleaseSource `json:"release,omitempty"`
+	Bundle       *BundleSpec    `json:"bundle,omitempty"`
+	Name         string         `json:"name"`
+	Install      string         `json:"install"`
+	Serve        string         `json:"serve"`
+	Health       string         `json:"health"`
+	Port         int            `json:"port"`
+	Home         string         `json:"home"`
+	HomeEnv      string         `json:"homeEnv,omitempty"`
+	LogFile      string         `json:"logFile,omitempty"`
+	URLPattern   string         `json:"urlPattern"`
 	// CredentialPattern captures a connection credential (pairing code,
 	// password) from the same startup log the URLPattern reads. The LAST
 	// match wins, like the URL; the value is stdout-only (never logged).
@@ -108,6 +109,9 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 // Install is not enforced — a harness may be pre-baked in the image. The
 // home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
+	if m.HostSchedule && (m.Name != "orchestrator" || m.Release == nil || m.Env["AO_DAEMON_UPDATE_MODE"] != "asb" || m.Release.Repository != "nathanw-io/agent-orchestrator") {
+		return fmt.Errorf("hostSchedule requires the ASB-managed Orchestrator release")
+	}
 	if m.Release != nil {
 		if err := m.Release.Validate(); err != nil {
 			return err

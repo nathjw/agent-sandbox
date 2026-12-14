@@ -49,6 +49,11 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 	store := state.NewStore(env.SandboxDir(id))
 	var st *state.State
 	if store.Exists() {
+		// Release the deployment lock before removing the directory on
+		// Windows. A queued timer then sees the unregistered journal.
+		if err := (&RunFlow{Env: env}).removeDaemonSchedule(ctx, id); err != nil {
+			return err
+		}
 		s, err := store.Load()
 		if err == nil {
 			st = s

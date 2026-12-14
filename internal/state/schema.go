@@ -260,6 +260,10 @@ type HarnessRelease struct {
 
 // A nil Release on an installed bundle denotes a pinned local build.
 type HarnessBundle struct {
+	// UpdateMode records the unit that passed verification. An exact
+	// release still has a release receipt while its daemon is pinned.
+	UpdateMode            string          `json:"updateMode,omitempty"`
+	HostID                string          `json:"hostId,omitempty"`
 	ExecutableSHA256      string          `json:"executableSHA256,omitempty"`
 	Release               *HarnessRelease `json:"release,omitempty"`
 	PreviousRelease       *HarnessRelease `json:"previousRelease,omitempty"`

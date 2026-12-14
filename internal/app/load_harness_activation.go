@@ -24,9 +24,8 @@ func (r *RunFlow) activateHarnessBundle(ctx context.Context, sb *GuestAdapter, s
 		return nil
 	}
 	if tx.Resume && tx.Receipt.Backup != "" {
-		cmd := daemonCommand(checkDaemonBackupPython, m.Env["AO_DATA_DIR"], tx.Receipt.Backup, tx.Receipt.Current, tx.Receipt.SHA256, tx.Receipt.Compatibility)
-		if code, _, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 5*time.Minute); err != nil || code != 0 {
-			return fmt.Errorf("cannot verify recovery backup %s", tx.Receipt.Backup)
+		if err := verifyRecoveryBackup(ctx, sb, m, tx.Receipt); err != nil {
+			return err
 		}
 	}
 	if opts.update != nil && opts.update.Claim != nil {
@@ -87,9 +86,13 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 		return recovery(err)
 	}
 	if m.Release != nil {
-		mode := "pinned"
-		if tx.Original.Release != nil {
-			mode = "asb"
+		mode := tx.Original.UpdateMode
+		if mode == "" {
+			// Older deployment receipts predate applied mode tracking.
+			mode = "pinned"
+			if tx.Original.Release != nil {
+				mode = "asb"
+			}
 		}
 		m.Env["AO_DAEMON_UPDATE_MODE"] = mode
 	}
@@ -156,8 +159,22 @@ func verifyDaemonState(ctx context.Context, sb *GuestAdapter, m *harnesses.Manif
 		saved = tx.Receipt.Backup
 	}
 	cmd := daemonCommand(daemonStatePython, m.Env["AO_DATA_DIR"], tx.Receipt.Current, tx.Receipt.Previous, "verify", saved, unit, fmt.Sprint(m.Port))
-	if code, _, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 45*time.Second); err != nil || code != 0 {
+	code, out, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 45*time.Second)
+	if err != nil || code != 0 {
 		return fmt.Errorf("daemon readiness or retained pairing verification failed (exit %d): %v", code, err)
+	}
+	id := strings.TrimSpace(out)
+	if id == "" || len(id) > 128 || strings.ContainsAny(id, "\r\n") || tx.Original.HostID != "" && tx.Original.HostID != id || tx.Receipt.HostID != "" && tx.Receipt.HostID != id {
+		return fmt.Errorf("paired daemon identity differs from the deployment receipt")
+	}
+	tx.Receipt.HostID = id
+	return nil
+}
+
+func verifyRecoveryBackup(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest, candidate state.HarnessBundle) error {
+	cmd := daemonCommand(checkDaemonBackupPython, m.Env["AO_DATA_DIR"], candidate.Backup, candidate.Current, candidate.SHA256, candidate.Compatibility)
+	if code, _, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 5*time.Minute); err != nil || code != 0 {
+		return fmt.Errorf("cannot verify recovery backup %s", candidate.Backup)
 	}
 	return nil
 }
@@ -248,4 +265,5 @@ else:
  probe("projects",401)
  if not config.get("requireDeviceCredentials"):
   probe("projects",200,{"Authorization":"Bearer "+config["password"]})
+ print(host)
 `

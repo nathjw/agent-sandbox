@@ -38,6 +38,7 @@ func (p HarnessUpdatePlan) String() string {
 }
 
 type HarnessUpdateOptions struct {
+	recovery                    bool
 	Stable                      bool
 	Resume                      bool
 	ExpectedTag, ExpectedSHA256 string
@@ -87,9 +88,18 @@ func planHarnessUpdate(ctx context.Context, st *state.State, m *harnesses.Manife
 	if opts.ExpectedSHA256 != "" && opts.ExpectedSHA256 != offer.Release.SHA256 {
 		return plan, fmt.Errorf("daemon offer changed")
 	}
-	plan, err = selectHarnessUpdate(plan, offer)
-	if err == nil && plan.Action == "current" && st.VMS != nil && st.Harnesses[m.Name] != st.VMS.Sandbox.Name {
-		plan.Action = "reinstall"
+	return selectHarnessDeployment(st, m, offer)
+}
+
+func selectHarnessDeployment(st *state.State, m *harnesses.Manifest, offer *harnesses.Offer) (HarnessUpdatePlan, error) {
+	plan, err := selectHarnessUpdate(HarnessUpdatePlan{Name: m.Name, Installed: st.HarnessBundles[m.Name]}, offer)
+	if err == nil && plan.Action == "current" {
+		switch {
+		case st.VMS != nil && st.Harnesses[m.Name] != st.VMS.Sandbox.Name:
+			plan.Action = "reinstall"
+		case m.HostSchedule && plan.Installed.UpdateMode != desiredDaemonMode(m, plan.Installed):
+			plan.Action = "reconfigure"
+		}
 	}
 	return plan, err
 }
@@ -150,6 +160,22 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 	if err != nil {
 		return HarnessUpdatePlan{}, err
 	}
+	if name == orchestrator && opts.Claim == nil {
+		j, err := r.readJournal(id)
+		if err != nil {
+			return HarnessUpdatePlan{}, err
+		}
+		installed := st.HarnessBundles[name]
+		// Older release receipts can belong to a live ASB daemon even when
+		// they lack mode and identity. Route them through daemonBinding so
+		// only a confirmed pin can transition without a managed claim.
+		sameVM := st.VMS != nil && st.Harnesses[name] == st.VMS.Sandbox.Name
+		stableRelease := m.HostSchedule && installed.Release != nil && m.Release.Policy == "stable"
+		confirmedPin := installed.UpdateMode == "pinned" && installed.HostID != ""
+		if j.Transaction != "" || (sameVM && stableRelease && !confirmedPin && !opts.Resume) {
+			return r.updateManagedDaemon(ctx, id, st, m, j, opts.Resume)
+		}
+	}
 	plan, err := planHarnessUpdate(ctx, st, m, opts)
 	if err != nil {
 		return plan, err
@@ -162,7 +188,13 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 			return plan, nil
 		}
 	}
-	_, err = r.loadHarnessLocked(ctx, id, m, LoadOptions{update: &opts, offer: plan.Offer})
+	load := LoadOptions{update: &opts, offer: plan.Offer}
+	if plan.Action == "reconfigure" {
+		// Keep the installed bytes and rollback history. The ordinary load
+		// path rewrites the unit, verifies it and reconciles the user task.
+		load.offer = nil
+	}
+	_, err = r.loadHarnessLocked(ctx, id, m, load)
 	if err == nil {
 		if opts.Resume {
 			plan.Installed = st.HarnessPending[name]

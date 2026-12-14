@@ -2,9 +2,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"asb/internal/app"
@@ -159,10 +161,19 @@ func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
 
 func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "update [<id>]", Short: "check or update a managed harness", Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
+	cmd.Flags().String("schedule", "", "Orchestrator user task: register, status, run, disable or remove")
+	cmd.Flags().String("schedule-binding", "", "scheduled installation identity")
+	cmd.Flags().String("schedule-root", "", "encoded ASB state root")
+	_ = cmd.Flags().MarkHidden("schedule-binding")
+	_ = cmd.Flags().MarkHidden("schedule-root")
+
 	cmd.Flags().Bool("check", false, "inspect release metadata without starting a VM or downloading a bundle")
 	cmd.Flags().String("harness", "", "managed harness to check or update")
 	cmd.Flags().Bool("stable", false, "explicitly switch a pinned bundle to the stable release")
 	cmd.Flags().Bool("resume", false, "retry the exact interrupted deployment with its retained backup")
+	for _, flag := range []string{"check", "resume", "stable", "harness"} {
+		cmd.MarkFlagsMutuallyExclusive("schedule", flag)
+	}
 	cmd.MarkFlagsMutuallyExclusive("resume", "check")
 	cmd.MarkFlagsMutuallyExclusive("resume", "stable")
 	return cmd
@@ -170,6 +181,38 @@ func newUpdateCmd() *cobra.Command {
 
 func verbUpdate(cmd *cobra.Command, args []string) int {
 	c := env.Console
+	action, _ := cmd.Flags().GetString("schedule")
+	if action != "" {
+		if len(args) != 1 || args[0] == "" {
+			c.WriteError("--schedule requires an explicit sandbox id")
+			return cli.ExitUsage
+		}
+		id, err := cli.ResolveID(args[0])
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
+		binding, _ := cmd.Flags().GetString("schedule-binding")
+		if action == "tick" {
+			encoded, _ := cmd.Flags().GetString("schedule-root")
+			root, err := base64.RawURLEncoding.DecodeString(encoded)
+			if err != nil || !filepath.IsAbs(string(root)) {
+				c.WriteError("invalid scheduled state root")
+				return cli.ExitUsage
+			}
+			env.StateRoot = string(root)
+		}
+		flow := &app.RunFlow{Env: env, Console: c}
+		info, err := flow.DaemonSchedule(ctxOf(), id, action, binding)
+		if info != "" {
+			c.WriteLine("%s", info)
+		}
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		return cli.ExitOK
+	}
 	name, _ := cmd.Flags().GetString("harness")
 	check := flagBoolOf(cmd, "check")
 	stable := flagBoolOf(cmd, "stable")
