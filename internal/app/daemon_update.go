@@ -127,7 +127,7 @@ func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harness
 		}
 		return current, nil
 	}
-	c := daemonCoordinator{installed: b, now: time.Now(), j: j}
+	c := daemonCoordinator{installed: b, now: time.Now(), j: j, expected: expected}
 	c.call = func(ctx context.Context, msg hostMessage) (daemonStatus, error) {
 		if msg.Action == "claim" {
 			current, err := fresh()
@@ -149,7 +149,7 @@ func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harness
 		if err != nil {
 			return nil, err
 		}
-		if expected != nil && offer.Release != *expected {
+		if c.expected != nil && offer.Release != *c.expected {
 			return nil, fmt.Errorf("confirmed daemon offer changed")
 		}
 		plan, err := selectHarnessUpdate(HarnessUpdatePlan{Name: orchestrator, Installed: b}, offer)

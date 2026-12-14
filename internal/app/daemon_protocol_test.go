@@ -286,3 +286,29 @@ func TestDaemonScheduleStoppedVM(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestBulkPreservesDeferredPairedRequest(t *testing.T) {
+	now := time.Now()
+	frozen := state.HarnessRelease{Tag: "v1.1.0", SHA256: strings.Repeat("a", 64)}
+	confirmed := state.HarnessRelease{Tag: "v1.2.0", SHA256: strings.Repeat("b", 64)}
+	j := &daemonJournal{Offer: &frozen, Checked: now, PublishedAt: now.UnixMilli(), DeferredTransaction: txID, DeferredUntil: now.Add(time.Minute)}
+	before := *j
+	c := daemonCoordinator{expected: &confirmed, now: now, j: j, installed: state.HarnessBundle{HostID: "host", Release: &state.HarnessRelease{Tag: "v1.0.0"}}}
+	c.call = func(ctx context.Context, msg hostMessage) (daemonStatus, error) {
+		if msg.Action != "poll" {
+			t.Errorf("unexpected daemon message: %+v", msg)
+		}
+		return daemonStatus{HostID: "host", Mode: "asb", Phase: "deferred", InstalledTag: "v1.0.0", RequestID: "paired", Transaction: txID, OfferedTag: frozen.Tag, SHA256: frozen.SHA256, CheckedAt: j.PublishedAt}, nil
+	}
+	c.resolve = func(context.Context, string) (*harnesses.Offer, error) {
+		t.Fatal("tried to resolve a different paired request")
+		return nil, nil
+	}
+	c.deploy = func(context.Context, *harnesses.Offer, func(context.Context, state.HarnessRelease) error) error {
+		t.Fatal("deployed a different paired request")
+		return nil
+	}
+	if _, err := c.service(t.Context(), true); !errors.Is(err, errConflict) || *j != before {
+		t.Fatalf("expected a bulk conflict without changing the paired request, got %v, journal %+v", err, j)
+	}
+}

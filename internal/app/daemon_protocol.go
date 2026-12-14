@@ -80,6 +80,7 @@ func daemonRPC(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest, b s
 }
 
 type daemonCoordinator struct {
+	expected  *state.HarnessRelease // optional release confirmed in a bulk plan
 	j         *daemonJournal
 	installed state.HarnessBundle
 	now       time.Time
@@ -181,6 +182,11 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 	if !c.matches(s) || s.Automatic && (!s.AutoUpdateWhenIdle || s.RequestID != s.Transaction) ||
 		s.CheckedAt <= 0 || s.CheckedAt != j.PublishedAt || j.Checked.IsZero() || c.now.Before(j.Checked) || c.now.Sub(j.Checked) > 24*time.Hour {
 		return "", c.reject(ctx, s, fmt.Errorf("stale or unauthorized daemon request"))
+	}
+	// A bulk confirmation covers only the displayed release. A different
+	// valid paired request keeps its frozen offer and can resume independently.
+	if c.expected != nil && *j.Offer != *c.expected {
+		return "", fmt.Errorf("%w: pending release %s differs from confirmed bulk plan %s", errConflict, j.Offer.Tag, c.expected.Tag)
 	}
 	// Do not re-upload a staged archive every minute to a busy VM.
 	if !manual && s.Phase == "deferred" && j.DeferredTransaction == s.Transaction && c.now.Before(j.DeferredUntil) {
