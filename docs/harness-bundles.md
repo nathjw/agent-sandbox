@@ -96,8 +96,11 @@ the timer and remove both unit files. ASB does not change lingering.
 
 ### Policy and recovery on either host
 
-* Opening the harness records the verified daemon identity and registers
-  the task. Repeat `asb update dev --schedule register` after moving ASB or
+* Opening the harness registers the task and records the verified daemon
+  identity and mode. For an older installation missing this information,
+  `--check` remains available. When the daemon is idle, run
+  `asb harness orchestrator dev --no-tunnel` once before updating.
+  Repeat `asb update dev --schedule register` after moving ASB or
   repairing scheduler access. `--schedule disable` keeps the task definition.
   Disable and remove persist until explicit registration. Deleting the
   sandbox or deploying a local pin removes its task. After recreating the VM,

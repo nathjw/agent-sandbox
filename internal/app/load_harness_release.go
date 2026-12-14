@@ -166,7 +166,13 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 			return HarnessUpdatePlan{}, err
 		}
 		installed := st.HarnessBundles[name]
-		if j.Transaction != "" || managedDaemon(m, installed) && st.VMS != nil && st.Harnesses[name] == st.VMS.Sandbox.Name && !opts.Resume {
+		// Older release receipts can belong to a live ASB daemon even when
+		// they lack mode and identity. Route them through daemonBinding so
+		// only a confirmed pin can transition without a managed claim.
+		sameVM := st.VMS != nil && st.Harnesses[name] == st.VMS.Sandbox.Name
+		stableRelease := m.HostSchedule && installed.Release != nil && m.Release.Policy == "stable"
+		confirmedPin := installed.UpdateMode == "pinned" && installed.HostID != ""
+		if j.Transaction != "" || (sameVM && stableRelease && !confirmedPin && !opts.Resume) {
 			return r.updateManagedDaemon(ctx, id, st, m, j, opts.Resume)
 		}
 	}
