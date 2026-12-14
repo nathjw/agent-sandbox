@@ -272,6 +272,9 @@ type HarnessBundle struct {
 	PreviousSHA256        string          `json:"previousSHA256,omitempty"`
 	Compatibility         string          `json:"compatibility,omitempty"`
 	PreviousCompatibility string          `json:"previousCompatibility,omitempty"`
+
+	// A legacy predecessor may exist only in the guest, without an archive digest.
+	PreviousExecutableSHA256 string `json:"previousExecutableSHA256,omitempty"`
 }
 
 // WorkspaceByName returns the workspace or nil.

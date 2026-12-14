@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"asb/internal/harnesses"
 	"asb/internal/state"
@@ -247,6 +248,143 @@ func TestHarnessResumeAfterFirstSwitch(t *testing.T) {
 	tx.Resume = false
 	if tx.validateActiveBundle(active, selected, false, LoadOptions{}) == nil {
 		t.Fatal("untracked local deployment replaced")
+	}
+}
+
+func TestHarnessResumeUntrackedTakeover(t *testing.T) {
+	const name = "orchestrator"
+	local := state.HarnessBundle{Current: "/host/releases/local"}
+	pending := nextReceipt(local, state.HarnessBundle{Current: "/host/releases/stable", Release: &state.HarnessRelease{Tag: "v1.0.0"}})
+	store := state.NewStore(t.TempDir())
+	st := &state.State{SchemaVersion: state.SchemaVersion, VMS: &state.VMS{Sandbox: state.VMRef{Name: "dev"}}}
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	st.HarnessPending = map[string]state.HarnessBundle{name: pending}
+	if err := store.SaveHarness(st); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := harnessBundleTransaction{Original: saved.HarnessBundles[name], Resume: true}
+	selected := saved.HarnessPending[name]
+	opts := LoadOptions{update: &HarnessUpdateOptions{Resume: true}}
+	for _, active := range []string{local.Current, pending.Current} {
+		if err := tx.validateActiveBundle(active, selected, false, opts); err != nil {
+			t.Errorf("resume with current %q: %v", active, err)
+		}
+	}
+	if tx.validateActiveBundle("/host/releases/unrelated", selected, false, opts) == nil {
+		t.Error("accepted unrelated target")
+	}
+	tx.Original.Current = "/host/releases/tracked"
+	if tx.validateActiveBundle(local.Current, selected, true, opts) == nil {
+		t.Error("pending predecessor overrode successful receipt")
+	}
+}
+
+func TestHarnessResumeRetainedRollback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs Linux guest commands")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("requires Python")
+	}
+	root := t.TempDir()
+	bundle := &harnesses.BundleSpec{Root: root, Executable: "resources/daemon/ao", Verify: "{release}/resources/daemon/ao version"}
+	old := filepath.Join(root, "releases", "legacy")
+	current := filepath.Join(root, "releases", "current-build")
+	exe := filepath.Join(old, bundle.Executable)
+	for _, dir := range []string{filepath.Dir(exe), current} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	switchTo := func(target string) {
+		if out, err := exec.Command("python3", "-c", activateHarnessBundlePython, root, target).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	switchTo(current)
+	original := state.HarnessBundle{Current: current, Previous: old, Compatibility: "schema", PreviousCompatibility: "schema", Archive: "current.tar.gz"}
+	target := state.HarnessBundle{Current: original.Previous, Archive: original.PreviousArchive, Compatibility: original.PreviousCompatibility}
+	run := func(ctx context.Context, cmd string, _ time.Duration) (int, string, string, error) {
+		out, err := exec.CommandContext(ctx, "bash", "-c", cmd).CombinedOutput()
+		if err != nil {
+			return 1, "", string(out), err
+		}
+		return 0, string(out), "", nil
+	}
+	tx := harnessBundleTransaction{Original: original}
+	prepared, err := tx.prepareRetainedBundle(t.Context(), bundle, target, true, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.Receipt.Backup = "saved"
+	store := state.NewStore(t.TempDir())
+	st := &state.State{
+		SchemaVersion:  state.SchemaVersion,
+		VMS:            &state.VMS{Sandbox: state.VMRef{Name: "vm"}},
+		Harnesses:      map[string]string{"ao": "vm"},
+		HarnessBundles: map[string]state.HarnessBundle{"ao": original},
+	}
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	st.HarnessPending = map[string]state.HarnessBundle{"ao": prepared.Receipt}
+	if err := store.SaveHarness(st); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := saved.HarnessPending["ao"]
+	resume := func(sameVM bool) (*harnessBundleTransaction, error) {
+		tx := harnessBundleTransaction{Original: saved.HarnessBundles["ao"], Resume: true}
+		return tx.prepareRetainedBundle(t.Context(), bundle, pending, sameVM, run)
+	}
+	for _, active := range []string{current, old} {
+		switchTo(active)
+		resumed, err := resume(true)
+		if err != nil {
+			t.Fatalf("resume on %s: %v", active, err)
+		}
+		if !resumed.Resume || !resumed.Changed || resumed.Previous != current || resumed.Receipt.Current != old || resumed.Receipt.Backup != "saved" || resumed.Receipt.ExecutableSHA256 == "" {
+			t.Fatalf("lost rollback plan: %+v", resumed)
+		}
+	}
+	if _, err := resume(false); err == nil {
+		t.Error("accepted replacement VM")
+	}
+	pending.Compatibility = "different"
+	if _, err := resume(true); err == nil {
+		t.Error("accepted incompatible pending rollback")
+	}
+	pending.Compatibility = original.Compatibility
+	switchTo(root)
+	if _, err := resume(true); err == nil {
+		t.Error("accepted unrelated active release")
+	}
+	switchTo(old)
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0 # changed\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resume(true); err == nil {
+		t.Error("accepted modified executable")
+	}
+	// A predecessor fingerprint from initial adoption also applies before
+	// the first rollback, even when the executable still passes "version".
+	original.PreviousExecutableSHA256 = pending.ExecutableSHA256
+	switchTo(current)
+	tx = harnessBundleTransaction{Original: original}
+	if _, err := tx.prepareRetainedBundle(t.Context(), bundle, target, true, run); err == nil {
+		t.Fatal("accepted changed predecessor before rollback")
 	}
 }
 

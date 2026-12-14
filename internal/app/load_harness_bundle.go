@@ -231,11 +231,6 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 			return nil, fmt.Errorf("no storage-compatible previous bundle; restore a verified backup before a schema-changing rollback")
 		}
 		selected = state.HarnessBundle{Current: receipt.Previous, Archive: receipt.PreviousArchive, SHA256: receipt.PreviousSHA256, Compatibility: receipt.PreviousCompatibility, Release: receipt.PreviousRelease}
-		if selected.Archive == "" && selected.Release == nil && sameVM {
-			tx.Receipt = nextReceipt(receipt, selected)
-			tx.Changed, tx.Previous = true, receipt.Current
-			return tx, nil
-		}
 	case opts.BundlePath != "":
 		selected = state.HarnessBundle{Archive: opts.BundlePath}
 	case opts.offer != nil:
@@ -250,6 +245,9 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 		}
 		opts.offer = offer
 		selected.Release = &offer.Release
+	}
+	if (opts.Rollback || tx.Resume) && selected.Release == nil && selected.Archive == "" {
+		return tx.prepareRetainedBundle(ctx, m.Bundle, selected, sameVM, sb.execAgent)
 	}
 	var cached, digest string
 	var err error
@@ -343,6 +341,7 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	} else if receipt.Current != staged.Release {
 		if receipt.Current == "" {
 			receipt.Current = staged.Previous
+			receipt.ExecutableSHA256 = staged.PreviousSHA256
 			if meta.PreviousExecutableSHA256 != "" && meta.PreviousExecutableSHA256 == staged.PreviousSHA256 {
 				receipt.Compatibility = meta.PreviousCompatibility
 			}
@@ -360,6 +359,62 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	return tx, nil
 }
 
+type bundleRunner func(context.Context, string, time.Duration) (int, string, string, error)
+
+// Legacy deployments can have a compatible previous directory but no host
+// archive. Pin its executable before stopping, then repeat the same checks
+// on resume without replacing the pending backup or rollback history.
+func (tx *harnessBundleTransaction) prepareRetainedBundle(ctx context.Context, bundle *harnesses.BundleSpec, selected state.HarnessBundle, sameVM bool, run bundleRunner) (*harnessBundleTransaction, error) {
+	original := tx.Original
+	if !sameVM || original.Current == "" || selected.Current != original.Previous ||
+		path.Dir(selected.Current) != bundle.Root+"/releases" || path.Clean(selected.Current) != selected.Current || strings.Contains(selected.Current, "..") ||
+		original.Compatibility == "" || selected.Compatibility != original.Compatibility || original.PreviousCompatibility != original.Compatibility {
+		return nil, fmt.Errorf("retained rollback requires the original VM and storage-compatible previous release")
+	}
+	if tx.Resume {
+		if selected.Previous != original.Current {
+			return nil, fmt.Errorf("retained rollback does not match the current receipt")
+		}
+	} else {
+		selected = nextReceipt(original, selected)
+	}
+	cmd := daemonCommand(retainedBundlePython, bundle.Root, selected.Current, bundle.Executable)
+	code, out, _, err := run(ctx, cmd, 30*time.Second)
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("inspect retained release (exit %d): %v", code, err)
+	}
+	var found struct{ Active, SHA256 string }
+	if json.Unmarshal([]byte(out), &found) != nil || found.Active == "" || len(found.SHA256) != 64 {
+		return nil, fmt.Errorf("invalid retained release identity")
+	}
+	if err := tx.validateActiveBundle(found.Active, selected, sameVM, LoadOptions{}); err != nil {
+		return nil, err
+	}
+	if (original.PreviousExecutableSHA256 != "" && found.SHA256 != original.PreviousExecutableSHA256) ||
+		(selected.ExecutableSHA256 != "" && found.SHA256 != selected.ExecutableSHA256) {
+		return nil, fmt.Errorf("retained executable differs from deployment receipt")
+	}
+	verify := strings.ReplaceAll(bundle.Verify, "{release}", guest.POSIXSingleQuote(selected.Current))
+	if code, _, _, err := run(ctx, verify, bundle.VerificationTimeout()); err != nil || code != 0 {
+		return nil, fmt.Errorf("retained bundle verification (exit %d): %v", code, err)
+	}
+	selected.ExecutableSHA256 = found.SHA256
+	tx.Receipt = selected
+	tx.Changed, tx.Previous = true, original.Current
+	return tx, nil
+}
+
+const retainedBundlePython = `import hashlib,json,os,sys
+from pathlib import Path
+root,target,executable=map(Path,sys.argv[1:])
+current=root/"current"
+exe=target/executable
+if not current.is_symlink() or target.resolve(strict=True)!=target or exe.resolve(strict=True)!=exe or not exe.is_file() or not os.access(exe,os.X_OK):
+ raise SystemExit("invalid retained bundle")
+with exe.open("rb") as stream:
+ print(json.dumps({"active":str(current.resolve(strict=True)),"sha256":hashlib.file_digest(stream,"sha256").hexdigest()}))
+`
+
 // A local build can migrate storage even when the previous release remains
 // the latest stable offer. Apply the same rule to every source of those bytes.
 func validatePreviousDigest(receipt state.HarnessBundle, digest string) error {
@@ -372,9 +427,13 @@ func validatePreviousDigest(receipt state.HarnessBundle, digest string) error {
 func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected state.HarnessBundle, sameVM bool, opts LoadOptions) error {
 	receipt := tx.Original
 	if tx.Resume {
-		// A first install may already point at the verified pending target
-		// even though no successful receipt exists yet.
-		if active != "" && active != receipt.Current && active != selected.Current {
+		// During an explicit takeover the pending plan is the only record
+		// of the local target that current pointed to before the switch.
+		previous := receipt.Current
+		if previous == "" {
+			previous = selected.Previous
+		}
+		if active != "" && active != previous && active != selected.Current {
 			return fmt.Errorf("unexpected active release during recovery")
 		}
 		return nil
@@ -390,6 +449,7 @@ func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected
 
 func nextReceipt(previous, next state.HarnessBundle) state.HarnessBundle {
 	next.Previous, next.PreviousSHA256, next.PreviousArchive = previous.Current, previous.SHA256, previous.Archive
+	next.PreviousExecutableSHA256 = previous.ExecutableSHA256
 	next.PreviousCompatibility, next.PreviousRelease = previous.Compatibility, previous.Release
 	return next
 }
