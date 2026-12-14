@@ -104,7 +104,33 @@ func Parse(raw []byte) (*State, error) {
 // becomes .bak). Takes the cross-process lock.
 func (s *Store) Save(st *State) error {
 	return withLock(s.lockPath(), func() error {
+		// A concurrent workspace or provisioning operation can hold a
+		// snapshot from before a deployment. Only SaveHarness changes
+		// existing bundle receipts and recovery records.
+		if current, err := s.Load(); err == nil && (len(current.HarnessBundles) > 0 || len(current.HarnessPending) > 0) {
+			st.HarnessBundles = current.HarnessBundles
+			st.HarnessPending = current.HarnessPending
+			st.Harnesses = current.Harnesses
+		}
 		return s.saveLocked(st)
+	})
+}
+
+// SaveHarness updates deployment fields on the latest state without reverting
+// workspace or VM changes made during a long download. Callers hold harness.lock.
+func (s *Store) SaveHarness(st *State) error {
+	return withLock(s.lockPath(), func() error {
+		current, err := s.Load()
+		if err != nil {
+			return err
+		}
+		if st.VMS == nil || current.VMS == nil || st.VMS.Sandbox.Name != current.VMS.Sandbox.Name {
+			return fmt.Errorf("sandbox changed during harness deployment")
+		}
+		current.HarnessBundles = st.HarnessBundles
+		current.HarnessPending = st.HarnessPending
+		current.Harnesses = st.Harnesses
+		return s.saveLocked(current)
 	})
 }
 

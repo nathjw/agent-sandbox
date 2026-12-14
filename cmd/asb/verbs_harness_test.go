@@ -12,6 +12,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/harnesses"
+	"asb/internal/state"
 )
 
 // seedDSH writes the seeded dsh manifest into a temp state root's
@@ -172,5 +173,42 @@ func TestHarnessWired(t *testing.T) {
 	root := newRoot()
 	if findChild(t, root, "harness") == nil {
 		t.Errorf("root is missing the harness verb")
+	}
+}
+
+func TestUpdateCheckDoesNotMutatePinnedSandbox(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	seedDSH(t, e)
+	dir := filepath.Join(e.StateRoot, "harnesses", "orchestrator")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"release":{"repository":"org/repo","target":"daemon-linux-x64","access":"private","policy":"stable"},"bundle":{"root":"/home/agent/.ao/host","executable":"resources/daemon/ao","verify":"true"},"home":"/data/.config/harness/orchestrator","env":{"AO_DATA_DIR":"/data/.config/harness/orchestrator/data"},"serve":"true","health":"true","urlPattern":"url","port":3011}`
+	if err := os.WriteFile(filepath.Join(dir, "harness.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewStore(e.SandboxDir("dev"))
+	if err := store.Save(&state.State{ID: "dev", SchemaVersion: state.SchemaVersion, HarnessBundles: map[string]state.HarnessBundle{"orchestrator": {Current: "local"}}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := newUpdateCmd()
+	if err := cmd.Flags().Parse([]string{"dev", "--check"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if code := verbUpdate(cmd, cmd.Flags().Args()); code != cli.ExitOK {
+		t.Fatal(code)
+	}
+	after, err := os.ReadFile(store.Path())
+	if err != nil || string(before) != string(after) {
+		t.Fatal("check changed sandbox", err)
+	}
+	if code := verbUpdate(newUpdateCmd(), []string{"dev"}); code != cli.ExitUsage {
+		t.Fatal(code)
 	}
 }

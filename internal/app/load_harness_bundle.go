@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -20,17 +21,25 @@ import (
 )
 
 type bundleMetadata struct {
-	FormatVersion            int    `json:"formatVersion"`
-	SourceCommit             string `json:"sourceCommit"`
-	Compatibility            string `json:"compatibility"`
-	PreviousExecutableSHA256 string `json:"previousExecutableSHA256"`
-	PreviousCompatibility    string `json:"previousCompatibility"`
+	RuntimeSourceCommit           string
+	Profile, Target, ACPSignature string
+	Tmux                          map[string]any
+	build                         harnesses.BuildInfo
+	acp                           struct{ Signature string }
+	tmux                          map[string]any
+	executableHash                string
+	FormatVersion                 int    `json:"formatVersion"`
+	SourceCommit                  string `json:"sourceCommit"`
+	Compatibility                 string `json:"compatibility"`
+	PreviousExecutableSHA256      string `json:"previousExecutableSHA256"`
+	PreviousCompatibility         string `json:"previousCompatibility"`
 }
 
 type harnessBundleTransaction struct {
-	Receipt  state.HarnessBundle
-	Previous string
-	Changed  bool
+	Receipt                             state.HarnessBundle
+	Previous                            string
+	Original                            state.HarnessBundle
+	Changed, Started, Switching, Resume bool
 }
 
 // ValidateHarnessBundleOptions rejects incompatible requests before starting VMs.
@@ -50,6 +59,10 @@ func ValidateHarnessBundleOptions(m *harnesses.Manifest, opts LoadOptions) error
 // validateHarnessArchive admits resources only, with bounded expansion and no
 // links escaping that tree. It runs on the cached bytes that will be uploaded.
 func validateHarnessArchive(filename string) (bundleMetadata, error) {
+	return inspectHarnessArchive(filename, nil)
+}
+
+func inspectHarnessArchive(filename string, release *state.HarnessRelease) (bundleMetadata, error) {
 	f, err := os.Open(filename)
 	if err != nil {
 		return bundleMetadata{}, err
@@ -64,6 +77,14 @@ func validateHarnessArchive(filename string) (bundleMetadata, error) {
 	var metadata bundleMetadata
 	var size int64
 	seen := map[string]bool{}
+	required := map[string]bool{
+		"resources/daemon/ao": true, "resources/acp-runtime/node/bin/node": true, "resources/tmux/bin/tmux": true,
+		"resources/install/local-daemon.py": false, "resources/install/install-daemon.py": false,
+		"resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js":     false,
+		"resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js": false,
+	}
+	docs := map[string]any{"resources/BUILD_INFO.json": &metadata.build, "resources/asb-bundle.json": &metadata,
+		"resources/acp-runtime/.ao-acp-runtime.json": &metadata.acp, "resources/tmux/VERSIONS.json": &metadata.tmux}
 	for count := 0; ; count++ {
 		h, err := r.Next()
 		if err == io.EOF {
@@ -73,7 +94,7 @@ func validateHarnessArchive(filename string) (bundleMetadata, error) {
 			return metadata, err
 		}
 		name := path.Clean(h.Name)
-		if count >= 100000 || seen[name] || path.IsAbs(h.Name) || (name != "resources" && !strings.HasPrefix(name, "resources/")) || strings.Contains(h.Name, "\\") {
+		if strings.TrimSuffix(h.Name, "/") != name || count >= 100000 || seen[name] || path.IsAbs(h.Name) || (name != "resources" && !strings.HasPrefix(name, "resources/")) || strings.Contains(h.Name, "\\") {
 			return metadata, fmt.Errorf("unsafe bundle path %q", h.Name)
 		}
 		seen[name] = true
@@ -94,19 +115,51 @@ func validateHarnessArchive(filename string) (bundleMetadata, error) {
 			return metadata, fmt.Errorf("bundle expands beyond 2 GiB")
 		}
 		size += h.Size
-		if name == "resources/asb-bundle.json" {
-			if h.Typeflag != tar.TypeReg || h.Size > 16384 {
-				return metadata, fmt.Errorf("invalid bundle metadata")
-			}
-			if err := json.NewDecoder(io.LimitReader(r, h.Size)).Decode(&metadata); err != nil {
+		if name == "resources/daemon/ao" {
+			hash := sha256.New()
+			if _, err := io.Copy(hash, r); err != nil {
 				return metadata, err
 			}
-			if metadata.FormatVersion != 1 {
-				return metadata, fmt.Errorf("unsupported bundle metadata version")
+			metadata.executableHash = fmt.Sprintf("%x", hash.Sum(nil))
+		}
+		if release != nil {
+			// The initial release layout predates the bare-host update pair.
+			if (name == "resources/install/release_feed.py" || name == "resources/install/update-daemon.py") && (h.Typeflag != tar.TypeReg || h.Size == 0) {
+				return metadata, fmt.Errorf("invalid release helper %s", name)
+			}
+			if executable, ok := required[name]; ok {
+				if h.Typeflag != tar.TypeReg || h.Size == 0 || executable && h.Mode&0100 == 0 {
+					return metadata, fmt.Errorf("invalid daemon file %s", name)
+				}
+				delete(required, name)
 			}
 		}
+		if doc, ok := docs[name]; ok && (release != nil || name == "resources/asb-bundle.json") {
+			if h.Typeflag != tar.TypeReg || h.Size > 65536 {
+				return metadata, fmt.Errorf("invalid bundle metadata %s", name)
+			}
+			data, err := io.ReadAll(r)
+			if err != nil || json.Unmarshal(data, doc) != nil {
+				return metadata, fmt.Errorf("invalid bundle metadata %s", name)
+			}
+			if name == "resources/asb-bundle.json" && metadata.FormatVersion != 1 {
+				return metadata, fmt.Errorf("unsupported bundle metadata version")
+			}
+			delete(docs, name)
+		}
 	}
-	if !seen["resources"] && len(seen) == 0 {
+	if release != nil {
+		expected := harnesses.BuildInfo{FormatVersion: 1, Tag: release.Tag, Version: strings.TrimPrefix(release.Tag, "v"), Target: release.Target, SourceCommit: release.SourceCommit, SourceDate: release.SourceDate, SchemaCompatibility: release.Schema}
+		if seen["resources/install/release_feed.py"] != seen["resources/install/update-daemon.py"] || len(required) != 0 || len(docs) != 0 {
+			return metadata, fmt.Errorf("incomplete Linux daemon layout")
+		}
+		if metadata.build != expected || metadata.SourceCommit != release.SourceCommit || metadata.RuntimeSourceCommit != release.SourceCommit || metadata.Compatibility != release.Schema || metadata.Target != "linux/amd64" || metadata.Profile != "ao_local" ||
+			len(metadata.ACPSignature) != 64 || strings.Trim(metadata.ACPSignature, "0123456789abcdef") != "" || metadata.ACPSignature != metadata.acp.Signature ||
+			metadata.tmux["platform"] != "linux" || metadata.tmux["arch"] != "x64" || !reflect.DeepEqual(metadata.tmux, metadata.Tmux) {
+			return metadata, fmt.Errorf("daemon layout, build identity or runtime provenance mismatch")
+		}
+	}
+	if len(seen) == 0 {
 		return metadata, fmt.Errorf("empty bundle")
 	}
 	return metadata, nil
@@ -163,37 +216,68 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err := r.ensureHarnessHome(ctx, sb, root); err != nil {
 		return nil, err
 	}
-	if opts.Rollback {
+	tx := &harnessBundleTransaction{Original: receipt}
+	sameVM := st.Harnesses[m.Name] == st.VMS.Sandbox.Name
+	selected := receipt
+	switch {
+	case opts.update != nil && opts.update.Resume:
+		tx.Resume = true
+		selected = st.HarnessPending[m.Name]
+		if selected.Current == "" {
+			return nil, fmt.Errorf("missing recovery plan")
+		}
+	case opts.Rollback:
 		if receipt.Previous == "" || receipt.Compatibility == "" || receipt.PreviousCompatibility != receipt.Compatibility {
 			return nil, fmt.Errorf("no storage-compatible previous bundle; restore a verified backup before a schema-changing rollback")
 		}
-		previous := receipt.Current
-		receipt.Current, receipt.Previous = receipt.Previous, receipt.Current
-		receipt.Compatibility, receipt.PreviousCompatibility = receipt.PreviousCompatibility, receipt.Compatibility
-		receipt.Archive, receipt.PreviousArchive = receipt.PreviousArchive, receipt.Archive
-		receipt.SHA256, receipt.PreviousSHA256 = receipt.PreviousSHA256, receipt.SHA256
-		if err := setHarnessBundleTarget(ctx, sb, root, receipt.Current); err != nil {
+		selected = state.HarnessBundle{Current: receipt.Previous, Archive: receipt.PreviousArchive, SHA256: receipt.PreviousSHA256, Compatibility: receipt.PreviousCompatibility, Release: receipt.PreviousRelease}
+	case opts.BundlePath != "":
+		selected = state.HarnessBundle{Archive: opts.BundlePath}
+	case opts.offer != nil:
+		selected = state.HarnessBundle{Release: &opts.offer.Release}
+	case receipt.Current != "" && sameVM && !opts.ForceInstall:
+		tx.Receipt = receipt
+		return tx, nil
+	case receipt.Current == "" && m.Release != nil:
+		offer, err := m.Release.Resolve(ctx)
+		if err != nil {
 			return nil, err
 		}
-		return &harnessBundleTransaction{Receipt: receipt, Previous: previous, Changed: true}, nil
+		opts.offer = offer
+		selected.Release = &offer.Release
 	}
-	if opts.BundlePath == "" && receipt.Current != "" && st.Harnesses[m.Name] == st.VMS.Sandbox.Name && !opts.ForceInstall {
-		return &harnessBundleTransaction{Receipt: receipt}, nil
+	if (opts.Rollback || tx.Resume) && selected.Release == nil && selected.Archive == "" {
+		return tx.prepareRetainedBundle(ctx, m.Bundle, selected, sameVM, sb.execAgent)
 	}
-	archive := opts.BundlePath
-	if archive == "" {
-		archive = receipt.Archive
+	var cached, digest string
+	var err error
+	if selected.Release != nil {
+		if m.Release == nil {
+			return nil, fmt.Errorf("missing managed release source")
+		}
+		cached, err = releaseArchive(ctx, r.Env.StateRoot, *m.Release, *selected.Release, opts.offer)
+		digest = selected.Release.SHA256
+	} else {
+		if selected.Archive == "" {
+			return nil, fmt.Errorf("harness %q requires a private bundle; run its host build/deploy wrapper or pass --bundle", m.Name)
+		}
+		cached, digest, err = cacheHarnessBundle(r.Env.StateRoot, selected.Archive)
 	}
-	if archive == "" {
-		return nil, fmt.Errorf("harness %q requires a private bundle; run its host build/deploy wrapper or pass --bundle", m.Name)
-	}
-	cached, digest, err := cacheHarnessBundle(r.Env.StateRoot, archive)
 	if err != nil {
 		return nil, err
 	}
-	meta, err := validateHarnessArchive(cached)
+	if err := validatePreviousDigest(receipt, digest); err != nil {
+		return nil, err
+	}
+	if selected.SHA256 != "" && digest != selected.SHA256 {
+		return nil, fmt.Errorf("cached bundle differs from receipt")
+	}
+	meta, err := inspectHarnessArchive(cached, selected.Release)
 	if err != nil {
 		return nil, fmt.Errorf("validate bundle: %w", err)
+	}
+	if selected.Compatibility != "" && selected.Compatibility != meta.Compatibility {
+		return nil, fmt.Errorf("bundle storage compatibility changed")
 	}
 	remote := root + "/.bundle-" + digest + ".tar.gz"
 	content, err := os.ReadFile(cached)
@@ -232,25 +316,142 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &staged); err != nil {
 		return nil, fmt.Errorf("bundle stage response: %w", err)
 	}
+	if staged.Release != root+"/releases/fork-"+digest || (tx.Resume && selected.Current != staged.Release) {
+		return nil, fmt.Errorf("unexpected staged release")
+	}
+	if err := tx.validateActiveBundle(staged.Previous, selected, sameVM, opts); err != nil {
+		return nil, err
+	}
 	verify := strings.ReplaceAll(m.Bundle.Verify, "{release}", guest.POSIXSingleQuote(staged.Release))
+	if selected.Release != nil {
+		rel := selected.Release
+		expected := strings.TrimPrefix(rel.Tag, "v") + " commit " + rel.SourceCommit + " built " + rel.SourceDate
+		exe := guest.POSIXSingleQuote(staged.Release + "/" + m.Bundle.Executable)
+		verify = `test "$(` + exe + ` version)" = ` + guest.POSIXSingleQuote(expected) + " && " + verify
+	}
 	if code, _, stderr, err := sb.execAgent(ctx, verify, m.Bundle.VerificationTimeout()); err != nil || code != 0 {
 		return nil, fmt.Errorf("bundle verification (exit %d): %v %s", code, err, stderr)
 	}
-	previousCompatibility := receipt.Compatibility
-	if previousCompatibility == "" && meta.PreviousExecutableSHA256 != "" && meta.PreviousExecutableSHA256 == staged.PreviousSHA256 {
-		previousCompatibility = meta.PreviousCompatibility
-	}
-	if staged.Previous == staged.Release {
-		if receipt.Current != staged.Release {
-			receipt = state.HarnessBundle{SHA256: digest, Archive: cached, Current: staged.Release, Compatibility: meta.Compatibility}
+	selected.Current, selected.Archive, selected.SHA256, selected.Compatibility = staged.Release, cached, digest, meta.Compatibility
+	selected.ExecutableSHA256 = meta.executableHash
+	tx.Previous = staged.Previous
+	tx.Changed = staged.Previous != staged.Release || tx.Resume || opts.offer != nil
+	if tx.Resume {
+		tx.Previous = receipt.Current
+	} else if receipt.Current != staged.Release {
+		if receipt.Current == "" {
+			receipt.Current = staged.Previous
+			receipt.ExecutableSHA256 = staged.PreviousSHA256
+			if meta.PreviousExecutableSHA256 != "" && meta.PreviousExecutableSHA256 == staged.PreviousSHA256 {
+				receipt.Compatibility = meta.PreviousCompatibility
+			}
 		}
+		selected = nextReceipt(receipt, selected)
+	} else {
+		// Reinstalling identical bytes retains rollback history. Explicit
+		// --bundle still pins a previously managed archive.
 		receipt.Archive = cached
-		return &harnessBundleTransaction{Receipt: receipt}, nil
+		receipt.Release = selected.Release
+		receipt.ExecutableSHA256 = meta.executableHash
+		selected = receipt
 	}
-	if err := setHarnessBundleTarget(ctx, sb, root, staged.Release); err != nil {
+	tx.Receipt = selected
+	return tx, nil
+}
+
+type bundleRunner func(context.Context, string, time.Duration) (int, string, string, error)
+
+// Legacy deployments can have a compatible previous directory but no host
+// archive. Pin its executable before stopping, then repeat the same checks
+// on resume without replacing the pending backup or rollback history.
+func (tx *harnessBundleTransaction) prepareRetainedBundle(ctx context.Context, bundle *harnesses.BundleSpec, selected state.HarnessBundle, sameVM bool, run bundleRunner) (*harnessBundleTransaction, error) {
+	original := tx.Original
+	if !sameVM || original.Current == "" || selected.Current != original.Previous ||
+		path.Dir(selected.Current) != bundle.Root+"/releases" || path.Clean(selected.Current) != selected.Current || strings.Contains(selected.Current, "..") ||
+		original.Compatibility == "" || selected.Compatibility != original.Compatibility || original.PreviousCompatibility != original.Compatibility {
+		return nil, fmt.Errorf("retained rollback requires the original VM and storage-compatible previous release")
+	}
+	if tx.Resume {
+		if selected.Previous != original.Current {
+			return nil, fmt.Errorf("retained rollback does not match the current receipt")
+		}
+	} else {
+		selected = nextReceipt(original, selected)
+	}
+	cmd := daemonCommand(retainedBundlePython, bundle.Root, selected.Current, bundle.Executable)
+	code, out, _, err := run(ctx, cmd, 30*time.Second)
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("inspect retained release (exit %d): %v", code, err)
+	}
+	var found struct{ Active, SHA256 string }
+	if json.Unmarshal([]byte(out), &found) != nil || found.Active == "" || len(found.SHA256) != 64 {
+		return nil, fmt.Errorf("invalid retained release identity")
+	}
+	if err := tx.validateActiveBundle(found.Active, selected, sameVM, LoadOptions{}); err != nil {
 		return nil, err
 	}
-	return &harnessBundleTransaction{Receipt: state.HarnessBundle{SHA256: digest, Archive: cached, Current: staged.Release, Previous: staged.Previous, PreviousArchive: receipt.Archive, PreviousSHA256: receipt.SHA256, Compatibility: meta.Compatibility, PreviousCompatibility: previousCompatibility}, Previous: staged.Previous, Changed: true}, nil
+	if (original.PreviousExecutableSHA256 != "" && found.SHA256 != original.PreviousExecutableSHA256) ||
+		(selected.ExecutableSHA256 != "" && found.SHA256 != selected.ExecutableSHA256) {
+		return nil, fmt.Errorf("retained executable differs from deployment receipt")
+	}
+	verify := strings.ReplaceAll(bundle.Verify, "{release}", guest.POSIXSingleQuote(selected.Current))
+	if code, _, _, err := run(ctx, verify, bundle.VerificationTimeout()); err != nil || code != 0 {
+		return nil, fmt.Errorf("retained bundle verification (exit %d): %v", code, err)
+	}
+	selected.ExecutableSHA256 = found.SHA256
+	tx.Receipt = selected
+	tx.Changed, tx.Previous = true, original.Current
+	return tx, nil
+}
+
+const retainedBundlePython = `import hashlib,json,os,sys
+from pathlib import Path
+root,target,executable=map(Path,sys.argv[1:])
+current=root/"current"
+exe=target/executable
+if not current.is_symlink() or target.resolve(strict=True)!=target or exe.resolve(strict=True)!=exe or not exe.is_file() or not os.access(exe,os.X_OK):
+ raise SystemExit("invalid retained bundle")
+with exe.open("rb") as stream:
+ print(json.dumps({"active":str(current.resolve(strict=True)),"sha256":hashlib.file_digest(stream,"sha256").hexdigest()}))
+`
+
+// A local build can migrate storage even when the previous release remains
+// the latest stable offer. Apply the same rule to every source of those bytes.
+func validatePreviousDigest(receipt state.HarnessBundle, digest string) error {
+	if digest != "" && digest == receipt.PreviousSHA256 && (receipt.Compatibility == "" || receipt.Compatibility != receipt.PreviousCompatibility) {
+		return fmt.Errorf("previous bundle is not storage-compatible; restore a verified backup before rollback")
+	}
+	return nil
+}
+
+func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected state.HarnessBundle, sameVM bool, opts LoadOptions) error {
+	receipt := tx.Original
+	if tx.Resume {
+		// During an explicit takeover the pending plan is the only record
+		// of the local target that current pointed to before the switch.
+		previous := receipt.Current
+		if previous == "" {
+			previous = selected.Previous
+		}
+		if active != "" && active != previous && active != selected.Current {
+			return fmt.Errorf("unexpected active release during recovery")
+		}
+		return nil
+	}
+	if receipt.Current == "" && active != "" && selected.Release != nil && (opts.update == nil || !opts.update.Stable) {
+		return fmt.Errorf("untracked local deployment; use --stable to explicitly replace it")
+	}
+	if sameVM && receipt.Current != "" && active != receipt.Current {
+		return fmt.Errorf("active bundle differs from the host receipt")
+	}
+	return nil
+}
+
+func nextReceipt(previous, next state.HarnessBundle) state.HarnessBundle {
+	next.Previous, next.PreviousSHA256, next.PreviousArchive = previous.Current, previous.SHA256, previous.Archive
+	next.PreviousExecutableSHA256 = previous.ExecutableSHA256
+	next.PreviousCompatibility, next.PreviousRelease = previous.Compatibility, previous.Release
+	return next
 }
 
 func setHarnessBundleTarget(ctx context.Context, sb *GuestAdapter, root, target string) error {
@@ -275,34 +476,19 @@ finally:
  if os.path.lexists(tmp):os.unlink(tmp)
 `
 
-func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, m *harnesses.Manifest, unit string, tx *harnessBundleTransaction) {
-	if !tx.Changed {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("bundle-stop", "systemctl stop "+unit), 30*time.Second)
-	if tx.Previous == "" {
-		return
-	}
-	if err := setHarnessBundleTarget(ctx, sb, m.Bundle.Root, tx.Previous); err != nil {
-		r.cons().info("previous bundle restore failed: %v", err)
-		return
-	}
-	if tx.Receipt.Compatibility != "" && tx.Receipt.Compatibility == tx.Receipt.PreviousCompatibility {
-		_, _, _, _ = sb.execRoot(ctx, guest.RootBashScriptInvocation("bundle-restore", "systemctl restart "+unit), 30*time.Second)
-	} else {
-		r.cons().info("Previous binary restored; service remains stopped because storage compatibility is unknown.")
-	}
-}
-
 func (r *RunFlow) verifyRunningHarnessBundle(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest, unit string, tx *harnessBundleTransaction) error {
 	cmd := "pid=$(systemctl show -p MainPID --value " + unit + "); test \"$(readlink -f /proc/$pid/exe)\" = " + guest.POSIXSingleQuote(tx.Receipt.Current+"/"+m.Bundle.Executable)
 	code, _, stderr, err := sb.execAgent(ctx, cmd, 15*time.Second)
 	if err != nil || code != 0 {
 		return fmt.Errorf("running harness executable does not match selected bundle: %v %s", err, stderr)
 	}
-	return nil
+	if tx.Receipt.ExecutableSHA256 != "" {
+		cmd = `test "$(sha256sum /proc/$(systemctl show -p MainPID --value ` + unit + `)/exe | cut -d' ' -f1)" = ` + guest.POSIXSingleQuote(tx.Receipt.ExecutableSHA256)
+		if code, _, _, err := sb.execAgent(ctx, cmd, 30*time.Second); code != 0 || err != nil {
+			return fmt.Errorf("running daemon digest mismatch")
+		}
+	}
+	return verifyDaemonState(ctx, sb, m, unit, tx)
 }
 
 const stageHarnessBundlePython = `import hashlib,json,os,posixpath,shutil,sys,tarfile,tempfile
@@ -317,7 +503,17 @@ previous_hash=""
 if previous and os.path.isfile(previous+"/"+executable):
  with open(previous+"/"+executable,"rb") as f:previous_hash=hashlib.file_digest(f,"sha256").hexdigest()
 release=root+"/releases/fork-"+digest
-if not os.path.exists(release):
+if os.path.lexists(release):
+ if os.path.islink(release) or not os.path.isdir(release):raise SystemExit("invalid cached release")
+ with tarfile.open(archive,"r:gz") as tar:
+  for member in tar:
+   target=release+"/"+member.name
+   if not os.path.realpath(target).startswith(release+"/"):raise SystemExit("invalid cached path")
+   if member.isfile():
+    with open(target,"rb") as installed,tar.extractfile(member) as expected:
+     if hashlib.file_digest(installed,"sha256").digest()!=hashlib.file_digest(expected,"sha256").digest():raise SystemExit("cached release changed")
+   if member.issym() and os.readlink(target)!=member.linkname:raise SystemExit("cached symlink changed")
+else:
  stage=tempfile.mkdtemp(prefix=".stage-",dir=root+"/releases")
  try:
   with tarfile.open(archive,"r:gz") as tar:

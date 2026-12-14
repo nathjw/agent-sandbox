@@ -28,16 +28,17 @@ import (
 // optional connection credential from that log, plus optional extra env,
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
-	Bundle     *BundleSpec `json:"bundle,omitempty"`
-	Name       string      `json:"name"`
-	Install    string      `json:"install"`
-	Serve      string      `json:"serve"`
-	Health     string      `json:"health"`
-	Port       int         `json:"port"`
-	Home       string      `json:"home"`
-	HomeEnv    string      `json:"homeEnv,omitempty"`
-	LogFile    string      `json:"logFile,omitempty"`
-	URLPattern string      `json:"urlPattern"`
+	Release    *ReleaseSource `json:"release,omitempty"`
+	Bundle     *BundleSpec    `json:"bundle,omitempty"`
+	Name       string         `json:"name"`
+	Install    string         `json:"install"`
+	Serve      string         `json:"serve"`
+	Health     string         `json:"health"`
+	Port       int            `json:"port"`
+	Home       string         `json:"home"`
+	HomeEnv    string         `json:"homeEnv,omitempty"`
+	LogFile    string         `json:"logFile,omitempty"`
+	URLPattern string         `json:"urlPattern"`
 	// CredentialPattern captures a connection credential (pairing code,
 	// password) from the same startup log the URLPattern reads. The LAST
 	// match wins, like the URL; the value is stdout-only (never logged).
@@ -107,6 +108,14 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 // Install is not enforced — a harness may be pre-baked in the image. The
 // home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
+	if m.Release != nil {
+		if err := m.Release.Validate(); err != nil {
+			return err
+		}
+		if m.Bundle == nil || m.Bundle.Executable != "resources/daemon/ao" || m.Home == "" || m.Env["AO_DATA_DIR"] != m.Home+"/data" {
+			return fmt.Errorf("daemon release requires a bundle, persistent home and AO_DATA_DIR")
+		}
+	}
 	if m.Bundle != nil {
 		if (!strings.HasPrefix(m.Bundle.Root, "/home/agent/") && !strings.HasPrefix(m.Bundle.Root, "/data/.config/harness/")) || strings.Contains(m.Bundle.Root, "..") || strings.ContainsAny(m.Bundle.Root, "\n\r") {
 			return fmt.Errorf("harness.json: bundle root must be under the agent home or persistent harness config")
