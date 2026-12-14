@@ -39,6 +39,18 @@ type globalAgentTarget struct {
 	PersistentHome string
 }
 
+// loadGlobalAgent resolves the CLI identity independently of config seeding.
+func loadGlobalAgent(root, cliName, agent string) (*agents.Manifest, error) {
+	definition, _, err := agents.Load(root, agent)
+	if err != nil {
+		return nil, fmt.Errorf("globalAgents[%q]: %w", cliName, err)
+	}
+	if definition.CLIName != cliName {
+		return nil, fmt.Errorf("globalAgents[%q] references agent %q, whose agent.json name is %q", cliName, agent, definition.CLIName)
+	}
+	return definition, nil
+}
+
 // globalAgentPlan validates a profile's CLI→agent mapping and reads every
 // referenced agent definition's config seed. The mapping key is the CLI name;
 // the agent's raw agent.json "name" must match it, so `claude: octopus` is
@@ -61,12 +73,9 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 			return nil, "", fmt.Errorf("globalAgents[%q]: unsupported CLI harness (supported: claude, opencode, codex, dsh)", cliName)
 		}
 		agent := mapping[cliName]
-		definition, _, err := agents.Load(stateRoot, agent)
+		definition, err := loadGlobalAgent(stateRoot, cliName, agent)
 		if err != nil {
-			return nil, "", fmt.Errorf("globalAgents[%q]: %w", cliName, err)
-		}
-		if definition.CLIName != cliName {
-			return nil, "", fmt.Errorf("globalAgents[%q] references agent %q, whose agent.json name is %q", cliName, agent, definition.CLIName)
+			return nil, "", err
 		}
 		files, hash, err := agentConfigFilesAt(stateRoot, agent)
 		if err != nil {

@@ -88,8 +88,9 @@ uses your local checkout, so it needs no GitHub token. See
 
 The CLI also seeds a built-in `default` profile on first use. Here we explicitly
 use the example's `development` profile so the configuration is visible and
-easy to copy. Config repos follow their `main` branch and are checked on each
-command; [fork the example](docs/configuration.md) when you want your own policy.
+easy to copy. Config repos follow their `main` branch. Most commands check for changes.
+Software updates use the configuration already on disk. See [configuration](docs/configuration.md)
+to fork the example and choose your own policy.
 
 ## 3. Start Claude in your project
 
@@ -155,6 +156,14 @@ asb stop
 The next `asb run` starts it again. When you want to remove the VMs, use
 `asb delete`: the workspace disk and configuration remain for reuse. Explicit
 disk deletion is separate; see [lifecycle and storage](docs/workspaces.md).
+
+## Update sandbox tools
+
+Use `asb update dev --check` to inspect selected tools in a running sandbox.
+Apply one change with `asb update dev --agent codex` or review and confirm
+installed tools with `asb update dev --all`. No workspace session is needed.
+See [software updates](docs/agents.md#software-updates) for ownership,
+pins, activity checks and recovery.
 
 ## Next steps
 

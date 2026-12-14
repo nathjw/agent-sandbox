@@ -89,3 +89,71 @@ headless/ACP retain their launch permission defaults. There is no private
 model gateway, MCP server or account-specific model catalogue.
 
 [Documentation index](README.md) · [Getting started](../README.md)
+
+## Software updates
+
+Run these commands on the host. Use `asb start dev` first if the sandbox is
+stopped. CLI probes and npm requests run as the guest agent with the existing
+gateway policy. A check does not install packages, switch executables, start
+services or pull configuration.
+
+```sh
+asb update dev --check
+asb update dev --agent codex --check
+asb update dev --agent codex
+asb update dev --harness dsh
+asb update dev --all
+```
+
+The default check covers the profile's global CLI mappings, workspace defaults
+and previously provisioned agents, linked config harnesses and recorded
+services. An explicit selection can install an absent npm tool. Bulk apply
+lists the plan and asks for confirmation. It skips missing, pinned, unsupported
+and unmanaged software. A failed check or activation for a selected package
+returns a failure exit while other eligible changes can still finish.
+
+For example, add this optional member to `agents/codex/agent.json`.
+
+```json
+{
+  "software": {
+    "executable": "codex",
+    "package": "@openai/codex",
+    "desired": "latest",
+    "probe": "--version",
+    "update": "npm-stage",
+    "health": "--help"
+  }
+}
+```
+
+Use `desired` to follow npm's latest tag or select an exact version. ASB
+refuses downgrades. Optional `tested` records an exact version for reference.
+Set `pinned` to `true` to freeze the current executable across all aliases.
+The supported npm identities are `@openai/codex`, `@opencode/cli`,
+`@deepseek-ai/dsh` and `@anthropic-ai/claude-code`. The native Claude installer
+and custom harness scripts have no staged update action. ASB leaves them alone.
+
+For an older npm installation, review the detected package and executable
+first. Use `asb update dev --agent codex --adopt` to explicitly manage and
+update a matching legacy npm symlink under `~/.local/bin`. ASB refuses PATH
+overrides, unrelated links and modified receipts. Normal install and force
+install flows record ownership only when the tool was absent before install.
+
+ASB stages the exact version under `~/.local/share/asb-tools/<executable>/`
+and verifies the package, binary version and help command using a temporary
+home. It rechecks activity before replacing the link. Active CLI processes,
+a running DSH Web unit or uncertain activity defer the switch. Stop the tool
+when safe, repeat the update and launch it again. No restart runs in the
+background. A failed activation restores the previous link. Each upgraded
+version retains a `previous` link next to its `bin` directory for recovery.
+Keep earlier directories while their targets may still be needed.
+
+[Orchestrator](harness-bundles.md) retains its GitHub bundle receipts, backups
+and managed daemon idle claim. Its host-only release check cannot certify
+guest idleness. A local bundle or exact release stays out of bulk updates.
+
+Run `asb config pull` separately to refresh definitions. Software updates do
+not seed settings, migrate homes or change workspace install stamps.
+`--force-agent-install`, `--force-harness-install` and `--reseed` retain their
+normal launch and configuration behavior.

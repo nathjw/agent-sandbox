@@ -12,11 +12,13 @@ import (
 	"strings"
 
 	"asb/internal/cli"
+	"asb/internal/software"
 )
 
 // Manifest is agent.json: config seed + install + run + health.
 type Manifest struct {
-	Name string `json:"name"`
+	Software *software.Spec `json:"software,omitempty"`
+	Name     string         `json:"name"`
 	// CLIName preserves the declared name while Name identifies the agent directory.
 	CLIName string `json:"-"`
 	Install string `json:"install"`
@@ -76,6 +78,13 @@ func (m *Manifest) UsesCLI(name string) bool {
 // coverage (none enforced — {agentHome} is optional: TUI-first agents
 // without config seeds omit it).
 func (m *Manifest) Validate() error {
+	binary := m.Name
+	if m.CLIName != "" {
+		binary = m.CLIName
+	}
+	if err := m.Software.Validate(binary); err != nil {
+		return err
+	}
 	if m.GlobalConfigHarness != "" {
 		if err := cli.ValidateConfigName("harness", m.GlobalConfigHarness); err != nil {
 			return err
@@ -126,6 +135,7 @@ func List(stateRoot string) ([]string, error) {
 // SeededManifest is the EXACT claude agent.json content.
 const SeededManifest = `{
   "name": "claude",
+  "software": {"executable": "claude", "package": "@anthropic-ai/claude-code", "desired": "latest", "probe": "--version", "update": "npm-stage", "health": "--help"},
   "install": "claude --version >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash",
   "run": "claude --settings {agentHome}/settings.json {args}",
   "health": "claude --version"
@@ -183,6 +193,7 @@ const opencodeRunShape = `ocst="{agentHome}/opencode-state"; ` + opencodeXDGHelp
 // quoting and JSON string quoting coincide.
 var opencodeManifest = `{
   "name": "opencode",
+  "software": {"executable": "opencode", "package": "@opencode/cli", "desired": "latest", "probe": "--version", "update": "npm-stage", "health": "--help"},
   "install": "opencode --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @opencode/cli",
   "run": ` + strconv.Quote(opencodeRunShape) + `,
   "health": "opencode --version"
@@ -210,6 +221,7 @@ var SeededManifests = map[string]string{
 	"claude": SeededManifest,
 	"codex": `{
   "name": "codex",
+  "software": {"executable": "codex", "package": "@openai/codex", "desired": "latest", "probe": "--version", "update": "npm-stage", "health": "--help"},
   "install": "codex --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @openai/codex",
   "run": "codex {args}",
   "health": "codex --version"

@@ -18,6 +18,7 @@ import (
 
 	"asb/internal/cli"
 	"asb/internal/guest"
+	"asb/internal/software"
 )
 
 // Manifest is harness.json: idempotent install, the long-lived serve
@@ -28,6 +29,7 @@ import (
 // optional connection credential from that log, plus optional extra env,
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
+	Software     *software.Spec `json:"software,omitempty"`
 	HostSchedule bool           `json:"hostSchedule,omitempty"`
 	Release      *ReleaseSource `json:"release,omitempty"`
 	Bundle       *BundleSpec    `json:"bundle,omitempty"`
@@ -80,6 +82,33 @@ func (b BundleSpec) VerificationTimeout() time.Duration {
 // returned dir is the harness directory, so callers can reach the sibling
 // config/ seed tree.
 func Load(stateRoot, name string) (*Manifest, string, error) {
+	m, dir, err := readManifest(stateRoot, name)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := m.Validate(); err != nil {
+		return nil, "", fmt.Errorf("harness %q: %w", name, err)
+	}
+	return m, dir, nil
+}
+
+// LoadForUpdate can report a custom harness as unsupported even when its
+// launch contract belongs to a different ASB version. Validate any actionable
+// manifest in full before returning it.
+func LoadForUpdate(root, name string) (*Manifest, error) {
+	m, _, err := readManifest(root, name)
+	if err != nil {
+		return nil, err
+	}
+	if m.Release != nil || m.Software != nil {
+		if err := m.Validate(); err != nil {
+			return nil, fmt.Errorf("harness %q: %w", name, err)
+		}
+	}
+	return m, nil
+}
+
+func readManifest(stateRoot, name string) (*Manifest, string, error) {
 	if err := cli.ValidateConfigName("harness", name); err != nil {
 		return nil, "", err
 	}
@@ -98,9 +127,6 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 		return nil, "", fmt.Errorf("parse %s/harness.json: %w", dir, err)
 	}
 	m.Name = name // directory name is authoritative
-	if err := m.Validate(); err != nil {
-		return nil, "", fmt.Errorf("harness %q: %w", name, err)
-	}
 	return &m, dir, nil
 }
 
@@ -109,6 +135,12 @@ func Load(stateRoot, name string) (*Manifest, string, error) {
 // Install is not enforced — a harness may be pre-baked in the image. The
 // home knobs are cross-checked: logFile and homeEnv each require home.
 func (m *Manifest) Validate() error {
+	if err := m.Software.Validate(m.Name); err != nil {
+		return err
+	}
+	if m.Software != nil && (m.Bundle != nil || m.Name != "dsh") {
+		return fmt.Errorf("unsupported harness software adapter")
+	}
 	if m.HostSchedule && (m.Name != "orchestrator" || m.Release == nil || m.Env["AO_DAEMON_UPDATE_MODE"] != "asb" || m.Release.Repository != "nathanw-io/agent-orchestrator") {
 		return fmt.Errorf("hostSchedule requires the ASB-managed Orchestrator release")
 	}
@@ -268,6 +300,15 @@ func HasConfig(stateRoot, name string) bool {
 // must not need sudo to install its harness.
 const SeededHarness = `{
   "name": "dsh",
+  "software": {
+    "executable": "dsh",
+    "package": "@deepseek-ai/dsh",
+    "desired": "latest",
+    "tested": "0.2.2-rc.5",
+    "probe": "--version",
+    "update": "npm-stage",
+    "health": "--help"
+  },
   "install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh",
   "serve": "dsh --profile web --no-open --port {port}",
   "health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",

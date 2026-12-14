@@ -32,7 +32,9 @@ def check_idle(default, cli):
                 continue
             env = dict(value.split(b'=', 1) for value in (process / 'environ').read_bytes().split(b'\0') if b'=' in value)
             home = env.get(b'DSH_HOME') if cli == 'dsh' else None
-            if home is None or Path(os.fsdecode(home)).resolve() == default.resolve():
+            if not home and cli == 'dsh' and env.get(b'HOME'):
+                home = os.path.join(env[b'HOME'], b'.dsh')
+            if not home or Path(os.fsdecode(home)).resolve() == default.resolve():
                 raise RuntimeError(f'stop {cli} processes using {default} before migrating its home')
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue

@@ -212,3 +212,49 @@ func TestUpdateCheckDoesNotMutatePinnedSandbox(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestBulkConfirmationAndPartialFailure(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	cmd := newUpdateCmd()
+	plans := make([]app.SoftwarePlan, 4)
+	plans[0].Action = "update"
+	plans[1].Action = "pinned"
+	plans[2].Action = "update"
+	plans[3].Action = "unmanaged"
+	calls := 0
+	apply := func(p app.SoftwarePlan) (string, error) {
+		calls++
+		if calls == 1 {
+			return "", os.ErrNotExist
+		}
+		return "updated", nil
+	}
+	for _, reply := range []string{"", "n\n", "yes\n"} {
+		cmd.SetIn(strings.NewReader(reply))
+		check := reply == "yes\n"
+		if code := executePlans(cmd, plans, check, true, apply); code != cli.ExitOK || calls != 0 {
+			t.Fatal(code, calls)
+		}
+	}
+	cmd.SetIn(strings.NewReader("y\n"))
+	if code := executePlans(cmd, plans, false, true, apply); code != cli.ExitFailure || calls != 2 {
+		t.Fatal(code, calls)
+	}
+	plans[0].Err = os.ErrNotExist
+	if code := executePlans(cmd, plans, true, false, apply); code != cli.ExitFailure || calls != 2 {
+		t.Fatal(code, calls)
+	}
+}
+
+func TestUpdateSelectors(t *testing.T) {
+	for _, args := range [][]string{{"--agent", "codex", "--all"}, {"--agent", "codex", "--harness", "dsh"}, {"--adopt", "--all"}, {"--schedule", "run", "--agent", "codex"}} {
+		cmd := newUpdateCmd()
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		if cmd.ValidateFlagGroups() == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}

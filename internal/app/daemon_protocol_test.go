@@ -281,7 +281,7 @@ func TestDaemonScheduleStoppedVM(t *testing.T) {
 	flow := RunFlow{Env: &Env{StateRoot: t.TempDir(), testProvider: stoppedSandbox{}}}
 	st := &state.State{VMS: &state.VMS{Sandbox: state.VMRef{Name: "vm"}}}
 	j := &daemonJournal{file: filepath.Join(flow.Env.StateRoot, "journal")}
-	status, err := flow.serviceDaemon(t.Context(), st, nil, j, false)
+	status, err := flow.serviceDaemon(t.Context(), st, nil, j, false, nil)
 	if err != nil || status != "Sandbox stopped" {
 		t.Fatal(status, err)
 	}

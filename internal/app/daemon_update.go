@@ -13,7 +13,7 @@ import (
 )
 
 // updateManagedDaemon runs under the same lock as an unattended pass.
-func (r *RunFlow) updateManagedDaemon(ctx context.Context, id string, st *state.State, m *harnesses.Manifest, j *daemonJournal, resume bool) (HarnessUpdatePlan, error) {
+func (r *RunFlow) updateManagedDaemon(ctx context.Context, id string, st *state.State, m *harnesses.Manifest, j *daemonJournal, opts HarnessUpdateOptions) (HarnessUpdatePlan, error) {
 	plan := HarnessUpdatePlan{Name: orchestrator, Installed: st.HarnessBundles[orchestrator]}
 	binding, err := daemonBinding(id, st, m)
 	if err != nil {
@@ -23,7 +23,7 @@ func (r *RunFlow) updateManagedDaemon(ctx context.Context, id string, st *state.
 		return plan, err
 	}
 	var deployErr error
-	if resume {
+	if opts.Resume {
 		pending := st.HarnessPending[orchestrator]
 		if !j.Claimed || j.Offer == nil || pending.Release == nil || *pending.Release != *j.Offer || pending.Previous != plan.Installed.Current {
 			return plan, fmt.Errorf("recovery candidate does not match claimed update")
@@ -51,7 +51,11 @@ func (r *RunFlow) updateManagedDaemon(ctx context.Context, id string, st *state.
 			return plan, errors.Join(deployErr, fmt.Errorf("installation changed during recovery"))
 		}
 	}
-	plan.Action, err = r.serviceDaemon(ctx, st, m, j, !resume)
+	var expected *state.HarnessRelease
+	if p := opts.confirmed; p != nil {
+		expected = &p.offer.Offer.Release
+	}
+	plan.Action, err = r.serviceDaemon(ctx, st, m, j, !opts.Resume, expected)
 	if updated, e := r.loadState(id); e == nil {
 		plan.Installed = updated.HarnessBundles[orchestrator]
 	}
@@ -64,7 +68,7 @@ data,host,unit=sys.argv[1:]
 state=subprocess.check_output(["systemctl","show","-p","ActiveState","--value",unit],text=True).strip()
 if state not in ("inactive","failed") or json.loads((Path(data)/"mobile/identity.json").read_text())["hostId"]!=host:raise SystemExit(2)`
 
-func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harnesses.Manifest, j *daemonJournal, manual bool) (status string, err error) {
+func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harnesses.Manifest, j *daemonJournal, manual bool, expected *state.HarnessRelease) (status string, err error) {
 	defer func() {
 		j.Status = status
 		if err != nil {
@@ -144,6 +148,9 @@ func (r *RunFlow) serviceDaemon(ctx context.Context, st *state.State, m *harness
 		offer, err := source.Resolve(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if expected != nil && offer.Release != *expected {
+			return nil, fmt.Errorf("confirmed daemon offer changed")
 		}
 		plan, err := selectHarnessUpdate(HarnessUpdatePlan{Name: orchestrator, Installed: b}, offer)
 		if err != nil || plan.Action == "current" {
