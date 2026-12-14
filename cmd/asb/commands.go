@@ -34,6 +34,7 @@ func verbCommands() []*cobra.Command {
 		newShowCmd(),
 		newRunCmd(),
 		newHarnessCmd(),
+		newUpdateCmd(),
 		newWorkspaceCmd(),
 		newResizeCmd(),
 		newShellCmd(),

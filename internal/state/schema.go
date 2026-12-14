@@ -241,20 +241,37 @@ type State struct {
 	// stamp matches the live VM name, and a recreate invalidates it naturally
 	// (the fresh clone gets a NEW VM suffix).
 	Harnesses      map[string]string        `json:"harnesses,omitempty"`
+	HarnessPending map[string]HarnessBundle `json:"harnessPending,omitempty"`
 	HarnessBundles map[string]HarnessBundle `json:"harnessBundles,omitempty"`
 	Desktop        Desktop                  `json:"desktop"`
 }
 
-// HarnessBundle records a pinned local artifact separately from legacy VM stamps.
+// HarnessRelease pins verified GitHub bytes independently of the moving policy.
+type HarnessRelease struct {
+	Repository   string `json:"repository"`
+	Target       string `json:"target"`
+	Tag          string `json:"tag"`
+	SourceCommit string `json:"sourceCommit"`
+	SourceDate   string `json:"sourceDate"`
+	Schema       string `json:"schema"`
+	SHA256       string `json:"sha256"`
+	Size         int64  `json:"size"`
+}
+
+// A nil Release on an installed bundle denotes a pinned local build.
 type HarnessBundle struct {
-	SHA256                string `json:"sha256"`
-	Archive               string `json:"archive"`
-	Current               string `json:"current"`
-	Previous              string `json:"previous,omitempty"`
-	PreviousArchive       string `json:"previousArchive,omitempty"`
-	PreviousSHA256        string `json:"previousSHA256,omitempty"`
-	Compatibility         string `json:"compatibility,omitempty"`
-	PreviousCompatibility string `json:"previousCompatibility,omitempty"`
+	ExecutableSHA256      string          `json:"executableSHA256,omitempty"`
+	Release               *HarnessRelease `json:"release,omitempty"`
+	PreviousRelease       *HarnessRelease `json:"previousRelease,omitempty"`
+	Backup                string          `json:"backup,omitempty"`
+	SHA256                string          `json:"sha256"`
+	Archive               string          `json:"archive"`
+	Current               string          `json:"current"`
+	Previous              string          `json:"previous,omitempty"`
+	PreviousArchive       string          `json:"previousArchive,omitempty"`
+	PreviousSHA256        string          `json:"previousSHA256,omitempty"`
+	Compatibility         string          `json:"compatibility,omitempty"`
+	PreviousCompatibility string          `json:"previousCompatibility,omitempty"`
 }
 
 // WorkspaceByName returns the workspace or nil.

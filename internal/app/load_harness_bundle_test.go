@@ -121,6 +121,18 @@ func TestHarnessBundleCacheAndGuestStaging(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(info.Release, "resources/daemon/ao")); err != nil {
 		t.Fatal(err)
 	}
+	stageAgain := func() error {
+		return exec.Command(python, "-c", stageHarnessBundlePython, cached, root, digest, "resources/daemon/ao").Run()
+	}
+	if err := stageAgain(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info.Release, "resources/daemon/ao"), []byte("changed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if stageAgain() == nil {
+		t.Fatal("accepted changed staged executable")
+	}
 	if _, err := os.Lstat(filepath.Join(root, "current")); !os.IsNotExist(err) {
 		t.Fatal("staging activated unverified release")
 	}

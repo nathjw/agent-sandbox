@@ -385,3 +385,40 @@ func TestRotateKeepsPrimaryIntact(t *testing.T) {
 	}
 	// .bak is parseable → the Load fallback path stays functional
 }
+
+func TestHarnessDeploymentPreservesConcurrentState(t *testing.T) {
+	store := NewStore(t.TempDir())
+	st := &State{SchemaVersion: SchemaVersion, VMS: &VMS{Sandbox: VMRef{Name: "original"}}}
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.HarnessPending = map[string]HarnessBundle{"ao": {SHA256: "next", Backup: "saved"}}
+	if err := store.SaveHarness(st); err != nil {
+		t.Fatal(err)
+	}
+	stale.Workspaces = []Workspace{{Name: "added"}}
+	if err := store.Save(stale); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Load()
+	if err != nil || saved.HarnessPending["ao"].Backup != "saved" {
+		t.Fatalf("pending lost: %v", err)
+	}
+	st.HarnessBundles = st.HarnessPending
+	st.HarnessPending = nil
+	if err := store.SaveHarness(st); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.Load()
+	if err != nil || saved.WorkspaceByName("added") == nil || saved.HarnessBundles["ao"].SHA256 != "next" || len(saved.HarnessPending) != 0 {
+		t.Fatalf("bad commit: %+v %v", saved, err)
+	}
+	st.VMS.Sandbox.Name = "replacement"
+	if err := store.SaveHarness(st); err == nil {
+		t.Fatal("accepted a deployment for another VM")
+	}
+}

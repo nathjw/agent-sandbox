@@ -156,3 +156,81 @@ func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
 	}
 	return cli.ExitOK
 }
+
+func newUpdateCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "update [<id>]", Short: "check or update a managed harness", Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
+	cmd.Flags().Bool("check", false, "inspect release metadata without starting a VM or downloading a bundle")
+	cmd.Flags().String("harness", "", "managed harness to check or update")
+	cmd.Flags().Bool("stable", false, "explicitly switch a pinned bundle to the stable release")
+	cmd.Flags().Bool("resume", false, "retry the exact interrupted deployment with its retained backup")
+	cmd.MarkFlagsMutuallyExclusive("resume", "check")
+	cmd.MarkFlagsMutuallyExclusive("resume", "stable")
+	return cmd
+}
+
+func verbUpdate(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	name, _ := cmd.Flags().GetString("harness")
+	check := flagBoolOf(cmd, "check")
+	stable := flagBoolOf(cmd, "stable")
+	if name == "" && !check {
+		c.WriteError("specify --harness NAME to update or --check to inspect")
+		return cli.ExitUsage
+	}
+	id, err := resolveExistingID(env, idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	flow := &app.RunFlow{Env: env, Console: c}
+	if check {
+		names := []string{name}
+		if name == "" {
+			names, err = harnesses.List(env.StateRoot)
+			if err != nil {
+				c.WriteError("%v", err)
+				return cli.ExitFailure
+			}
+		}
+		checked := 0
+		for _, n := range names {
+			if name == "" {
+				m, _, err := harnesses.Load(env.StateRoot, n)
+				if err != nil {
+					c.WriteError("%v", err)
+					return cli.ExitFailure
+				}
+				if m.Release == nil {
+					continue
+				}
+			}
+			plan, err := flow.CheckHarnessUpdate(ctxOf(), id, n, stable)
+			if err != nil {
+				c.WriteError("%v", err)
+				return cli.ExitFailure
+			}
+			c.WriteLine("%s", plan)
+			checked++
+		}
+		if checked == 0 {
+			c.WriteLine("No managed harnesses configured.")
+		}
+		return cli.ExitOK
+	}
+	if err := env.EnsureHostKeyWired(); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	flow.Hyperv = env.VMRuntime()
+	plan, err := flow.UpdateHarness(ctxOf(), id, name, app.HarnessUpdateOptions{Stable: stable, Resume: flagBoolOf(cmd, "resume")})
+	if err != nil {
+		if elev, ok := err.(*app.ElevationRequired); ok {
+			c.WriteError("%s", elev.Remediation)
+			return cli.ExitNotElevated
+		}
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	c.WriteLine("%s", plan)
+	return cli.ExitOK
+}

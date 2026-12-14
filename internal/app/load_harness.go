@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -26,6 +27,8 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
+	update       *HarnessUpdateOptions
+	offer        *harnesses.Offer
 	BundlePath   string
 	Rollback     bool
 	ForceInstall bool // re-run install even when stamped
@@ -179,6 +182,20 @@ func walkHostFiles(root string) ([]string, error) {
 // LoadResult — it must never reach the console or the invocation log (the
 // token grants unauthenticated access to the service).
 func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts LoadOptions) (LoadResult, error) {
+	unlock, err := r.lockHarness(ctx, id)
+	if err != nil {
+		return LoadResult{}, err
+	}
+	defer unlock()
+	manifest, _, err := harnesses.Load(r.Env.StateRoot, harnessName)
+	if err != nil {
+		return LoadResult{}, err
+	}
+	return r.loadHarnessLocked(ctx, id, manifest, opts)
+}
+
+func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *harnesses.Manifest, opts LoadOptions) (result LoadResult, resultErr error) {
+	harnessName := manifest.Name
 	// The RunInteractive prelude window: Start recognizes an open preflight
 	// window and does not re-open it — any other open id would be closed by
 	// Start's own stepTimed and the outer timing window lost.
@@ -187,6 +204,9 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	st, err := r.loadState(id)
 	if err != nil {
 		return LoadResult{}, err
+	}
+	if pending, ok := st.HarnessPending[harnessName]; ok && (opts.update == nil || !opts.update.Resume) {
+		return LoadResult{}, fmt.Errorf("interrupted deployment; run asb update %s --harness %s --resume (backup %s)", id, harnessName, pending.Backup)
 	}
 	if st.VMS == nil {
 		return LoadResult{}, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
@@ -206,10 +226,6 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		return LoadResult{}, err
 	}
 
-	manifest, _, err := harnesses.Load(r.Env.StateRoot, harnessName)
-	if err != nil {
-		return LoadResult{}, err
-	}
 	// The launch-URL capture pattern is manifest data — compile it once for
 	// the first-boot poll, the post-start capture, and the inactive diag.
 	urlRe, err := regexp.Compile(manifest.URLPattern)
@@ -240,11 +256,17 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	}
 	activated := false
 	if bundle != nil {
+		if bundle.Receipt.Release == nil && manifest.Release != nil {
+			manifest.Env["AO_DAEMON_UPDATE_MODE"] = "pinned"
+		}
 		defer func() {
 			if !activated {
-				r.restoreHarnessBundle(sb, manifest, unitName, bundle)
+				resultErr = errors.Join(resultErr, r.restoreHarnessBundle(sb, st, manifest, unitName, bundle))
 			}
 		}()
+		if err := r.activateHarnessBundle(ctx, sb, st, manifest, unitName, bundle, opts); err != nil {
+			return LoadResult{}, err
+		}
 	}
 
 	// install, stamp-gated: the stamp names the sandbox VM the pass
@@ -303,19 +325,9 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 
 	// unit: push the rendered systemd unit + daemon-reload (quoted heredoc —
 	// the unit text lands literally).
-	unitText := manifest.RenderUnit(unitName)
-	unitBody := "cat > /etc/systemd/system/" + unitName + " <<'ASB_UNIT_EOF'\n" + unitText + "\nASB_UNIT_EOF\n" +
-		"chmod 644 /etc/systemd/system/" + unitName + "\nsystemctl daemon-reload"
 	r.stepTimed("harness", "pushing systemd unit")
 	if err := r.SubStep("harness", "unit", "systemd unit push + daemon-reload", func() error {
-		exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-unit", unitBody), 60*time.Second)
-		if err != nil {
-			return fmt.Errorf("harness unit push: %w: %s", err, stderr)
-		}
-		if exit != 0 {
-			return fmt.Errorf("harness unit push failed (exit %d): %s", exit, stderr)
-		}
-		return nil
+		return pushHarnessUnit(ctx, sb, manifest, unitName)
 	}); err != nil {
 		return LoadResult{}, err
 	}
@@ -380,6 +392,7 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 			st.HarnessBundles = map[string]state.HarnessBundle{}
 		}
 		st.HarnessBundles[harnessName] = bundle.Receipt
+		delete(st.HarnessPending, harnessName)
 	}
 	r.cons().info("harness %s healthy", harnessName)
 
@@ -391,10 +404,13 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		st.Harnesses = map[string]string{}
 	}
 	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
-	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
+	if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st); err != nil {
 		return LoadResult{}, err
 	}
 	activated = true
+	if opts.update != nil {
+		return LoadResult{Harness: harnessName}, nil
+	}
 
 	// URL capture: the manifest's log file when the harness declares one,
 	// journald otherwise (quiet exec — the captured text carries the
@@ -624,4 +640,18 @@ func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, log
 		diag = redactURLs(diag, credRe)
 	}
 	return fmt.Errorf("harness unit %s is inactive:\n%s", unitName, diag)
+}
+
+func pushHarnessUnit(ctx context.Context, sb *GuestAdapter, manifest *harnesses.Manifest, unitName string) error {
+	unitText := manifest.RenderUnit(unitName)
+	unitBody := "cat > /etc/systemd/system/" + unitName + " <<'ASB_UNIT_EOF'\n" + unitText + "\nASB_UNIT_EOF\n" +
+		"chmod 644 /etc/systemd/system/" + unitName + "\nsystemctl daemon-reload"
+	exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-unit", unitBody), 60*time.Second)
+	if err != nil {
+		return fmt.Errorf("harness unit push: %w: %s", err, stderr)
+	}
+	if exit != 0 {
+		return fmt.Errorf("harness unit push failed (exit %d): %s", exit, stderr)
+	}
+	return nil
 }

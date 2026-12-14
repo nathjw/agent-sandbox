@@ -181,6 +181,11 @@ Common flow:
 			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
 			env = app.ResolveEnv(debug)
 			c := env.Console
+			// A check reads existing host state only. Skip the provider probe,
+			// config sync and first-run seeding as well as SSH.
+			if cmd.Name() == "update" && flagBoolOf(cmd, "check") {
+				return nil
+			}
 			// Windows host-OS verbs (host diag/natfix) refuse on any
 			// other host with the platform exit code — the build-tagged
 			// axis, independent of the VM-runtime probe (and checked first so
