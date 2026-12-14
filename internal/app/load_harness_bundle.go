@@ -268,8 +268,8 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err != nil {
 		return nil, err
 	}
-	if opts.BundlePath != "" && digest == receipt.PreviousSHA256 && (receipt.Compatibility == "" || receipt.Compatibility != receipt.PreviousCompatibility) {
-		return nil, fmt.Errorf("previous bundle is not storage-compatible; restore a verified backup before rollback")
+	if err := validatePreviousDigest(receipt, digest); err != nil {
+		return nil, err
 	}
 	if selected.SHA256 != "" && digest != selected.SHA256 {
 		return nil, fmt.Errorf("cached bundle differs from receipt")
@@ -318,17 +318,11 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &staged); err != nil {
 		return nil, fmt.Errorf("bundle stage response: %w", err)
 	}
-	if staged.Release != root+"/releases/fork-"+digest {
+	if staged.Release != root+"/releases/fork-"+digest || (tx.Resume && selected.Current != staged.Release) {
 		return nil, fmt.Errorf("unexpected staged release")
 	}
-	if tx.Resume && staged.Previous != "" && staged.Previous != receipt.Current && staged.Previous != selected.Current {
-		return nil, fmt.Errorf("unexpected active release during recovery")
-	}
-	if receipt.Current == "" && staged.Previous != "" && selected.Release != nil && (opts.update == nil || !opts.update.Stable) {
-		return nil, fmt.Errorf("untracked local deployment; use --stable to explicitly replace it")
-	}
-	if !tx.Resume && sameVM && receipt.Current != "" && staged.Previous != receipt.Current {
-		return nil, fmt.Errorf("active bundle differs from the host receipt")
+	if err := tx.validateActiveBundle(staged.Previous, selected, sameVM, opts); err != nil {
+		return nil, err
 	}
 	verify := strings.ReplaceAll(m.Bundle.Verify, "{release}", guest.POSIXSingleQuote(staged.Release))
 	if selected.Release != nil {
@@ -364,6 +358,34 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	}
 	tx.Receipt = selected
 	return tx, nil
+}
+
+// A local build can migrate storage even when the previous release remains
+// the latest stable offer. Apply the same rule to every source of those bytes.
+func validatePreviousDigest(receipt state.HarnessBundle, digest string) error {
+	if digest != "" && digest == receipt.PreviousSHA256 && (receipt.Compatibility == "" || receipt.Compatibility != receipt.PreviousCompatibility) {
+		return fmt.Errorf("previous bundle is not storage-compatible; restore a verified backup before rollback")
+	}
+	return nil
+}
+
+func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected state.HarnessBundle, sameVM bool, opts LoadOptions) error {
+	receipt := tx.Original
+	if tx.Resume {
+		// A first install may already point at the verified pending target
+		// even though no successful receipt exists yet.
+		if active != "" && active != receipt.Current && active != selected.Current {
+			return fmt.Errorf("unexpected active release during recovery")
+		}
+		return nil
+	}
+	if receipt.Current == "" && active != "" && selected.Release != nil && (opts.update == nil || !opts.update.Stable) {
+		return fmt.Errorf("untracked local deployment; use --stable to explicitly replace it")
+	}
+	if sameVM && receipt.Current != "" && active != receipt.Current {
+		return fmt.Errorf("active bundle differs from the host receipt")
+	}
+	return nil
 }
 
 func nextReceipt(previous, next state.HarnessBundle) state.HarnessBundle {

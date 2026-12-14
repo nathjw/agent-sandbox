@@ -155,7 +155,7 @@ func verifyDaemonState(ctx context.Context, sb *GuestAdapter, m *harnesses.Manif
 	if tx.Changed {
 		saved = tx.Receipt.Backup
 	}
-	cmd := daemonCommand(daemonStatePython, m.Env["AO_DATA_DIR"], tx.Receipt.Current, tx.Receipt.Previous, "verify", saved, unit)
+	cmd := daemonCommand(daemonStatePython, m.Env["AO_DATA_DIR"], tx.Receipt.Current, tx.Receipt.Previous, "verify", saved, unit, fmt.Sprint(m.Port))
 	if code, _, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 45*time.Second); err != nil || code != 0 {
 		return fmt.Errorf("daemon readiness or retained pairing verification failed (exit %d): %v", code, err)
 	}
@@ -178,7 +178,7 @@ if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise ValueError("in
 // Source builds and the original preview lack the standalone helpers.
 const daemonStatePython = `import contextlib,io,json,os,runpy,shutil,sqlite3,subprocess,sys,tempfile
 from pathlib import Path
-data,current,previous,action,value,extra=sys.argv[1:]
+data,current,previous,action,value,extra=sys.argv[1:7]
 data=Path(data)
 os.umask(0o077)
 helper={}
@@ -226,5 +226,26 @@ else:
     return doc
    for name in ("identity.json","config.json","access-devices.json"):
     if (saved/"mobile"/name).exists() and identity(saved,name)!=identity(data,name):raise ValueError("pairing changed")
- if helper:helper["probe_paired_host"](data.parent)
+ # The ASB tunnel connects to guest loopback even when remote-host
+ # enable binds the authenticated LAN listener. Probe the actual tunnel
+ # port directly without following redirects or inheriting proxy settings.
+ import http.client
+ mobile=data/"mobile"
+ config=json.loads((mobile/"config.json").read_text())
+ port=int(sys.argv[7])
+ if config.get("enabled") is not True or config["lastPort"]!=port:
+  raise ValueError("paired listener unavailable on the ASB port")
+ def probe(endpoint,expected,headers=None):
+  with contextlib.closing(http.client.HTTPConnection("127.0.0.1",port,timeout=3)) as conn:
+   conn.request("GET","/api/v1/"+endpoint,headers=headers or {})
+   with conn.getresponse() as response:
+    if response.status!=expected:raise ValueError("unexpected paired listener response")
+    if endpoint=="identity":return json.loads(response.read(4096))
+ identity=probe("identity",200)
+ host=json.loads((mobile/"identity.json").read_text())["hostId"]
+ if not host or identity["hostId"]!=host or type(identity["apiVersion"]) is not int or identity["apiVersion"]!=1:
+  raise ValueError("unexpected paired host or API version")
+ probe("projects",401)
+ if not config.get("requireDeviceCredentials"):
+  probe("projects",200,{"Authorization":"Bearer "+config["password"]})
 `

@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"asb/internal/harnesses"
@@ -189,6 +192,76 @@ func TestHarnessUpdatePlanAndRecovery(t *testing.T) {
 	}
 }
 
+func TestHarnessResumeAfterFirstSwitch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs Linux guest commands")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("requires Python")
+	}
+	archive, release := daemonFixture(t, "")
+	root := t.TempDir()
+	stage := func() (string, string) {
+		out, err := exec.Command(python, "-c", stageHarnessBundlePython, archive, root, release.SHA256, "resources/daemon/ao").CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		var staged struct{ Release, Previous string }
+		if err := json.Unmarshal(out, &staged); err != nil {
+			t.Fatal(err)
+		}
+		return staged.Release, staged.Previous
+	}
+	target, previous := stage()
+	if previous != "" {
+		t.Fatal(previous)
+	}
+	pending := state.HarnessBundle{Release: &release, Current: target, SHA256: release.SHA256}
+	store := state.NewStore(t.TempDir())
+	if err := store.Save(&state.State{SchemaVersion: state.SchemaVersion, HarnessPending: map[string]state.HarnessBundle{"orchestrator": pending}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(python, "-c", activateHarnessBundlePython, root, target).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	// The process exits before recording success. The next staging pass
+	// discovers the pending target through the guest's current symlink.
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, active := stage()
+	selected := st.HarnessPending["orchestrator"]
+	if candidate != selected.Current || active != candidate {
+		t.Fatalf("unexpected stage %q, %q", candidate, active)
+	}
+	tx := harnessBundleTransaction{Resume: true, Original: st.HarnessBundles["orchestrator"]}
+	opts := LoadOptions{update: &HarnessUpdateOptions{Resume: true}}
+	if err := tx.validateActiveBundle(active, selected, false, opts); err != nil {
+		t.Fatal(err)
+	}
+	if tx.validateActiveBundle("unrelated", selected, false, opts) == nil {
+		t.Fatal("resumed over unrelated deployment")
+	}
+	tx.Resume = false
+	if tx.validateActiveBundle(active, selected, false, LoadOptions{}) == nil {
+		t.Fatal("untracked local deployment replaced")
+	}
+}
+
+func TestHarnessStableReturnAfterMigration(t *testing.T) {
+	_, stable := daemonFixture(t, "")
+	installed := state.HarnessBundle{Current: "stable-A", SHA256: stable.SHA256, Compatibility: stable.Schema, Release: &stable}
+	for _, schema := range []string{"different", "", stable.Schema} {
+		local := nextReceipt(installed, state.HarnessBundle{Current: "local-B", SHA256: "local", Compatibility: schema})
+		_, err := selectHarnessUpdate(HarnessUpdatePlan{Installed: local}, &harnesses.Offer{Release: stable})
+		if (err == nil) != (schema == stable.Schema) {
+			t.Errorf("return to previous stable with schema %q: %v", schema, err)
+		}
+	}
+}
+
 func TestHarnessLockAndIdleClaim(t *testing.T) {
 	flow := &RunFlow{Env: &Env{StateRoot: t.TempDir()}}
 	unlock, err := flow.lockHarness(t.Context(), "dev")
@@ -235,6 +308,26 @@ func TestDaemonBackupAndPairingRetention(t *testing.T) {
 		}
 		write(filepath.Join(current, "resources/install/local-daemon.py"), string(helper))
 	}
+	var wrongHost, allowAnonymous atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/identity":
+			host := "retained"
+			if wrongHost.Load() {
+				host = "wrong"
+			}
+			fmt.Fprintf(w, `{"hostId":%q,"apiVersion":1}`, host)
+		case "/api/v1/projects":
+			if !allowAnonymous.Load() && r.Header.Get("Authorization") != "Bearer test-password" {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+	write(filepath.Join(data, "mobile/config.json"), fmt.Sprintf(`{"enabled":true,"loopbackOnly":false,"lastPort":%s,"password":"test-password"}`, port))
 	write(filepath.Join(data, "mobile/identity.json"), `{"hostId":"retained"}`)
 	devices := filepath.Join(data, "mobile/access-devices.json")
 	write(devices, `{"devices":[{"id":"client","tokenHash":"original"}]}`)
@@ -255,7 +348,7 @@ assert db.execute("select name from sessions").fetchall()==[("retained",)]`
 		t.Fatal(err, string(out))
 	}
 	run := func(action, value string) (string, error) {
-		out, err := exec.Command(python, "-I", "-c", daemonStatePython, data, current, root, action, value, "unit").CombinedOutput()
+		out, err := exec.Command(python, "-I", "-c", daemonStatePython, data, current, root, action, value, "unit", port).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
 	saved, err := run("backup", "digest")
@@ -279,6 +372,31 @@ assert db.execute("select name from sessions").fetchall()==[("retained",)]`
 	if out, err := run("verify", saved); err != nil {
 		t.Fatal(err, out)
 	}
+	wrongHost.Store(true)
+	if _, err := run("verify", saved); err == nil {
+		t.Fatal("accepted wrong listener identity")
+	}
+	wrongHost.Store(false)
+	allowAnonymous.Store(true)
+	if _, err := run("verify", saved); err == nil {
+		t.Fatal("accepted unauthenticated projects")
+	}
+	allowAnonymous.Store(false)
+	// Device-only configurations omit the pairing password and false
+	// loopbackOnly flag. First install has no prior pairing snapshot.
+	configPath := filepath.Join(data, "mobile/config.json")
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(configPath, fmt.Sprintf(`{"enabled":true,"lastPort":%s,"requireDeviceCredentials":true}`, port))
+	if out, err := run("verify", ""); err != nil {
+		t.Fatal(err, out)
+	}
+	if _, err := run("verify", saved); err == nil {
+		t.Fatal("accepted changed listener configuration")
+	}
+	write(configPath, string(config))
 	write(devices, `{"devices":[]}`)
 	if _, err := run("verify", saved); err == nil {
 		t.Fatal("lost pairing accepted")

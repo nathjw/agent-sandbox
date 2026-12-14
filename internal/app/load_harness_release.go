@@ -95,6 +95,9 @@ func planHarnessUpdate(ctx context.Context, st *state.State, m *harnesses.Manife
 }
 
 func selectHarnessUpdate(plan HarnessUpdatePlan, offer *harnesses.Offer) (HarnessUpdatePlan, error) {
+	if err := validatePreviousDigest(plan.Installed, offer.Release.SHA256); err != nil {
+		return plan, err
+	}
 	plan.Offer = offer
 	plan.Action = "install"
 	if plan.Installed.Current != "" {
