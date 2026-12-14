@@ -79,16 +79,32 @@ func TestLegacyDaemonRequiresVerificationBeforeUpdate(t *testing.T) {
 		t.Fatal(plan, err)
 	}
 	for _, tc := range []struct{ mode, host string }{{"", ""}, {"", "host"}, {"asb", ""}, {"pinned", ""}} {
-		installed.UpdateMode, installed.HostID = tc.mode, tc.host
-		st.HarnessBundles[orchestrator] = installed
-		if err := store.Save(st); err != nil {
-			t.Fatal(err)
-		}
-		for _, stable := range []bool{false, true} {
-			plan, err := flow.UpdateHarness(t.Context(), "dev", orchestrator, HarnessUpdateOptions{Stable: stable})
-			if err == nil || !strings.Contains(err.Error(), "asb harness orchestrator dev") || plan.Offer != nil {
-				t.Errorf("receipt=%+v, stable=%v: entered unclaimed deployment or missing launch guidance: %v, %v", tc, stable, plan, err)
+		t.Run(fmt.Sprintf("mode=%s,host=%s", tc.mode, tc.host), func(t *testing.T) {
+			installed.UpdateMode, installed.HostID = tc.mode, tc.host
+			st.HarnessBundles[orchestrator] = installed
+			unlock, err := flow.lockHarness(t.Context(), "dev")
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			err = store.SaveHarness(st)
+			unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stable := range []bool{false, true} {
+				saved, err := store.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				receipt, ok := saved.HarnessBundles[orchestrator]
+				if !ok || receipt.UpdateMode != tc.mode || receipt.HostID != tc.host {
+					t.Fatalf("stored mode=%q host=%q, want mode=%q host=%q", receipt.UpdateMode, receipt.HostID, tc.mode, tc.host)
+				}
+				plan, err := flow.UpdateHarness(t.Context(), "dev", orchestrator, HarnessUpdateOptions{Stable: stable})
+				if err == nil || !strings.Contains(err.Error(), "asb harness orchestrator dev") || plan.Offer != nil {
+					t.Errorf("receipt=%+v, stable=%v: entered unclaimed deployment or missing launch guidance: %v, %v", tc, stable, plan, err)
+				}
+			}
+		})
 	}
 }
