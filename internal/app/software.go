@@ -235,22 +235,7 @@ func (r *RunFlow) PlanSoftware(ctx context.Context, id string, sel SoftwareSelec
 			if s.Pinned {
 				p.Pin = "installed"
 			}
-			p.toolStatus, p.Err = r.runTool(ctx, st, toolRequest{s, sel.bulk(), sel.Adopt, nil})
-			if strings.HasPrefix(p.Action, "unsupported native") {
-				p.Source = "Claude native installer"
-			}
-			if p.Ready() && p.Available != "" && semver.Compare("v"+p.Installed, "v"+p.Available) > 0 {
-				p.Err = fmt.Errorf("refusing downgrade from %s", p.Installed)
-			}
-			if !sel.bulk() && (strings.HasPrefix(p.Action, "unmanaged") || strings.HasPrefix(p.Action, "unsupported")) {
-				p.Err = fmt.Errorf("%s", p.Action)
-			}
-			if strings.HasPrefix(p.Action, "deferred") {
-				p.Restart = "pending (stop active processes first)"
-			}
-			if p.Ready() {
-				p.Restart = "next launch"
-			}
+			p.planTool(r.runTool(ctx, st, toolRequest{s, sel.bulk(), sel.Adopt, nil}))
 		}
 		if p.Err != nil {
 			p.Action = "failed: " + p.Err.Error()
@@ -258,6 +243,29 @@ func (r *RunFlow) PlanSoftware(ctx context.Context, id string, sel SoftwareSelec
 		plans = append(plans, p)
 	}
 	return plans, nil
+}
+
+func (p *SoftwarePlan) planTool(status toolStatus, err error) {
+	p.toolStatus, p.Err = status, err
+	if strings.HasPrefix(p.Action, "unsupported native") {
+		p.Source = "Claude native installer"
+	}
+	if p.Err != nil {
+		// The guest may still carry a provisional action when a probe fails.
+		return
+	}
+	if p.Ready() && p.Available != "" && semver.Compare("v"+p.Installed, "v"+p.Available) > 0 {
+		p.Err = fmt.Errorf("refusing downgrade from %s", p.Installed)
+	}
+	if !p.selection.bulk() && (strings.HasPrefix(p.Action, "unmanaged") || strings.HasPrefix(p.Action, "unsupported")) {
+		p.Err = fmt.Errorf("%s", p.Action)
+	}
+	if strings.HasPrefix(p.Action, "deferred") {
+		p.Restart = "pending (stop active processes first)"
+	}
+	if p.Ready() {
+		p.Restart = "next launch"
+	}
 }
 
 func (p *SoftwarePlan) planDaemon(ctx context.Context, st *state.State) {

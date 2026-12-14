@@ -76,3 +76,14 @@ func TestSoftwareSelection(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestExplicitToolCheckPreservesRegistryError(t *testing.T) {
+	for _, sel := range []SoftwareSelection{{Agent: "codex"}, {Harness: "dsh"}} {
+		p := SoftwarePlan{selection: sel}
+		unavailable := fmt.Errorf("version unavailable (check npm package and gateway policy)")
+		p.planTool(toolStatus{Installed: "1.0.0", Action: "unmanaged executable or PATH override", Error: unavailable.Error()}, unavailable)
+		if p.Err != unavailable || p.Ready() {
+			t.Errorf("%+v: %v", sel, p.Err)
+		}
+	}
+}
