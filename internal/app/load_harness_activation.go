@@ -88,7 +88,7 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	}
 	if m.Release != nil {
 		mode := "pinned"
-		if tx.Original.Release != nil {
+		if tx.Original.Release != nil && (!m.HostSchedule || m.Release.Policy == "stable") {
 			mode = "asb"
 		}
 		m.Env["AO_DAEMON_UPDATE_MODE"] = mode
@@ -156,9 +156,15 @@ func verifyDaemonState(ctx context.Context, sb *GuestAdapter, m *harnesses.Manif
 		saved = tx.Receipt.Backup
 	}
 	cmd := daemonCommand(daemonStatePython, m.Env["AO_DATA_DIR"], tx.Receipt.Current, tx.Receipt.Previous, "verify", saved, unit, fmt.Sprint(m.Port))
-	if code, _, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 45*time.Second); err != nil || code != 0 {
+	code, out, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(cmd), 45*time.Second)
+	if err != nil || code != 0 {
 		return fmt.Errorf("daemon readiness or retained pairing verification failed (exit %d): %v", code, err)
 	}
+	id := strings.TrimSpace(out)
+	if id == "" || len(id) > 128 || strings.ContainsAny(id, "\r\n") || tx.Original.HostID != "" && tx.Original.HostID != id || tx.Receipt.HostID != "" && tx.Receipt.HostID != id {
+		return fmt.Errorf("paired daemon identity differs from the deployment receipt")
+	}
+	tx.Receipt.HostID = id
 	return nil
 }
 
@@ -248,4 +254,5 @@ else:
  probe("projects",401)
  if not config.get("requireDeviceCredentials"):
   probe("projects",200,{"Authorization":"Bearer "+config["password"]})
+ print(host)
 `

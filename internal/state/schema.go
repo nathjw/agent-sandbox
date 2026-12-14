@@ -260,6 +260,7 @@ type HarnessRelease struct {
 
 // A nil Release on an installed bundle denotes a pinned local build.
 type HarnessBundle struct {
+	HostID                string          `json:"hostId,omitempty"`
 	ExecutableSHA256      string          `json:"executableSHA256,omitempty"`
 	Release               *HarnessRelease `json:"release,omitempty"`
 	PreviousRelease       *HarnessRelease `json:"previousRelease,omitempty"`

@@ -38,6 +38,7 @@ func (p HarnessUpdatePlan) String() string {
 }
 
 type HarnessUpdateOptions struct {
+	recovery                    bool
 	Stable                      bool
 	Resume                      bool
 	ExpectedTag, ExpectedSHA256 string
@@ -149,6 +150,16 @@ func (r *RunFlow) UpdateHarness(ctx context.Context, id, name string, opts Harne
 	m, _, err := harnesses.Load(r.Env.StateRoot, name)
 	if err != nil {
 		return HarnessUpdatePlan{}, err
+	}
+	if name == orchestrator && opts.Claim == nil {
+		j, err := r.readJournal(id)
+		if err != nil {
+			return HarnessUpdatePlan{}, err
+		}
+		installed := st.HarnessBundles[name]
+		if j.Transaction != "" || managedDaemon(m, installed) && st.VMS != nil && st.Harnesses[name] == st.VMS.Sandbox.Name && !opts.Resume {
+			return r.updateManagedDaemon(ctx, id, st, m, j, opts.Resume)
+		}
 	}
 	plan, err := planHarnessUpdate(ctx, st, m, opts)
 	if err != nil {
