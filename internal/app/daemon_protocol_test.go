@@ -44,13 +44,12 @@ func TestDaemonWorker(t *testing.T) {
 				if forced {
 					answer.Forced = true
 					answer.AutoUpdateWhenIdle = true
-					answer.Automatic = scenario == "automatic"
 					answer.Phase = "deferred"
 					j.DeferredTransaction, j.DeferredUntil = txID, c.now.Add(5*time.Minute)
 				}
-				if scenario == "auto" || scenario == "cancelled" {
+				if scenario == "auto" || scenario == "cancelled" || scenario == "automatic" {
 					answer.Automatic = true
-					answer.AutoUpdateWhenIdle = scenario == "auto"
+					answer.AutoUpdateWhenIdle = scenario != "cancelled"
 					answer.RequestID = txID
 				}
 			}
