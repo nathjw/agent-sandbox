@@ -3,6 +3,7 @@ package updateschedule
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,5 +43,57 @@ func TestRemoveLegacyTask(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWindowsTaskOwnership(t *testing.T) {
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		shell, err = exec.LookPath("powershell.exe")
+		if err != nil {
+			t.Skip("PowerShell is unavailable")
+		}
+	}
+	// Substitute only the Windows identity lookup and task cmdlets. Exercise
+	// the production PowerShell property accesses and pipeline on either OS.
+	const lookup = "[System.Security.Principal.WindowsIdentity]::GetCurrent()"
+	if !strings.Contains(windowsTask, lookup) {
+		t.Fatal("missing identity lookup")
+	}
+	script := `
+$ErrorActionPreference = 'Stop'
+$env:ASB_TASK_NAME = 'test-sandbox'
+$identity = [pscustomobject]@{Name='DOMAIN\agent'; User=[pscustomobject]@{Value='S-1-5-21-123'}}
+function Get-ScheduledTask($TaskPath) {
+  if ($TaskPath -ne '\') { throw 'Unexpected task path' }
+  if ($principal) {
+    [pscustomobject]@{TaskName='test-sandbox'; Principal=@{UserId=$principal}}
+  }
+}
+function Unregister-ScheduledTask {
+  [CmdletBinding(SupportsShouldProcess)]
+  param([Parameter(ValueFromPipeline)]$Task)
+  process {
+    if ($Task.TaskName -ne 'test-sandbox' -or $PSBoundParameters.Confirm -ne $false) { throw 'Unexpected removal' }
+    $script:removed++
+  }
+}
+function Remove-TestTask {
+` + strings.Replace(windowsTask, lookup, "$identity", 1) + `
+}
+foreach ($principal in @('DOMAIN\agent','agent','S-1-5-21-123','OTHER\agent','')) {
+  $script:removed = 0
+  $rejected = $false
+  try { Remove-TestTask } catch {
+    if ($_.Exception.Message -ne 'Unexpected task owner') { throw }
+    $rejected = $true
+  }
+  if ($rejected -ne ($principal -eq 'OTHER\agent')) { throw "Wrong decision for $principal" }
+  $expected = if ($principal -and !$rejected) { 1 } else { 0 }
+  if ($script:removed -ne $expected) { throw "Wrong removal count for $principal" }
+}
+`
+	if out, err := exec.CommandContext(t.Context(), shell, "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

@@ -96,7 +96,7 @@ func (t Task) linux(ctx context.Context) (string, error) {
 const windowsTask = `
 $ErrorActionPreference = 'Stop'
 $name = $env:ASB_TASK_NAME
-$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $name
 if ($task) {
  if ($task.Principal.UserId -notin @($owner.Name,$owner.User.Value,$owner.Name.Split('\')[-1])) { throw "Unexpected task owner" }
