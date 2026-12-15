@@ -20,12 +20,13 @@ type hostMessage struct {
 	Feed        json.RawMessage `json:"feed,omitempty"`
 	Transaction string          `json:"transaction,omitempty"`
 	Tag         string          `json:"tag,omitempty"`
+	Failure     string          `json:"failure,omitempty"`
 	Result      string          `json:"result,omitempty"`
 }
 
 type daemonStatus struct {
 	HostID, Mode, InstalledTag, OfferedTag, Phase, Transaction, SHA256, RequestID string
-	Automatic, AutoUpdateWhenIdle                                                 bool
+	Automatic, AutoUpdateWhenIdle, Forced                                         bool
 	CheckedAt                                                                     int64
 	CheckState                                                                    string
 }
@@ -183,9 +184,9 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 	if s.Phase != "pending" && s.Phase != "deferred" || !transactionID.MatchString(s.Transaction) || !requestID.MatchString(s.RequestID) {
 		return "", fmt.Errorf("unexpected daemon request")
 	}
-	if !c.matches(s) || s.Automatic && (!s.AutoUpdateWhenIdle || s.RequestID != s.Transaction) ||
+	if !c.matches(s) || s.Automatic && (s.Forced || !s.AutoUpdateWhenIdle || s.RequestID != s.Transaction) ||
 		s.CheckedAt <= 0 || s.CheckedAt != j.PublishedAt || j.Checked.IsZero() || c.now.Before(j.Checked) || c.now.Sub(j.Checked) > 24*time.Hour {
-		return "", c.reject(ctx, s, fmt.Errorf("stale or unauthorized daemon request"))
+		return "", c.reject(ctx, s, "selection", fmt.Errorf("stale or unauthorized daemon request"))
 	}
 	// A bulk confirmation covers only the displayed release. A different
 	// valid paired request keeps its frozen offer and can resume independently.
@@ -193,18 +194,34 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 		return "", fmt.Errorf("%w: pending release %s differs from confirmed bulk plan %s", errConflict, j.Offer.Tag, c.expected.Tag)
 	}
 	// Do not re-upload a staged archive every minute to a busy VM.
-	if !manual && s.Phase == "deferred" && j.DeferredTransaction == s.Transaction && c.now.Before(j.DeferredUntil) {
+	if s.Forced {
+		// Only the paired guest can escalate. Acknowledging pickup never
+		// grants maintenance: staging still ends in a single confirmed claim.
+		j.DeferredTransaction, j.DeferredUntil = "", time.Time{}
+		j.Status = "Checking forced update " + s.OfferedTag
+		if err := j.save(); err != nil {
+			return "", err
+		}
+		next, err := c.send(ctx, hostMessage{Action: "staging", Transaction: s.Transaction, Tag: s.OfferedTag})
+		if err != nil {
+			return "", err
+		}
+		if !next.Forced || next.Transaction != s.Transaction || next.RequestID != s.RequestID ||
+			next.Phase != "pending" || !c.matches(next) {
+			return "", fmt.Errorf("forced update changed before staging")
+		}
+	} else if !manual && s.Phase == "deferred" && j.DeferredTransaction == s.Transaction && c.now.Before(j.DeferredUntil) {
 		return "Deferred until idle", nil
 	}
 	if offer == nil {
 		// Only the host's last published selection may select an exact asset.
 		offer, err = c.resolve(ctx, j.Offer.Tag)
 		if err != nil {
-			return "", c.reject(ctx, s, err)
+			return "", c.reject(ctx, s, "lookup", err)
 		}
 	}
 	if offer == nil || offer.Release != *j.Offer {
-		return "", c.reject(ctx, s, fmt.Errorf("frozen release metadata changed"))
+		return "", c.reject(ctx, s, "changed", fmt.Errorf("frozen release metadata changed"))
 	}
 	j.Status = "Staging " + offer.Release.Tag
 	if err := j.save(); err != nil {
@@ -236,12 +253,12 @@ func (c *daemonCoordinator) service(ctx context.Context, manual bool) (string, e
 		if err == nil {
 			err = fmt.Errorf("deployment did not request maintenance")
 		}
-		return "", c.reject(ctx, s, err)
+		return "", c.reject(ctx, s, "stage", err)
 	}
 	if !claimed {
 		if errors.Is(err, errConflict) {
 			next, pollErr := c.send(ctx, hostMessage{Action: "poll"})
-			if pollErr == nil && next.Phase == "deferred" && next.Transaction == s.Transaction {
+			if pollErr == nil && !next.Forced && next.Phase == "deferred" && next.Transaction == s.Transaction {
 				j.Transaction = ""
 				j.DeferredTransaction = s.Transaction
 				j.DeferredUntil = c.now.Add(5 * time.Minute)
@@ -260,12 +277,15 @@ func (c *daemonCoordinator) matches(s daemonStatus) bool {
 	return o != nil && s.OfferedTag == o.Tag && s.SHA256 == o.SHA256 && semver.Canonical(o.Tag) == o.Tag && semver.Prerelease(o.Tag) == ""
 }
 
-func (c *daemonCoordinator) reject(ctx context.Context, s daemonStatus, cause error) error {
+func (c *daemonCoordinator) reject(ctx context.Context, s daemonStatus, failure string, cause error) error {
 	c.j.Checked = time.Time{}
 	if semver.Canonical(s.OfferedTag) != s.OfferedTag || s.OfferedTag == "" || len(s.OfferedTag) >= 160 {
 		return cause
 	}
-	_, err := c.send(ctx, hostMessage{Action: "result", Transaction: s.Transaction, Tag: s.OfferedTag, Result: "failed"})
+	if !s.Forced {
+		failure = "" // Older guests reject unknown fields.
+	}
+	_, err := c.send(ctx, hostMessage{Action: "result", Transaction: s.Transaction, Tag: s.OfferedTag, Result: "failed", Failure: failure})
 	return errors.Join(cause, err)
 }
 
