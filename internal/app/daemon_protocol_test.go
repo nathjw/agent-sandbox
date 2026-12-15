@@ -18,8 +18,10 @@ import (
 const txID = "fc3aa12c-c97f-466d-931c-d4a8b12436eb"
 
 func TestDaemonWorker(t *testing.T) {
-	for _, scenario := range []string{"manual", "auto", "cli", "busy", "unknown", "stale", "wrong digest", "wrong host", "wrong tag", "cancelled", "auth", "lost claim", "lost result", "failed probe", "rollback", "changed offer"} {
+	for _, scenario := range []string{"manual", "auto", "cli", "busy", "unknown", "stale", "wrong digest", "wrong host", "wrong tag", "cancelled", "auth", "lost claim", "lost result", "failed probe", "rollback", "changed offer", "force", "forced stale", "forced staging failure", "forced lost claim", "forced lost result", "forced rollback", "forced failed probe", "forced automatic"} {
 		t.Run(scenario, func(t *testing.T) {
+			forced := strings.HasPrefix(scenario, "force")
+			scenario = strings.TrimPrefix(scenario, "forced ")
 			ctx := t.Context()
 			root := t.TempDir()
 			r := RunFlow{Env: &Env{StateRoot: root}}
@@ -33,12 +35,19 @@ func TestDaemonWorker(t *testing.T) {
 			release := state.HarnessRelease{Tag: "v2.0.0", SHA256: strings.Repeat("a", 64)}
 			answer := daemonStatus{HostID: "host", Mode: "asb", Phase: "idle", InstalledTag: "v1.0.0"}
 			c := daemonCoordinator{j: j, now: time.Now(), installed: state.HarnessBundle{HostID: "host", Release: &state.HarnessRelease{Tag: answer.InstalledTag}}}
-			var switches, claims, checks int
+			var switches, claims, checks, pickups int
 			var result string
 			request := func() {
 				answer.Phase = "pending"
 				answer.RequestID = "paired"
 				answer.Transaction = txID
+				if forced {
+					answer.Forced = true
+					answer.AutoUpdateWhenIdle = true
+					answer.Automatic = scenario == "automatic"
+					answer.Phase = "deferred"
+					j.DeferredTransaction, j.DeferredUntil = txID, c.now.Add(5*time.Minute)
+				}
 				if scenario == "auto" || scenario == "cancelled" {
 					answer.Automatic = true
 					answer.AutoUpdateWhenIdle = scenario == "auto"
@@ -61,6 +70,12 @@ func TestDaemonWorker(t *testing.T) {
 					}
 				case "check-failed":
 					result = "auth"
+				case "staging":
+					if !forced || msg.Transaction != txID || msg.Tag != release.Tag || c.j.DeferredTransaction != "" || !c.j.DeferredUntil.IsZero() {
+						t.Fatal("unexpected pickup", msg)
+					}
+					pickups++
+					answer.Phase = "pending"
 				case "claim":
 					claims++
 					if msg.Transaction != txID || msg.Tag != release.Tag {
@@ -81,6 +96,18 @@ func TestDaemonWorker(t *testing.T) {
 					if scenario == "lost result" && result == "" {
 						result = "lost"
 						return daemonStatus{}, errors.New("interrupted")
+					}
+					if msg.Result == "failed" {
+						want := ""
+						if forced {
+							want = "selection"
+							if scenario == "staging failure" {
+								want = "stage"
+							}
+						}
+						if msg.Failure != want {
+							t.Fatalf("failure category = %q, want %q", msg.Failure, want)
+						}
 					}
 					result = msg.Result
 					if result != "recovery-required" {
@@ -106,6 +133,12 @@ func TestDaemonWorker(t *testing.T) {
 				return &harnesses.Offer{Release: rel, Feed: json.RawMessage(`{"tag":"v2.0.0"}`)}, nil
 			}
 			c.deploy = func(ctx context.Context, o *harnesses.Offer, claim func(context.Context, state.HarnessRelease) error) error {
+				if forced && pickups != 1 {
+					t.Fatal("no staging acknowledgement")
+				}
+				if scenario == "staging failure" {
+					return errors.New("fixture: archive rejected")
+				}
 				if err := claim(ctx, o.Release); err != nil {
 					return err
 				}
@@ -179,7 +212,7 @@ func TestDaemonWorker(t *testing.T) {
 				if _, err := c.service(ctx, false); err != nil || claims != 1 {
 					t.Fatal("repeated busy deployment", err, claims)
 				}
-			case "wrong host", "stale", "wrong digest", "wrong tag", "changed offer", "cancelled":
+			case "staging failure", "automatic", "wrong host", "stale", "wrong digest", "wrong tag", "changed offer", "cancelled":
 				if err == nil || switches != 0 || claims != 0 || scenario != "wrong host" && result != "failed" {
 					t.Fatal(err, result)
 				}

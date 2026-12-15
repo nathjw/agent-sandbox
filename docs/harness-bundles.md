@@ -133,6 +133,16 @@ the timer and remove both unit files. ASB does not change lingering.
   change the manifest to stable and run `asb update dev --harness orchestrator --stable`.
   If the version is unchanged, ASB reuses the installed bytes, restarts the
   unit in the requested mode and reconciles the scheduled task.
+* **Force update** requires a paired desktop and running guest daemon with
+  force support. Confirm the exact host and release only after saving work.
+  The restart can interrupt agents, terminals and jobs. This overrides idle
+  checks once and preserves the saved policy. On the next scheduled pass,
+  ASB acknowledges pickup, skips any remaining busy retry delay and verifies
+  the same published release under the deployment lock. Expiry, backup,
+  claim, readiness and recovery checks still apply. Older guests keep the
+  ordinary idle gate. Older scheduled workers can process the guest's
+  pending transaction without reporting pickup or detailed staging errors.
+  Upgrade the worker and re-register the schedule for those diagnostics.
 * If the host stops after a claim, the next pass checks the saved transaction,
   running executable, backup and paired listener under the deployment lock.
   It can confirm a running candidate or release an interrupted claim on the
