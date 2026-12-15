@@ -135,38 +135,15 @@ func TestHarnessRecreateExactOffline(t *testing.T) {
 	}
 }
 
-func TestHarnessUpdatePlanAndRecovery(t *testing.T) {
+func TestHarnessBundleRecovery(t *testing.T) {
 	_, rel := daemonFixture(t, "")
 	source := harnesses.ReleaseSource{Repository: rel.Repository, Access: "private", Target: rel.Target, Policy: "stable"}
 	m := &harnesses.Manifest{Name: "orchestrator", Release: &source}
 	original := state.HarnessBundle{Current: "local", Compatibility: "schema1"}
 	st := &state.State{SchemaVersion: state.SchemaVersion, HarnessBundles: map[string]state.HarnessBundle{m.Name: original}}
-	plan, err := planHarnessUpdate(t.Context(), st, m, HarnessUpdateOptions{})
-	if err != nil || plan.Offer != nil || !strings.Contains(plan.String(), "pinned") {
-		t.Fatal(plan, err)
-	}
-	offer := &harnesses.Offer{Release: rel}
-	plan, err = selectHarnessUpdate(plan, offer)
-	if err != nil || plan.Action != "update" {
-		t.Fatal(plan, err)
-	}
 	candidate := nextReceipt(original, state.HarnessBundle{Current: "new", Compatibility: rel.Schema, Release: &rel, Backup: "saved"})
 	if candidate.PreviousRelease != nil || candidate.Previous != "local" {
 		t.Fatal(candidate)
-	}
-	plan.Installed = candidate
-	for _, change := range []string{"same", "downgrade", "republish"} {
-		other := rel
-		if change == "downgrade" {
-			other.Tag = "v1.2.2"
-		}
-		if change == "republish" {
-			other.SHA256 = "changed"
-		}
-		p, err := selectHarnessUpdate(plan, &harnesses.Offer{Release: other})
-		if change == "same" && (err != nil || p.Action != "current") || change != "same" && err == nil {
-			t.Fatal(p, err)
-		}
 	}
 	st.HarnessPending = map[string]state.HarnessBundle{m.Name: candidate}
 	store := state.NewStore(t.TempDir())
@@ -175,12 +152,6 @@ func TestHarnessUpdatePlanAndRecovery(t *testing.T) {
 	}
 	interrupted, err := store.Load()
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := planHarnessUpdate(t.Context(), interrupted, m, HarnessUpdateOptions{}); err == nil || !strings.Contains(err.Error(), "saved") {
-		t.Fatal(err)
-	}
-	if _, err := planHarnessUpdate(t.Context(), interrupted, m, HarnessUpdateOptions{Resume: true}); err != nil {
 		t.Fatal(err)
 	}
 	tx := harnessBundleTransaction{Original: interrupted.HarnessBundles[m.Name], Receipt: interrupted.HarnessPending[m.Name], Previous: "local", Switching: true}
@@ -238,15 +209,14 @@ func TestHarnessResumeAfterFirstSwitch(t *testing.T) {
 		t.Fatalf("unexpected stage %q, %q", candidate, active)
 	}
 	tx := harnessBundleTransaction{Resume: true, Original: st.HarnessBundles["orchestrator"]}
-	opts := LoadOptions{update: &HarnessUpdateOptions{Resume: true}}
-	if err := tx.validateActiveBundle(active, selected, false, opts); err != nil {
+	if err := tx.validateActiveBundle(active, selected, false); err != nil {
 		t.Fatal(err)
 	}
-	if tx.validateActiveBundle("unrelated", selected, false, opts) == nil {
+	if tx.validateActiveBundle("unrelated", selected, false) == nil {
 		t.Fatal("resumed over unrelated deployment")
 	}
 	tx.Resume = false
-	if tx.validateActiveBundle(active, selected, false, LoadOptions{}) == nil {
+	if tx.validateActiveBundle(active, selected, false) == nil {
 		t.Fatal("untracked local deployment replaced")
 	}
 }
@@ -270,17 +240,16 @@ func TestHarnessResumeUntrackedTakeover(t *testing.T) {
 	}
 	tx := harnessBundleTransaction{Original: saved.HarnessBundles[name], Resume: true}
 	selected := saved.HarnessPending[name]
-	opts := LoadOptions{update: &HarnessUpdateOptions{Resume: true}}
 	for _, active := range []string{local.Current, pending.Current} {
-		if err := tx.validateActiveBundle(active, selected, false, opts); err != nil {
+		if err := tx.validateActiveBundle(active, selected, false); err != nil {
 			t.Errorf("resume with current %q: %v", active, err)
 		}
 	}
-	if tx.validateActiveBundle("/host/releases/unrelated", selected, false, opts) == nil {
+	if tx.validateActiveBundle("/host/releases/unrelated", selected, false) == nil {
 		t.Error("accepted unrelated target")
 	}
 	tx.Original.Current = "/host/releases/tracked"
-	if tx.validateActiveBundle(local.Current, selected, true, opts) == nil {
+	if tx.validateActiveBundle(local.Current, selected, true) == nil {
 		t.Error("pending predecessor overrode successful receipt")
 	}
 }
@@ -393,14 +362,14 @@ func TestHarnessStableReturnAfterMigration(t *testing.T) {
 	installed := state.HarnessBundle{Current: "stable-A", SHA256: stable.SHA256, Compatibility: stable.Schema, Release: &stable}
 	for _, schema := range []string{"different", "", stable.Schema} {
 		local := nextReceipt(installed, state.HarnessBundle{Current: "local-B", SHA256: "local", Compatibility: schema})
-		_, err := selectHarnessUpdate(HarnessUpdatePlan{Installed: local}, &harnesses.Offer{Release: stable})
+		err := validatePreviousDigest(local, stable.SHA256)
 		if (err == nil) != (schema == stable.Schema) {
 			t.Errorf("return to previous stable with schema %q: %v", schema, err)
 		}
 	}
 }
 
-func TestHarnessLockAndIdleClaim(t *testing.T) {
+func TestHarnessDeploymentLock(t *testing.T) {
 	flow := &RunFlow{Env: &Env{StateRoot: t.TempDir()}}
 	unlock, err := flow.lockHarness(t.Context(), "dev")
 	if err != nil {
@@ -411,12 +380,6 @@ func TestHarnessLockAndIdleClaim(t *testing.T) {
 	cancel()
 	if _, err := flow.lockHarness(ctx, "dev"); err == nil {
 		t.Fatal("overlapping deployment")
-	}
-	busy := errors.New("busy")
-	opts := LoadOptions{update: &HarnessUpdateOptions{Claim: func(context.Context, state.HarnessRelease) error { return busy }}}
-	tx := &harnessBundleTransaction{Changed: true, Receipt: state.HarnessBundle{Release: &state.HarnessRelease{}}}
-	if err := flow.activateHarnessBundle(t.Context(), nil, nil, nil, "", tx, opts); !errors.Is(err, busy) || tx.Started {
-		t.Fatal("failed claim did not defer switch")
 	}
 }
 

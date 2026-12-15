@@ -27,7 +27,7 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
-	update       *HarnessUpdateOptions
+	resume       bool
 	offer        *harnesses.Offer
 	BundlePath   string
 	Rollback     bool
@@ -192,12 +192,8 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 		return LoadResult{}, err
 	}
 	if harnessName == orchestrator {
-		j, err := r.readJournal(id)
-		if err != nil {
+		if err := r.retireDaemonSchedule(ctx, id); err != nil {
 			return LoadResult{}, err
-		}
-		if j.Transaction != "" {
-			return LoadResult{}, fmt.Errorf("daemon maintenance unresolved; run asb update %s --schedule run", id)
 		}
 	}
 	return r.loadHarnessLocked(ctx, id, manifest, opts)
@@ -214,31 +210,29 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	if err != nil {
 		return LoadResult{}, err
 	}
-	if pending, ok := st.HarnessPending[harnessName]; ok && (opts.update == nil || !opts.update.Resume) {
+	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume {
 		return LoadResult{}, fmt.Errorf("interrupted deployment; run asb update %s --harness %s --resume (backup %s)", id, harnessName, pending.Backup)
 	}
 	if st.VMS == nil {
 		return LoadResult{}, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
-	if opts.update == nil || (opts.update.Claim == nil && !opts.update.recovery) {
-		var profile *config.Profile
-		if opts.update == nil {
-			profile, err = config.Load(r.Env.StateRoot, st.Config.ProfileName)
-			if err != nil {
-				return LoadResult{}, err
-			}
-		}
-		// ONE provider snapshot for the whole invocation (the run flow's hot
-		// path: every dialer resolves its IP from this cache instead of paying
-		// a per-dial provider spawn).
-		r.Snap = snapshotFor(ctx, r.Env, st)
-		if _, err := r.Start(ctx, id); err != nil {
+	var profile *config.Profile
+	if !opts.resume {
+		profile, err = config.Load(r.Env.StateRoot, st.Config.ProfileName)
+		if err != nil {
 			return LoadResult{}, err
 		}
-		if profile != nil {
-			if err := r.WarmRefresh(ctx, st, profile); err != nil {
-				return LoadResult{}, err
-			}
+	}
+	// ONE provider snapshot for the whole invocation (the run flow's hot
+	// path: every dialer resolves its IP from this cache instead of paying
+	// a per-dial provider spawn).
+	r.Snap = snapshotFor(ctx, r.Env, st)
+	if _, err := r.Start(ctx, id); err != nil {
+		return LoadResult{}, err
+	}
+	if profile != nil {
+		if err := r.WarmRefresh(ctx, st, profile); err != nil {
+			return LoadResult{}, err
 		}
 	}
 	// The launch-URL capture pattern is manifest data — compile it once for
@@ -265,17 +259,31 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	if err := r.ensureHarnessHome(ctx, sb, manifest.Home); err != nil {
 		return LoadResult{}, err
 	}
+	if manifest.GuestService {
+		old := st.HarnessBundles[harnessName]
+		if useGuestService(old, opts) {
+			if old.Release != nil && old.UpdateMode == "pinned" {
+				return LoadResult{}, fmt.Errorf("exact release pinned; retain its exact manifest or explicitly migrate the installation")
+			}
+			return r.openGuestService(ctx, sb, st, manifest, urlRe, credRe)
+		}
+		// Never start a second service against a guest-owned database.
+		if code, _, _, err := sb.execAgent(ctx, "test ! -e "+guest.POSIXSingleQuote(homeService(manifest)), 15*time.Second); err != nil || code != 0 {
+			return LoadResult{}, fmt.Errorf("cannot deploy a local pin over the guest-managed installation")
+		}
+	}
 	bundle, err := r.prepareHarnessBundle(ctx, sb, st, manifest, opts)
 	if err != nil {
 		return LoadResult{}, err
 	}
 	activated := false
 	if bundle != nil {
-		if manifest.Release != nil {
-			bundle.Receipt.UpdateMode = desiredDaemonMode(manifest, bundle.Receipt)
-			if bundle.Receipt.UpdateMode != "" {
-				manifest.Env["AO_DAEMON_UPDATE_MODE"] = bundle.Receipt.UpdateMode
+		if harnessName == orchestrator {
+			bundle.Receipt.UpdateMode = "pinned"
+			if manifest.Env == nil {
+				manifest.Env = map[string]string{}
 			}
+			manifest.Env["AO_DAEMON_UPDATE_MODE"] = "pinned"
 		}
 		defer func() {
 			if !activated {
@@ -313,7 +321,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	hasCfg := harnesses.HasConfig(r.Env.StateRoot, harnessName)
 	freshSeeded := false
 	var seedFiles []string
-	if opts.update == nil && home != "" && hasCfg {
+	if !opts.resume && home != "" && hasCfg {
 		seedFiles, err = walkHostFiles(cfgDir)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("walk harness %q seed tree: %w", harnessName, err)
@@ -426,12 +434,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		return LoadResult{}, err
 	}
 	activated = true
-	if opts.update == nil || (opts.update.Claim == nil && !opts.update.recovery) {
-		if err := r.syncSchedule(ctx, st, manifest); err != nil {
-			r.cons().warn("Daemon scheduler: %v", err)
-		}
-	}
-	if opts.update != nil {
+	if opts.resume {
 		return LoadResult{Harness: harnessName}, nil
 	}
 
@@ -456,6 +459,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		}
 		captured = jOut
 	}
+	return r.harnessConnection(manifest, captured, urlSrc, urlRe, credRe)
+}
+
+func (r *RunFlow) harnessConnection(manifest *harnesses.Manifest, captured, urlSrc string, urlRe, credRe *regexp.Regexp) (LoadResult, error) {
+	harnessName := manifest.Name
 	raw := extractHarnessURL(captured, urlRe)
 	if raw == "" {
 		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no urlPattern match in %s", harnessName, urlSrc)

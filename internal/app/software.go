@@ -26,16 +26,15 @@ var toolUpdateScript string
 
 type SoftwareSelection struct {
 	Agent, Harness string
-	Adopt, Stable  bool
+	Adopt          bool
 }
 
 func (s SoftwareSelection) bulk() bool { return s.Agent == "" && s.Harness == "" }
 
 type softwareTarget struct {
-	Names  []string
-	Spec   *software.Spec
-	Daemon *harnesses.Manifest
-	Err    error
+	Names []string
+	Spec  *software.Spec
+	Err   error
 }
 
 // softwareTargets reads definitions only. Config seeds, workspace homes and
@@ -43,12 +42,7 @@ type softwareTarget struct {
 func softwareTargets(root string, st *state.State, sel SoftwareSelection) ([]softwareTarget, error) {
 	globals := map[string]string{}
 	if sel.Harness == orchestrator {
-		m, err := harnesses.LoadForUpdate(root, orchestrator)
-		t := softwareTarget{Names: []string{"harness " + orchestrator}, Err: err}
-		if err == nil && m.Release != nil {
-			t.Daemon = m
-		}
-		return []softwareTarget{t}, nil
+		return nil, fmt.Errorf("manage daemon updates in Orchestrator under Remote hosts")
 	}
 	if st.Config.ProfileName != "" {
 		p, err := config.Load(root, st.Config.ProfileName)
@@ -98,14 +92,14 @@ func softwareTargets(root string, st *state.State, sel SoftwareSelection) ([]sof
 		selected = "harness " + sel.Harness
 	}
 	targets := map[string]*softwareTarget{}
-	add := func(label string, spec *software.Spec, daemon *harnesses.Manifest, err error) {
+	add := func(label string, spec *software.Spec, err error) {
 		key := label
 		if spec != nil {
 			key = spec.Executable
 		}
 		t := targets[key]
 		if t == nil {
-			t = &softwareTarget{Spec: spec, Daemon: daemon, Err: err}
+			t = &softwareTarget{Spec: spec, Err: err}
 			targets[key] = t
 		} else {
 			// A hold on any alias protects the shared executable.
@@ -130,24 +124,24 @@ func softwareTargets(root string, st *state.State, sel SoftwareSelection) ([]sof
 			m, _, err = agents.Load(root, a)
 		}
 		if err != nil {
-			add(label, nil, nil, err)
+			add(label, nil, err)
 			continue
 		}
 		if m.GlobalConfigHarness != "" {
 			services[m.GlobalConfigHarness] = true
 		}
-		add(label, m.Software, nil, nil)
+		add(label, m.Software, nil)
 	}
 	for _, h := range slices.Sorted(maps.Keys(services)) {
+		if h == orchestrator {
+			continue
+		}
 		label := "harness " + h
 		m, err := harnesses.LoadForUpdate(root, h)
-		switch {
-		case err != nil:
-			add(label, nil, nil, err)
-		case h == orchestrator && m.Release != nil:
-			add(label, nil, m, nil)
-		default:
-			add(label, m.Software, nil, nil)
+		if err != nil {
+			add(label, nil, err)
+		} else {
+			add(label, m.Software, nil)
 		}
 	}
 	var list []softwareTarget
@@ -180,7 +174,6 @@ type SoftwarePlan struct {
 	target    softwareTarget
 	selection SoftwareSelection
 	vm        string
-	offer     *HarnessUpdatePlan
 	toolStatus
 	Source, Pin, Restart string
 	Err                  error
@@ -219,8 +212,6 @@ func (r *RunFlow) PlanSoftware(ctx context.Context, id string, sel SoftwareSelec
 		switch {
 		case t.Err != nil:
 			p.Action = "invalid definition"
-		case t.Daemon != nil:
-			p.planDaemon(ctx, st)
 		case t.Spec == nil:
 			p.Action = "unsupported (no software adapter)"
 			if !sel.bulk() {
@@ -268,46 +259,6 @@ func (p *SoftwarePlan) planTool(status toolStatus, err error) {
 	}
 }
 
-func (p *SoftwarePlan) planDaemon(ctx context.Context, st *state.State) {
-	m := p.target.Daemon
-	b := st.HarnessBundles[m.Name]
-	p.Source = "github:" + m.Release.Repository
-	p.Installed = "absent"
-	if b.Release != nil {
-		p.Installed = b.Release.Tag
-	} else if b.Current != "" {
-		p.Installed = "local"
-		p.Pin = "local bundle"
-	}
-	if m.Release.Policy == "exact" {
-		p.Pin = m.Release.Tag
-	}
-	if b.UpdateMode == "pinned" && p.Pin == "none" {
-		p.Pin = "installed bundle"
-	}
-	if _, pending := st.HarnessPending[m.Name]; !pending && p.selection.bulk() {
-		if p.Pin != "none" {
-			p.Action = "pinned (use --harness orchestrator --stable)"
-			return
-		}
-		if _, err := daemonBinding(st.ID, st, m); err != nil {
-			p.Action = "unmanaged or unbound (verify harness first)"
-			return
-		}
-	}
-	plan, err := planHarnessUpdate(ctx, st, m, HarnessUpdateOptions{Stable: p.selection.Stable})
-	p.Err = err
-	p.offer = &plan
-	p.Action = plan.Action
-	if plan.Offer != nil {
-		p.Available = plan.Offer.Release.Tag
-	}
-	if err == nil && p.Action != "current" && plan.Offer != nil {
-		p.Busy = "unknown (checked at idle claim)"
-		p.Restart = "daemon after idle claim"
-	}
-}
-
 func (r *RunFlow) runTool(ctx context.Context, st *state.State, req toolRequest) (toolStatus, error) {
 	var status toolStatus
 	key := r.guestKey()
@@ -345,10 +296,6 @@ func (r *RunFlow) runTool(ctx context.Context, st *state.State, req toolRequest)
 func (r *RunFlow) ApplySoftware(ctx context.Context, id string, p SoftwarePlan) (string, error) {
 	if !p.Ready() {
 		return "", fmt.Errorf("no actionable plan")
-	}
-	if p.offer != nil {
-		plan, err := r.UpdateHarness(ctx, id, orchestrator, HarnessUpdateOptions{confirmed: &p})
-		return plan.Action, err
 	}
 	unlock, err := r.lockHarness(ctx, id)
 	if err != nil {

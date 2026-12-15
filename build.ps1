@@ -1,4 +1,4 @@
-# build.ps1 — build the asb CLI, background updater and e2e harness from this checkout.
+# build.ps1 — build the asb CLI and e2e harness from this checkout.
 #
 #   .\build.ps1
 #
@@ -48,18 +48,14 @@ if ($short) {
 $outDir = Join-Path $PSScriptRoot 'bin'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $asbExe = Join-Path $outDir 'asb.exe'
-$updateExe = Join-Path $outDir 'asb-update.exe'
 $e2eExe = Join-Path $outDir 'asb-e2e.exe'
 $ldflags = "-X asb/internal/cli.versionOverride=$version"
 
 go build -ldflags $ldflags -o $asbExe ./cmd/asb
 if ($LASTEXITCODE -ne 0) { throw "asb build failed" }
-# Task Scheduler starts the update command without allocating a console.
-go build -ldflags "$ldflags -H=windowsgui" -o $updateExe ./cmd/asb
-if ($LASTEXITCODE -ne 0) { throw "asb-update build failed" }
 go build -ldflags $ldflags -o $e2eExe ./cmd/asb-e2e
 if ($LASTEXITCODE -ne 0) { throw "asb-e2e build failed" }
 
-Write-Host "built bin\asb.exe + bin\asb-update.exe + bin\asb-e2e.exe ($version)"
+Write-Host "built bin\asb.exe + bin\asb-e2e.exe ($version)"
 & $asbExe version
 if ($LASTEXITCODE -ne 0) { throw "bin\asb.exe did not answer 'asb version'" }

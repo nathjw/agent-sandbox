@@ -30,7 +30,7 @@ import (
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
 	Software     *software.Spec `json:"software,omitempty"`
-	HostSchedule bool           `json:"hostSchedule,omitempty"`
+	GuestService bool           `json:"guestService,omitempty"`
 	Release      *ReleaseSource `json:"release,omitempty"`
 	Bundle       *BundleSpec    `json:"bundle,omitempty"`
 	Name         string         `json:"name"`
@@ -141,8 +141,12 @@ func (m *Manifest) Validate() error {
 	if m.Software != nil && (m.Bundle != nil || m.Name != "dsh") {
 		return fmt.Errorf("unsupported harness software adapter")
 	}
-	if m.HostSchedule && (m.Name != "orchestrator" || m.Release == nil || m.Env["AO_DAEMON_UPDATE_MODE"] != "asb" || m.Release.Repository != "nathanw-io/agent-orchestrator") {
-		return fmt.Errorf("hostSchedule requires the ASB-managed Orchestrator release")
+	if m.GuestService && (m.Name != "orchestrator" || m.Home != "/data/.config/harness/orchestrator" || m.Install == "" || m.Release != nil ||
+		m.Bundle == nil || m.PostStart == "" || m.CredentialPattern == "" || m.Env["AO_DATA_DIR"] != m.Home+"/data") {
+		return fmt.Errorf("guestService requires the persistent Orchestrator installation")
+	}
+	if m.Name == "orchestrator" && (m.Env["AO_DAEMON_UPDATE_MODE"] == "asb" || m.Release != nil && m.Release.Policy == "stable") {
+		return fmt.Errorf("sync the guest-managed Orchestrator harness before launching")
 	}
 	if m.Release != nil {
 		if err := m.Release.Validate(); err != nil {

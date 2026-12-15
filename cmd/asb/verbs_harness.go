@@ -3,11 +3,9 @@ package main
 
 import (
 	"bufio"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"asb/internal/app"
@@ -166,12 +164,6 @@ func newUpdateCmd() *cobra.Command {
   asb update dev --agent codex
   asb update dev --harness dsh
   asb update dev --all`, Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
-	cmd.Flags().String("schedule", "", "Orchestrator user task: register, status, run, disable or remove")
-	cmd.Flags().String("schedule-binding", "", "scheduled installation identity")
-	cmd.Flags().String("schedule-root", "", "encoded ASB state root")
-	_ = cmd.Flags().MarkHidden("schedule-binding")
-	_ = cmd.Flags().MarkHidden("schedule-root")
-
 	cmd.Flags().Bool("check", false, "preview versions and activity without switching software (start the sandbox first for CLI probes)")
 	cmd.Flags().String("harness", "", "managed harness to check or update")
 	cmd.Flags().String("agent", "", "agent definition or global CLI name to check or update")
@@ -179,53 +171,15 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().Bool("adopt", false, "take ownership of a verified legacy npm link for one selected tool")
 	cmd.MarkFlagsMutuallyExclusive("agent", "harness", "all")
 	cmd.MarkFlagsMutuallyExclusive("adopt", "all")
-	cmd.Flags().Bool("stable", false, "explicitly switch a pinned bundle to the stable release")
 	cmd.Flags().Bool("resume", false, "retry the exact interrupted deployment with its retained backup")
-	for _, flag := range []string{"check", "resume", "stable", "harness", "agent", "all", "adopt"} {
-		cmd.MarkFlagsMutuallyExclusive("schedule", flag)
-	}
 	cmd.MarkFlagsMutuallyExclusive("resume", "check")
-	cmd.MarkFlagsMutuallyExclusive("resume", "stable")
 	return cmd
 }
 
 func verbUpdate(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	action, _ := cmd.Flags().GetString("schedule")
-	if action != "" {
-		if len(args) != 1 || args[0] == "" {
-			c.WriteError("--schedule requires an explicit sandbox id")
-			return cli.ExitUsage
-		}
-		id, err := cli.ResolveID(args[0])
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitUsage
-		}
-		binding, _ := cmd.Flags().GetString("schedule-binding")
-		if action == "tick" {
-			encoded, _ := cmd.Flags().GetString("schedule-root")
-			root, err := base64.RawURLEncoding.DecodeString(encoded)
-			if err != nil || !filepath.IsAbs(string(root)) {
-				c.WriteError("invalid scheduled state root")
-				return cli.ExitUsage
-			}
-			env.StateRoot = string(root)
-		}
-		flow := &app.RunFlow{Env: env, Console: c}
-		info, err := flow.DaemonSchedule(ctxOf(), id, action, binding)
-		if info != "" {
-			c.WriteLine("%s", info)
-		}
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		return cli.ExitOK
-	}
 	name, _ := cmd.Flags().GetString("harness")
 	check := flagBoolOf(cmd, "check")
-	stable := flagBoolOf(cmd, "stable")
 	agent, _ := cmd.Flags().GetString("agent")
 	all := flagBoolOf(cmd, "all")
 	adopt := flagBoolOf(cmd, "adopt")
@@ -233,8 +187,8 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		c.WriteError("a selector requires a non-empty name")
 		return cli.ExitUsage
 	}
-	if (stable || flagBoolOf(cmd, "resume")) && name != "orchestrator" {
-		c.WriteError("use --stable or --resume only with --harness orchestrator")
+	if flagBoolOf(cmd, "resume") && name != "orchestrator" {
+		c.WriteError("use --resume only with --harness orchestrator")
 		return cli.ExitUsage
 	}
 	if adopt && (name == "orchestrator" || name == "" && agent == "") {
@@ -251,8 +205,8 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Console: c}
-	if name != "orchestrator" || check {
-		plans, err := flow.PlanSoftware(ctxOf(), id, app.SoftwareSelection{Agent: agent, Harness: name, Adopt: adopt, Stable: stable})
+	if !flagBoolOf(cmd, "resume") {
+		plans, err := flow.PlanSoftware(ctxOf(), id, app.SoftwareSelection{Agent: agent, Harness: name, Adopt: adopt})
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
@@ -260,7 +214,7 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		return executePlans(cmd, plans, check, all, func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) })
 	}
 	flow.Hyperv = env.VMRuntime()
-	plan, err := flow.UpdateHarness(ctxOf(), id, name, app.HarnessUpdateOptions{Stable: stable, Resume: flagBoolOf(cmd, "resume")})
+	err = flow.ResumeHarness(ctxOf(), id)
 	if err != nil {
 		if elev, ok := err.(*app.ElevationRequired); ok {
 			c.WriteError("%s", elev.Remediation)
@@ -269,7 +223,7 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.WriteLine("%s", plan)
+	c.WriteLine("Bundle recovery complete")
 	return cli.ExitOK
 }
 
