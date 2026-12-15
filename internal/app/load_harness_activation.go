@@ -28,19 +28,11 @@ func (r *RunFlow) activateHarnessBundle(ctx context.Context, sb *GuestAdapter, s
 			return err
 		}
 	}
-	if opts.update != nil && opts.update.Claim != nil {
-		if tx.Resume || tx.Receipt.Release == nil {
-			return fmt.Errorf("idle claim requires a new release")
-		}
-		if err := opts.update.Claim(ctx, *tx.Receipt.Release); err != nil {
-			return err
-		}
-	}
 	if err := stopHarness(ctx, sb, unit); err != nil {
 		return err
 	}
 	tx.Started = true
-	if m.Release != nil && !tx.Resume {
+	if (m.Release != nil || m.GuestService) && !tx.Resume {
 		backup, err := daemonSnapshot(ctx, sb, m, tx)
 		if err != nil {
 			return err
@@ -85,17 +77,6 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	if err := setHarnessBundleTarget(ctx, sb, m.Bundle.Root, tx.Previous); err != nil {
 		return recovery(err)
 	}
-	if m.Release != nil {
-		mode := tx.Original.UpdateMode
-		if mode == "" {
-			// Older deployment receipts predate applied mode tracking.
-			mode = "pinned"
-			if tx.Original.Release != nil {
-				mode = "asb"
-			}
-		}
-		m.Env["AO_DAEMON_UPDATE_MODE"] = mode
-	}
 	if err := pushHarnessUnit(ctx, sb, m, unit); err != nil {
 		return recovery(err)
 	}
@@ -111,7 +92,7 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	if err := r.verifyRunningHarnessBundle(ctx, sb, m, unit, restored); err != nil {
 		return recovery(err)
 	}
-	if m.Release != nil {
+	if m.Release != nil || m.GuestService {
 		store := state.NewStore(r.Env.SandboxDir(st.ID))
 		saved, err := store.Load()
 		if err != nil {
@@ -151,7 +132,7 @@ func daemonSnapshot(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest
 }
 
 func verifyDaemonState(ctx context.Context, sb *GuestAdapter, m *harnesses.Manifest, unit string, tx *harnessBundleTransaction) error {
-	if m.Release == nil {
+	if m.Release == nil && !m.GuestService {
 		return nil
 	}
 	saved := ""

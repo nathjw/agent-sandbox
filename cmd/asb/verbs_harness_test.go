@@ -248,7 +248,13 @@ func TestBulkConfirmationAndPartialFailure(t *testing.T) {
 }
 
 func TestUpdateSelectors(t *testing.T) {
-	for _, args := range [][]string{{"--agent", "codex", "--all"}, {"--agent", "codex", "--harness", "dsh"}, {"--adopt", "--all"}, {"--schedule", "run", "--agent", "codex"}} {
+	for _, flag := range []string{"schedule", "schedule-binding", "schedule-root", "stable"} {
+		if newUpdateCmd().Flags().Lookup(flag) != nil {
+			t.Fatalf("retired flag %s", flag)
+		}
+	}
+
+	for _, args := range [][]string{{"--agent", "codex", "--all"}, {"--agent", "codex", "--harness", "dsh"}, {"--adopt", "--all"}} {
 		cmd := newUpdateCmd()
 		if err := cmd.Flags().Parse(args); err != nil {
 			t.Fatal(err)

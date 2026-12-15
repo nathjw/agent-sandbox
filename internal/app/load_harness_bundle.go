@@ -220,7 +220,7 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	sameVM := st.Harnesses[m.Name] == st.VMS.Sandbox.Name
 	selected := receipt
 	switch {
-	case opts.update != nil && opts.update.Resume:
+	case opts.resume:
 		tx.Resume = true
 		selected = st.HarnessPending[m.Name]
 		if selected.Current == "" {
@@ -233,8 +233,6 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 		selected = state.HarnessBundle{Current: receipt.Previous, Archive: receipt.PreviousArchive, SHA256: receipt.PreviousSHA256, Compatibility: receipt.PreviousCompatibility, Release: receipt.PreviousRelease}
 	case opts.BundlePath != "":
 		selected = state.HarnessBundle{Archive: opts.BundlePath}
-	case opts.offer != nil:
-		selected = state.HarnessBundle{Release: &opts.offer.Release}
 	case receipt.Current != "" && sameVM && !opts.ForceInstall:
 		tx.Receipt = receipt
 		return tx, nil
@@ -319,7 +317,7 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if staged.Release != root+"/releases/fork-"+digest || (tx.Resume && selected.Current != staged.Release) {
 		return nil, fmt.Errorf("unexpected staged release")
 	}
-	if err := tx.validateActiveBundle(staged.Previous, selected, sameVM, opts); err != nil {
+	if err := tx.validateActiveBundle(staged.Previous, selected, sameVM); err != nil {
 		return nil, err
 	}
 	verify := strings.ReplaceAll(m.Bundle.Verify, "{release}", guest.POSIXSingleQuote(staged.Release))
@@ -387,7 +385,7 @@ func (tx *harnessBundleTransaction) prepareRetainedBundle(ctx context.Context, b
 	if json.Unmarshal([]byte(out), &found) != nil || found.Active == "" || len(found.SHA256) != 64 {
 		return nil, fmt.Errorf("invalid retained release identity")
 	}
-	if err := tx.validateActiveBundle(found.Active, selected, sameVM, LoadOptions{}); err != nil {
+	if err := tx.validateActiveBundle(found.Active, selected, sameVM); err != nil {
 		return nil, err
 	}
 	if (original.PreviousExecutableSHA256 != "" && found.SHA256 != original.PreviousExecutableSHA256) ||
@@ -424,7 +422,7 @@ func validatePreviousDigest(receipt state.HarnessBundle, digest string) error {
 	return nil
 }
 
-func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected state.HarnessBundle, sameVM bool, opts LoadOptions) error {
+func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected state.HarnessBundle, sameVM bool) error {
 	receipt := tx.Original
 	if tx.Resume {
 		// During an explicit takeover the pending plan is the only record
@@ -438,8 +436,8 @@ func (tx *harnessBundleTransaction) validateActiveBundle(active string, selected
 		}
 		return nil
 	}
-	if receipt.Current == "" && active != "" && selected.Release != nil && (opts.update == nil || !opts.update.Stable) {
-		return fmt.Errorf("untracked local deployment; use --stable to explicitly replace it")
+	if receipt.Current == "" && active != "" && selected.Release != nil {
+		return fmt.Errorf("cannot replace an untracked local deployment")
 	}
 	if sameVM && receipt.Current != "" && active != receipt.Current {
 		return fmt.Errorf("active bundle differs from the host receipt")

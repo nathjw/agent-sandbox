@@ -22,7 +22,7 @@ Use the same user account so the state and encrypted credentials match.
 ```powershell
 git clone https://github.com/nathjw/agent-sandbox.git
 cd agent-sandbox
-.\install.ps1        # installs asb.exe and asb-update.exe to %LOCALAPPDATA%\asb\bin
+.\install.ps1        # installs asb.exe to %LOCALAPPDATA%\asb\bin
 ```
 
 `.\uninstall.ps1` removes both binaries and the PATH entry (host state under `~/.asb/` is kept).

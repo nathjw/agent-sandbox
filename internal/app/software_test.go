@@ -65,7 +65,7 @@ func TestSoftwareSelection(t *testing.T) {
 		t.Fatalf("alias hold lost: %+v", got)
 	}
 	write("harnesses/custom/harness.json", `{"serve":"custom start"}`)
-	if got := targets(SoftwareSelection{Harness: "custom"})[0]; got.Err != nil || got.Spec != nil || got.Daemon != nil {
+	if got := targets(SoftwareSelection{Harness: "custom"})[0]; got.Err != nil || got.Spec != nil {
 		t.Fatalf("custom harness is unsupported: %+v", got)
 	}
 	write("agents/claude/agent.json", strings.Replace(agents.SeededManifest, `"desired": "latest"`, `"desired": "1.2.3"`, 1))

@@ -45,112 +45,28 @@ backup and an operator-controlled restore plan. `--rollback` cannot combine with
 
 Keep `KillMode=process` for services which adopt live child sessions after restart.
 This option alone does not establish that every application's sessions survive;
-verify the application's adoption behavior. Existing ASB invocations restart the
-service even when no update is requested. Ctrl-C still closes only the tunnel.
+verify the application's adoption behavior. Launching a pinned local bundle restarts its system service. Ctrl-C still closes only the tunnel.
 
-## Scheduled Orchestrator updates
+## Orchestrator releases
 
-Use a stable Orchestrator release with the ASB update protocol, a matching
-ASB CLI on the host and a synced Orchestrator manifest with
-`"hostSchedule": true`, `release.policy` set to `stable` and
-`AO_DAEMON_UPDATE_MODE=asb`. Sign in to GitHub CLI on the **host** as the
-sandbox owner. For private releases the task needs that user's GitHub CLI
-on PATH and an unlocked credential store with read access to
-`nathanw-io/agent-orchestrator`. Use a permanent ASB executable path.
-Keep the managed SSH key on the host. No release credentials or additional
-outbound access are required inside the VM.
+Use a matching Orchestrator release and harness config with `guestService`
+enabled. Run `asb harness orchestrator dev` on either Windows or Linux.
+The first launch provisions the Linux guest's user service and enables
+lingering. The guest needs GitHub CLI access to the Orchestrator repository.
+Opening the harness again uses the retained release and pairing state.
+A recreated VM relinks that service from the workspace disk.
 
-### Windows
+For existing stable installs, complete any outstanding deployment using the
+previous CLI first. Launch when idle. The new CLI removes the old scheduled
+task or timer, stops the old system unit and hands the existing data to the
+guest installer. The installation and backup paths are under
+`/data/.config/harness/orchestrator`. The guest keeps its own release receipt.
 
-In the sandbox owner's usual unelevated PowerShell session run the following.
+Use **Settings → Remote hosts** in Orchestrator to check for releases, update
+when idle, cancel a waiting update or install immediately. The daemon also
+checks with the desktop closed. Bulk software updates skip Orchestrator.
 
-```powershell
-asb harness orchestrator dev --no-tunnel
-asb update dev --schedule status
-asb update dev --schedule run
-```
-
-Task Scheduler runs `asb-update.exe` in the signed-in account with limited
-privileges and no console window. Keep it alongside `asb.exe`. Running
-`.\install.ps1` updates existing tasks for this installation and keeps
-disabled tasks disabled. If you run from the build directory, rerun
-`asb update dev --schedule register` after building to switch an existing
-task to the background updater.
-
-The task repeats every minute, skips overlaps and catches up after missed
-runs. Check the printed task name and last result in Task Scheduler. After
-a reboot sign in and start the sandbox normally. For removal run
-`asb update dev --schedule remove` as the same user before uninstalling ASB.
-
-### Linux
-
-From the sandbox owner's systemd user session run the same commands.
-
-```sh
-asb harness orchestrator dev --no-tunnel
-asb update dev --schedule status
-asb update dev --schedule run
-systemctl --user list-timers 'asb-orchestrator-*'
-```
-
-ASB writes a persistent user timer and oneshot service in the user's
-systemd configuration directory. The user manager must be running. If
-you already use lingering, make sure GitHub CLI credentials are available
-in that context. Use `journalctl --user -u NAME.service` with the printed
-task name. Run `asb update dev --schedule remove` as the owner to disable
-the timer and remove both unit files. ASB does not change lingering.
-
-### Policy and recovery on either host
-
-* Opening the harness registers the task and records the verified daemon
-  identity and mode. For an older installation missing this information,
-  `--check` remains available. When the daemon is idle, run
-  `asb harness orchestrator dev --no-tunnel` once before updating.
-  Repeat `asb update dev --schedule register` after moving ASB or
-  repairing scheduler access. `--schedule disable` keeps the task definition.
-  Disable and remove persist until explicit registration. Deleting the
-  sandbox or deploying a local pin removes its task. After recreating the VM,
-  launch the harness again to verify the retained pairing and bind the new VM.
-* Each run polls the primary guest loopback port over short-lived managed
-  SSH. The worker never starts a VM, opens a tunnel or changes firewall
-  settings. It checks the release feed every 30 minutes even with the desktop
-  closed. Failed checks retry after 15 minutes. **Settings → Remote hosts →
-  Check for updates now** queues a fresh lookup for that guest on the next
-  scheduler pass, including during retry backoff. It only publishes a result.
-  The host still wakes once a minute. Upgrade both ASB and the guest for
-  on-demand checks. If a check stays queued, verify the scheduled task.
-  The desktop warns after eight hours without a check. Use `--schedule status`
-  to inspect the task and `--schedule run` for one foreground pass, including
-  pending work.
-* **Auto-update when idle** is off by default. **Update now** requests the
-  displayed stable release once. Both choices are stored on the paired
-  daemon. The host checks the exact published selection again and rejects
-  requests older than 24 hours from publication. A newer check is needed
-  after expiry. The host CLI's `asb update dev --harness orchestrator` uses
-  the same idle gate on managed installs. A busy or unknown guest defers.
-  A failed version needs a new manual decision. Local bundles and exact
-  release policies do not follow the stable feed. To leave an exact pin,
-  change the manifest to stable and run `asb update dev --harness orchestrator --stable`.
-  If the version is unchanged, ASB reuses the installed bytes, restarts the
-  unit in the requested mode and reconciles the scheduled task.
-* **Force update** requires a paired desktop and running guest daemon with
-  force support. Confirm the exact host and release only after saving work.
-  The restart can interrupt agents, terminals and jobs. This overrides idle
-  checks once and preserves the saved policy. On the next scheduled pass,
-  ASB acknowledges pickup, skips any remaining busy retry delay and verifies
-  the same published release under the deployment lock. Expiry, backup,
-  claim, readiness and recovery checks still apply. Older guests keep the
-  ordinary idle gate. Older scheduled workers can process the guest's
-  pending transaction without reporting pickup or detailed staging errors.
-  Upgrade the worker and re-register the schedule for those diagnostics.
-* If the host stops after a claim, the next pass checks the saved transaction,
-  running executable, backup and paired listener under the deployment lock.
-  It can confirm a running candidate or release an interrupted claim on the
-  original installation. It never repeats the switch from a poll. An inactive
-  original service before backup gets one guarded start attempt. If the
-  service remains down, inspect `asb-harness-orchestrator.service` inside the
-  original VM and restore the matching identity and service configuration.
-  For a pending deployment, inspect the protected backup and use
-  `asb update dev --harness orchestrator --resume` to retry the recorded
-  candidate, then `asb update dev --schedule run` to reconcile. Never discard
-  a pending receipt or replace a database with an incompatible version.
+Explicit local bundles remain pinned to their separate system service.
+Use a separate development sandbox for local builds. For an interrupted
+pinned deployment, inspect its backup and use
+`asb update dev --harness orchestrator --resume` to retry the recorded candidate.
