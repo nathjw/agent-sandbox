@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"asb/internal/secrets"
 	"asb/internal/state"
 )
 
@@ -471,4 +472,28 @@ func b64(s string) string {
 
 func stdBase64(s string) string {
 	return base64.StdEncoding.EncodeToString([]byte(s))
+}
+
+func TestGitHubOwnerOnlyOverridesAuthorization(t *testing.T) {
+	_, bindings := secrets.PresetGitHubOwner("acme")
+	src := []SecretSource{
+		{Binding: b("custom", "X-Example", "uploads.github.com", "raw"), Value: "custom-value"},
+		{Binding: b("fallback", "authorization", "uploads.github.com", "token"), Value: "default-value"},
+	}
+	for _, binding := range bindings {
+		src = append(src, SecretSource{Binding: binding, Value: "owner-value"})
+	}
+	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("err=%v warns=%v", err, warns)
+	}
+	for _, want := range []string{
+		`request_header_add X-Example "custom-value" inject_uploads_github_com_x_example_0 asb_src`,
+		`request_header_add authorization "token default-value" inject_uploads_github_com_authorization_1 !gh_owner_uploads !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "token default-value" inject_uploads_github_com_authorization_1 gh_ph_prefix !gh_ph_known_uploads asb_src`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
 }

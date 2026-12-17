@@ -113,7 +113,7 @@ type ownerPlan struct {
 // unscoped GitHub token (the context-free fallback).
 func hasDefaultGitHubBinding(normal []SecretSource) bool {
 	for _, b := range normal {
-		if b.Missing || b.Value == "" || b.Binding.GitHubOwner != "" {
+		if b.Missing || b.Value == "" || b.Binding.GitHubOwner != "" || !strings.EqualFold(b.Binding.HeaderName, "Authorization") {
 			continue
 		}
 		switch strings.ToLower(b.Binding.TargetHostPattern) {
@@ -190,7 +190,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		api := make(map[string]SecretSource)
 		var web []SecretSource
 		for _, b := range group {
-			if b.Binding.HeaderName != "Authorization" {
+			if !strings.EqualFold(b.Binding.HeaderName, "Authorization") {
 				warnings = append(warnings, fmt.Sprintf(
 					"secret %q: GitHub owner binding header %q is not Authorization — binding skipped",
 					b.Binding.LogicalName, b.Binding.HeaderName))
@@ -402,11 +402,10 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if portACL != "" {
 			matchACL = name + " " + portACL
 		}
-		// When owner-scoped tokens exist, the default GitHub bindings must
-		// not fire on an owner path (or an owner placeholder); the owner
-		// lines above own those requests.
+		// Owner rules replace only Authorization. Other headers still
+		// apply on owner paths and requests with owner placeholders.
 		extra, knownACL := "", ""
-		if len(plans) > 0 {
+		if len(plans) > 0 && strings.EqualFold(b.Binding.HeaderName, "Authorization") {
 			for _, api := range apiHosts {
 				if strings.EqualFold(target, api.host) {
 					extra = " !" + api.ownerACL + " !gh_ph_prefix"
@@ -421,7 +420,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		lines = append(lines,
 			fmt.Sprintf("request_header_access %s deny %s", b.Binding.HeaderName, matchACL),
 			fmt.Sprintf("request_header_add %s \"%s\" %s%s asb_src", b.Binding.HeaderName, rendered, matchACL, extra))
-		if knownACL != "" && b.Binding.HeaderName == "Authorization" {
+		if knownACL != "" {
 			lines = append(lines, fmt.Sprintf("request_header_add Authorization \"%s\" %s gh_ph_prefix !%s asb_src", rendered, matchACL, knownACL))
 		}
 		emitted++
