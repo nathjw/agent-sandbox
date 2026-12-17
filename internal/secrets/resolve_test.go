@@ -88,7 +88,7 @@ func TestResolveEffectiveGlobalValueFallback(t *testing.T) {
 	if got.Value != "GLOBALVAL" || got.Missing {
 		t.Errorf("value = %q missing=%v, want the global fallback", got.Value, got.Missing)
 	}
-	want := state.SecretCanonicalHash([]state.BindingRecord{b}, map[string]string{"gh-token": "GLOBALVAL"})
+	want := state.SecretCanonicalHash([]state.BindingRecord{b}, map[state.BindingRecord]string{b: "GLOBALVAL"})
 	if hash != want {
 		t.Errorf("hash = %q, want %q", hash, want)
 	}
@@ -116,11 +116,11 @@ func TestResolveEffectiveMissingValue(t *testing.T) {
 	if !got.Missing || got.Value != "" {
 		t.Errorf("missing = %v value = %q, want missing with no value", got.Missing, got.Value)
 	}
-	want := state.SecretCanonicalHash([]state.BindingRecord{b}, map[string]string{})
+	want := state.SecretCanonicalHash([]state.BindingRecord{b}, nil)
 	if hash != want {
 		t.Errorf("hash = %q, want the omit-key canonical form %q", hash, want)
 	}
-	stale := state.SecretCanonicalHash([]state.BindingRecord{b}, map[string]string{"dead-token": "<missing>"})
+	stale := state.SecretCanonicalHash([]state.BindingRecord{b}, map[state.BindingRecord]string{b: "<missing>"})
 	if hash == stale {
 		t.Error("hash used the <missing> marker as a value")
 	}
@@ -154,7 +154,7 @@ func TestResolveEffectiveDropsGitHubTokenWithoutInjection(t *testing.T) {
 	if len(out) != 1 || out[0].Binding.LogicalName != "other" {
 		t.Fatalf("effective set = %+v, want only other", out)
 	}
-	want := state.SecretCanonicalHash([]state.BindingRecord{other}, map[string]string{"other": "OTHER"})
+	want := state.SecretCanonicalHash([]state.BindingRecord{other}, map[state.BindingRecord]string{other: "OTHER"})
 	if hash != want {
 		t.Errorf("hash = %q, want the filtered canonical form %q", hash, want)
 	}

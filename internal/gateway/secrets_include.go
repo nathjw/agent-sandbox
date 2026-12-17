@@ -105,7 +105,6 @@ type SecretSource struct {
 // ownerPlan is one owner's surviving GitHub token bindings.
 type ownerPlan struct {
 	owner string
-	value string
 	api   map[string]SecretSource // keyed by exact API host
 	web   []SecretSource          // github.com / codeload.github.com
 }
@@ -185,8 +184,9 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 			continue
 		}
 		group := ownerGroups[owner]
-		var value string
-		haveValue := false
+		// The API, git and archive bindings share one token. Uploads can
+		// come from a different scope when only one preset includes it.
+		var sharedValue string
 		api := make(map[string]SecretSource)
 		var web []SecretSource
 		for _, b := range group {
@@ -199,12 +199,19 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 			if b.Missing || b.Value == "" {
 				continue
 			}
-			if haveValue && b.Value != value {
-				return "", nil, fmt.Errorf(
-					"GitHub owner %q has conflicting token values across bindings — store one token per owner", owner)
+			host := strings.ToLower(b.Binding.TargetHostPattern)
+			if host == githubUploadsHost {
+				if prior, ok := api[host]; ok && prior.Value != b.Value {
+					return "", nil, fmt.Errorf("GitHub owner %q has conflicting uploads tokens", owner)
+				}
+			} else {
+				if sharedValue != "" && b.Value != sharedValue {
+					return "", nil, fmt.Errorf(
+						"GitHub owner %q has conflicting token values across bindings — store one token per owner", owner)
+				}
+				sharedValue = b.Value
 			}
-			value, haveValue = b.Value, true
-			switch host := strings.ToLower(b.Binding.TargetHostPattern); host {
+			switch host {
 			case githubAPIHost, githubUploadsHost:
 				api[host] = b
 			case githubWebHost, githubCDNHost:
@@ -215,13 +222,13 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 					b.Binding.LogicalName, b.Binding.TargetHostPattern))
 			}
 		}
-		if !haveValue || (len(api) == 0 && len(web) == 0) {
+		if len(api) == 0 && len(web) == 0 {
 			warnings = append(warnings, fmt.Sprintf(
 				"secret %q has no usable GitHub owner bindings — owner %q skipped (len=<n> sha256_8=%s)",
 				group[0].Binding.LogicalName, owner, Fingerprint8(group[0].Binding.LogicalName)))
 			continue
 		}
-		plans = append(plans, ownerPlan{owner: owner, value: value, api: api, web: web})
+		plans = append(plans, ownerPlan{owner: owner, api: api, web: web})
 	}
 	if len(plans) > 0 && !hasDefaultGitHubBinding(normal) {
 		warnings = append(warnings, "GitHub owner tokens are configured without a plain github-token default; context-free GitHub calls will be unauthenticated (add `asb secret add global gh`)")
@@ -296,7 +303,7 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 			if !ok {
 				continue
 			}
-			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, p.value)
+			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, b.Value)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("secret %q: %v — owner binding skipped", b.Binding.LogicalName, err))
 			} else {
@@ -305,12 +312,12 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 					rendered, target.domainACL, sanitize(p.owner), i))
 				lines = append(lines, fmt.Sprintf(
 					`request_header_add Authorization "token %s" %s gh_ph_%s_%d asb_src`,
-					escapeQuoted(p.value), target.domainACL, sanitize(p.owner), i))
+					escapeQuoted(b.Value), target.domainACL, sanitize(p.owner), i))
 			}
 		}
 		if len(p.web) > 0 {
 			b := p.web[0]
-			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, p.value)
+			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, b.Value)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("secret %q: %v — owner binding skipped", b.Binding.LogicalName, err))
 				continue

@@ -52,7 +52,7 @@ func AllowlistHash(httpBody, dnsBody string) string {
 // (LogicalName, TargetHostPattern, HeaderName); lines
 // "Logical\tTarget\tHeader\tScheme\tBasicUser\tsha256(value)|<missing>\n";
 // outer SHA-256 (uppercase hex). Value hash keeps secrets out of serialization.
-func SecretCanonicalHash(bindings []BindingRecord, values map[string]string) string {
+func SecretCanonicalHash(bindings []BindingRecord, values map[BindingRecord]string) string {
 	sorted := make([]BindingRecord, len(bindings))
 	copy(sorted, bindings)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -68,7 +68,7 @@ func SecretCanonicalHash(bindings []BindingRecord, values map[string]string) str
 	var sb strings.Builder
 	for _, b := range sorted {
 		vh := "<missing>"
-		if v, ok := values[b.LogicalName]; ok {
+		if v, ok := values[b]; ok {
 			sum := sha256.Sum256([]byte(v))
 			vh = hex.EncodeToString(sum[:])
 		}

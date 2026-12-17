@@ -60,14 +60,14 @@ func TestCreateAndWarmSecretHashAgree(t *testing.T) {
 		t.Errorf("create hash %q != warm hash %q — one spurious secret re-push per fresh create", createHash, warmHash)
 	}
 	// and both are the canonical form with the missing key OMITTED
-	want := state.SecretCanonicalHash([]state.BindingRecord{present, missing}, map[string]string{"gh-token": "s3cret"})
+	want := state.SecretCanonicalHash([]state.BindingRecord{present, missing}, map[state.BindingRecord]string{present: "s3cret"})
 	if createHash != want {
 		t.Errorf("create hash = %q, want the omit-key canonical form %q", createHash, want)
 	}
 	// regression direction: the old sha256("<missing>")-as-value form must
 	// NOT be produced anymore
 	stale := state.SecretCanonicalHash([]state.BindingRecord{present, missing},
-		map[string]string{"gh-token": "s3cret", "dead-token": "<missing>"})
+		map[state.BindingRecord]string{present: "s3cret", missing: "<missing>"})
 	if stale == createHash {
 		t.Error("the old <missing>-as-value form is still produced")
 	}

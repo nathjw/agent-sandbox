@@ -71,8 +71,10 @@ asb secret add mybox gh:example-user           # sandbox-scoped override
 The `gh` and `gh:<owner>` presets use `Authorization: token <PAT>` for both
 `api.github.com` and release asset uploads to `uploads.github.com`. For an
 existing setup, re-add each GitHub token you want to use for uploads in its
-original scope. Ensure `networkAllow` in the profile's `ports.json` includes
-`uploads.github.com`. New default profiles include it.
+original scope. If only the global preset includes uploads, a sandbox with
+an older preset uses the global token for uploads and its own token for the
+other GitHub hosts. Ensure `networkAllow` in the profile's `ports.json`
+includes `uploads.github.com`. New default profiles include it.
 
 The gateway selects the token from the request:
 

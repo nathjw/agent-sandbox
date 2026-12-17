@@ -70,15 +70,7 @@ func resolveGatewaySecrets(root, id string, injectGit bool) ([]secrets.ResolvedB
 	for _, host := range p.Hosts {
 		resolved = append(resolved, secrets.ResolvedBinding{Binding: state.BindingRecord{LogicalName: "oauth-" + p.Name, HeaderName: "Authorization", TargetHostPattern: host, TargetPort: 443, Scheme: "bearer"}, Value: access})
 	}
-	bindings := make([]state.BindingRecord, 0, len(resolved))
-	values := map[string]string{}
-	for _, r := range resolved {
-		bindings = append(bindings, r.Binding)
-		if r.Value != "" {
-			values[r.Binding.LogicalName] = r.Value
-		}
-	}
-	return resolved, warnings, state.SecretCanonicalHash(bindings, values), nil
+	return resolved, warnings, secrets.ResolvedHash(resolved), nil
 }
 
 // OAuthPolicy blocks native token exchanges inside an OAuth-enabled sandbox.

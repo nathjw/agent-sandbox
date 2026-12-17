@@ -10,43 +10,42 @@ type ResolvedBinding struct {
 	Missing bool
 }
 
-// ResolveEffective merges the global + sandbox binding sets (sandbox wins per
-// triple), applies the profile filter, resolves each binding's value
-// (sandbox scope first, global fallback), and returns the filtered bindings'
-// canonical hash. Values are looked up by logical name; an empty value is
-// omitted from the hash input so an absent key renders the "<missing>" marker
-// — the create and warm paths must hash byte-identically.
+// ResolveEffective resolves each binding from the scope that supplies its
+// metadata. A sandbox can override only some hosts of a global preset.
 func ResolveEffective(store *Store, sandboxID string, injectGitCredentials bool) ([]ResolvedBinding, []string, string, error) {
 	globalList, _ := store.List(GlobalScope)
 	sandboxList, _ := store.List(sandboxID)
-	merged := MergeBindings(sandboxList, globalList)
+	merged, sources := MergeBindingsSource(sandboxList, globalList)
 	filtered, warnings := FilterForProfile(merged, injectGitCredentials)
-	values := map[string]string{}
 	var out []ResolvedBinding
 	for _, b := range filtered {
-		// sandbox-scope value FIRST, global fallback (per-sandbox bindings
-		// override global on the triple — the merged BINDING already prefers
-		// sandbox; the VALUE lookup must match, or a per-sandbox override of a
-		// globally-known logical name renders the global value).
-		sec, err := store.Get(sandboxID, b.LogicalName)
+		scope := GlobalScope
+		if sources[BindingKey(b)] == "sandbox" {
+			scope = sandboxID
+		}
+		sec, err := store.Get(scope, b.LogicalName)
 		if err != nil {
 			return nil, warnings, "", err
 		}
-		if sec == nil {
-			sec, err = store.Get(GlobalScope, b.LogicalName)
-			if err != nil {
-				return nil, warnings, "", err
-			}
+		r := ResolvedBinding{Binding: b, Missing: sec == nil}
+		if sec != nil {
+			r.Value = sec.Reveal()
 		}
-		missing := sec == nil
-		v := ""
-		if !missing {
-			v = sec.Reveal()
-		}
-		if v != "" {
-			values[b.LogicalName] = v
-		}
-		out = append(out, ResolvedBinding{Binding: b, Value: v, Missing: missing})
+		out = append(out, r)
 	}
-	return out, warnings, state.SecretCanonicalHash(filtered, values), nil
+	return out, warnings, ResolvedHash(out), nil
+}
+
+// ResolvedHash hashes the value for each destination, including when a
+// logical name spans scopes. Empty values use the missing-value marker.
+func ResolvedHash(resolved []ResolvedBinding) string {
+	bindings := make([]state.BindingRecord, 0, len(resolved))
+	values := make(map[state.BindingRecord]string, len(resolved))
+	for _, r := range resolved {
+		bindings = append(bindings, r.Binding)
+		if !r.Missing && r.Value != "" {
+			values[r.Binding] = r.Value
+		}
+	}
+	return state.SecretCanonicalHash(bindings, values)
 }
