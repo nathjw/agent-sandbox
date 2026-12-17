@@ -10,8 +10,7 @@ import (
 	"asb/internal/state"
 )
 
-// Preset builders: claude = 1 binding; gh = 3 bindings with exact
-// hosts/schemes/username.
+// Check each preset’s exact hosts and authentication schemes.
 func TestPresets(t *testing.T) {
 	logical, bindings := PresetClaude()
 	if logical != "anthropic-auth-token" || len(bindings) != 1 {
@@ -21,16 +20,20 @@ func TestPresets(t *testing.T) {
 		t.Errorf("claude binding: %+v", bindings[0])
 	}
 	logical, bindings = PresetGH()
-	if logical != "github-token" || len(bindings) != 3 {
+	if logical != "github-token" || len(bindings) != 4 {
 		t.Fatalf("gh preset: %s %+v", logical, bindings)
 	}
 	want := []struct{ host, scheme, user string }{
 		{"api.github.com", "token", ""},
+		{"uploads.github.com", "token", ""},
 		{"github.com", "basic", "x-access-token"},
 		{"codeload.github.com", "basic", "x-access-token"},
 	}
 	for i, w := range want {
-		if bindings[i].TargetHostPattern != w.host || bindings[i].Scheme != w.scheme || bindings[i].BasicUsername != w.user {
+		if bindings[i] != (state.BindingRecord{
+			LogicalName: logical, HeaderName: "Authorization", TargetHostPattern: w.host,
+			Scheme: w.scheme, BasicUsername: w.user,
+		}) {
 			t.Errorf("gh binding[%d]: %+v", i, bindings[i])
 		}
 	}
@@ -53,7 +56,7 @@ func TestGitHubOwnerPresets(t *testing.T) {
 			t.Fatalf("%s: owner=%q isPreset=%v err=%v", tc.name, owner, isPreset, err)
 		}
 		logical, bindings, ok := PresetFor(tc.name)
-		if !ok || logical != tc.logical || len(bindings) != 3 {
+		if !ok || logical != tc.logical || len(bindings) != 4 {
 			t.Fatalf("%s: %s %+v ok=%v", tc.name, logical, bindings, ok)
 		}
 		for _, b := range bindings {
@@ -167,8 +170,8 @@ func TestStoreRoundTrip(t *testing.T) {
 			found++
 		}
 	}
-	if found != 3 {
-		t.Errorf("sidecar bindings = %d, want 3", found)
+	if found != len(bindings) {
+		t.Errorf("sidecar bindings = %d, want %d", found, len(bindings))
 	}
 	// remove deletes BOTH files
 	if err := s.Remove(GlobalScope, "github-token"); err != nil {

@@ -68,10 +68,18 @@ asb secret add global gh:example-org   # token for github.com/example-org/*
 asb secret add mybox gh:example-user           # sandbox-scoped override
 ```
 
+The `gh` and `gh:<owner>` presets use `Authorization: token <PAT>` for both
+`api.github.com` and release asset uploads to `uploads.github.com`. For an
+existing setup, re-add each GitHub token you want to use for uploads in its
+original scope. If only the global preset includes uploads, a sandbox with
+an older preset uses the global token for uploads and its own token for the
+other GitHub hosts. Ensure `networkAllow` in the profile's `ports.json`
+includes `uploads.github.com`. New default profiles include it.
+
 The gateway selects the token from the request:
 
 - git/REST paths: `github.com/<owner>/…`, `api.github.com/repos/<owner>/…`,
-  `/orgs/<owner>/…`, `/users/<owner>/…`
+  `uploads.github.com/repos/<owner>/…`, `/orgs/<owner>/…`, `/users/<owner>/…`
 - `gh` GraphQL: the endpoint is always `/graphql`, so the sandbox-side `gh`
   shim sends a public `asb-gh-owner-<owner>` placeholder in `Authorization`;
   the gateway swaps it for that owner's PAT.

@@ -249,7 +249,7 @@ func TestInjectGitCredentialsFilter(t *testing.T) {
 func TestDefaultAllowlistExact(t *testing.T) {
 	// The default allowlist is the seeded profile's — assert via a seeded
 	// profile end-to-end (EffectiveAllowlist has no baked union).
-	must := []string{"api.anthropic.com", "github.com", "codeload.github.com",
+	must := []string{"api.anthropic.com", "github.com", "codeload.github.com", "uploads.github.com",
 		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com"}
 	dir := filepath.Join(t.TempDir(), "profiles", "default")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

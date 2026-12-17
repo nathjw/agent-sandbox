@@ -8,7 +8,6 @@ import (
 	"asb/internal/state"
 )
 
-// Presets: claude = 1 binding; gh = 3 bindings from ONE value.
 // A preset is written into ANY scope: the bare form (`asb secret add gh`)
 // targets the CURRENT sandbox (local-only, overriding the global secret);
 // `asb secret add global gh` targets the global scope (every sandbox).
@@ -59,31 +58,12 @@ func ParseGitHubOwnerPreset(name string) (owner string, isPreset bool, err error
 func PresetGitHubOwner(owner string) (string, []state.BindingRecord) {
 	owner = strings.ToLower(owner)
 	logical := GitHubDefaultLogical + "-" + owner
-	return logical, []state.BindingRecord{
-		{
-			LogicalName:       logical,
-			HeaderName:        "Authorization",
-			TargetHostPattern: "api.github.com",
-			Scheme:            "token",
-			GitHubOwner:       owner,
-		},
-		{
-			LogicalName:       logical,
-			HeaderName:        "Authorization",
-			TargetHostPattern: "github.com",
-			Scheme:            "basic",
-			BasicUsername:     "x-access-token",
-			GitHubOwner:       owner,
-		},
-		{
-			LogicalName:       logical,
-			HeaderName:        "Authorization",
-			TargetHostPattern: "codeload.github.com",
-			Scheme:            "basic",
-			BasicUsername:     "x-access-token",
-			GitHubOwner:       owner,
-		},
+	_, bindings := PresetGH()
+	for i := range bindings {
+		bindings[i].LogicalName = logical
+		bindings[i].GitHubOwner = owner
 	}
+	return logical, bindings
 }
 
 // PresetClaude returns the anthropic binding (Authorization, bearer).
@@ -96,15 +76,20 @@ func PresetClaude() (logical string, bindings []state.BindingRecord) {
 	}}
 }
 
-// PresetGH returns the 3 github bindings from one PAT:
-// api.github.com `Authorization: token <pat>`; github.com + codeload.github.com
-// `Authorization: Basic base64(x-access-token:<pat>)`.
+// PresetGH uses token authentication for API calls and release uploads,
+// and HTTP Basic authentication for git and archive downloads.
 func PresetGH() (logical string, bindings []state.BindingRecord) {
 	return GitHubDefaultLogical, []state.BindingRecord{
 		{
 			LogicalName:       GitHubDefaultLogical,
 			HeaderName:        "Authorization",
 			TargetHostPattern: "api.github.com",
+			Scheme:            "token",
+		},
+		{
+			LogicalName:       GitHubDefaultLogical,
+			HeaderName:        "Authorization",
+			TargetHostPattern: "uploads.github.com",
 			Scheme:            "token",
 		},
 		{

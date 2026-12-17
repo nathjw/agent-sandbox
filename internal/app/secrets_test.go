@@ -4,10 +4,13 @@ package app
 
 import (
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"asb/internal/config"
 	"asb/internal/gateway"
+	"asb/internal/oauth"
 	"asb/internal/secrets"
 	"asb/internal/state"
 )
@@ -96,23 +99,22 @@ func TestMergedSecretsOrgGlobalPersonalLocal(t *testing.T) {
 	}
 	r := &RunFlow{Env: &Env{StateRoot: root}, Console: &fakeConsoleI{}}
 	profile := &config.Profile{InjectGitCredentials: true}
-	valueFor := func(sandbox string) string {
+	for sandbox, want := range map[string]string{"personal": "PERSONAL_PAT", "other": "ORG_PAT"} {
 		src, _, err := r.mergedSecrets(&state.State{ID: sandbox}, profile)
 		if err != nil {
 			t.Fatalf("mergedSecrets(%s): %v", sandbox, err)
 		}
+		values := map[string]string{}
 		for _, s := range src {
-			if s.Binding.LogicalName == "github-token" && s.Binding.TargetHostPattern == "api.github.com" {
-				return s.Value
+			if s.Binding.LogicalName == "github-token" {
+				values[s.Binding.TargetHostPattern] = s.Value
 			}
 		}
-		return "<absent>"
-	}
-	if got := valueFor("personal"); got != "PERSONAL_PAT" {
-		t.Errorf("personal sandbox value = %q, want PERSONAL_PAT", got)
-	}
-	if got := valueFor("other"); got != "ORG_PAT" {
-		t.Errorf("other sandbox value = %q, want ORG_PAT (global fallback)", got)
+		for _, host := range []string{"api.github.com", "uploads.github.com"} {
+			if got := values[host]; got != want {
+				t.Errorf("%s value for %s = %q, want %q", sandbox, host, got, want)
+			}
+		}
 	}
 }
 
@@ -156,3 +158,87 @@ func (fakeConsoleI) Step(string, string)    {}
 func (fakeConsoleI) Info(string, ...any)    {}
 func (fakeConsoleI) Warn(string, ...any)    {}
 func (fakeConsoleI) Success(string, ...any) {}
+
+// A sandbox preset without uploads inherits only that binding from global.
+// Each token rotation must refresh the gateway, including with OAuth enabled.
+func TestGitHubInheritedUploads(t *testing.T) {
+	for _, preset := range []string{"gh", "gh:acme"} {
+		t.Run(preset, func(t *testing.T) {
+			root := t.TempDir()
+			if runtime.GOOS == "linux" {
+				if _, err := secrets.EnsureAgeKey(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := secrets.NewStore(root)
+			logical, bindings, _ := secrets.PresetFor(preset)
+			var legacy []state.BindingRecord
+			for _, b := range bindings {
+				if b.TargetHostPattern != "uploads.github.com" {
+					legacy = append(legacy, b)
+				}
+			}
+			env := &Env{StateRoot: root}
+			o := &CreateOrchestrator{Env: env, Console: &consoleAdapter{c: &fakeConsoleI{}}}
+			r := &RunFlow{Env: env, Console: &fakeConsoleI{}}
+			st := &state.State{ID: "sbx"}
+			in := &CreateInput{ID: st.ID, Profile: &config.Profile{InjectGitCredentials: true}}
+			const ip = "10.42.5.10"
+			check := func(local, global string) string {
+				t.Helper()
+				if err := store.Set(st.ID, logical, secrets.NewSecret(local), legacy); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Set(secrets.GlobalScope, logical, secrets.NewSecret(global), bindings); err != nil {
+					t.Fatal(err)
+				}
+				created, createHash, err := o.mergedSecrets(in, st, ip)
+				if err != nil {
+					t.Fatal(err)
+				}
+				warm, hash, err := r.mergedSecrets(st, in.Profile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, _, err := gateway.RenderSecretInclude(warm, ip)
+				if err != nil {
+					t.Fatal(err)
+				}
+				createBody, _, err := (&createGatewayDeps{}).RenderSecretInclude(created, ip)
+				if err != nil || createHash != hash || createBody != body {
+					t.Fatalf("create and warm secrets disagree: %v", err)
+				}
+				api, uploads := "inject_api_github_com_authorization_", "inject_uploads_github_com_authorization_"
+				if preset == "gh:acme" {
+					api, uploads = "gh_api gh_owner_acme_", "gh_uploads gh_owner_acme_"
+					if !strings.Contains(body, `Authorization "token `+global+`" gh_uploads gh_ph_acme_`) {
+						t.Error("uploads placeholder must use the global token")
+					}
+				}
+				if !strings.Contains(body, `Authorization "token `+local+`" `+api) ||
+					!strings.Contains(body, `Authorization "token `+global+`" `+uploads) {
+					t.Errorf("want sandbox API and global uploads tokens in %s", preset)
+				}
+				return hash
+			}
+			before := check("local", "global")
+			if before == check("local", "rotated") {
+				t.Error("global rotation leaves the refresh hash unchanged")
+			}
+			manager := oauth.Manager{Root: root, Provider: oauth.Claude()}
+			if err := manager.Save(oauth.Token{
+				AccessToken: "oauth", RefreshToken: "refresh",
+				Scopes: manager.Provider.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before = check("local", "global")
+			if before == check("local", "rotated") {
+				t.Error("OAuth refresh hash misses global token rotation")
+			}
+			if before == check("rotated", "global") {
+				t.Error("OAuth refresh hash misses sandbox token rotation")
+			}
+		})
+	}
+}

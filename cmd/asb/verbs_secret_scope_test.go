@@ -213,16 +213,16 @@ func TestSecretLocalOverridesGlobal(t *testing.T) {
 	list := findChild(t, newSecretCmd(), "list")
 	list.SetOut(os.Stdout)
 	// The effective view prints each binding labelled with its source; the
-	// local one must win for all three github triples.
+	// local one must win for every GitHub binding.
 	got := captureList(t, list)
-	if !strings.Contains(got, "github-token (3 bindings)") {
+	if !strings.Contains(got, "github-token (4 bindings)") {
 		t.Fatalf("effective list shape: %q", got)
 	}
 	if strings.Contains(got, "(global)") {
 		t.Errorf("local must win every triple when both scopes carry the preset:\n%s", got)
 	}
-	if strings.Count(got, "(sandbox)") != 3 {
-		t.Errorf("want 3 sandbox-sourced bindings:\n%s", got)
+	if strings.Count(got, "(sandbox)") != 4 || !strings.Contains(got, "Authorization → uploads.github.com [token] (sandbox)") {
+		t.Errorf("want 4 sandbox-sourced bindings including uploads:\n%s", got)
 	}
 }
 
@@ -243,8 +243,8 @@ func TestSecretEffectiveViewIncludesGlobals(t *testing.T) {
 	list := findChild(t, newSecretCmd(), "list")
 	list.SetOut(os.Stdout)
 	got := captureList(t, list)
-	if strings.Count(got, "(global)") != 3 {
-		t.Errorf("want the 3 global bindings in the effective view:\n%s", got)
+	if strings.Count(got, "(global)") != 4 || !strings.Contains(got, "Authorization → uploads.github.com [token] (global)") {
+		t.Errorf("want the 4 global bindings including uploads in the effective view:\n%s", got)
 	}
 }
 

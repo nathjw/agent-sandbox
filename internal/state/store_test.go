@@ -274,7 +274,7 @@ func TestHashCanonicalForms(t *testing.T) {
 		{LogicalName: "a", HeaderName: "H", TargetHostPattern: "t1", Scheme: "raw"},
 		{LogicalName: "b", HeaderName: "H", TargetHostPattern: "t1", Scheme: "basic", BasicUsername: "u"},
 	}
-	got := SecretCanonicalHash(bindings, map[string]string{"a": "VA"})
+	got := SecretCanonicalHash(bindings, map[BindingRecord]string{bindings[1]: "VA"})
 	var sb strings.Builder
 	sb.WriteString("a\tt1\tH\traw\t\t" + sha256Hex([]byte("VA")) + "\n")
 	sb.WriteString("b\tt1\tH\tbasic\tu\t<missing>\n")
