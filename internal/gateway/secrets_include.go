@@ -25,9 +25,10 @@ const (
 // GitHub owner-scoped token constants. A fine-grained PAT is owned by one
 // user or organization; the gateway selects the owner from the repo path.
 const (
-	githubAPIHost = "api.github.com"
-	githubWebHost = "github.com"
-	githubCDNHost = "codeload.github.com"
+	githubAPIHost     = "api.github.com"
+	githubUploadsHost = "uploads.github.com"
+	githubWebHost     = "github.com"
+	githubCDNHost     = "codeload.github.com"
 	// githubOwnerPlaceholderPrefix is public (never a secret): the sandbox-side
 	// gh helper sends it as the token value, and the gateway swaps it for the
 	// owner's real token. It lets GraphQL calls (endpoint /graphql, owner only
@@ -105,8 +106,8 @@ type SecretSource struct {
 type ownerPlan struct {
 	owner string
 	value string
-	api   []SecretSource // api.github.com
-	web   []SecretSource // github.com / codeload.github.com
+	api   map[string]SecretSource // keyed by exact API host
+	web   []SecretSource          // github.com / codeload.github.com
 }
 
 // hasDefaultGitHubBinding reports whether the ordinary set carries a usable
@@ -117,7 +118,7 @@ func hasDefaultGitHubBinding(normal []SecretSource) bool {
 			continue
 		}
 		switch strings.ToLower(b.Binding.TargetHostPattern) {
-		case githubAPIHost, githubWebHost, githubCDNHost:
+		case githubAPIHost, githubUploadsHost, githubWebHost, githubCDNHost:
 			return true
 		}
 	}
@@ -186,7 +187,8 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		group := ownerGroups[owner]
 		var value string
 		haveValue := false
-		var api, web []SecretSource
+		api := make(map[string]SecretSource)
+		var web []SecretSource
 		for _, b := range group {
 			if b.Binding.HeaderName != "Authorization" {
 				warnings = append(warnings, fmt.Sprintf(
@@ -202,9 +204,9 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 					"GitHub owner %q has conflicting token values across bindings — store one token per owner", owner)
 			}
 			value, haveValue = b.Value, true
-			switch strings.ToLower(b.Binding.TargetHostPattern) {
-			case githubAPIHost:
-				api = append(api, b)
+			switch host := strings.ToLower(b.Binding.TargetHostPattern); host {
+			case githubAPIHost, githubUploadsHost:
+				api[host] = b
 			case githubWebHost, githubCDNHost:
 				web = append(web, b)
 			default:
@@ -225,14 +227,20 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		warnings = append(warnings, "GitHub owner tokens are configured without a plain github-token default; context-free GitHub calls will be unauthenticated (add `asb secret add global gh`)")
 	}
 
+	// Each API host has its own owner set. A stored API-only binding must
+	// neither send a token to uploads nor suppress the uploads default.
+	apiHosts := []struct {
+		host, domainACL, ownerACL, knownACL string
+	}{
+		{githubAPIHost, "gh_api", "gh_owner_api", "gh_ph_known"},
+		{githubUploadsHost, "gh_uploads", "gh_owner_uploads", "gh_ph_known_uploads"},
+	}
+
 	// Owner ACLs (only when at least one owner survives). The alternation is
 	// built from validated owner logins, so it cannot inject regex syntax.
 	if len(plans) > 0 {
-		apiOwners, webOwners := []string{}, []string{}
+		var webOwners []string
 		for i, p := range plans {
-			if len(p.api) > 0 {
-				apiOwners = append(apiOwners, p.owner)
-			}
 			if len(p.web) > 0 {
 				webOwners = append(webOwners, p.owner)
 			}
@@ -244,18 +252,35 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 				fmt.Sprintf("acl gh_ph_%s_%d req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?%s$",
 					sanitize(p.owner), i, GitHubOwnerPlaceholder(p.owner)),
 			)
-			if len(p.api) > 0 {
-				lines = append(lines, fmt.Sprintf("acl gh_ph_known req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?%s$", GitHubOwnerPlaceholder(p.owner)))
-			}
 		}
-		// An empty known-owner expression keeps the ACL defined for web-only bindings.
-		lines = append(lines, "acl gh_ph_known req_header Authorization ^$")
+		hosts := []string{githubWebHost, githubCDNHost}
+		for _, target := range apiHosts {
+			var apiOwners []string
+			for _, p := range plans {
+				if _, ok := p.api[target.host]; !ok {
+					continue
+				}
+				apiOwners = append(apiOwners, p.owner)
+				lines = append(lines, fmt.Sprintf("acl %s req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?%s$", target.knownACL, GitHubOwnerPlaceholder(p.owner)))
+			}
+			if len(apiOwners) == 0 {
+				// No owner matches this host. Keep the default fallback ACLs defined.
+				lines = append(lines,
+					"acl "+target.knownACL+" req_header Authorization ^$",
+					"acl "+target.ownerACL+" urlpath_regex ^$",
+				)
+				continue
+			}
+			hosts = append(hosts, target.host)
+			lines = append(lines,
+				fmt.Sprintf("acl %s urlpath_regex -i ^/(repos/|orgs/|users/)(%s)(/|$)", target.ownerACL, strings.Join(apiOwners, "|")),
+				"acl "+target.domainACL+" dstdomain "+target.host,
+			)
+		}
 		lines = append(lines,
-			fmt.Sprintf("acl gh_owner_api urlpath_regex -i ^/(repos/|orgs/|users/)(%s)(/|$)", strings.Join(apiOwners, "|")),
 			fmt.Sprintf("acl gh_owner_web urlpath_regex -i ^/(%s)(/|$)", strings.Join(webOwners, "|")),
-			"acl gh_api dstdomain "+githubAPIHost,
 			"acl gh_web dstdomain "+githubWebHost+" "+githubCDNHost,
-			"acl ghhosts dstdomain "+githubAPIHost+" "+githubWebHost+" "+githubCDNHost,
+			"acl ghhosts dstdomain "+strings.Join(hosts, " "),
 			// Placeholders select an owner before path matching. Unknown owners
 			// use the default token when one is available.
 			"acl gh_ph_prefix req_header Authorization "+githubOwnerPlaceholderPrefix,
@@ -266,18 +291,21 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 	// Owner-specific injection. The path line yields to a matching owner
 	// placeholder; the placeholder line is the GraphQL path.
 	for i, p := range plans {
-		if len(p.api) > 0 {
-			b := p.api[0]
+		for _, target := range apiHosts {
+			b, ok := p.api[target.host]
+			if !ok {
+				continue
+			}
 			rendered, err := RenderHeaderValue(b.Binding.Scheme, b.Binding.BasicUsername, p.value)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("secret %q: %v — owner binding skipped", b.Binding.LogicalName, err))
 			} else {
 				lines = append(lines, fmt.Sprintf(
-					`request_header_add Authorization "%s" gh_api gh_owner_%s_%d_api !gh_ph_prefix asb_src`,
-					rendered, sanitize(p.owner), i))
+					`request_header_add Authorization "%s" %s gh_owner_%s_%d_api !gh_ph_prefix asb_src`,
+					rendered, target.domainACL, sanitize(p.owner), i))
 				lines = append(lines, fmt.Sprintf(
-					`request_header_add Authorization "token %s" gh_api gh_ph_%s_%d asb_src`,
-					escapeQuoted(p.value), sanitize(p.owner), i))
+					`request_header_add Authorization "token %s" %s gh_ph_%s_%d asb_src`,
+					escapeQuoted(p.value), target.domainACL, sanitize(p.owner), i))
 			}
 		}
 		if len(p.web) > 0 {
@@ -370,11 +398,15 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		// When owner-scoped tokens exist, the default GitHub bindings must
 		// not fire on an owner path (or an owner placeholder); the owner
 		// lines above own those requests.
-		extra := ""
+		extra, knownACL := "", ""
 		if len(plans) > 0 {
+			for _, api := range apiHosts {
+				if strings.EqualFold(target, api.host) {
+					extra = " !" + api.ownerACL + " !gh_ph_prefix"
+					knownACL = api.knownACL
+				}
+			}
 			switch strings.ToLower(target) {
-			case githubAPIHost:
-				extra = " !gh_owner_api !gh_ph_prefix"
 			case githubWebHost, githubCDNHost:
 				extra = " !gh_owner_web"
 			}
@@ -382,8 +414,8 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		lines = append(lines,
 			fmt.Sprintf("request_header_access %s deny %s", b.Binding.HeaderName, matchACL),
 			fmt.Sprintf("request_header_add %s \"%s\" %s%s asb_src", b.Binding.HeaderName, rendered, matchACL, extra))
-		if len(plans) > 0 && strings.EqualFold(target, githubAPIHost) && b.Binding.HeaderName == "Authorization" {
-			lines = append(lines, fmt.Sprintf("request_header_add Authorization \"%s\" %s gh_ph_prefix !gh_ph_known asb_src", rendered, matchACL))
+		if knownACL != "" && b.Binding.HeaderName == "Authorization" {
+			lines = append(lines, fmt.Sprintf("request_header_add Authorization \"%s\" %s gh_ph_prefix !%s asb_src", rendered, matchACL, knownACL))
 		}
 		emitted++
 	}

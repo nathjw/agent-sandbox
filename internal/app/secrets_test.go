@@ -96,23 +96,22 @@ func TestMergedSecretsOrgGlobalPersonalLocal(t *testing.T) {
 	}
 	r := &RunFlow{Env: &Env{StateRoot: root}, Console: &fakeConsoleI{}}
 	profile := &config.Profile{InjectGitCredentials: true}
-	valueFor := func(sandbox string) string {
+	for sandbox, want := range map[string]string{"personal": "PERSONAL_PAT", "other": "ORG_PAT"} {
 		src, _, err := r.mergedSecrets(&state.State{ID: sandbox}, profile)
 		if err != nil {
 			t.Fatalf("mergedSecrets(%s): %v", sandbox, err)
 		}
+		values := map[string]string{}
 		for _, s := range src {
-			if s.Binding.LogicalName == "github-token" && s.Binding.TargetHostPattern == "api.github.com" {
-				return s.Value
+			if s.Binding.LogicalName == "github-token" {
+				values[s.Binding.TargetHostPattern] = s.Value
 			}
 		}
-		return "<absent>"
-	}
-	if got := valueFor("personal"); got != "PERSONAL_PAT" {
-		t.Errorf("personal sandbox value = %q, want PERSONAL_PAT", got)
-	}
-	if got := valueFor("other"); got != "ORG_PAT" {
-		t.Errorf("other sandbox value = %q, want ORG_PAT (global fallback)", got)
+		for _, host := range []string{"api.github.com", "uploads.github.com"} {
+			if got := values[host]; got != want {
+				t.Errorf("%s value for %s = %q, want %q", sandbox, host, got, want)
+			}
+		}
 	}
 }
 

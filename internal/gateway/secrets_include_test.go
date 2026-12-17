@@ -272,17 +272,25 @@ func TestRenderSecretIncludeGitHubOwnerPaths(t *testing.T) {
 	}
 	src := []SecretSource{
 		ownerBinding("github-token-nathjw", "nathjw", "api.github.com", "token", ""),
+		ownerBinding("github-token-nathjw", "nathjw", "uploads.github.com", "token", ""),
 		ownerBinding("github-token-nathjw", "nathjw", "github.com", "basic", "x-access-token"),
 		ownerBinding("github-token-octopusdeploy", "OctopusDeploy", "api.github.com", "token", ""),
 		ownerBinding("github-token-octopusdeploy", "OctopusDeploy", "github.com", "basic", "x-access-token"),
 		{Binding: b("github-token", "Authorization", "api.github.com", "token"), Value: "default-value"},
 		{Binding: b("github-token", "Authorization", "github.com", "basic"), Value: "default-value"},
+		{Binding: b("github-token", "Authorization", "uploads.github.com", "token"), Value: "default-value"},
 	}
 	out, warns, err := RenderSecretInclude(src, "10.42.5.10")
 	if err != nil || len(warns) != 0 {
 		t.Fatalf("err=%v warns=%v", err, warns)
 	}
 	for _, want := range []string{
+		"acl gh_api dstdomain api.github.com\n",
+		"acl gh_uploads dstdomain uploads.github.com\n",
+		"acl ghhosts dstdomain github.com codeload.github.com api.github.com uploads.github.com",
+		"request_header_access Authorization deny ghhosts",
+		"acl gh_owner_uploads urlpath_regex -i ^/(repos/|orgs/|users/)(nathjw)(/|$)",
+		"acl gh_ph_known_uploads req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?asb-gh-owner-nathjw$",
 		"acl gh_owner_nathjw_0_api urlpath_regex -i ^/repos/nathjw(/|$) ^/orgs/nathjw(/|$) ^/users/nathjw(/|$)",
 		"acl gh_owner_nathjw_0_web urlpath_regex -i ^/nathjw(/|$)",
 		"acl gh_owner_octopusdeploy_1_api",
@@ -292,6 +300,10 @@ func TestRenderSecretIncludeGitHubOwnerPaths(t *testing.T) {
 		"acl gh_ph_prefix req_header Authorization asb-gh-owner-",
 		`request_header_add Authorization "token owner-value" gh_api gh_owner_nathjw_0_api !gh_ph_prefix asb_src`,
 		`request_header_add Authorization "token owner-value" gh_api gh_ph_nathjw_0 asb_src`,
+		`request_header_add Authorization "token owner-value" gh_uploads gh_owner_nathjw_0_api !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "token owner-value" gh_uploads gh_ph_nathjw_0 asb_src`,
+		`request_header_add Authorization "token default-value" inject_uploads_github_com_authorization_2 !gh_owner_uploads !gh_ph_prefix asb_src`,
+		`request_header_add Authorization "token default-value" inject_uploads_github_com_authorization_2 gh_ph_prefix !gh_ph_known_uploads asb_src`,
 		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 !gh_owner_api !gh_ph_prefix asb_src`,
 		`request_header_add Authorization "token default-value" inject_api_github_com_authorization_0 gh_ph_prefix !gh_ph_known asb_src`,
 		`request_header_add Authorization "Basic ` + b64("x-access-token:default-value") + `" inject_github_com_authorization_1 !gh_owner_web asb_src`,
@@ -299,6 +311,11 @@ func TestRenderSecretIncludeGitHubOwnerPaths(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
+	}
+	// Only nathjw has an uploads binding. An API-only owner uses the uploads default.
+	if strings.Contains(out, "gh_uploads gh_owner_octopusdeploy") || strings.Contains(out, "gh_uploads gh_ph_octopusdeploy") ||
+		strings.Contains(out, "gh_ph_known_uploads req_header Authorization ^(Bearer[[:space:]]+|token[[:space:]]+)?asb-gh-owner-octopusdeploy$") {
+		t.Errorf("API-only owner matches uploads:\n%s", out)
 	}
 	// owner placeholders are public values, never the token itself
 	if strings.Contains(out, `gh_ph_nathjw_0 req_header Authorization owner-value`) {

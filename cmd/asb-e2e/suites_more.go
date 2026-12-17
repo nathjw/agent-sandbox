@@ -358,8 +358,8 @@ func runSecrets(h *e2e.Harness) {
 			h.Failf("secret list --json effective = false for a sandbox view")
 		}
 		for _, s := range doc.Secrets {
-			if s.LogicalName == "github-token" && len(s.Bindings) != 3 {
-				h.Failf("gh preset bindings = %d, want 3", len(s.Bindings))
+			if s.LogicalName == "github-token" && len(s.Bindings) != 4 {
+				h.Failf("gh preset bindings = %d, want 4", len(s.Bindings))
 			}
 		}
 	}

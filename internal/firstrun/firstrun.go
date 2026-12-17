@@ -37,6 +37,7 @@ var seedAllowGroups = map[string][]string{
 		"objects.githubusercontent.com",
 		"raw.githubusercontent.com",
 		"release-assets.githubusercontent.com",
+		"uploads.github.com",
 	},
 	"node-python": {
 		"registry.npmjs.org",
