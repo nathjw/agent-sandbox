@@ -50,9 +50,14 @@ verify the application's adoption behavior. Launching a pinned local bundle rest
 ## Orchestrator releases
 
 Use a matching Orchestrator release and harness config with `guestService`
-enabled. Run `asb harness orchestrator dev` on either Windows or Linux.
+enabled. Run `asb harness orchestrator dev` on Windows, Linux or Apple Silicon.
+The guest installer selects Linux x64 on x86 guests and Linux ARM64 on
+Apple Silicon guests. The ARM64 release must include `ao-daemon-linux-arm64.json`.
+Check the guest with `asb exec dev -- uname -m`. For `aarch64`, use
+`daemon-linux-arm64` in exact release manifests and `--arch arm64` when
+building a private daemon bundle.
 The first launch provisions the Linux guest's user service and enables
-lingering. The guest needs GitHub CLI access to the Orchestrator repository.
+lingering. The guest needs access to the Orchestrator release assets.
 Opening the harness again uses the retained release and pairing state.
 A recreated VM relinks that service from the workspace disk.
 

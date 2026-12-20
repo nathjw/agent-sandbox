@@ -12,6 +12,13 @@ import (
 	"asb/internal/state"
 )
 
+func TestGuestServiceInstallError(t *testing.T) {
+	err := guestServiceError("open ao-host.service", 2, "unsupported guest\n", nil)
+	if err.Error() != "open ao-host.service (exit 2): unsupported guest" {
+		t.Fatal(err)
+	}
+}
+
 func TestGuestServiceOwnsStableInstallAndRecreation(t *testing.T) {
 	legacy := state.HarnessBundle{Current: "/old/release", Release: &state.HarnessRelease{Tag: "v1.2.3"}, UpdateMode: "asb"}
 	for _, old := range []state.HarnessBundle{{}, legacy} {

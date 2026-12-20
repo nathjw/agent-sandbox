@@ -27,7 +27,29 @@ type ReleaseSource struct {
 }
 
 const DaemonTarget = "daemon-linux-x64"
-const feedName = "ao-daemon.json"
+const DaemonARM64Target = "daemon-linux-arm64"
+
+// DaemonPlatform ties each release target to its bundle and Node/tmux names.
+func DaemonPlatform(target string) (platform, arch string, ok bool) {
+	switch target {
+	case DaemonTarget:
+		return "linux/amd64", "x64", true
+	case DaemonARM64Target:
+		return "linux/arm64", "arm64", true
+	default:
+		return "", "", false
+	}
+}
+
+// Each Linux architecture has a single-target feed. The x64 feed keeps its original name.
+func (s ReleaseSource) component() string {
+	if s.Target == DaemonARM64Target {
+		return DaemonARM64Target
+	}
+	return "daemon"
+}
+
+func (s ReleaseSource) feedName() string { return "ao-" + s.component() + ".json" }
 
 var (
 	repositoryPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
@@ -39,8 +61,9 @@ var (
 func validTag(tag string) bool { return tag != "" && len(tag) < 160 && semver.Canonical(tag) == tag }
 
 func (s ReleaseSource) Validate() error {
-	if !repositoryPattern.MatchString(s.Repository) || (s.Access != "private" && s.Access != "public") || s.Target != DaemonTarget {
-		return fmt.Errorf("release requires a GitHub owner/repository, private or public access and target %s", DaemonTarget)
+	_, _, supported := DaemonPlatform(s.Target)
+	if !repositoryPattern.MatchString(s.Repository) || (s.Access != "private" && s.Access != "public") || !supported {
+		return fmt.Errorf("release requires a GitHub owner/repository, private or public access and target %s or %s", DaemonTarget, DaemonARM64Target)
 	}
 	if !(s.Policy == "stable" && s.Tag == "" || s.Policy == "exact" && validTag(s.Tag)) {
 		return fmt.Errorf("release policy must be stable or exact with a canonical vX.Y.Z tag")
@@ -187,6 +210,7 @@ func (s ReleaseSource) resolve(ctx context.Context, fetch assetFetch) (*Offer, e
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+	feedName := s.feedName()
 	releases, err := listPages[githubRelease](ctx, fetch, "")
 	if err != nil {
 		return nil, err
@@ -240,7 +264,7 @@ func (s ReleaseSource) selectOffer(ctx context.Context, fetch assetFetch, tag st
 		}
 		return b.Bytes(), nil
 	}
-	data, err := read(feedName)
+	data, err := read(s.feedName())
 	if err != nil {
 		return nil, err
 	}
@@ -249,14 +273,14 @@ func (s ReleaseSource) selectOffer(ctx context.Context, fetch assetFetch, tag st
 	if semver.Prerelease(tag) != "" {
 		channel = "prerelease"
 	}
-	if json.Unmarshal(data, &f) != nil || f.FormatVersion != 1 || f.Publisher != s.Repository || f.Component != "daemon" || f.Tag != tag || f.Version != tag[1:] || f.Channel != channel ||
+	if json.Unmarshal(data, &f) != nil || f.FormatVersion != 1 || f.Publisher != s.Repository || f.Component != s.component() || f.Tag != tag || f.Version != tag[1:] || f.Channel != channel ||
 		!commitPattern.MatchString(f.SourceCommit) || !schemaPattern.MatchString(f.SchemaCompatibility) || len(f.Targets) != 1 || strings.TrimSpace(f.ReleaseNotes) == "" || f.APICompatibility.Min != 1 || f.APICompatibility.Max < 1 {
 		return nil, fmt.Errorf("invalid or incompatible daemon feed for %s", tag)
 	}
 	t := f.Targets[0]
-	stem := "ao-daemon-" + tag + "-linux-x64"
+	stem := "ao-daemon-" + tag + "-" + strings.TrimPrefix(s.Target, "daemon-")
 	if t.Target != s.Target || t.Archive != stem+".tar.gz" || t.Size <= 0 || t.Size > 1<<30 || t.Size != files[t.Archive].Size || !digestPattern.MatchString(t.SHA256) {
-		return nil, fmt.Errorf("invalid Linux x64 daemon archive metadata")
+		return nil, fmt.Errorf("invalid %s archive metadata", s.Target)
 	}
 	manifest, err := read(stem + ".manifest.json")
 	if err != nil {

@@ -77,9 +77,9 @@ project changes. For Finder access, install rclone and
 [mount the guest workspace](workspaces.md#mount-a-workspace-on-macos).
 
 Choose an [Ubuntu profile](images.md#choosing-a-guest-distro). Both guests run
-Linux arm64. Intel Macs, macOS guests, nested sandboxes and x86-only tools
-such as the SQL Server container and Linux x64 Orchestrator release are
-outside this configuration.
+Linux arm64. [Orchestrator](harness-bundles.md#orchestrator-releases) requires a
+release with the Linux ARM64 daemon. Intel Macs, macOS guests, nested sandboxes
+and x86-only tools such as the SQL Server container are outside this configuration.
 
 VM definitions, logs and pair policies live under `~/.asb/qemu` by default.
 Use `asb status NAME` to inspect the gateway. If a worker exits, run

@@ -149,13 +149,17 @@ func inspectHarnessArchive(filename string, release *state.HarnessRelease) (bund
 		}
 	}
 	if release != nil {
+		platform, arch, supported := harnesses.DaemonPlatform(release.Target)
+		if !supported {
+			return metadata, fmt.Errorf("unsupported daemon target %q", release.Target)
+		}
 		expected := harnesses.BuildInfo{FormatVersion: 1, Tag: release.Tag, Version: strings.TrimPrefix(release.Tag, "v"), Target: release.Target, SourceCommit: release.SourceCommit, SourceDate: release.SourceDate, SchemaCompatibility: release.Schema}
 		if seen["resources/install/release_feed.py"] != seen["resources/install/update-daemon.py"] || len(required) != 0 || len(docs) != 0 {
 			return metadata, fmt.Errorf("incomplete Linux daemon layout")
 		}
-		if metadata.build != expected || metadata.SourceCommit != release.SourceCommit || metadata.RuntimeSourceCommit != release.SourceCommit || metadata.Compatibility != release.Schema || metadata.Target != "linux/amd64" || metadata.Profile != "ao_local" ||
+		if metadata.build != expected || metadata.SourceCommit != release.SourceCommit || metadata.RuntimeSourceCommit != release.SourceCommit || metadata.Compatibility != release.Schema || metadata.Target != platform || metadata.Profile != "ao_local" ||
 			len(metadata.ACPSignature) != 64 || strings.Trim(metadata.ACPSignature, "0123456789abcdef") != "" || metadata.ACPSignature != metadata.acp.Signature ||
-			metadata.tmux["platform"] != "linux" || metadata.tmux["arch"] != "x64" || !reflect.DeepEqual(metadata.tmux, metadata.Tmux) {
+			metadata.tmux["platform"] != "linux" || metadata.tmux["arch"] != arch || !reflect.DeepEqual(metadata.tmux, metadata.Tmux) {
 			return metadata, fmt.Errorf("daemon layout, build identity or runtime provenance mismatch")
 		}
 	}
@@ -237,6 +241,10 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 		tx.Receipt = receipt
 		return tx, nil
 	case receipt.Current == "" && m.Release != nil:
+		platform, _, ok := harnesses.DaemonPlatform(m.Release.Target)
+		if !ok || platform != "linux/"+GuestArch() {
+			return nil, fmt.Errorf("daemon target %q does not match Linux %s guest", m.Release.Target, GuestArch())
+		}
 		offer, err := m.Release.Resolve(ctx)
 		if err != nil {
 			return nil, err
@@ -273,6 +281,9 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	meta, err := inspectHarnessArchive(cached, selected.Release)
 	if err != nil {
 		return nil, fmt.Errorf("validate bundle: %w", err)
+	}
+	if m.Name == orchestrator && meta.Target != "" && meta.Target != "linux/"+GuestArch() {
+		return nil, fmt.Errorf("bundle target %q does not match Linux %s guest", meta.Target, GuestArch())
 	}
 	if selected.Compatibility != "" && selected.Compatibility != meta.Compatibility {
 		return nil, fmt.Errorf("bundle storage compatibility changed")
