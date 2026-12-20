@@ -1,0 +1,147 @@
+import { isAbsolute } from "node:path";
+import { action, type Action } from "./service.ts";
+
+export interface Invocation {
+  args: string[];
+  cwd?: string;
+  terminal?: boolean;
+}
+function sizing(a: Extract<Action, { kind: "resize" | "create" }>) {
+  const args: string[] = [];
+  for (const [key, value] of Object.entries({
+    cpus: a.cpus,
+    memory: a.memory,
+    disk: a.disk,
+    "workspace-disk": a.workspaceDisk,
+  })) {
+    if (value) args.push("--" + key, value);
+  }
+  return args;
+}
+export function invocation(request: Action): Invocation {
+  const a = action.parse(request);
+  if ("directory" in a && !isAbsolute(a.directory))
+    throw Error("Choose an absolute project path.");
+  const ws = "workspace" in a ? [a.id, "--workspace", a.workspace] : [];
+  switch (a.kind) {
+    case "start":
+    case "stop":
+    case "status":
+    case "ssh":
+    case "mount":
+    case "unmount":
+      return { args: [a.kind, a.id] };
+    case "version":
+      return { args: ["version"] };
+    case "stopAll":
+      return { args: ["stop", "--all"] };
+    case "hostDiagnostics":
+      return { args: ["host", "diag"] };
+    case "gatewaySSH":
+      return { args: ["gateway", "ssh", a.id] };
+    case "gatewayDiagnostics":
+      return { args: ["gateway", "diag", a.id] };
+    case "gatewayLogs":
+    case "gatewayShell":
+      return {
+        args: ["gateway", a.kind === "gatewayLogs" ? "logs" : "shell", a.id],
+        terminal: true,
+      };
+    case "checkUpdates":
+    case "applyUpdates":
+      return {
+        args: ["update", a.id, a.kind === "checkUpdates" ? "--check" : "--all"],
+        terminal: a.kind === "applyUpdates",
+      };
+    case "configure":
+      return { args: ["config", "set", a.repository] };
+    case "pullConfig":
+      return { args: ["config", "pull"] };
+    case "removeConfig":
+      return { args: ["config", "remove"] };
+    case "build":
+      return {
+        args: [
+          "build",
+          ...(a.distro ? ["--distro", a.distro] : []),
+          ...(a.force ? ["--force"] : []),
+          ...(a.nested ? ["--nested"] : []),
+        ],
+      };
+    case "create":
+      return {
+        cwd: a.directory,
+        args: [
+          "new",
+          "--name",
+          a.id,
+          "--profile",
+          a.profile,
+          "--agent",
+          a.agent,
+          ...sizing(a),
+          ...(a.nested ? ["--nested"] : []),
+          ...(a.diagnostics ? [] : ["--diag-capture=false"]),
+        ],
+      };
+    case "resize": {
+      const options = sizing(a);
+      if (!options.length) throw Error("Enter at least one size.");
+      return { args: ["resize", a.id, ...options] };
+    }
+    case "delete":
+      return {
+        args: [
+          "delete",
+          a.id,
+          ...(a.forget ? ["--forget"] : []),
+          ...(a.deleteDisk ? ["--delete-disk"] : []),
+        ],
+      };
+    case "addWorkspace":
+      return {
+        cwd: a.directory,
+        args: ["workspace", "new", ...ws, "--agent", a.agent],
+      };
+    case "setAgent":
+      return { args: ["workspace", "set-agent", ...ws, "--agent", a.agent] };
+    case "removeWorkspace":
+      return { args: ["workspace", "delete", ...ws, "--force"] };
+    case "push":
+    case "pull":
+      return { args: ["sync", a.kind, ...ws] };
+    case "shell":
+    case "code":
+      return { args: [a.kind, ...ws], terminal: a.kind === "shell" };
+    case "run":
+      return {
+        args: ["run", ...ws, ...(a.agent ? ["--agent", a.agent] : [])],
+        terminal: true,
+      };
+    case "execute":
+      return { args: ["exec", ...ws, "--", "sh", "-lc", a.command] };
+    case "harness":
+      return { args: ["harness", a.harness, a.id], terminal: true };
+    case "authStatus":
+      return { args: ["auth", "status"] };
+    case "login":
+    case "logout":
+      return {
+        args: ["auth", a.kind, a.provider],
+        terminal: a.kind === "login",
+      };
+    case "bindings":
+      return { args: ["secret", "list", a.scope] };
+    case "addSecret":
+    case "removeSecret":
+      return {
+        args: [
+          "secret",
+          a.kind === "addSecret" ? "add" : "remove",
+          a.scope,
+          a.preset,
+        ],
+        terminal: a.kind === "addSecret",
+      };
+  }
+}
