@@ -455,6 +455,11 @@ func (f *RunFlow) StopAll(ctx context.Context, st *state.State) (bool, error) {
 	if st.VMS == nil {
 		return false, fmt.Errorf("sandbox '%s' has no VM record", st.ID)
 	}
+	releaseMounts, mountErr := detachWorkspaceMounts(ctx, f.Env, st.ID, "")
+	if mountErr != nil {
+		return false, mountErr
+	}
+	defer releaseMounts()
 	sbx, errSbx := f.Hyperv.GetVMState(ctx, st.VMS.Sandbox.Name)
 	gw, errGw := f.Hyperv.GetVMState(ctx, st.VMS.Gateway.Name)
 	if errSbx == nil && errGw == nil && sbx == virt.StateStopped && gw == virt.StateStopped {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"asb/internal/app"
 	"asb/internal/cli"
@@ -227,4 +228,25 @@ func driveTaken(letter string) bool {
 func flagString(cmd *cobra.Command, name string) string {
 	v, _ := cmd.Flags().GetString(name)
 	return v
+}
+
+// renderExecCommand composes the forwarded `asb exec -- <command…>` argv into
+// the single bash -lc command line the shape-2 guest contract requires. Each
+// element is POSIX-single-quoted so the user's argv boundaries survive the
+// join (a bare space-join collapses `sh -c 'a; b'` payloads
+// into bare words - pipes, quoting and `\n` never reached the guest).
+func renderExecCommand(fwd []string) string {
+	// One forwarded element = a whole command LINE (legacy contract: the
+	// guest shell parses it - `asb exec -- sh -c '...'`, pipes, ;, \n all
+	// work). Multiple elements = argv words (F: the bare space-join destroyed
+	// argv boundaries) - POSIX-quote each so the user's shell-provided
+	// boundaries survive the shape-2 join.
+	if len(fwd) == 1 {
+		return fwd[0]
+	}
+	quoted := make([]string, len(fwd))
+	for i, a := range fwd {
+		quoted[i] = guest.POSIXSingleQuote(a)
+	}
+	return strings.Join(quoted, " ")
 }

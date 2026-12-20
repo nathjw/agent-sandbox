@@ -760,21 +760,3 @@ github-token-example-user, claude → anthropic-auth-token).`,
 	c.AddCommand(add, list, rm)
 	return gateFree(c)
 }
-
-func newMountCmd(verb string) *cobra.Command {
-	c := &cobra.Command{
-		Use:   verb + " [<id>]",
-		Short: "SMB-map the sandbox /data share to a host drive letter",
-		Args:  cobra.MaximumNArgs(1),
-	}
-	if verb == "mount" {
-		c.Short = "SMB-map the sandbox /data share to a host drive letter"
-	} else {
-		c.Short = "unmap the sandbox /data share (resolves the mapped letter when omitted)"
-	}
-	c.Flags().String("drive", "", "drive letter (e.g. Z:) — mount: pick the highest free letter when omitted")
-	c.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
-		return verbMount(cmd, verb, args)
-	})
-	return c
-}
