@@ -140,7 +140,8 @@ func TestMountCommandUsesLoopbackAndSynchronousWrites(t *testing.T) {
 		t.Fatal(args)
 	}
 	for flag, value := range map[string]string{
-		"--addr": "127.0.0.1:0", "--sftp-host": "127.0.0.1", "--sftp-user": "agent",
+		"--option": "nonegnamecache,actimeo=1",
+		"--addr":   "127.0.0.1:0", "--sftp-host": "127.0.0.1", "--sftp-user": "agent",
 		"--sftp-port": "23456", "--sftp-key-file": "/key", "--sftp-shell-type": "none",
 		"--vfs-cache-mode": "writes", "--vfs-write-back": "0s", "--config": os.DevNull,
 	} {

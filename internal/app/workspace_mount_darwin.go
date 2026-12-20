@@ -245,6 +245,9 @@ func rcloneArgs(path, remote, key, cache string, port int) []string {
 		"--config", os.DevNull, "--addr", "127.0.0.1:0",
 		"--sftp-host", "127.0.0.1", "--sftp-port", strconv.Itoa(port),
 		"--sftp-user", "agent", "--sftp-key-file", key, "--sftp-shell-type", "none",
+		// A miss in one mount must not hide a file created through the
+		// other mount or by the agent. Match rclone's directory refresh.
+		"--option", "nonegnamecache,actimeo=1",
 		"--dir-cache-time", "1s", "--cache-dir", cache,
 		"--vfs-cache-mode", "writes", "--vfs-write-back", "0s"}
 }
