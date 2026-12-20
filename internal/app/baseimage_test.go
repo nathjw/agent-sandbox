@@ -110,7 +110,11 @@ func TestCheckBaseImageUpdate(t *testing.T) {
 	}
 
 	// a different distro is still due
-	CheckBaseImageUpdate(context.Background(), env, "kali")
+	checkBaseImageUpdate(context.Background(), env, "kali", "arm64")
+	if called {
+		t.Error("unsupported architecture probed the x86 image")
+	}
+	checkBaseImageUpdate(context.Background(), env, "kali", "amd64")
 	if !called {
 		t.Error("an unchecked distro must be probed")
 	}

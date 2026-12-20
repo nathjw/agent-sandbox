@@ -27,12 +27,15 @@ const (
 // logged and leaves CheckedAt untouched, so the next run retries; it never
 // fails the run and never blocks longer than baseImageCheckTimeout.
 func CheckBaseImageUpdate(ctx context.Context, env *Env, distroID string) {
+	checkBaseImageUpdate(ctx, env, distroID, GuestArch())
+}
+func checkBaseImageUpdate(ctx context.Context, env *Env, distroID, arch string) {
 	d, err := distro.Get(distroID)
 	if err != nil {
 		Logf("base image check: %v", err)
 		return
 	}
-	d, err = distro.ImageForArch(d, GuestArch())
+	d, err = distro.ImageForArch(d, arch)
 	if err != nil {
 		return
 	}

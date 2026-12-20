@@ -106,7 +106,7 @@ func TestHarnessBundleCacheAndGuestStaging(t *testing.T) {
 	if digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
 		t.Fatal("cached checksum mismatch")
 	}
-	root := t.TempDir()
+	root := guestTempDir(t)
 	command := exec.Command(python, "-c", stageHarnessBundlePython, cached, root, digest, "resources/daemon/ao")
 	result, err := command.CombinedOutput()
 	if err != nil {
@@ -146,7 +146,7 @@ func TestHarnessBundleActivationAndFailedStagePreserveCurrent(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 unavailable")
 	}
-	root := t.TempDir()
+	root := guestTempDir(t)
 	old := filepath.Join(root, "releases", "old")
 	next := filepath.Join(root, "releases", "next")
 	for _, dir := range []string{old, next} {
