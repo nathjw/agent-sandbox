@@ -15,9 +15,9 @@ import (
 
 func newAuthCmd() *cobra.Command {
 	c := gateFree(&cobra.Command{Use: "auth", Short: "host OAuth login and gateway renewal", RunE: parentRun})
-	login := &cobra.Command{Use: "login claude", Short: "authorize Claude locally for gateway-managed authentication", Args: cobra.ExactArgs(1)}
+	login := &cobra.Command{Use: "login <claude|codex>", Short: "authorize the host CLI locally for gateway-managed authentication", Args: cobra.ExactArgs(1)}
 	login.Flags().Bool("force", false, "open a fresh browser login even when the saved session works")
-	login.Flags().Bool("import-local", false, "share the host Claude Code login; Claude Code owns its refresh")
+	login.Flags().Bool("import-local", false, "share the host CLI login and let the CLI refresh it")
 	login.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
 		p, err := oauth.Lookup(args[0])
 		if err != nil {
@@ -27,16 +27,24 @@ func newAuthCmd() *cobra.Command {
 		m := oauth.Manager{Root: env.StateRoot, Provider: p}
 		importLocal, _ := cmd.Flags().GetBool("import-local")
 		if importLocal {
-			dir := os.Getenv("CLAUDE_CONFIG_DIR")
+			key := "CLAUDE_CONFIG_DIR"
+			if p.Name == "codex" {
+				key = "CODEX_HOME"
+			}
+			dir := os.Getenv(key)
 			if dir == "" {
 				home, err := os.UserHomeDir()
 				if err != nil {
 					env.Console.WriteError("%v", err)
 					return cli.ExitFailure
 				}
-				dir = filepath.Join(home, ".claude")
+				dir = filepath.Join(home, "."+p.Name)
 			}
-			if err := m.LinkClaude(dir); err != nil {
+			if err := m.LinkNative(dir); err != nil {
+				if p.Name == "codex" && errors.Is(err, oauth.ErrReauthRequired) {
+					env.Console.WriteError("Codex requires a file-backed ChatGPT login. Run codex login or asb auth login codex.")
+					return cli.ExitFailure
+				}
 				env.Console.WriteError("%v", err)
 				return cli.ExitFailure
 			}
@@ -45,7 +53,7 @@ func newAuthCmd() *cobra.Command {
 		if !force {
 			_, err = m.Check(ctxOf())
 			if err == nil {
-				env.Console.WriteLine("Claude OAuth login is ready. Gateways receive it on the next asb start or run.")
+				env.Console.WriteLine("%s OAuth login is ready. Gateways receive it on the next asb start or run.", p.DisplayName)
 				return cli.ExitOK
 			}
 			if !errors.Is(err, oauth.ErrReauthRequired) {
@@ -53,37 +61,46 @@ func newAuthCmd() *cobra.Command {
 				return cli.ExitFailure
 			}
 		}
-		err = m.Login(ctxOf(), func(u string) { env.Console.WriteLine("Authorize Claude for asb: %s", u) }, nil)
+		err = m.Login(ctxOf(), func(u string) { env.Console.WriteLine("Authorize %s for asb: %s", p.DisplayName, u) }, nil)
 		if err != nil {
 			env.Console.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		env.Console.WriteLine("Claude OAuth login saved in the encrypted host store. Gateways receive it on the next asb start or run.")
+		env.Console.WriteLine("%s OAuth login saved. Gateways receive it on the next asb start or run.", p.DisplayName)
 		return cli.ExitOK
 	})
-	status := &cobra.Command{Use: "status [claude]", Short: "show OAuth session and renewal status without credentials", Args: cobra.MaximumNArgs(1)}
+	status := &cobra.Command{Use: "status [claude|codex]", Short: "show OAuth session and renewal status without credentials", Args: cobra.MaximumNArgs(1)}
 	status.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
-		name := "claude"
+		providers := oauth.Providers()
 		if len(args) > 0 {
-			name = args[0]
+			p, err := oauth.Lookup(args[0])
+			if err != nil {
+				env.Console.WriteError("%v", err)
+				return cli.ExitUsage
+			}
+			providers = []oauth.Provider{p}
 		}
-		p, err := oauth.Lookup(name)
-		if err != nil {
-			env.Console.WriteError("%v", err)
-			return cli.ExitUsage
+		configured := false
+		exit := cli.ExitOK
+		for _, p := range providers {
+			t, err := (oauth.Manager{Root: env.StateRoot, Provider: p}).Load()
+			if err != nil {
+				env.Console.WriteError("%s OAuth: %v", p.DisplayName, err)
+				exit = cli.ExitFailure
+				continue
+			}
+			if t == nil {
+				env.Console.WriteLine("%s OAuth: not configured (asb auth login %s)", p.DisplayName, p.Name)
+				continue
+			}
+			configured = true
+			env.Console.WriteLine("%s OAuth: configured\nAccess expires: %s", p.DisplayName, time.UnixMilli(t.ExpiresAt).UTC().Format(time.RFC3339))
+			if t.RefreshTokenExpiresAt > 0 {
+				env.Console.WriteLine("Login ends: %s", time.UnixMilli(t.RefreshTokenExpiresAt).UTC().Format(time.RFC3339))
+			}
 		}
-		t, err := (oauth.Manager{Root: env.StateRoot, Provider: p}).Load()
-		if err != nil {
-			env.Console.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		if t == nil {
-			env.Console.WriteLine("Claude OAuth: not configured (asb auth login claude)")
-			return cli.ExitOK
-		}
-		env.Console.WriteLine("Claude OAuth: configured\nAccess expires: %s", time.UnixMilli(t.ExpiresAt).UTC().Format(time.RFC3339))
-		if t.RefreshTokenExpiresAt > 0 {
-			env.Console.WriteLine("Login ends: %s", time.UnixMilli(t.RefreshTokenExpiresAt).UTC().Format(time.RFC3339))
+		if !configured {
+			return exit
 		}
 		s := app.ReadOAuthWorkerStatus(env.StateRoot)
 		if s.PID > 0 && time.Since(s.Heartbeat) < 20*time.Second {
@@ -101,9 +118,9 @@ func newAuthCmd() *cobra.Command {
 		if s.LastError != "" {
 			env.Console.WriteLine("Renewal: %s", s.LastError)
 		}
-		return cli.ExitOK
+		return exit
 	})
-	logout := &cobra.Command{Use: "logout claude", Short: "remove the host OAuth login and gateway access tokens", Args: cobra.ExactArgs(1)}
+	logout := &cobra.Command{Use: "logout <claude|codex>", Short: "remove the host OAuth login and gateway access tokens", Args: cobra.ExactArgs(1)}
 	logout.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
 		p, err := oauth.Lookup(args[0])
 		if err != nil {
@@ -118,7 +135,7 @@ func newAuthCmd() *cobra.Command {
 			env.Console.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		env.Console.WriteLine("Claude OAuth login removed. Stopped gateways converge on their next start.")
+		env.Console.WriteLine("%s OAuth login removed. Stopped gateways converge on their next start.", p.DisplayName)
 		return cli.ExitOK
 	})
 	c.AddCommand(login, status, logout)

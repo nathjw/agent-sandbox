@@ -58,17 +58,24 @@ func ReadClaudeCredentials(dir string) (*Token, error) {
 	return data.Token, nil
 }
 
-// LinkClaude shares the native credential source. Claude Code remains the
-// refresh owner and uses its own cross-process locks for rotation.
-func (m Manager) LinkClaude(dir string) error {
-	if m.Provider.Name != "claude" {
-		return fmt.Errorf("local login import is available for Claude Code")
+func (m Manager) readNative(dir string) (*Token, error) {
+	switch m.Provider.Name {
+	case "codex":
+		return ReadCodexCredentials(dir)
+	case "claude":
+		return ReadClaudeCredentials(dir)
+	default:
+		return nil, fmt.Errorf("local login import unavailable for %q", m.Provider.Name)
 	}
+}
+
+// LinkNative leaves rotation to the host CLI, using the latest login on disk.
+func (m Manager) LinkNative(dir string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	t, err := ReadClaudeCredentials(dir)
+	t, err := m.readNative(dir)
 	if err != nil {
 		return err
 	}
@@ -83,6 +90,9 @@ func (m Manager) LinkClaude(dir string) error {
 	}
 	if err := os.Rename(m.sourcePath()+".tmp", m.sourcePath()); err != nil {
 		return err
+	}
+	if m.Provider.Name == "codex" {
+		return nil
 	}
 	return m.save(*t)
 }

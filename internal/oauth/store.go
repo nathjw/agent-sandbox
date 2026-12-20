@@ -26,7 +26,7 @@ func (m Manager) Load() (*Token, error) {
 	if dir, err := m.nativeDirectory(); err != nil {
 		return nil, err
 	} else if dir != "" {
-		return ReadClaudeCredentials(dir)
+		return m.readNative(dir)
 	}
 	v, err := secrets.NewStore(m.Root).Get(secrets.GlobalScope, "oauth-"+m.Provider.Name)
 	if err != nil || v == nil {
@@ -110,6 +110,8 @@ func (m Manager) access(ctx context.Context, rejected string) (*Token, error) {
 	}
 	if dir, err := m.nativeDirectory(); err != nil {
 		return nil, err
+	} else if m.Provider.Name == "codex" {
+		return m.runCodex(ctx, dir, t)
 	} else if dir != "" {
 		if err := runNativeClaude(ctx, dir, false); err != nil {
 			return nil, err
@@ -152,7 +154,11 @@ func (m Manager) Check(ctx context.Context) (*Token, error) {
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+t.AccessToken)
-		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+		if m.Provider.Name == "codex" {
+			req.Header.Set("ChatGPT-Account-Id", t.AccountUUID)
+		} else {
+			req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+		}
 		res, err := httpClient().Do(req)
 		if err != nil {
 			return fmt.Errorf("%s OAuth login verification is unavailable", m.Provider.Name)
@@ -184,6 +190,7 @@ func (m Manager) Check(ctx context.Context) (*Token, error) {
 // SandboxCredentials describes a full login using public placeholders. Its
 // expiry keeps the client from attempting refresh; the host owns renewal.
 func SandboxCredentials(t Token) ([]byte, error) {
+	t.CodexAuth = nil
 	t.AccessToken = "asb-claude-oauth-access-placeholder"
 	t.RefreshToken = "asb-claude-oauth-refresh-placeholder"
 	t.ExpiresAt = 4102444800000

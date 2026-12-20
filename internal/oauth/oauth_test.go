@@ -230,7 +230,7 @@ func TestNativeSourceUsesLatestCredential(t *testing.T) {
 		}
 	}
 	write()
-	if err := m.LinkClaude(dir); err != nil {
+	if err := m.LinkNative(dir); err != nil {
 		t.Fatal(err)
 	}
 	tok.AccessToken = "native-rotated-access"
@@ -309,7 +309,7 @@ cp "$CLAUDE_CONFIG_DIR/refreshed.json" "$CLAUDE_CONFIG_DIR/.credentials.json"
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "unrelated-session-token")
-	if err := m.LinkClaude(dir); err != nil {
+	if err := m.LinkNative(dir); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := m.Access(context.Background())
@@ -342,7 +342,7 @@ func TestNativeRenewalClassifiesRevocationWithoutLeakingDiagnostics(t *testing.T
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			if err := m.LinkClaude(dir); err != nil {
+			if err := m.LinkNative(dir); err != nil {
 				t.Fatal(err)
 			}
 			_, err := m.Access(context.Background())
