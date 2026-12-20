@@ -111,7 +111,7 @@ func isMeta(cmd *cobra.Command) bool {
 		return true
 	}
 	switch cmd.Name() {
-	case "version", "man", "completion", "help":
+	case "version", "upgrade", "man", "completion", "help":
 		return true
 	}
 	return false
@@ -178,8 +178,9 @@ Common flow:
 				env = app.ResolveEnv(debug)
 				return nil
 			}
-			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
 			env = app.ResolveEnv(debug)
+			offerUpgrade(cmd)
+			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
 			c := env.Console
 			// Updates use the existing configuration and SSH key. Never
 			// implicitly pull configuration or seed files during a software plan.
@@ -248,6 +249,7 @@ func wireCommands(root *cobra.Command) {
 		root.AddCommand(c)
 	}
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(newUpgradeCmd())
 	root.AddCommand(newConfigCmd())
 }
 

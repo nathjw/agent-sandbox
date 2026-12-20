@@ -1,19 +1,28 @@
-﻿# install.ps1 — asb installer (local checkout only).
-#
-#   .\install.ps1
-#
-# Builds the CLI when missing or older than the
-# sources, copies it to %LOCALAPPDATA%\asb\bin, adds that dir to the user PATH
-# (registry; no admin needed), and prints `asb version` to verify. There is no
-# download path and no version option.
+﻿# Use -Release for the latest stable Windows x64 binary. Without arguments,
+# install this checkout, rebuilding bin/asb.exe when missing or stale.
+param([switch]$Release)
 $ErrorActionPreference = 'Stop'
+if ($args.Count -gt 0) { throw "usage: install.ps1 [-Release]" }
 
-if (-not $PSScriptRoot) { throw "run install.ps1 from a checkout: .\install.ps1" }
-if ($args.Count -gt 0) { throw "install.ps1 takes no arguments" }
-Set-Location $PSScriptRoot
+function Get-AsbRelease {
+    param([string]$Destination)
+    $base = 'https://github.com/nathjw/agent-sandbox/releases'
+    $asset = 'asb-windows-amd64.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/latest/download/VERSION" -OutFile $Destination
+    $tag = [IO.File]::ReadAllText($Destination).Trim()
+    if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+        throw "Invalid release tag"
+    }
+    Write-Host "Downloading asb $tag"
+    $url = "$base/download/$tag/$asset"
+    Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile $Destination
+    $expected = [IO.File]::ReadAllText($Destination).Trim()
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash
+    if ($expected -ne "$actual  $asset") { throw "SHA-256 mismatch for $asset" }
+}
 
 $binDir = Join-Path (Join-Path $env:LOCALAPPDATA 'asb') 'bin'
-$srcExe = Join-Path (Join-Path $PSScriptRoot 'bin') 'asb.exe'
 $dstExe = Join-Path $binDir 'asb.exe'
 
 function Test-BinStale {
@@ -29,16 +38,29 @@ function Test-BinStale {
     return [bool]$rootGo
 }
 
-if (Test-BinStale) {
-    Write-Host "CLI is missing or older than the sources - building"
-    & (Join-Path $PSScriptRoot 'build.ps1')
+if ($Release) {
+    if (($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') -and ($env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')) {
+        throw "Releases require Windows x64"
+    }
+} else {
+    if (-not $PSScriptRoot) { throw "run install.ps1 from a checkout or specify -Release" }
+    $srcExe = Join-Path (Join-Path $PSScriptRoot 'bin') 'asb.exe'
+    if (Test-BinStale) {
+        Write-Host "CLI is missing or older than the sources - building"
+        & (Join-Path $PSScriptRoot 'build.ps1')
+    }
+    if (-not (Test-Path -LiteralPath $srcExe)) { throw "build.ps1 did not produce $srcExe" }
 }
-if (-not (Test-Path -LiteralPath $srcExe)) { throw "build.ps1 did not produce $srcExe" }
 
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $stage = Join-Path $binDir ([IO.Path]::GetRandomFileName())
 try {
-    Copy-Item -LiteralPath $srcExe -Destination $stage
+    if ($Release) {
+        $ProgressPreference = 'SilentlyContinue'
+        Get-AsbRelease $stage
+    } else {
+        Copy-Item -LiteralPath $srcExe -Destination $stage
+    }
     if ([IO.File]::Exists($dstExe)) {
         [IO.File]::Replace($stage, $dstExe, "$stage.old")
         [IO.File]::Delete("$stage.old")

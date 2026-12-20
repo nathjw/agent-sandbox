@@ -9,9 +9,7 @@
 # windows-only symbols would otherwise slip through. Exits 1 with a
 # per-target summary on any failure.
 #
-# No CI config exists in this repo yet; this script plus the root-package
-# crosscompile_test.go keep the gate enforceable locally (the test runs as
-# part of `go test ./...`).
+# Run the CI build and vet checks locally for both hosts.
 #
 # Usage:  pwsh ./scripts/ci-crosscompile.ps1 [-RepoRoot <path>]
 

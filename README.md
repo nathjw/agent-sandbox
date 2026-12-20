@@ -1,177 +1,86 @@
 # Agent Sandbox
 
-Run coding agents in disposable Linux virtual machines, with a copy of your
-project and controlled network access. `asb` creates a sandbox VM for the agent
-and a gateway VM that permits only the destinations in your network allowlist.
-The host's hypervisor enforces that boundary, including against root in the
-sandbox. Supported hosts are **Linux with KVM/libvirt** and **Windows with Hyper-V**.
+Run coding agents in a disposable Linux VM with a copy of your Git project.
+A gateway VM limits network access and supplies [host-managed credentials](docs/networking.md).
 
-Use it when you want an agent to install tools, edit code and run tests in its
-own machine, then bring the results back to your checkout for review. Claude
-Code, Codex and OpenCode run in the terminal; the optional DSH harness provides
-a browser interface. Agent definitions and network policies are configurable.
+## Run Claude Code
 
-```text
-Your checkout  <-- git-bundle sync -->  Sandbox VM: agent + project
-                                             |
-                                      Gateway VM: allowlist
-                                             |
-                                      Permitted services
-```
+**Give your agent this prompt**
 
-Host-managed credentials are injected by the gateway; the agent receives
-placeholders. This applies to credentials configured through `asb`, not secrets
-you put in project files or enter directly into an agent. Allowed services can
-receive project data. See [security boundaries](docs/networking.md).
+> Follow https://github.com/nathjw/agent-sandbox#readme to install the latest
+> stable asb on this host. Check virtualization and Git, load the example config,
+> and pause for me to sign in to Claude Code and enter my GitHub token privately.
+> Create the demo sandbox for this project and show me how to launch Claude.
 
-## 1. Install
+**Or install manually** on an x64 host with virtualization enabled and 6 GiB
+free for the VMs. No Go toolchain required.
 
-You need Git, **[Go 1.27 or newer](https://go.dev/doc/install)**, hardware virtualization enabled, and a usable
-hypervisor. Allow several GB for images/toolchains and enough RAM for both VMs:
-the walkthrough requests 4 GiB for the sandbox plus the gateway's 2 GiB.
-The first run downloads and builds VM templates; expect several minutes or
-longer depending on your machine and connection. Later creations reuse them.
-
-### Linux — Ubuntu 22.04 / 24.04, KVM + libvirt
+**Ubuntu 22.04 / 24.04 with KVM** — run as your regular user. Setup uses
+`sudo` for missing dependencies. Log out and back in if prompted.
 
 ```bash
-git clone https://github.com/nathjw/agent-sandbox.git
-cd agent-sandbox
-./install.sh
+installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) &&
+  bash -c "$installer" -- --release
 ```
 
-The installer uses `sudo` for missing host packages, groups, storage and
-AppArmor configuration. **Log out and back in** if it adds group memberships
-or updates your PATH. Then run `asb version` in a new terminal.
-
-### Windows — Hyper-V
-
-Enable Hyper-V and install Git, Go and the OpenSSH client first. In PowerShell:
+**Windows with Hyper-V** — install Git, the OpenSSH client, PowerShell 7 and
+QEMU. Open PowerShell and check both tools are on PATH before installing.
 
 ```powershell
-git clone https://github.com/nathjw/agent-sandbox.git
-cd agent-sandbox
-.\install.ps1
+Get-Command pwsh, qemu-img -CommandType Application -ErrorAction Stop
+$installer = Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1
+& ([scriptblock]::Create($installer)) -Release
 ```
 
-Open a new PowerShell window and run `asb version`. The first VM/network setup
-needs an elevated PowerShell window; subsequent VM operations also work for
-members of Hyper-V Administrators. Continue as the same Windows user.
+On Windows, open a new elevated PowerShell for initial VM setup.
 
-Both installers build this checkout. There is no binary-download installer.
-See [installation and troubleshooting](docs/installation.md) for host setup,
-PATH, privileges, storage, updates and removal. macOS is not supported.
-
-## 2. Load the example configuration and sign in
-
-The public [example config](https://github.com/nathjw/agent-sandbox-config-example)
-contains a development profile, Claude/Codex/OpenCode definitions, and a clean
-DSH harness. Run these commands on your **host**, not inside a VM:
+**Sign in on the host.** Load the [example config](https://github.com/nathjw/agent-sandbox-config-example)
+and finish Claude Code login in your browser.
 
 ```sh
+asb version
 asb config set nathjw/agent-sandbox-config-example
 asb auth login claude
-asb auth status
 ```
 
-The login command opens a host browser to authorize Claude Code. Complete the
-sign-in, then check the saved login with `asb auth status`. You need a Claude
-account with Claude Code access. If you already use Claude Code on the host,
-you can use `asb auth login claude --import-local` instead of the login command
-above to reuse that session; keep the host Claude CLI installed for renewal.
-
-The gateway supplies this authentication to Claude inside the sandbox. You do
-not need to copy credentials into the VM or sign in again there. This workflow
-uses your local checkout, so it needs no GitHub token. See
-[authentication](docs/authentication.md) for API credentials and
-[agent setup](docs/agents.md) for other agents.
-
-The CLI also seeds a built-in `default` profile on first use. Here we explicitly
-use the example's `development` profile so the configuration is visible and
-easy to copy. Config repos follow their `main` branch. Most commands check for changes.
-Software updates use the configuration already on disk. See [configuration](docs/configuration.md)
-to fork the example and choose your own policy.
-
-## 3. Start Claude in your project
-
-Open a terminal on your host in the **existing Git repository you want Claude
-to work on**. Use your project's checkout, not the `agent-sandbox` installation
-directory. The repo needs at least one commit and a
-[configured Git identity](docs/installation.md#git-identity).
-
-Create the project's sandbox once, check that it is ready, then launch Claude:
+Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
+for just your project. Paste it at the terminal prompt, never into chat.
 
 ```sh
-asb new --profile development --agent claude --cpus 2 --memory 4G
-asb status
-asb run
+asb secret add demo gh
 ```
 
-`asb new` uses your repository directory's name as the sandbox ID, builds the
-required templates, and copies the project into `/data/workspace/default`.
-You do not need a separate build or initial sync. `asb status` shows the two
-VMs and the gateway readiness checks.
-
-`asb run` opens Claude in that sandbox with your project and the host-managed
-login. To check the connection, ask it to summarize the repository and explain
-how to run its tests. A successful response confirms it can reach the model
-provider with your authentication. You can then give it work on your project.
-
-On later visits, **run `asb run` from the same repository directory**. It starts
-the VM pair if needed and reconnects to an existing agent session; you do not
-repeat `asb new` or the login setup. The terminal has agent and shell tabs:
-`Ctrl-b n` switches tabs, and `Ctrl-b d` detaches while leaving the session running.
-
-## 4. Sync your work and review it
-
-When the agent finishes, exit it or detach to return to your host terminal.
-From the same project repository, bring its changes back and inspect them:
+**Start in your project’s Git directory** with at least one commit and a
+[Git identity](docs/installation.md#git-identity). The first build takes several minutes.
 
 ```sh
-asb sync pull
-git status --short
-git diff
+asb new --name demo --profile development --agent claude --cpus 2 --memory 4G
+asb run demo
 ```
 
-Uncommitted agent edits appear in `git diff`. If the agent made commits, use
-`git log` and `git show` to review them. Review the result before publishing it.
-Keep the host checkout unchanged while the agent works: sync refuses a dirty
-or diverged destination. See [workspace sync](docs/workspaces.md) for conflicts
-and how committed and uncommitted changes are transferred.
+Ask Claude to explain how to run the tests. Detach with `Ctrl-b d`, reconnect
+with `asb run demo`, or bring changes home with `asb sync pull demo`.
 
-If you later edit the project on your host, send those changes into the sandbox
-before resuming the agent:
+## Make the config yours
+
+> Clone https://github.com/nathjw/agent-sandbox-config-example outside my project.
+> Point asb at the local clone, review the development allowlist with me,
+> commit my edits on main and verify the config sync.
+
+**Or use Bash or PowerShell** outside your project.
 
 ```sh
-asb sync push
-asb run
+git clone https://github.com/nathjw/agent-sandbox-config-example.git my-asb
+cd my-asb
+asb config set "$(pwd)"
 ```
 
-When you are finished, stop the VM pair:
+Edit `profiles/development/ports.json`, then run `git commit -am "Adjust network access"`
+and `asb config pull`. To share a fork, push to `main` and run
+`asb config set YOUR-ACCOUNT/YOUR-REPO`. [Configuration guide](docs/configuration.md)
 
-```sh
-asb stop
-```
+## Update asb
 
-The next `asb run` starts it again. When you want to remove the VMs, use
-`asb delete`: the workspace disk and configuration remain for reuse. Explicit
-disk deletion is separate; see [lifecycle and storage](docs/workspaces.md).
-
-## Update sandbox tools
-
-Use `asb update dev --check` to inspect selected tools in a running sandbox.
-Apply one change with `asb update dev --agent codex` or review and confirm
-installed tools with `asb update dev --all`. No workspace session is needed.
-See [software updates](docs/agents.md#software-updates) for ownership,
-pins, activity checks and recovery.
-
-## Next steps
-
-- [Customize profiles, agents and your own config repo](docs/configuration.md)
-- [Use Codex, OpenCode, or the DSH browser harness](docs/agents.md)
-- [Understand networking and credential boundaries](docs/networking.md)
-- [Troubleshoot a first run](docs/troubleshooting.md)
-- [All help pages and command reference](docs/README.md)
-- [Build and contribute](docs/development.md)
-
-Licensed under [MIT](LICENSE).
+Release builds offer **Update now**, **Skip for 24h** or **Skip this version**.
+Run `asb upgrade` anytime. [Installation and updates](docs/installation.md) ·
+[All guides](docs/README.md) · [MIT](LICENSE)

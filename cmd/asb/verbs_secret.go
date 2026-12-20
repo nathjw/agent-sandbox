@@ -15,7 +15,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +27,7 @@ import (
 	"asb/internal/secrets"
 	"asb/internal/state"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 )
 
@@ -441,16 +441,11 @@ func readSecretValue() (string, error) {
 }
 
 func readSecretValueRaw() (string, error) {
-	fi, err := os.Stdin.Stat()
-	if err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
-		// hidden prompt fallback via stdlib (term.ReadPassword without x/term)
+	if term.IsTerminal(os.Stdin.Fd()) {
 		fmt.Fprint(os.Stderr, "secret value: ")
-		reader := bufio.NewReader(os.Stdin)
-		line, err := reader.ReadString('\n')
-		if err != nil && line == "" {
-			return "", err
-		}
-		return strings.TrimRight(line, "\r\n"), nil
+		value, err := term.ReadPassword(os.Stdin.Fd())
+		fmt.Fprintln(os.Stderr)
+		return string(value), err
 	}
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {

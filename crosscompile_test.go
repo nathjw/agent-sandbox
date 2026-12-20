@@ -3,10 +3,7 @@
 // `GOOS=linux go build ./...` must stay green: the host-OS axis (DPAPI
 // secrets, SMB/MPR mount, elevation token, file lock, git plumbing, ssh
 // discovery) is build-tagged, so every Windows-only service must carry a
-// complete and honest non-windows counterpart. There is no CI config in
-// this repo yet, so the gate lives where every dev machine already runs
-// it: `go test ./...` (scripts/ci-crosscompile.ps1 is the standalone/CI
-// entry point).
+// complete and honest non-windows counterpart. This test also runs locally.
 package asb
 
 import (

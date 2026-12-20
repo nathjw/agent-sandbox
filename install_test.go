@@ -1,6 +1,8 @@
 package asb
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,4 +149,74 @@ func installerFunction(t *testing.T, file, declaration string) string {
 		t.Fatalf("unterminated function in %s", file)
 	}
 	return declaration + "\n" + body + "\n}\n"
+}
+
+// Exercise the actual download functions with fixture responses. The host
+// package manager, registry and installation directories stay untouched.
+func TestReleaseDownload(t *testing.T) {
+	for _, shell := range []string{"bash", "pwsh"} {
+		t.Run(shell, func(t *testing.T) {
+			if shell == "bash" && runtime.GOOS == "windows" {
+				t.Skip("Linux installer")
+			}
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skip(err)
+			}
+			script := ""
+			args := []string{}
+			if shell == "bash" {
+				script = installerFunction(t, "install.sh", "download_release() {") + `
+set -euo pipefail
+die() { echo "$*" >&2; exit 1; }
+step() { :; }
+BIN_SRC="$PWD/download"
+curl() {
+    case "$*" in
+        *"/latest/download/VERSION") echo "$TAG";;
+        *"/download/v1.2.3/asb-linux-amd64.sha256") echo "$HASH  asb-linux-amd64";;
+        *"/download/v1.2.3/asb-linux-amd64 -o $BIN_SRC") printf binary > "$BIN_SRC";;
+        *) return 1;;
+    esac
+}
+download_release
+`
+				args = []string{"-c", script}
+			} else {
+				script = installerFunction(t, "install.ps1", "function Get-AsbRelease {") + `
+$ErrorActionPreference = 'Stop'
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, $Uri, $OutFile)
+    $data = switch -Wildcard ($Uri) {
+        '*/latest/download/VERSION' { $env:TAG }
+        '*/download/v1.2.3/asb-windows-amd64.exe.sha256' { "$env:HASH  asb-windows-amd64.exe" }
+        '*/download/v1.2.3/asb-windows-amd64.exe' { 'binary' }
+        default { throw "Unexpected URL $Uri" }
+    }
+    [IO.File]::WriteAllText($OutFile, $data)
+}
+Get-AsbRelease (Join-Path $PWD 'download')
+`
+				args = []string{"-NoProfile", "-NonInteractive", "-Command", script}
+			}
+			hash := fmt.Sprintf("%x", sha256.Sum256([]byte("binary")))
+			for _, tc := range []struct{ tag, hash, want string }{
+				{"v1.2.3", hash, ""},
+				{"v1.2.3", "invalid", "SHA-256 mismatch"},
+				{"v1.2.3-rc.1", hash, "invalid release tag"},
+			} {
+				cmd := exec.Command(shell, args...)
+				cmd.Dir = t.TempDir()
+				cmd.Env = append(os.Environ(), "TAG="+tc.tag, "HASH="+tc.hash)
+				out, err := cmd.CombinedOutput()
+				if (err == nil) != (tc.want == "") || !strings.Contains(strings.ToLower(string(out)), strings.ToLower(tc.want)) {
+					t.Fatalf("%s: %v %s", tc.tag, err, out)
+				}
+				if err == nil {
+					if b, err := os.ReadFile(filepath.Join(cmd.Dir, "download")); err != nil || string(b) != "binary" {
+						t.Fatal("missing release binary")
+					}
+				}
+			}
+		})
+	}
 }

@@ -26,6 +26,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated. `diag` also dumps the guest mgmt plane (Default Switch, per-VM IPs as reported via KVP, Key-Value Pair Exchange status) |
 | `asb host netreset [--heavy]` | Restart the Default Switch vNIC (guests re-lease DHCP); `--heavy` restarts the hns service (re-creates ALL HNS networks). Elevated. Host-side recovery for the "VMs report no IP after a host reboot" failure mode |
 | `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (auto-pulled on every command) |
+| `asb upgrade [--check]` | Install a newer stable host CLI or check availability without installing |
 | `asb version` | Print the version |
 
 A workspace's agent is a **default**, not a cage: `asb run --agent codex`
