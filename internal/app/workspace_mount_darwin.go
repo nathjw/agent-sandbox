@@ -66,6 +66,13 @@ func mountDir(env *Env, id string) string {
 	return filepath.Join(env.StateRoot, "mounts", id)
 }
 
+func lockMounts(ctx context.Context, dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	return state.AcquireFileLockContext(ctx, filepath.Join(dir, "lock"))
+}
+
 func mountRecord(dir, workspace string) string {
 	return filepath.Join(dir, workspace+".json")
 }
@@ -85,7 +92,24 @@ func readMount(path string) (workspaceMount, error) {
 	return m, nil
 }
 
-func emptyMountPoint(path string) (string, error) {
+// Resolve the parent before comparing receipts (e.g. /var and /private/var).
+// Never follow a final symlink over a user's existing directory.
+func mountPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if os.IsNotExist(err) {
+		return path, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
+}
+
+func emptyMountPoint(path string, roots ...string) (string, error) {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return "", err
 	}
@@ -99,6 +123,20 @@ func emptyMountPoint(path string) (string, error) {
 	path, err = filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
+	}
+	// A future state or disk cleanup must never traverse a mounted guest.
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(path))
+		if err != nil || filepath.IsLocal(rel) {
+			return "", fmt.Errorf("choose a mount point outside %s", root)
+		}
 	}
 	if fs, err := mountAt(path); err != nil {
 		return "", err
@@ -123,7 +161,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 		return "", err
 	}
 	dir := mountDir(env, id)
-	unlock, err := state.AcquireFileLockContext(ctx, filepath.Join(dir, "lock"))
+	unlock, err := lockMounts(ctx, dir)
 	if err != nil {
 		return "", err
 	}
@@ -154,7 +192,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 		}
 		path = filepath.Join(home, "asb-mounts", id, name)
 	}
-	path, err = filepath.Abs(path)
+	path, err = mountPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +215,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 	if err != nil {
 		return "", errors.New("mount requires rclone with nfsmount support (brew install rclone)")
 	}
-	path, err = emptyMountPoint(path)
+	path, err = emptyMountPoint(path, env.StateRoot, env.DiskRoot)
 	if err != nil {
 		return "", err
 	}
@@ -262,9 +300,16 @@ func unmountRecord(ctx context.Context, record string) error {
 	if m.matches(fs) {
 		// Normal umount flushes writes and causes rclone nfsmount to exit.
 		// Do not force a busy editor off its files, even on delete --force.
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
 		out, err := exec.CommandContext(ctx, "/sbin/umount", m.Path).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("unmount %s: %w: %s", m.Path, err, strings.TrimSpace(string(out)))
+		}
+		// Only discard the private cache after a clean eject. A missing
+		// volume might have unsent edits after a crash.
+		if err := os.RemoveAll(record + ".cache"); err != nil {
+			return err
 		}
 	}
 	return os.Remove(record)
@@ -276,7 +321,7 @@ func detachWorkspaceMounts(ctx context.Context, env *Env, id, workspace string) 
 		return func() {}, nil
 	}
 	dir := mountDir(env, id)
-	unlock, err := state.AcquireFileLockContext(ctx, filepath.Join(dir, "lock"))
+	unlock, err := lockMounts(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +345,11 @@ func detachWorkspaceMounts(ctx context.Context, env *Env, id, workspace string) 
 }
 
 func UnmountWorkspace(ctx context.Context, env *Env, id, workspace string) error {
+	if workspace != "" {
+		if err := cli.ValidateWorkspaceName(workspace); err != nil {
+			return err
+		}
+	}
 	unlock, err := detachWorkspaceMounts(ctx, env, id, workspace)
 	if err == nil {
 		unlock()
