@@ -1,4 +1,4 @@
-//go:build windows || linux
+//go:build windows || linux || darwin
 
 package app
 
@@ -23,7 +23,7 @@ import (
 // create-path twin shares the same order via the same fix.
 func TestMergedSecretsSandboxValueOverridesGlobal(t *testing.T) {
 	root := t.TempDir()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		// firstrun does this in production; the age store fails loudly
 		// without the keyfile.
 		if _, err := secrets.EnsureAgeKey(root); err != nil {
@@ -84,7 +84,7 @@ func TestMergedSecretsSandboxValueOverridesGlobal(t *testing.T) {
 // the LOCAL value for that sandbox and the GLOBAL value for another.
 func TestMergedSecretsOrgGlobalPersonalLocal(t *testing.T) {
 	root := t.TempDir()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := secrets.EnsureAgeKey(root); err != nil {
 			t.Fatalf("EnsureAgeKey: %v", err)
 		}
@@ -165,7 +165,7 @@ func TestGitHubInheritedUploads(t *testing.T) {
 	for _, preset := range []string{"gh", "gh:acme"} {
 		t.Run(preset, func(t *testing.T) {
 			root := t.TempDir()
-			if runtime.GOOS == "linux" {
+			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 				if _, err := secrets.EnsureAgeKey(root); err != nil {
 					t.Fatal(err)
 				}

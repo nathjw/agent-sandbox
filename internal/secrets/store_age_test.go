@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 // Age wiring: on Linux the store's .bin is an AGE file sealed to the firstrun
 // keyfile, errors name the mechanism, and a missing keyfile fails LOUDLY

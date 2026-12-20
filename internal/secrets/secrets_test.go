@@ -135,7 +135,7 @@ func TestMergeAndFilter(t *testing.T) {
 func TestStoreRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	s := NewStore(root)
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		// firstrun does this in production; the store itself fails
 		// loudly without the keyfile.
 		if _, err := EnsureAgeKey(root); err != nil {
@@ -205,7 +205,7 @@ func TestStoreMissingIsNil(t *testing.T) {
 func TestStoreEmptyValue(t *testing.T) {
 	root := t.TempDir()
 	s := NewStore(root)
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := EnsureAgeKey(root); err != nil {
 			t.Fatal(err)
 		}

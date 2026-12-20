@@ -161,7 +161,7 @@ func Ensure(stateRoot string, embedded fs.FS) error {
 	// (the store fails loudly on a missing key — fail-closed, no plaintext
 	// fallback). Linux only: the Windows DPAPI path needs no keyfile and the
 	// Windows behavior stays byte-identical (no key, no keys/ dir).
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := secrets.EnsureAgeKey(stateRoot); err != nil {
 			return err
 		}

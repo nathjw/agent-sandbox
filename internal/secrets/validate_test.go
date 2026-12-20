@@ -50,7 +50,7 @@ func TestValidateLogicalName(t *testing.T) {
 // (Set/Get/List/Remove) BEFORE any filesystem effect.
 func TestStoreRejectsHostileScopeAndName(t *testing.T) {
 	root := t.TempDir()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		// firstrun does this in production; the store itself fails
 		// loudly without the keyfile.
 		if _, err := EnsureAgeKey(root); err != nil {

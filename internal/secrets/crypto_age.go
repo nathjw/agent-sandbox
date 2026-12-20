@@ -1,8 +1,8 @@
-//go:build linux
+//go:build linux || darwin
 
 package secrets
 
-// protect/unprotect (Linux): age file encryption against the host
+// protect/unprotect (Linux and macOS): age file encryption against the host
 // identity keyfile (<stateRoot>/keys/age.key, 0600, generated at firstrun).
 //
 // Trust model: DPAPI binds ciphertext to the WINDOWS USER; the age

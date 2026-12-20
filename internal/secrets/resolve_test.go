@@ -16,7 +16,7 @@ import (
 func testStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	root := t.TempDir()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := EnsureAgeKey(root); err != nil {
 			t.Fatalf("EnsureAgeKey: %v", err)
 		}
