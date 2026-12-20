@@ -32,7 +32,7 @@ func TestDaemonSource(t *testing.T) {
 }
 
 func TestDaemonFeedAndAssets(t *testing.T) {
-	for _, tc := range []string{"stable", "exact", "publisher", "component", "version", "tag", "api", "channel", "target", "size", "sha256", "missing", "manifest", "checksum", "truncated", "oversized"} {
+	for _, tc := range []string{"stable", "exact", "arm64", "wrong-arch", "publisher", "component", "version", "tag", "api", "channel", "target", "size", "sha256", "missing", "manifest", "checksum", "truncated", "oversized"} {
 		t.Run(tc, func(t *testing.T) {
 			source := ReleaseSource{Repository: "org/repo", Access: "public", Policy: "stable", Target: DaemonTarget}
 			tag := "v2.12.0"
@@ -45,13 +45,18 @@ func TestDaemonFeedAndAssets(t *testing.T) {
 				id = 3
 				channel = "prerelease"
 			}
-			stem := "ao-daemon-" + tag + "-linux-x64"
+			component, feedName, arch := "daemon", "ao-daemon.json", "x64"
+			if tc == "arm64" || tc == "wrong-arch" {
+				source.Target = DaemonARM64Target
+				component, feedName, arch = "daemon-linux-arm64", "ao-daemon-linux-arm64.json", "arm64"
+			}
+			stem := "ao-daemon-" + tag + "-linux-" + arch
 			name := stem + ".tar.gz"
 			commit := strings.Repeat("a", 40)
 			schema := "ao-sqlite-" + strings.Repeat("b", 40)
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte("abc")))
-			target := map[string]any{"target": DaemonTarget, "archive": name, "size": 3, "sha256": digest}
-			feed := map[string]any{"formatVersion": 1, "component": "daemon", "publisher": source.Repository, "tag": tag, "version": tag[1:], "channel": channel,
+			target := map[string]any{"target": source.Target, "archive": name, "size": 3, "sha256": digest}
+			feed := map[string]any{"formatVersion": 1, "component": component, "publisher": source.Repository, "tag": tag, "version": tag[1:], "channel": channel,
 				"sourceCommit": commit, "schemaCompatibility": schema, "apiCompatibility": map[string]int{"min": 1, "max": 1}, "releaseNotes": "ok", "targets": []any{target}}
 			manifest := map[string]any{"formatVersion": 1, "sourceCommit": commit, "schemaCompatibility": schema, "sourceDate": "today", "version": tag[1:], "tag": tag}
 			for k, v := range target {
@@ -63,6 +68,8 @@ func TestDaemonFeedAndAssets(t *testing.T) {
 				feed[tc] = "wrong"
 			case "api":
 				feed["apiCompatibility"] = map[string]int{"min": 2, "max": 2}
+			case "wrong-arch":
+				target["target"] = DaemonTarget
 			case "target", "sha256":
 				target[tc] = "wrong"
 			case "size":
@@ -119,11 +126,11 @@ func TestDaemonFeedAndAssets(t *testing.T) {
 				t.Fatal("check downloaded an archive")
 			}
 			switch tc {
-			case "stable", "exact", "truncated", "oversized":
+			case "stable", "exact", "arm64", "truncated", "oversized":
 				if err != nil {
 					t.Fatal(err)
 				}
-				if offer.Release.Tag != tag || offer.Release.Target != DaemonTarget || offer.Release.SourceCommit != commit {
+				if offer.Release.Tag != tag || offer.Release.Target != source.Target || offer.Release.SourceCommit != commit {
 					t.Fatal(offer.Release)
 				}
 				var out bytes.Buffer

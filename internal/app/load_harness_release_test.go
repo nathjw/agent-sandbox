@@ -51,9 +51,19 @@ func daemonFixture(t *testing.T, broken string) (string, state.HarnessRelease) {
 	commit := strings.Repeat("f", 40)
 	schema := "ao-sqlite-" + strings.Repeat("a", 40)
 	sig := strings.Repeat("c", 64)
-	tmux := map[string]string{"platform": "linux", "arch": "x64"}
-	add("BUILD_INFO.json", harnesses.BuildInfo{FormatVersion: 1, Target: harnesses.DaemonTarget, Tag: "v1.2.3", Version: "1.2.3", SourceDate: "today", SourceCommit: commit, SchemaCompatibility: schema})
-	add("asb-bundle.json", map[string]any{"formatVersion": 1, "sourceCommit": commit, "runtimeSourceCommit": commit, "compatibility": schema, "acpSignature": sig, "tmux": tmux, "target": "linux/amd64", "profile": "ao_local"})
+	target, platform, arch := harnesses.DaemonTarget, "linux/amd64", "x64"
+	if strings.HasPrefix(broken, "arm64") {
+		target, platform, arch = harnesses.DaemonARM64Target, "linux/arm64", "arm64"
+		if broken == "arm64-platform" {
+			platform = "linux/amd64"
+		}
+		if broken == "arm64-tmux" {
+			arch = "x64"
+		}
+	}
+	tmux := map[string]string{"platform": "linux", "arch": arch}
+	add("BUILD_INFO.json", harnesses.BuildInfo{FormatVersion: 1, Target: target, Tag: "v1.2.3", Version: "1.2.3", SourceDate: "today", SourceCommit: commit, SchemaCompatibility: schema})
+	add("asb-bundle.json", map[string]any{"formatVersion": 1, "sourceCommit": commit, "runtimeSourceCommit": commit, "compatibility": schema, "acpSignature": sig, "tmux": tmux, "target": platform, "profile": "ao_local"})
 	add("tmux/VERSIONS.json", tmux)
 	add("acp-runtime/.ao-acp-runtime.json", map[string]string{"signature": sig})
 	for _, name := range []string{"daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux", "install/install-daemon.py", "install/local-daemon.py", "install/update-daemon.py", "install/release_feed.py",
@@ -69,7 +79,17 @@ func daemonFixture(t *testing.T, broken string) (string, state.HarnessRelease) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filename, state.HarnessRelease{Repository: "org/repo", Target: harnesses.DaemonTarget, Tag: "v1.2.3", SourceCommit: commit, SourceDate: "today", Schema: schema, SHA256: fmt.Sprintf("%x", sha256.Sum256(content)), Size: int64(len(content))}
+	return filename, state.HarnessRelease{Repository: "org/repo", Target: target, Tag: "v1.2.3", SourceCommit: commit, SourceDate: "today", Schema: schema, SHA256: fmt.Sprintf("%x", sha256.Sum256(content)), Size: int64(len(content))}
+}
+
+func TestHarnessARM64Identity(t *testing.T) {
+	for _, name := range []string{"arm64", "arm64-platform", "arm64-tmux"} {
+		file, release := daemonFixture(t, name)
+		_, err := inspectHarnessArchive(file, &release)
+		if (name == "arm64") != (err == nil) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
 }
 
 func TestHarnessEmbeddedIdentity(t *testing.T) {

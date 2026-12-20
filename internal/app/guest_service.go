@@ -80,6 +80,13 @@ else
 fi`
 }
 
+func guestServiceError(step string, code int, stderr string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s (exit %d): %w %s", step, code, err, strings.TrimSpace(stderr))
+	}
+	return fmt.Errorf("%s (exit %d): %s", step, code, strings.TrimSpace(stderr))
+}
+
 func (r *RunFlow) openGuestService(ctx context.Context, sb *GuestAdapter, st *state.State, m *harnesses.Manifest, urlRe, credRe *regexp.Regexp) (LoadResult, error) {
 	r.stepTimed("harness", "opening guest-managed Orchestrator")
 	setup := `set -e
@@ -91,10 +98,10 @@ if [ -f /etc/systemd/system/asb-harness-orchestrator.service ]; then
 fi`
 	code, previous, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("guest-service", setup), time.Minute)
 	if err != nil || code != 0 {
-		return LoadResult{}, fmt.Errorf("prepare guest user service (exit %d): %v %s", code, err, stderr)
+		return LoadResult{}, guestServiceError("prepare guest user service", code, stderr, err)
 	}
 	if code, _, stderr, err := execQuiet(ctx, sb, guest.DirectAgentArgs(guestServiceStart(m)), 15*time.Minute); err != nil || code != 0 {
-		failure := fmt.Errorf("open ao-host.service (exit %d): %v %s", code, err, stderr)
+		failure := guestServiceError("open ao-host.service", code, stderr, err)
 		// If the bootstrap failed before publishing anything (e.g. no
 		// GitHub access), leave a previously running service available.
 		// A lost SSH response does not establish that the bootstrap exited.
