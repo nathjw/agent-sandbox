@@ -12,8 +12,20 @@ A gateway VM limits network access and supplies [host-managed credentials](docs/
 > and pause for me to sign in to Claude Code and enter my GitHub token privately.
 > Create the demo sandbox for this project and show me how to launch Claude.
 
-**Or install manually** on an x64 host with virtualization enabled and 6 GiB
-free for the VMs. No Go toolchain required.
+**Or install manually** with hardware virtualization enabled and at least
+6 GiB free for the pair shown below. Windows and Ubuntu use x64 hosts.
+
+**macOS on Apple silicon** runs two Ubuntu ARM64 guests using QEMU and
+Apple's Hypervisor framework. Install Git and Go, then run the following
+from this checkout in a native arm64 shell. The installer uses Homebrew
+if QEMU is missing. See [macOS setup](docs/installation.md#macos-on-apple-silicon)
+for release installation and guest limitations.
+
+```bash
+./install.sh
+export PATH="$HOME/.local/bin:$PATH"
+asb version
+```
 
 **Ubuntu 22.04 / 24.04 with KVM** — run as your regular user. Setup uses
 `sudo` for missing dependencies. Log out and back in if prompted.

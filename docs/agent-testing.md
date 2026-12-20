@@ -1,6 +1,9 @@
 # Testing guide for agents working on `asb`
 
-Assumed agent environments (both are proven working setups for this repo):
+Host prerequisites
+
+- **Apple silicon Mac** with native QEMU, Git, Go and Python 3.11 or newer on
+  PATH for guest script tests. Run `./install.sh` as your normal user.
 
 - **Windows host:** the agent runs **unelevated** but is a member of the local
   **Hyper-V Administrators** group. `asb`'s elevation check accepts
@@ -60,6 +63,14 @@ resources use the `asb-ct-` prefix and are swept pre-run + cleaned on all
 paths — verify no `asb-ct-*` leftovers after (hard-killed runs bypass
 `t.Cleanup`; the pre-sweep recovers next run).
 
+**macOS / QEMU** uses an Ubuntu ARM64 qcow2 base acquired by `asb build`.
+Choose one base when multiple revisions exist.
+
+```sh
+ASB_CONTRACT_TEST=1 ASB_CONTRACT_SOURCE_DISK="$(ls -t "$HOME"/.asb/base/noble-server-cloudimg-arm64-*.vhdx | head -1)" \
+  go test ./internal/qemu -run TestProviderContractLive -v -count=1 -timeout 20m
+```
+
 **Windows / Hyper-V** (requires a base image under `~/.asb/base/` — the
 content-addressed `noble-server-cloudimg-amd64-<sha12>.vhdx`, or the legacy
 `noble-server-cloudimg-amd64.vhdx`; `asb build` acquires one):
@@ -93,6 +104,22 @@ fixture + template cache shared across suites. Suite order:
 `core` first (builds the fixture), then `network`, `sync`, `mount`,
 `secrets`, `lifecycle`, `config` **last** (owns teardown). `mount` is a
 Windows-host-only surface (SMB/MPR) and prints **SKIP** elsewhere.
+
+### macOS
+
+Use a separate state root for the harness. It creates and removes real VM
+pairs and exercises Git, secret overrides and network policy. Set a Git
+identity for the test project. The optional cache below comes from an
+existing `asb build` in the default state root.
+
+```sh
+./build.sh
+ASB_STATE_ROOT="$(mktemp -d)" E2E_TEMPLATE_CACHE="$HOME/.asb" \
+  ./bin/asb-e2e -asb="$PWD/bin/asb" -suite=all -vv
+```
+
+The Windows mount suite skips on macOS. The network suite needs internet
+access. The core suite creates a second pair during its disk deletion test.
 
 ### Windows
 

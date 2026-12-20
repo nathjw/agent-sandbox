@@ -3,8 +3,8 @@
 Coding agents want broad network access and hold live credentials. `asb` inverts that:
 
 1. **Deny-by-default egress.** The sandbox's only route out is the gateway;
-   hypervisor-enforced ACLs (Hyper-V extended ACLs on Windows, libvirt nwfilter on
-   Linux) drop everything else. The rules live on the host, outside the guest's
+   host filters (Hyper-V extended ACLs on Windows, libvirt nwfilter on Linux
+   and a per-pair packet filter on macOS) drop everything else. The rules live on the host, outside the guest's
    reach — even root in the VM cannot disable them.
 2. **Allowlist proxy.** The gateway runs Squid (ssl_bump) passing only allowlisted hosts;
    TLS is intercepted with a per-sandbox CA that the sandbox trusts. DNS is gated the same
@@ -12,13 +12,13 @@ Coding agents want broad network access and hold live credentials. `asb` inverts
    upgrades are off by default and opt-in per profile endpoint (wss only); after the
    upgrade the tunnel is opaque, so each grant is deliberately narrow.
 3. **Credential injection.** The host stores configured secrets encrypted at rest
-   (DPAPI on Windows, age on Linux) and supplies the required values to the trusted
+   (DPAPI on Windows, age on Linux and macOS) and supplies the required values to the trusted
    gateway. The gateway injects auth headers into matching proxied requests,
    scoped to the sandbox source IP and bound host:port. The sandbox receives
    placeholders for this path; credentials entered directly into agents or
    stored in project files are outside it.
 4. **Disposable by design.** Sandboxes are create → run → sync → delete. The workspace
-   disk is a separate virtual disk (VHDX on Windows, qcow2 on Linux) that survives
+   disk is a separate virtual disk (VHDX on Windows, qcow2 on Linux and macOS) that survives
    `delete` by default, so state is recoverable but the compute is throwaway.
 
 ## What the boundary does and does not protect
@@ -40,6 +40,34 @@ have different inspection limits, described below. VM template builds install
 toolchains before the final sandbox policy is applied; the profile is the
 runtime policy, not a restriction on the host's own downloads or trusted
 provisioning.
+
+## macOS network layout
+
+```text
+Mac SSH client ── 127.0.0.1:<per-VM port> ── restricted management NIC
+                                             on each guest
+
+Sandbox ── host filter ── Gateway ── host filter ── QEMU user-mode NAT
+           private link   Squid, DNS               upstream network
+```
+
+Template builds have outbound access for package downloads. Runtime VMs
+boot without the seed ISO. Their management adapters use restricted QEMU
+user networking and only forward host loopback ports to guest SSH.
+No host bridge, privileged daemon or macOS packet filter rules are needed.
+
+A separate `asb` worker connects the pair's QEMU Unix sockets. On the
+private link it checks peer addresses and permits gateway DNS (UDP 53),
+the proxy (TCP 3128), explicit direct TCP destinations and matching replies.
+IPv6, tagged frames and fragmented IPv4 traffic are dropped. Only the
+gateway attaches to the filtered uplink. Its virtual host address
+`192.168.64.1` maps to Mac loopback for configured host service ports.
+Each pair has its own NAT instance.
+
+If the worker stops, both links disconnect. The management channel stays
+available. Protect the host account, its private state directory and
+`keys/age.key` under that directory. Anyone controlling the account can
+control the VMs and decrypt the account's secrets.
 
 ## Direct (non-HTTP) egress
 

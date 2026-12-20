@@ -1,6 +1,6 @@
 # Installation and host requirements
 
-Use the [quick start](../README.md) to install the latest stable x64 CLI or
+Use the [quick start](../README.md) to install the latest stable CLI or
 switch a source installation to releases. The installers download the binary
 and its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases)
 and verify it before replacing the CLI. The default guest is Ubuntu 24.04.
@@ -37,11 +37,50 @@ git clone https://github.com/nathjw/agent-sandbox.git
 cd agent-sandbox
 ```
 
-Run `./install.sh` on Ubuntu or `.\install.ps1` on Windows. Without release
+Run `./install.sh` on Ubuntu or macOS, or `.\install.ps1` on Windows. Without release
 flags, both installers use the checkout and rebuild missing or stale binaries.
 Run `git pull --ff-only` and repeat to update a development build.
 To install a release instead, run `./install.sh --release` or
 `.\install.ps1 -Release` as your regular user.
+
+## macOS on Apple silicon
+
+Use a native arm64 shell and a Mac with hardware virtualization available.
+On a virtual Mac the outer host must expose virtualization. Check both
+before downloading images. Run the installer as your regular login user.
+
+```sh
+uname -m                     # arm64
+sysctl -n kern.hv_support    # 1
+brew install qemu            # also done by install.sh if missing
+command -v qemu-img qemu-system-aarch64 git ssh
+./install.sh                 # from a source checkout with Go
+export PATH="$HOME/.local/bin:$PATH"
+asb version
+asb build                    # optional, also runs on the first asb new
+```
+
+Add the PATH export to `~/.zprofile` to keep it across terminal sessions.
+Once a stable release includes `asb-darwin-arm64`, use `./install.sh --release`
+without Go. The installer verifies the download with `shasum`. The native
+QEMU package provides the ARM UEFI firmware alongside the executables.
+If the firmware is missing, check which QEMU is first on PATH.
+
+A new sandbox defaults to two vCPUs and 4 GiB of memory. The gateway uses
+four vCPUs and 2 GiB. QEMU uses fixed guest memory. Reserve additional memory
+for macOS and disk space for the base, templates and growing workspace disks.
+Use `asb ssh NAME` for the current forwarded port. Use `asb sync` to exchange
+project changes. The Windows SMB mount command is unavailable.
+
+Choose an [Ubuntu profile](images.md#choosing-a-guest-distro). Both guests run
+Linux arm64. Intel Macs, macOS guests, nested sandboxes and x86-only tools
+such as the SQL Server container and Linux x64 Orchestrator release are
+outside this configuration.
+
+VM definitions, logs and pair policies live under `~/.asb/qemu` by default.
+Use `asb status NAME` to inspect the gateway. If a worker exits, run
+`asb stop NAME` followed by `asb start NAME`. See the
+[network layout](networking.md#macos-network-layout) for details.
 
 ## Linux provisioning
 
@@ -102,12 +141,12 @@ newer stable version, even after a skip. This replaces only the host CLI.
 See [sandbox tools](agents.md#software-updates) and [VM images](images.md)
 for separate updates.
 
-On Linux, remove `~/.local/bin/asb` to uninstall the CLI. On Windows, run
+On Linux and macOS, remove `~/.local/bin/asb` to uninstall the CLI. On Windows, run
 `.\uninstall.ps1` from the [repository](../uninstall.ps1). Neither removes VM state or disks.
 Use `asb delete` for sandbox lifecycle before removing the binary, and see
 [storage retention](workspaces.md#lifecycle-and-storage) before deleting data.
 
-If `asb` is not found, open a new terminal after installation. On Linux verify
+If `asb` is not found, open a new terminal after installation. On Linux and macOS verify
 that `~/.local/bin` is on PATH; on Windows the installer adds
 `%LOCALAPPDATA%\asb\bin` to your user PATH.
 

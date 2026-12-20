@@ -9,6 +9,9 @@ disk, the new image is downloaded, verified and converted beside the old ones,
 and the templates are rebuilt onto it (the base digest is part of the
 build-if-changed gate, so no `--force` is needed).
 
+On macOS the image stem ends in `arm64` and the disks are qcow2 even when
+the shared path ends in `.vhdx`.
+
 Base disks are content-addressed (`base/noble-server-cloudimg-amd64-<sha12>.vhdx`,
 with a `.sha256` provenance sidecar), so acquiring a new one **never touches the
 file an existing template parents** — running sandboxes keep working on the base
@@ -49,8 +52,11 @@ failing.
 
 | `distro` | Guest | Base image |
 |---|---|---|
-| `ubuntu` | Ubuntu 24.04 LTS (Noble Numbat) | `noble-server-cloudimg-amd64.img` |
+| `ubuntu` | Ubuntu 24.04 LTS (Noble Numbat) | `noble-server-cloudimg-amd64.img` or `noble-server-cloudimg-arm64.img` on macOS |
 | `kali` | Kali Linux 2026.3 (`current/`) | `kali-linux-<ver>-cloud-genericcloud-amd64.tar.xz` (raw disk inside) |
+
+macOS supports only `ubuntu`. The ARM64 sandbox includes Docker but skips
+the x86-only SQL Server image and its login hook.
 
 Both are cloud-init images. The **gateway is not selectable**: it runs asb's own
 Squid/dnsmasq stack and always uses Ubuntu.
