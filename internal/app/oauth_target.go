@@ -10,8 +10,9 @@ import (
 	"asb/internal/state"
 )
 
-// A nil filter allows all providers during foreground activation. Renewal
-// uses the explicit set last activated on this VM, even after worker restarts.
+// A registration tracks providers that may need cleanup. True permits renewal.
+// False marks a pending deployment until gateway and guest setup both succeed.
+// A nil filter selects all providers during foreground configuration only.
 type oauthProviders map[string]bool
 
 func configuredOAuthProviders(root string) oauthProviders {
@@ -21,17 +22,27 @@ func configuredOAuthProviders(root string) oauthProviders {
 func (allowed oauthProviders) configured(root string) oauthProviders {
 	enabled := oauthProviders{}
 	for _, p := range oauth.Providers() {
-		if allowed != nil && !allowed[p.Name] {
+		active, tracked := allowed[p.Name]
+		if allowed != nil && !tracked {
 			continue
 		}
 		token, err := (oauth.Manager{Root: root, Provider: p}).Load()
 		// An unavailable credential is still configured. Keep its guest settings
 		// and exchange restrictions, but never reuse an old gateway bearer.
 		if token != nil || err != nil {
-			enabled[p.Name] = true
+			enabled[p.Name] = allowed == nil || active
 		}
 	}
 	return enabled
+}
+
+func (providers oauthProviders) hasActive() bool {
+	for _, active := range providers {
+		if active {
+			return true
+		}
+	}
+	return false
 }
 
 type oauthTarget struct {
@@ -105,4 +116,34 @@ func registerOAuthSandbox(env *Env, st *state.State, providers oauthProviders) e
 		return closeErr
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// activationInclude runs under GatewayAdapter's deployment lock. Record new
+// providers before returning any bearer to Squid. A failed deployment leaves
+// a durable cleanup target and does not promote it to the worker's renewal set.
+func (enabled oauthProviders) activationInclude(env *Env, st *state.State, injectGit bool) func() (string, error) {
+	return func() (string, error) {
+		if len(enabled) > 0 {
+			registered, err := readOAuthTarget(env, st)
+			if err != nil {
+				return "", err
+			}
+			if registered == nil {
+				registered = oauthProviders{}
+			}
+			changed := false
+			for name := range enabled {
+				if _, ok := registered[name]; !ok {
+					registered[name] = false
+					changed = true
+				}
+			}
+			if changed {
+				if err := registerOAuthSandbox(env, st, registered); err != nil {
+					return "", err
+				}
+			}
+		}
+		return enabled.renderSecrets(env, st, injectGit)
+	}
 }

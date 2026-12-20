@@ -424,7 +424,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
-	ga.CurrentSecretInclude = func() (string, error) { return enabled.renderSecrets(r.Env, st, profile.InjectGitCredentials) }
+	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -554,6 +554,18 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=allowlist unchanged (skipped)")
 	}
+	// Restore removed logins before a changed or missing agent definition
+	// can interrupt config refresh. Never mark a new provider active here.
+	if _, tracked := registered["codex"]; tracked && !enabled["codex"] || len(registered) > 0 && len(enabled) == 0 {
+		if err := applySandboxOAuth(ctx, st, sb, logoutSandboxPlan(st, registered.configured(r.Env.StateRoot))); err != nil {
+			return err
+		}
+		if len(enabled) == 0 {
+			if err := registerOAuthSandbox(r.Env, st, enabled); err != nil {
+				return err
+			}
+		}
+	}
 	// agent config re-push (per-workspace gate): the host-side
 	// agents/<agent>/config/* is the source of truth — a changed (or
 	// never-stamped) hash re-pushes the seed into every workspace's
@@ -577,13 +589,6 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 		if err := EnsureOAuthWorker(ctx, r.Env); err != nil {
-			return err
-		}
-	} else if len(registered) > 0 {
-		if err := configureSandboxOAuth(ctx, r.Env, st, sb); err != nil {
-			return err
-		}
-		if err := registerOAuthSandbox(r.Env, st, enabled); err != nil {
 			return err
 		}
 	}

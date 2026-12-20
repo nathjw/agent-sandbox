@@ -248,7 +248,11 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		if len(registered) == 0 {
 			continue
 		}
-		maps.Copy(needed, registered)
+		for name, active := range registered {
+			if active {
+				needed[name] = true
+			}
+		}
 		states = append(states, st)
 		names = append(names, st.VMS.Gateway.Name, st.VMS.Sandbox.Name)
 	}
@@ -296,7 +300,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 			}
 			continue
 		}
-		if applied == nil {
+		if applied == nil || !remaining.hasActive() {
 			continue
 		}
 		profile, err := config.Load(env.StateRoot, st.Config.ProfileName)

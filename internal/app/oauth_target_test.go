@@ -144,3 +144,53 @@ func TestOAuthActivationInvalidatesPersistedWarmGates(t *testing.T) {
 		t.Fatal("incorrect warm refresh gates after standalone activation")
 	}
 }
+
+func TestPendingOAuthActivationAllowsCleanupOnly(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	claude := oauth.Manager{Root: env.StateRoot, Provider: oauth.Claude()}
+	codex := oauth.Manager{Root: env.StateRoot, Provider: oauth.Codex()}
+	for _, m := range []oauth.Manager{claude, codex} {
+		if err := m.Save(oauth.Token{AccessToken: m.Provider.Name + "-access", RefreshToken: "private", Scopes: m.Provider.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registerOAuthSandbox(env, st, oauthProviders{"claude": true}); err != nil {
+		t.Fatal(err)
+	}
+	enabled := configuredOAuthProviders(env.StateRoot)
+	body, err := enabled.activationInclude(env, st, false)()
+	if err != nil || !strings.Contains(body, "Bearer codex-access") {
+		t.Fatal("activation did not render Codex")
+	}
+	// The gateway receives the include, but guest setup fails before promotion.
+	target, err := readOAuthTarget(env, st)
+	if err != nil || !maps.Equal(target, oauthProviders{"claude": true, "codex": false}) {
+		t.Fatal("pending deployment is not durably tracked")
+	}
+	renewable := target.configured(env.StateRoot)
+	body, err = renewable.renderSecrets(env, st, false)
+	if err != nil || strings.Contains(body, "codex-access") || !strings.Contains(body, "Bearer claude-access") {
+		t.Fatal("renewal includes pending Codex or drops active Claude")
+	}
+	if err := codex.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(target.configured(env.StateRoot), oauthProviders{"claude": true}) {
+		t.Fatal("logout cannot identify pending Codex for cleanup")
+	}
+}
+
+func TestOAuthActivationFailsClosedOnRegistrationError(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	m := oauth.Manager{Root: env.StateRoot, Provider: oauth.Codex()}
+	if err := m.Save(oauth.Token{AccessToken: "codex-access", RefreshToken: "private", ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(oauthTargetPath(env, st)), []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body, err := configuredOAuthProviders(env.StateRoot).activationInclude(env, st, false)()
+	if err == nil || body != "" {
+		t.Fatal("untracked gateway receives an include")
+	}
+}

@@ -29,17 +29,24 @@ func TestOAuthLive(t *testing.T) {
 	if os.Getenv("ASB_OAUTH_LIVE_TEST") != "1" {
 		t.Skip("set ASB_OAUTH_LIVE_TEST=1 for live gateway, connector, and resize checks")
 	}
-	testOAuthLive(t, oauth.Claude())
+	testOAuthLive(t, oauth.Claude(), false)
 }
 
 func TestCodexOAuthLive(t *testing.T) {
 	if os.Getenv("ASB_CODEX_OAUTH_LIVE_TEST") != "1" {
 		t.Skip("set ASB_CODEX_OAUTH_LIVE_TEST=1 to use the host ChatGPT login")
 	}
-	testOAuthLive(t, oauth.Codex())
+	testOAuthLive(t, oauth.Codex(), false)
 }
 
-func testOAuthLive(t *testing.T, login oauth.Provider) {
+func TestCodexOAuthRecoveryLive(t *testing.T) {
+	if os.Getenv("ASB_CODEX_OAUTH_LIVE_TEST") != "1" {
+		t.Skip("set ASB_CODEX_OAUTH_LIVE_TEST=1 to test guest failure and workspace adoption")
+	}
+	testOAuthLive(t, oauth.Codex(), true)
+}
+
+func testOAuthLive(t *testing.T, login oauth.Provider, recovery bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +117,9 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 		t.Fatal(err)
 	}
 	id := "oauth-live-" + strconv.FormatInt(time.Now().Unix(), 36)
-	t.Cleanup(func() {
+	// Use the VM and clone teardown from default delete, without sweeping
+	// shared templates or changing the host SSH config.
+	deletePair := func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		st, err := state.NewStore(env.SandboxDir(id)).Load()
@@ -126,6 +135,9 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 			}
 		}
 		_ = os.Remove(env.SandboxDiskDir(id))
+	}
+	t.Cleanup(func() {
+		deletePair()
 		if err := os.Remove(env.WorkspaceVHDX(id)); err != nil && !os.IsNotExist(err) {
 			t.Errorf("cleanup workspace: %v", err)
 		}
@@ -143,10 +155,18 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 			t.Fatal(err)
 		}
 	}
-	orch := NewCreateOrchestrator(env, provider, factory, key, string(pub), env.Console, nil, nil)
-	st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: login.Name, MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
-	if err != nil {
-		t.Fatal(err)
+	createPair := func() *state.State {
+		orch := NewCreateOrchestrator(env, provider, factory, key, string(pub), env.Console, nil, nil)
+		st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: login.Name, MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	st := createPair()
+	if recovery {
+		testCodexRecovery(t, ctx, env, st, m, dir, deletePair, createPair)
+		return
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: env.ResolveVMIP()}
 	if login.Name == "codex" {
@@ -405,4 +425,75 @@ grep -q asb_codex_auth /etc/squid/allowlist.conf; test "$?" = 1`), 30*time.Secon
 		t.Fatal("asb logout alters the native host login")
 	}
 	t.Log("logout clears gateway deployment and keeps the native host login")
+}
+
+func testCodexRecovery(t *testing.T, ctx context.Context, env *Env, st *state.State, m oauth.Manager, dir string, deletePair func(), createPair func() *state.State) {
+	run := func(script string) {
+		t.Helper()
+		sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
+		exit, _, _, err := sb.execAgent(ctx, script, 30*time.Second)
+		if err != nil || exit != 0 {
+			t.Fatalf("guest credential check failed: exit=%d err=%v", exit, err)
+		}
+	}
+	logout := func() {
+		t.Helper()
+		if err := m.Remove(); err != nil {
+			t.Fatal(err)
+		}
+		if err := ClearOAuthGateways(ctx, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
+	checkBearer := func(want bool) {
+		t.Helper()
+		exit, _, _, err := gw.execRoot(ctx, guest.RootBashScriptInvocation("check-bearer", `grep -q 'chatgpt[.]com' /etc/squid/secret.conf`), 30*time.Second)
+		if err != nil || exit > 1 || (exit == 0) != want {
+			t.Errorf("gateway Codex rule: want=%t exit=%d err=%v", want, exit, err)
+		}
+	}
+	// A guest backup conflict fails setup after the gateway swap.
+	run("mkdir -p ~/.codex && touch ~/.codex/auth.json ~/.codex/.asb-pre-oauth-auth.json")
+	if err := m.LinkNative(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ActivateOAuthSandbox(ctx, env, st); err == nil || !strings.Contains(err.Error(), "onboarding setup failed") {
+		t.Fatalf("expected guest setup failure, got %v", err)
+	}
+	checkBearer(true)
+	pending, err := readOAuthTarget(env, st)
+	if err != nil || len(pending) != 1 || pending.hasActive() {
+		t.Fatal("failed activation is not tracked as pending")
+	}
+	logout()
+	checkBearer(false)
+	if oauthSandboxRegistered(env, st) {
+		t.Fatal("logout leaves the failed activation registered")
+	}
+	// Exercise the same failure through the warm-run path.
+	flow := &RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
+	if err := m.LinkNative(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := flow.RunInteractive(ctx, RunOptions{ID: st.ID, Workspace: "default"}); err == nil || !strings.Contains(err.Error(), "onboarding setup failed") {
+		t.Fatalf("expected warm guest setup failure, got %v", err)
+	}
+	checkBearer(true)
+	logout()
+	checkBearer(false)
+	run("rm ~/.codex/auth.json ~/.codex/.asb-pre-oauth-auth.json")
+	ws := guest.POSIXSingleQuote(st.WorkspaceByName("default").AgentHomePath("codex"))
+	run("mkdir -p " + ws + " && echo local > " + ws + "/auth.json")
+	if err := m.LinkNative(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ActivateOAuthSandbox(ctx, env, st); err != nil {
+		t.Fatal(err)
+	}
+	run("grep -qx local " + ws + "/.asb-pre-oauth-auth.json && grep -q asb-codex-oauth-refresh-placeholder " + ws + "/auth.json")
+	deletePair()
+	logout()
+	st = createPair()
+	run("grep -qx local " + ws + "/auth.json && test ! -e " + ws + "/.asb-pre-oauth-auth.json")
 }

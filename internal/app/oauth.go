@@ -176,7 +176,11 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	}
 	key := loadGuestKey(env)
 	g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: key, ResolveIP: snap.ResolveIP()}}
-	g.CurrentSecretInclude = func() (string, error) { return enabled.renderSecrets(env, st, profile.InjectGitCredentials) }
+	if cleanup {
+		g.CurrentSecretInclude = func() (string, error) { return enabled.renderSecrets(env, st, profile.InjectGitCredentials) }
+	} else {
+		g.CurrentSecretInclude = enabled.activationInclude(env, st, profile.InjectGitCredentials)
+	}
 	body = enabled.decorate(st.VMS.Sandbox.IP, body)
 	// Standalone start and logout change the live includes outside WarmRefresh.
 	// Invalidate before either swap, so even a partial deployment is retried.
@@ -188,11 +192,7 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	if err := g.PushAllowlistInclude(ctx, body); err != nil {
 		return err
 	}
-	secretBody, err := g.CurrentSecretInclude()
-	if err != nil {
-		return err
-	}
-	if err := g.PushSecretInclude(ctx, secretBody); err != nil {
+	if err := g.PushSecretInclude(ctx, ""); err != nil {
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
