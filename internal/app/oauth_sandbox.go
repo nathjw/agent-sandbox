@@ -19,6 +19,8 @@ import (
 var sandboxOAuthScript string
 
 type sandboxOAuthPlan struct {
+	CodexHomes       []string          `json:"codexHomes"`
+	CodexCredentials string            `json:"codexCredentials"`
 	Enabled          bool              `json:"enabled"`
 	ProfilePath      string            `json:"profilePath"`
 	Profile          string            `json:"profile"`
@@ -28,9 +30,22 @@ type sandboxOAuthPlan struct {
 	Account          map[string]string `json:"account"`
 }
 
-func planSandboxOAuth(root string, st *state.State, token *oauth.Token) (sandboxOAuthPlan, error) {
+func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (sandboxOAuthPlan, error) {
 	p := sandboxOAuthPlan{
 		ProfilePath: "/etc/profile.d/zz-asb-oauth.sh", GlobalConfigPath: "/home/agent/.claude.json",
+	}
+	var err error
+	p.CodexHomes, err = oauthHomes(root, st, "codex")
+	if err != nil {
+		return p, err
+	}
+	if codex != nil {
+		creds, err := oauth.CodexSandboxCredentials(*codex)
+		if err != nil {
+			return p, err
+		}
+		p.CodexCredentials = string(creds)
+		p.Profile += "unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN\n"
 	}
 	if token == nil {
 		return p, nil
@@ -39,12 +54,12 @@ func planSandboxOAuth(root string, st *state.State, token *oauth.Token) (sandbox
 	if err != nil {
 		return p, err
 	}
-	p.Homes, err = claudeOAuthHomes(root, st)
+	p.Homes, err = oauthHomes(root, st, "claude")
 	if err != nil {
 		return p, err
 	}
 	p.Enabled = true
-	p.Profile = "unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n"
+	p.Profile += "unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n"
 	p.Credentials = string(credentials)
 	p.Account = map[string]string{"accountUuid": token.AccountUUID, "organizationUuid": token.OrganizationUUID}
 	return p, nil
@@ -53,11 +68,15 @@ func planSandboxOAuth(root string, st *state.State, token *oauth.Token) (sandbox
 // configureSandboxOAuth checks every managed home in one non-login exec.
 // Matching files stay untouched; missing or changed credentials are repaired.
 func configureSandboxOAuth(ctx context.Context, env *Env, st *state.State, sb *GuestAdapter) error {
-	token, err := oauthManager(env).Load()
+	token, err := (oauth.Manager{Root: env.StateRoot, Provider: oauth.Claude()}).Load()
 	if err != nil {
 		return err
 	}
-	plan, err := planSandboxOAuth(env.StateRoot, st, token)
+	codex, err := (oauth.Manager{Root: env.StateRoot, Provider: oauth.Codex()}).Load()
+	if err != nil {
+		return err
+	}
+	plan, err := planSandboxOAuth(env.StateRoot, st, token, codex)
 	if err != nil {
 		return err
 	}
@@ -73,29 +92,29 @@ func configureSandboxOAuth(ctx context.Context, env *Env, st *state.State, sb *G
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("Claude OAuth onboarding setup failed")
+		return fmt.Errorf("OAuth onboarding setup failed")
 	}
 	var result struct {
 		Changed bool `json:"changed"`
 		Writes  int  `json:"writes"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
-		return fmt.Errorf("Claude OAuth setup result: %w", err)
+		return fmt.Errorf("OAuth setup result: %w", err)
 	}
 	Logf("gate=oauth config-changed=%t guest-changed=%t writes=%d hash=%s", st.Refresh.OAuthConfigHash != hash, result.Changed, result.Writes, state.Fingerprint8(hash))
 	st.Refresh.OAuthConfigHash = hash
 	return nil
 }
 
-func claudeOAuthHomes(root string, st *state.State) ([]string, error) {
-	dirSet := map[string]bool{"/home/agent/.claude": true}
+func oauthHomes(root string, st *state.State, cli string) ([]string, error) {
+	dirSet := map[string]bool{globalAgentDestinations[cli]: true}
 	for _, ws := range st.Workspaces {
 		for name := range ws.Agents {
 			manifest, _, err := agents.Load(root, name)
 			if err != nil {
 				return nil, err
 			}
-			if manifest.UsesCLI("claude") {
+			if manifest.UsesCLI(cli) {
 				dirSet[ws.AgentHomePath(name)] = true
 			}
 		}

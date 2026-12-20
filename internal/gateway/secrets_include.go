@@ -402,6 +402,11 @@ func RenderSecretInclude(bindings []SecretSource, sandboxIP string) (string, []s
 		if portACL != "" {
 			matchACL = name + " " + portACL
 		}
+		// Limit the ChatGPT bearer to the Codex, workspace discovery, usage and plugins.
+		if b.Binding.LogicalName == "oauth-codex" && target == "chatgpt.com" {
+			lines = append(lines, fmt.Sprintf("acl %s_path urlpath_regex ^/backend-api/codex/ ^/backend-api/wham/(accounts/check|usage)([?]|$) ^/backend-api/ps/plugins/", name))
+			matchACL += " " + name + "_path"
+		}
 		// Owner rules replace only Authorization. Other headers still
 		// apply on owner paths and requests with owner placeholders.
 		extra, knownACL := "", ""

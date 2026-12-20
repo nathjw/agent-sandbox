@@ -29,6 +29,17 @@ func TestOAuthLive(t *testing.T) {
 	if os.Getenv("ASB_OAUTH_LIVE_TEST") != "1" {
 		t.Skip("set ASB_OAUTH_LIVE_TEST=1 for live gateway, connector, and resize checks")
 	}
+	testOAuthLive(t, oauth.Claude())
+}
+
+func TestCodexOAuthLive(t *testing.T) {
+	if os.Getenv("ASB_CODEX_OAUTH_LIVE_TEST") != "1" {
+		t.Skip("set ASB_CODEX_OAUTH_LIVE_TEST=1 to use the host ChatGPT login")
+	}
+	testOAuthLive(t, oauth.Codex())
+}
+
+func testOAuthLive(t *testing.T, login oauth.Provider) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +93,18 @@ func TestOAuthLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	factory := &vmfactory.Builder{Hyperv: provider, StateRoot: root, DiskRoot: env.DiskRoot, ArtifactsFS: asb.ArtifactFS(), HostPubkey: strings.TrimSpace(string(pub))}
+	if login.Name == "codex" {
+		var ports map[string]any
+		if err := json.Unmarshal([]byte(firstrun.SeededPortsJSON()), &ports); err != nil {
+			t.Fatal(err)
+		}
+		ports["networkAllow"].(map[string]any)["codex"] = []string{"chatgpt.com"}
+		ports["webSocketAllow"] = []config.WebSocketGrant{{Host: "chatgpt.com", Port: 443, PathPrefix: "/backend-api/codex/"}}
+		body, _ := json.Marshal(ports)
+		if err := os.WriteFile(filepath.Join(root, "profiles", "default", "ports.json"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	profile, err := config.Load(root, "default")
 	if err != nil {
 		t.Fatal(err)
@@ -102,24 +125,70 @@ func TestOAuthLive(t *testing.T) {
 				t.Errorf("cleanup disk: %v", err)
 			}
 		}
+		_ = os.Remove(env.SandboxDiskDir(id))
 		if err := os.Remove(env.WorkspaceVHDX(id)); err != nil && !os.IsNotExist(err) {
 			t.Errorf("cleanup workspace: %v", err)
 		}
 	})
-	m := oauthManager(env)
+	m := oauth.Manager{Root: root, Provider: login}
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		dir = filepath.Join(home, ".claude")
+	if login.Name == "codex" {
+		dir = os.Getenv("CODEX_HOME")
 	}
-	if err := m.LinkClaude(dir); err != nil {
+	if dir == "" {
+		dir = filepath.Join(home, "."+login.Name)
+	}
+	if err := m.LinkNative(dir); err != nil {
 		t.Fatal(err)
 	}
 	orch := NewCreateOrchestrator(env, provider, factory, key, string(pub), env.Console, nil, nil)
-	st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: "claude", MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
+	st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: login.Name, MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: env.ResolveVMIP()}
+	if login.Name == "codex" {
+		flow := &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
+		if _, err := flow.RunInteractive(ctx, RunOptions{ID: id, Workspace: "default", Agent: "codex", Launch: true}); err != nil {
+			t.Fatal(err)
+		}
+		workspace := st.WorkspaceByName("default").AgentHomePath("codex")
+		probe := func() {
+			t.Helper()
+			exit, _, _, err := sb.execAgent(ctx, "codex login status && CODEX_HOME="+guest.POSIXSingleQuote(workspace)+" codex login status", 30*time.Second)
+			if err != nil || exit != 0 {
+				t.Fatalf("Codex login status: exit=%d err=%v", exit, err)
+			}
+			exit, out, _, err := sb.execAgent(ctx, "curl -sS -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer placeholder' https://chatgpt.com/backend-api/wham/accounts/check", 30*time.Second)
+			if err != nil || exit != 0 || strings.TrimSpace(out) != "200" {
+				t.Fatalf("workspace discovery status=%s exit=%d err=%v", out, exit, err)
+			}
+		}
+		probe()
+		if err := refreshOAuthGateways(ctx, env, map[string][32]byte{}); err != nil {
+			t.Fatal(err)
+		}
+		probe()
+		exit, out, _, err := sb.execAgent(ctx, `codex exec --skip-git-repo-check --ephemeral --sandbox read-only 'Respond with exactly ASB_OK. Do not use tools.'`, 120*time.Second)
+		if err != nil || exit != 0 || !strings.Contains(out, "ASB_OK") {
+			t.Fatalf("Codex exec fails to return expected response: exit=%d err=%v", exit, err)
+		}
+		t.Log("Codex recognizes the placeholder and completes a model request through the gateway")
+		if err := m.Remove(); err != nil {
+			t.Fatal(err)
+		}
+		if err := ClearOAuthGateways(ctx, env); err != nil {
+			t.Fatal(err)
+		}
+		exit, _, _, err = sb.execAgent(ctx, "test ! -e ~/.codex/auth.json && test ! -e "+guest.POSIXSingleQuote(workspace+"/auth.json"), 30*time.Second)
+		if err != nil || exit != 0 || oauthSandboxRegistered(env, st) {
+			t.Fatal("logout leaves Codex placeholders or registration")
+		}
+		if _, err := oauth.ReadCodexCredentials(dir); err != nil {
+			t.Fatal("logout alters host login")
+		}
+		return
+	}
 	t.Run("ClaudeAlias", func(t *testing.T) {
 		aliasDir := filepath.Join(root, "agents", "octopus")
 		if err := os.MkdirAll(aliasDir, 0o700); err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"asb/internal/config"
+	"asb/internal/oauth"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -203,7 +204,7 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 			status.LastError = ""
 		}
 		mu.Unlock()
-		if token, loadErr := oauthManager(env).Load(); loadErr == nil && token == nil {
+		if active, loadErr := oauthConfigured(env.StateRoot); loadErr == nil && !active {
 			return nil
 		}
 		select {
@@ -217,18 +218,30 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 }
 
 func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]byte) error {
-	m := oauthManager(env)
-	t, err := m.Load()
-	if err != nil {
-		return err
-	}
 	var renewalErr error
-	if t != nil {
-		_, renewalErr = m.Access(ctx)
+	active := false
+	for _, p := range oauth.Providers() {
+		m := oauth.Manager{Root: env.StateRoot, Provider: p}
+		t, err := m.Load()
+		if t == nil && err == nil {
+			continue
+		}
+		active = true
+		if err == nil {
+			_, err = m.Access(ctx)
+		}
+		if err != nil {
+			renewalErr = errors.Join(renewalErr, fmt.Errorf("%s: %w", p.DisplayName, err))
+		}
 	}
+	return errors.Join(renewalErr, deployOAuthGateways(ctx, env, applied, !active))
+}
+
+func deployOAuthGateways(ctx context.Context, env *Env, applied map[string][32]byte, reconfigure bool) error {
+	var renewalErr error
 	entries, err := os.ReadDir(filepath.Join(env.StateRoot, "oauth", "targets"))
 	if os.IsNotExist(err) {
-		return renewalErr
+		return nil
 	}
 	if err != nil {
 		return err
@@ -251,7 +264,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		names = append(names, st.VMS.Gateway.Name, st.VMS.Sandbox.Name)
 	}
 	if len(names) == 0 {
-		return renewalErr
+		return nil
 	}
 	facts, err := env.VMRuntime().SnapshotVMs(ctx, names)
 	if err != nil {
@@ -263,15 +276,15 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		if fact.State != virt.StateRunning {
 			continue
 		}
-		profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
-		if err != nil {
-			renewalErr = errors.Join(renewalErr, err)
-			continue
-		}
-		if t == nil {
+		if reconfigure {
 			if err := activateOAuthSandbox(ctx, env, st, snap); err != nil {
 				renewalErr = errors.Join(renewalErr, err)
 			}
+			continue
+		}
+		profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
+		if err != nil {
+			renewalErr = errors.Join(renewalErr, err)
 			continue
 		}
 		body, err := renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials)
@@ -297,5 +310,5 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 // ClearOAuthGateways removes deployed access tokens from running registered
 // gateways. No native host credential is removed or revoked.
 func ClearOAuthGateways(ctx context.Context, env *Env) error {
-	return refreshOAuthGateways(ctx, env, map[string][32]byte{})
+	return deployOAuthGateways(ctx, env, nil, true)
 }

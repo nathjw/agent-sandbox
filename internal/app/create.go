@@ -377,9 +377,9 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		}
 	}
 	_ = secretsHash
-	if t, err := oauthManager(o.Env).Load(); err != nil {
+	if active, err := oauthConfigured(o.Env.StateRoot); err != nil {
 		return nil, err
-	} else if t != nil {
+	} else if active {
 		if err := configureSandboxOAuth(ctx, o.Env, st, o.sbAdapter.Guest); err != nil {
 			return nil, err
 		}

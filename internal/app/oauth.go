@@ -15,65 +15,89 @@ import (
 	"asb/internal/state"
 )
 
-func oauthManager(env *Env) oauth.Manager {
-	return oauth.Manager{Root: env.StateRoot, Provider: oauth.Claude()}
+func oauthConfigured(root string) (bool, error) {
+	for _, p := range oauth.Providers() {
+		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
+		if errors.Is(err, oauth.ErrReauthRequired) {
+			return true, nil
+		}
+		if err != nil || t != nil {
+			return t != nil, err
+		}
+	}
+	return false, nil
 }
 
 // EnsureOAuthLogin renews an enabled session before a VM operation. Revoked
 // refresh tokens bring the browser flow back to the host invocation.
 func EnsureOAuthLogin(ctx context.Context, env *Env) error {
-	m := oauthManager(env)
-	t, err := m.Load()
-	if err != nil && !errors.Is(err, oauth.ErrReauthRequired) || err == nil && t == nil {
-		return err
+	for _, p := range oauth.Providers() {
+		m := oauth.Manager{Root: env.StateRoot, Provider: p}
+		t, err := m.Load()
+		if err == nil && t == nil {
+			continue
+		}
+		if err != nil && !errors.Is(err, oauth.ErrReauthRequired) {
+			return err
+		}
+		_, err = m.Check(ctx)
+		if errors.Is(err, oauth.ErrReauthRequired) {
+			env.Console.WriteLine("%s OAuth login requires authorization. Opening the browser.", p.DisplayName)
+			err = m.Login(ctx, func(u string) { env.Console.WriteLine("Authorize %s for asb: %s", p.DisplayName, u) }, nil)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	_, err = m.Check(ctx)
-	if errors.Is(err, oauth.ErrReauthRequired) {
-		env.Console.WriteLine("Claude OAuth login requires authorization. Opening the browser.")
-		return m.Login(ctx, func(u string) { env.Console.WriteLine("Authorize Claude for asb: %s", u) }, nil)
-	}
-	return err
+	return nil
 }
 
 func resolveGatewaySecrets(root, id string, injectGit bool) ([]secrets.ResolvedBinding, []string, string, error) {
-	resolved, warnings, hash, err := secrets.ResolveEffective(secrets.NewStore(root), id, injectGit)
+	resolved, warnings, _, err := secrets.ResolveEffective(secrets.NewStore(root), id, injectGit)
 	if err != nil {
 		return nil, warnings, "", err
 	}
-	p := oauth.Claude()
-	t, err := (oauth.Manager{Root: root, Provider: p}).Load()
-	if err != nil {
-		return nil, warnings, "", err
-	}
-	if t == nil {
-		return resolved, warnings, hash, nil
-	}
-	filtered := resolved[:0]
-	for _, r := range resolved {
-		reserved := false
-		for _, host := range p.Hosts {
-			if strings.EqualFold(r.Binding.TargetHostPattern, host) && (strings.EqualFold(r.Binding.HeaderName, "Authorization") || strings.EqualFold(r.Binding.HeaderName, "x-api-key")) {
-				reserved = true
+	for _, p := range oauth.Providers() {
+		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
+		if err != nil {
+			// A broken login must not pin stale tokens or block deployment
+			// of the other provider's rotation or logout.
+			warnings = append(warnings, fmt.Sprintf("%s OAuth unavailable: %v", p.DisplayName, err))
+			t = &oauth.Token{}
+		}
+		if t == nil {
+			continue
+		}
+		filtered := resolved[:0]
+		for _, r := range resolved {
+			reserved := false
+			for _, host := range p.Hosts {
+				if !strings.EqualFold(r.Binding.TargetHostPattern, host) {
+					continue
+				}
+				reserved = strings.EqualFold(r.Binding.HeaderName, "Authorization") ||
+					(p.Name == "claude" && strings.EqualFold(r.Binding.HeaderName, "x-api-key"))
+				break
+			}
+			if !reserved {
+				filtered = append(filtered, r)
 			}
 		}
-		if !reserved {
-			filtered = append(filtered, r)
+		resolved = filtered
+		// Emptying a failed/expired credential strips the client placeholder
+		// without injecting an expired token. The next host invocation reauthenticates.
+		access := ""
+		if t.ValidFor(0) {
+			access = t.AccessToken
 		}
-	}
-	resolved = filtered
-	// Emptying a failed/expired credential strips the client placeholder
-	// without injecting an expired token. The next host invocation reauthenticates.
-	access := ""
-	if t.ValidFor(0) {
-		access = t.AccessToken
-	}
-	for _, host := range p.Hosts {
-		resolved = append(resolved, secrets.ResolvedBinding{Binding: state.BindingRecord{LogicalName: "oauth-" + p.Name, HeaderName: "Authorization", TargetHostPattern: host, TargetPort: 443, Scheme: "bearer"}, Value: access})
+		for _, host := range p.Hosts {
+			resolved = append(resolved, secrets.ResolvedBinding{Binding: state.BindingRecord{LogicalName: "oauth-" + p.Name, HeaderName: "Authorization", TargetHostPattern: host, TargetPort: 443, Scheme: "bearer"}, Value: access})
+		}
 	}
 	return resolved, warnings, secrets.ResolvedHash(resolved), nil
 }
 
-// OAuthPolicy blocks native token exchanges inside an OAuth-enabled sandbox.
+// oauthPolicy blocks native token exchanges inside an OAuth-enabled sandbox.
 // Authorization codes and token responses travel only through the host login.
 func oauthPolicy(body, ip string) string {
 	return fmt.Sprintf(`acl asb_oauth_src src %s
@@ -86,14 +110,22 @@ http_access deny asb_oauth_src asb_oauth_api asb_oauth_secret_path
 }
 
 func decorateOAuthPolicy(root, ip, body string) (string, error) {
-	t, err := (oauth.Manager{Root: root, Provider: oauth.Claude()}).Load()
-	if err != nil {
-		return "", err
+	for _, p := range oauth.Providers() {
+		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
+		if err == nil && t == nil {
+			continue
+		}
+		switch p.Name {
+		case "claude":
+			body = oauthPolicy(body, ip)
+		case "codex":
+			body = fmt.Sprintf(`acl asb_codex_src src %s
+acl asb_codex_auth dstdomain auth.openai.com auth0.openai.com
+http_access deny asb_codex_src asb_codex_auth
+`, ip) + body
+		}
 	}
-	if t == nil {
-		return body, nil
-	}
-	return oauthPolicy(body, ip), nil
+	return body, nil
 }
 
 func registerOAuthSandbox(env *Env, st *state.State) error {
@@ -117,23 +149,26 @@ func oauthSandboxRegistered(env *Env, st *state.State) bool {
 
 // ActivateOAuthSandbox applies an enabled login to a started VM pair.
 func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error {
-	return activateOAuthSandbox(ctx, env, st, nil)
-}
-
-func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot) error {
-	t, err := oauthManager(env).Load()
-	if err != nil && !errors.Is(err, oauth.ErrReauthRequired) {
+	if err := EnsureOAuthLogin(ctx, env); err != nil {
 		return err
 	}
-	active := t != nil || errors.Is(err, oauth.ErrReauthRequired)
+	active, err := oauthConfigured(env.StateRoot)
+	if err != nil {
+		return err
+	}
 	if !active && !oauthSandboxRegistered(env, st) {
 		return nil
 	}
-	if active {
-		if err := EnsureOAuthLogin(ctx, env); err != nil {
-			return err
-		}
+	if err := activateOAuthSandbox(ctx, env, st, snapshotFor(ctx, env, st)); err != nil {
+		return err
 	}
+	if active {
+		return EnsureOAuthWorker(ctx, env)
+	}
+	return nil
+}
+
+func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot) error {
 	profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
 	if err != nil {
 		return err
@@ -146,14 +181,12 @@ func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *
 	if err != nil {
 		return err
 	}
-	if snap == nil {
-		snap = snapshotFor(ctx, env, st)
-	}
 	key := loadGuestKey(env)
 	g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: key, ResolveIP: snap.ResolveIP()}}
 	g.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials) }
-	if active {
-		body = oauthPolicy(body, st.VMS.Sandbox.IP)
+	body, err = decorateOAuthPolicy(env.StateRoot, st.VMS.Sandbox.IP, body)
+	if err != nil {
+		return err
 	}
 	if err := g.PushAllowlistInclude(ctx, body); err != nil {
 		return err
@@ -169,16 +202,17 @@ func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *
 	if err := configureSandboxOAuth(ctx, env, st, sb); err != nil {
 		return err
 	}
+	active, err := oauthConfigured(env.StateRoot)
+	if err != nil {
+		return err
+	}
 	if !active {
 		if err := os.Remove(filepath.Join(env.StateRoot, "oauth", "targets", st.ID)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	if err := registerOAuthSandbox(env, st); err != nil {
-		return err
-	}
-	return EnsureOAuthWorker(ctx, env)
+	return registerOAuthSandbox(env, st)
 }
 
 func renderOAuthGatewaySecrets(env *Env, st *state.State, injectGit bool) (string, error) {

@@ -560,9 +560,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err := r.refreshGlobalAgents(ctx, st, profile); err != nil {
 		return err
 	}
-	if t, err := oauthManager(r.Env).Load(); err != nil {
+	if active, err := oauthConfigured(r.Env.StateRoot); err != nil {
 		return err
-	} else if t != nil {
+	} else if active {
 		if err := r.SubStep("refresh", "oauth", "OAuth placeholder check and repair (one guest exec)", func() error {
 			return configureSandboxOAuth(ctx, r.Env, st, sb)
 		}); err != nil {

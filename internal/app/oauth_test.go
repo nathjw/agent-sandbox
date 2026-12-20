@@ -28,7 +28,7 @@ func TestClaudeOAuthHomesIncludeAliasesAcrossWorkspaces(t *testing.T) {
 		{Name: "default", Agents: map[string]state.AgentStamp{"claude": {}, "octopus": {}, "opencode": {}}},
 		{Name: "second", Agents: map[string]state.AgentStamp{"octopus": {}}},
 	}}
-	dirs, err := claudeOAuthHomes(root, st)
+	dirs, err := oauthHomes(root, st, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestClaudeOAuthHomesIncludeAliasesAcrossWorkspaces(t *testing.T) {
 	delete(st.Workspaces[0].Agents, "claude")
 	delete(st.Workspaces[0].Agents, "octopus")
 	delete(st.Workspaces[1].Agents, "octopus")
-	dirs, err = claudeOAuthHomes(root, st)
+	dirs, err = oauthHomes(root, st, "claude")
 	if err != nil || !reflect.DeepEqual(dirs, []string{"/home/agent/.claude"}) {
 		t.Fatalf("OAuth homes without Claude workspace agents=%v, err=%v", dirs, err)
 	}
@@ -209,4 +209,54 @@ func TestOAuthWorkerCancellationRemovesHeartbeat(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "oauth", "worker.json")); !os.IsNotExist(err) {
 		t.Fatal("worker leaves a live heartbeat after exit")
 	}
+}
+
+func TestCodexAndClaudeGatewayIsolation(t *testing.T) {
+	root := t.TempDir()
+	if _, err := secrets.EnsureAgeKey(root); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{StateRoot: root}
+	st := &state.State{ID: "box", VMS: &state.VMS{Sandbox: state.VMRef{IP: "10.42.5.10"}}}
+	claude := oauth.Manager{Root: root, Provider: oauth.Claude()}
+	codex := oauth.Manager{Root: root, Provider: oauth.Codex()}
+	for _, m := range []oauth.Manager{claude, codex} {
+		if err := m.Save(oauth.Token{AccessToken: m.Provider.Name + "-access", RefreshToken: "private-refresh", ExpiresAt: time.Now().Add(time.Hour).UnixMilli(), Scopes: m.Provider.Scopes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(claudeOn, codexOn bool) {
+		t.Helper()
+		body, err := renderOAuthGatewaySecrets(env, st, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(body, "private-refresh") || strings.Contains(body, "Bearer claude-access") != claudeOn || strings.Contains(body, "Bearer codex-access") != codexOn {
+			t.Fatal("gateway has incorrect credentials")
+		}
+		if codexOn {
+			for _, part := range []string{"dstdomain chatgpt.com", "port 443", "urlpath_regex ^/backend-api/codex/", "accounts/check", "_path asb_src"} {
+				if !strings.Contains(body, part) {
+					t.Errorf("Codex injection lacks %s", part)
+				}
+			}
+		}
+		policy, err := decorateOAuthPolicy(root, st.VMS.Sandbox.IP, "http_access allow all")
+		if err != nil || strings.Contains(policy, "platform.claude.com") != claudeOn || strings.Contains(policy, "auth.openai.com") != codexOn || !strings.HasSuffix(policy, "http_access allow all") {
+			t.Fatal("incorrect token exchange policy")
+		}
+		active, err := oauthConfigured(root)
+		if err != nil || active != (claudeOn || codexOn) {
+			t.Fatal("incorrect worker lifetime")
+		}
+	}
+	check(true, true)
+	if err := claude.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	if err := codex.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
 }
