@@ -118,3 +118,44 @@ test("config choices and old version fallback", async () => {
     lastCommit: "abc",
   });
 });
+test("credentials stay out of config URLs and secret prompts run externally", async () => {
+  assert.throws(
+    () =>
+      invocation({
+        kind: "configure",
+        repository: "https://user:pass@host/repo",
+      }),
+    /credentials/,
+  );
+  const c = new CliService(async () =>
+    JSON.stringify({
+      repository: { url: "https://token@host/repo", lastCommit: "commit" },
+      profiles: [],
+      agents: [],
+      harnesses: [],
+    }),
+  );
+  assert.equal((await c.catalog()).repository?.url, "https://host/repo");
+  assert.deepEqual(
+    invocation({ kind: "addSecret", scope: "demo", preset: "gh:org" }),
+    { args: ["secret", "add", "demo", "gh:org"], terminal: true },
+  );
+});
+test("interactive commands and updates keep their CLI confirmation prompts", () => {
+  for (const kind of ["applyUpdates", "gatewayShell", "gatewayLogs"] as const)
+    assert.ok(invocation({ kind, id: "demo" }).terminal);
+  assert.deepEqual(invocation({ kind: "checkUpdates", id: "demo" }).args, [
+    "update",
+    "demo",
+    "--check",
+  ]);
+  assert.deepEqual(
+    invocation({ kind: "build", distro: "ubuntu", nested: true, force: false })
+      .args,
+    ["build", "--distro", "ubuntu", "--nested"],
+  );
+  assert.deepEqual(
+    invocation({ kind: "resize", id: "demo", workspaceDisk: "80G" }).args,
+    ["resize", "demo", "--workspace-disk", "80G"],
+  );
+});

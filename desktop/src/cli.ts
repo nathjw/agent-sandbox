@@ -65,6 +65,10 @@ export type Run = (
 ) => Promise<string>;
 const limit = 256 * 1024;
 export const run: Run = async ({ args, cwd, terminal }, progress) => {
+  if (cwd && !existsSync(join(cwd, ".git")))
+    throw Error(
+      "Choose the root of a Git repository. This folder has no .git entry.",
+    );
   const binary = executable();
   const [file, argv] = terminal
     ? terminalCommand(process.platform, binary, args)
@@ -92,10 +96,12 @@ export const run: Run = async ({ args, cwd, terminal }, progress) => {
       });
       return;
     }
+    let truncated = false;
     let output = "",
       stdout = "";
-    const json = args.at(-1) === "--json";
+    const json = args.at(-1) === "--json" && !args.includes("--");
     function append(chunk: string) {
+      if (output.length + chunk.length > limit) truncated = true;
       output = (output + chunk).slice(-limit);
       progress?.(plain(chunk));
     }
@@ -110,6 +116,8 @@ export const run: Run = async ({ args, cwd, terminal }, progress) => {
       ),
     );
     child.once("close", (code, signal) => {
+      if (truncated)
+        output = "[Showing the end of a long command log]\n" + output;
       if (code !== 0)
         reject(
           Error(
@@ -135,6 +143,10 @@ function parse(raw: string) {
   }
 }
 
+function displayUrl(url: string) {
+  return url.replace(/(https?:\/\/)[^/\s]+@/gi, "$1");
+}
+
 export class CliService implements SandboxService {
   private run: Run;
   constructor(runner: Run = run) {
@@ -142,9 +154,12 @@ export class CliService implements SandboxService {
   }
   async catalog() {
     try {
-      return catalog.parse(
+      const choices = catalog.parse(
         parse(await this.run({ args: ["config", "show", "--json"] })),
       );
+      if (choices.repository)
+        choices.repository.url = displayUrl(choices.repository.url);
+      return choices;
     } catch (error) {
       if (!String(error).includes("unknown flag: --json")) throw error;
       const legacy = await this.run({ args: ["config", "show"] });
@@ -152,7 +167,7 @@ export class CliService implements SandboxService {
       return {
         repository: url
           ? {
-              url,
+              url: displayUrl(url),
               lastCommit: legacy.match(/^last commit:\s+(.+)$/m)?.[1] || "",
             }
           : null,
@@ -176,6 +191,7 @@ export class CliService implements SandboxService {
     return record;
   }
   async perform(action: Action, progress: (text: string) => void) {
-    return this.run(invocation(action), progress);
+    const command = invocation(action);
+    return this.run(command, progress);
   }
 }

@@ -2,7 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliService } from "./cli.ts";
-import type { SandboxService } from "./service.ts";
+import {
+  action as actionSchema,
+  sandboxId,
+  type SandboxService,
+} from "./service.ts";
 
 const page = pathToFileURL(join(__dirname, "index.html")).href;
 function openDesktop(service: SandboxService) {
@@ -25,7 +29,7 @@ function openDesktop(service: SandboxService) {
   win.webContents.session.setPermissionRequestHandler(
     (_contents, _permission, respond) => respond(false),
   );
-  const handle = (name: string, fn: (value: any) => unknown) =>
+  const handle = (name: string, fn: (value: unknown) => unknown) =>
     ipcMain.handle(name, (event, value) => {
       if (
         event.sender !== win.webContents ||
@@ -37,7 +41,7 @@ function openDesktop(service: SandboxService) {
     });
   handle("catalog", () => service.catalog());
   handle("list", () => service.list());
-  handle("inspect", (id) => service.inspect(id));
+  handle("inspect", (id) => service.inspect(sandboxId.parse(id)));
   handle(
     "chooseDirectory",
     async () =>
@@ -49,7 +53,7 @@ function openDesktop(service: SandboxService) {
     if (busy) throw Error("An operation is already running.");
     busy = true;
     try {
-      return await service.perform(action, (text) => {
+      return await service.perform(actionSchema.parse(action), (text) => {
         if (!win.isDestroyed()) win.webContents.send("progress", text);
       });
     } finally {

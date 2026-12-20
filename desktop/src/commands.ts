@@ -19,7 +19,12 @@ function sizing(a: Extract<Action, { kind: "resize" | "create" }>) {
   return args;
 }
 export function invocation(request: Action): Invocation {
-  const a = action.parse(request);
+  const result = action.safeParse(request);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    throw Error("Invalid " + issue.path.join(".") + ". " + issue.message);
+  }
+  const a = result.data;
   if ("directory" in a && !isAbsolute(a.directory))
     throw Error("Choose an absolute project path.");
   const ws = "workspace" in a ? [a.id, "--workspace", a.workspace] : [];
@@ -54,6 +59,10 @@ export function invocation(request: Action): Invocation {
         terminal: a.kind === "applyUpdates",
       };
     case "configure":
+      if (/^https?:\/\/[^/\s]+@/i.test(a.repository))
+        throw Error("Remove embedded credentials from the repository URL.");
+      if (/^[a-z][a-z0-9+.-]*::/i.test(a.repository))
+        throw Error("Use a repository URL or absolute path.");
       return { args: ["config", "set", a.repository] };
     case "pullConfig":
       return { args: ["config", "pull"] };

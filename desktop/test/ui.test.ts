@@ -166,3 +166,52 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   });
   assert.deepEqual(errors, []);
 });
+test("retry, stale selection and failed actions preserve the current sandbox", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      let first = true;
+      const api: Desktop = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => {
+          if (first) {
+            first = false;
+            throw Error("Connection lost");
+          }
+          return items;
+        },
+        inspect: async (id) => {
+          if (id === items[0].id)
+            await new Promise((resolve) =>
+              window.addEventListener("finish", resolve, { once: true }),
+            );
+          return { ...sample, id };
+        },
+        chooseDirectory: async () => undefined,
+        perform: async () => {
+          throw Error("VM runtime not available");
+        },
+      };
+      window.sandbox = api;
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.getByText("Connection lost").waitFor();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: /docs-site/ }).click();
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByRole("button", { name: "Check health" }).click();
+  await page.getByText("VM runtime not available").waitFor();
+  assert.equal(await page.locator("h1").innerText(), "docs-site");
+});

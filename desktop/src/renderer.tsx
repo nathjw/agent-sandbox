@@ -300,7 +300,10 @@ function App() {
   const busy = task?.state === "Running";
   const setup = catalog && !catalog.repository;
   const showingHost = host || setup;
-  const reload = () => refresh((n) => n + 1);
+  const reload = () => {
+    setLoading(true);
+    refresh((n) => n + 1);
+  };
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.theme = theme;
@@ -368,7 +371,7 @@ function App() {
     return () => {
       stale = true;
     };
-  }, [selected, loading, revision, showingHost, error]);
+  }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
     if (busy) return;
     show(true);
@@ -390,9 +393,26 @@ function App() {
       setTask({ label, state: "Failed", text: errorMessage(e) });
       show(true);
     }
-    reload();
+    if (
+      [
+        "create",
+        "start",
+        "stop",
+        "stopAll",
+        "delete",
+        "resize",
+        "addWorkspace",
+        "removeWorkspace",
+        "setAgent",
+        "configure",
+        "removeConfig",
+        "pullConfig",
+        "removeSecret",
+      ].includes(action.kind)
+    )
+      reload();
   };
-  const controls = catalog && { catalog, prompt, run, busy };
+  const controls = catalog && { catalog, prompt, run, busy: busy || loading };
   const filtered = items.filter((s) =>
     [s.id, s.profile, s.distro, s.vms.sandbox]
       .join(" ")
@@ -414,7 +434,7 @@ function App() {
         </div>
         <button
           className="new"
-          disabled={busy || !catalog || setup}
+          disabled={busy || loading || !catalog || setup}
           onClick={add}
         >
           <Plus />

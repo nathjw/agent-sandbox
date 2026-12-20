@@ -66,7 +66,7 @@ export type Summary = z.infer<typeof inventory>["sandboxes"][number];
 export type Catalog = z.infer<typeof catalog>;
 export type Sandbox = z.infer<typeof detail>;
 
-const size = text.regex(/^[1-9]\d*[KMGT]?B?$/i).optional();
+const size = text.regex(/^[1-9]\d*[KMGT]?$/i).optional();
 const resources = {
   cpus: text.regex(/^[1-9]\d*$/).optional(),
   memory: size,
@@ -119,7 +119,10 @@ export const action = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("create"),
-    id,
+    id: id.refine(
+      (value) => !value.startsWith("."),
+      "Choose a visible sandbox name.",
+    ),
     profile: name,
     agent: name,
     directory,

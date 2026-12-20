@@ -1,6 +1,9 @@
 import { packager } from "@electron/packager";
+const [, , platform = process.platform, arch = process.arch] = process.argv;
 const paths = await packager({
   dir: ".",
+  platform,
+  arch,
   out: "out",
   overwrite: true,
   asar: true,

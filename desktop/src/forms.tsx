@@ -6,7 +6,12 @@ export const configure: Prompt = {
     "Choose a trusted Git repository. Agent Sandbox pulls profiles, agents and harnesses from main. Keep credentials out of URLs.",
   content: <Folder repository />,
   submit: "Connect",
-  action: (get) => ({ kind: "configure", repository: get("repository") }),
+  action: (get) => {
+    const repository = get("repository");
+    if (/^https?:\/\/[^/\s]+@/i.test(repository))
+      throw Error("Remove credentials from the repository URL.");
+    return { kind: "configure", repository };
+  },
 };
 function Resources() {
   return (
@@ -20,7 +25,7 @@ function Resources() {
           {label}
           <input
             name={["memory", "disk", "workspaceDisk"][i]}
-            pattern="[1-9][0-9]*[GgMm]"
+            pattern="[1-9][0-9]*[KkMmGgTt]"
             title="Use a size like 4G or 512M"
             placeholder={["4G", "80G", "60G"][i]}
           />
@@ -73,16 +78,20 @@ export function create(c: Catalog): Prompt {
         </details>
       </>
     ),
-    action: (get) => ({
-      kind: "create",
-      id: get("id"),
-      agent: get("agent"),
-      profile: get("profile"),
-      directory: get("directory"),
-      nested: !!get("nested"),
-      diagnostics: !!get("diagnostics"),
-      ...resources(get),
-    }),
+    action: (get) => {
+      if (/^[.-]/.test(get("id")))
+        throw Error("Start the name with a letter, digit or underscore.");
+      return {
+        kind: "create",
+        id: get("id"),
+        agent: get("agent"),
+        profile: get("profile"),
+        directory: get("directory"),
+        nested: !!get("nested"),
+        diagnostics: !!get("diagnostics"),
+        ...resources(get),
+      };
+    },
   };
 }
 export function resize(id: string): Prompt {
