@@ -40,6 +40,7 @@ import { configure, create, destroy, resize } from "./forms.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
 import { Workspaces } from "./workspaces.tsx";
+import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { HostTools, Secrets } from "./settings.tsx";
 const tabs = ["Overview", "Workspaces", "Network", "Manage"] as const;
 type Task = {
@@ -211,7 +212,13 @@ function Inspector(props: PageProps) {
     </>
   );
 }
-function Host({ catalog, prompt, run, busy }: Controls) {
+function Host({
+  catalog,
+  prompt,
+  run,
+  busy,
+  update,
+}: Controls & { update?: Update }) {
   const repo = catalog.repository;
   return (
     <>
@@ -236,6 +243,7 @@ function Host({ catalog, prompt, run, busy }: Controls) {
           CLI version
         </button>
       </div>
+      {update && <UpdateControls state={update} busy={busy} />}
       <Section title="Configuration">
         <Row
           title={repo?.url || "Connect a configuration repository"}
@@ -297,7 +305,13 @@ function App() {
   const [task, setTask] = useState<Task>();
   const [visible, show] = useState(false);
   const filter = useRef<HTMLInputElement>(null);
-  const busy = task?.state === "Running";
+  const update = useUpdate();
+  const busy =
+    task?.state === "Running" ||
+    !!(
+      update &&
+      ["downloading", "verifying", "restarting"].includes(update.phase)
+    );
   const setup = catalog && !catalog.repository;
   const showingHost = host || setup;
   const reload = () => {
@@ -502,6 +516,9 @@ function App() {
           <strong className="grow">
             {showingHost ? "Settings" : selected || "Sandboxes"}
           </strong>
+          {update && update.phase === "available" && !showingHost && (
+            <button onClick={() => setHost(true)}>Update {update.tag}</button>
+          )}
           {task && (
             <button className="ghost" onClick={() => show(!visible)}>
               {busy ? (
@@ -544,7 +561,7 @@ function App() {
               </div>
             )}
             {controls && showingHost ? (
-              <Host {...controls} />
+              <Host {...controls} update={update} />
             ) : error ? null : controls && box?.id === selected ? (
               <Inspector {...controls} box={box} />
             ) : !loading && inspectionError ? (

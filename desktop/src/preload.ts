@@ -18,3 +18,16 @@ const api: Desktop = {
   },
 };
 contextBridge.exposeInMainWorld("sandbox", api);
+
+import type { Update } from "./update/controller.ts";
+contextBridge.exposeInMainWorld("updates", {
+  mounted: () => ipcRenderer.invoke("mounted"),
+  check: () => ipcRenderer.invoke("checkUpdate"),
+  later: () => ipcRenderer.invoke("later"),
+  apply: (tag: string) => ipcRenderer.invoke("applyUpdate", tag),
+  subscribe: (fn: (state: Update) => void) => {
+    const listener = (_: unknown, state: Update) => fn(state);
+    ipcRenderer.on("update", listener);
+    return () => ipcRenderer.removeListener("update", listener);
+  },
+});

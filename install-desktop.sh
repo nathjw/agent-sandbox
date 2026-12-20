@@ -39,6 +39,15 @@ verify() {
   [[ -x "$1/$exe" && -x "$1/asb" && "$(cat "$1/BUILD")" == "$tag $target" ]] || fail 'Invalid desktop package.'
 }
 verify "$scratch/package"
+# Use a system-managed Chromium helper where user namespaces are restricted.
+if [[ "$target" == linux-amd64 && -f "$scratch/package/app/chrome-sandbox" ]]; then
+  for helper in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox /usr/lib/chromium-browser/chrome-sandbox; do
+    if [[ -x "$helper" && "$(stat -Lc '%u:%a' "$helper")" == 0:4755 ]]; then
+      ln -sfn "$helper" "$scratch/package/app/chrome-sandbox"
+      break
+    fi
+  done
+fi
 mkdir "$root/.activate" || fail 'An installation or update is in progress.'
 locked=true
 old=''

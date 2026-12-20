@@ -5,7 +5,7 @@ await build({
   entryPoints: ["src/main.ts", "src/preload.ts"],
   bundle: true,
   platform: "node",
-  external: ["electron"],
+  external: ["electron", "original-fs"],
   outdir: "dist",
   outExtension: { ".js": ".cjs" },
 });

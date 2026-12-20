@@ -1,0 +1,157 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  stat,
+  symlink,
+  unlink,
+  open,
+  mkdir,
+  readFile,
+  lstat,
+  realpath,
+} from "node:fs/promises";
+import { join, relative } from "node:path";
+import { target, executable, cliName } from "../package.ts";
+
+const base = "https://github.com/nathjw/agent-sandbox/releases";
+export const asset = "asb-desktop-" + target + ".tar.gz";
+export function check(value: unknown): asserts value {
+  if (!value) throw Error("Invalid desktop release or installation.");
+}
+export function validTag(tag: unknown): tag is string {
+  return (
+    typeof tag === "string" &&
+    /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)
+  );
+}
+export function compareStable(left: string, right: string) {
+  check(validTag(left) && validTag(right));
+  const parts = left.slice(1).split("."),
+    current = right.slice(1).split(".");
+  for (let i = 0; i < 3; i++) {
+    const diff = BigInt(parts[i]) - BigInt(current[i]);
+    if (diff) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+async function get(url: string, timeout: number) {
+  const signal = AbortSignal.timeout(timeout);
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    const response = await fetch(url, { redirect: "manual", signal });
+    if (response.status === 200 && response.body) return response;
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    check(response.status >= 300 && response.status < 400 && location);
+    const next = new URL(location, url);
+    check(next.protocol === "https:");
+    url = next.href;
+  }
+  throw Error("Too many redirects");
+}
+async function metadata(url: string) {
+  const response = await get(url, 20000);
+  let text = "";
+  for await (const chunk of response.body!) {
+    check(text.length + chunk.length <= 256);
+    text += Buffer.from(chunk).toString("ascii");
+  }
+  return text.trim();
+}
+export async function latest() {
+  const tag = await metadata(base + "/latest/download/VERSION");
+  check(validTag(tag));
+  return tag;
+}
+export async function download(
+  tag: string,
+  archive: string,
+  progress: (percent?: number) => void,
+) {
+  check(validTag(tag));
+  const url = base + "/download/" + tag + "/" + asset;
+  const expected = await metadata(url + ".sha256");
+  const response = await get(url, 600000);
+  const size = Number(response.headers.get("content-length"));
+  const hash = createHash("sha256");
+  let received = 0,
+    last = -1;
+  const file = await open(archive, "wx", 0o600);
+  try {
+    for await (const chunk of response.body!) {
+      received += chunk.length;
+      check(received <= 512 * 1024 ** 2);
+      hash.update(chunk);
+      await file.writeFile(chunk);
+      const percent = Math.floor((100 * received) / size);
+      if (size > 0 && percent !== last) {
+        progress(percent);
+        last = percent;
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  progress();
+  check(
+    received > 0 &&
+      (!size || size === received) &&
+      expected === hash.digest("hex") + "  " + asset,
+  );
+}
+
+export async function stage(
+  tag: string,
+  scratch: string,
+  progress: (percent?: number) => void,
+) {
+  const archive = join(scratch, "archive");
+  await download(tag, archive, progress);
+  const folder = join(scratch, "package");
+  await mkdir(folder);
+  const tar =
+    process.platform === "win32"
+      ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+      : "/usr/bin/tar";
+  await promisify(execFile)(tar, ["-xzf", archive, "-C", folder], {
+    windowsHide: true,
+    timeout: 180000,
+    env: { ...process.env, TAR_OPTIONS: "", GZIP: "" },
+  });
+  const base = await realpath(folder);
+  for (const file of [
+    executable(folder),
+    join(folder, cliName),
+    join(folder, "BUILD"),
+  ]) {
+    const stat = await lstat(file);
+    check(
+      stat.isFile() &&
+        stat.size > 0 &&
+        !relative(base, await realpath(file)).startsWith(".."),
+    );
+  }
+  check(
+    (await readFile(join(folder, "BUILD"), "utf8")).trim() ===
+      tag + " " + target,
+  );
+  if (process.platform === "linux") {
+    for (const helper of [
+      "/opt/google/chrome/chrome-sandbox",
+      "/usr/lib/chromium/chrome-sandbox",
+      "/usr/lib/chromium-browser/chrome-sandbox",
+    ]) {
+      const info = await stat(helper).catch(() => undefined);
+      if (info?.uid === 0 && (info.mode & 0o7777) === 0o4755) {
+        const local = join(folder, "app", "chrome-sandbox");
+        await unlink(local).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        await symlink(helper, local);
+        break;
+      }
+    }
+  }
+  return folder;
+}
