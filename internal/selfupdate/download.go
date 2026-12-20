@@ -2,12 +2,14 @@ package selfupdate
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -77,18 +79,37 @@ func (u updater) install(ctx context.Context, tag string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(f.Name(), u.executable)
 	}
+	return replaceWindows(u.executable, f.Name())
+}
+
+func replaceWindows(executable, staged string) error {
 	// Windows permits renaming a running executable but blocks overwriting
 	// it. Keep the previous image available for rollback until the swap ends.
-	old := u.executable + ".asb-previous"
-	if err := os.Rename(u.executable, old); err != nil {
+	old := executable + ".asb-previous-" + rand.Text()
+	if err := os.Rename(executable, old); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), u.executable); err != nil {
-		if restoreErr := os.Rename(old, u.executable); restoreErr != nil {
+	if err := os.Rename(staged, executable); err != nil {
+		if restoreErr := os.Rename(old, executable); restoreErr != nil {
 			return fmt.Errorf("%w (restore %s manually: %v)", err, old, restoreErr)
 		}
 		return err
 	}
-	_ = os.Remove(old) // May remain in use until exit, replaced on the next upgrade.
+	removePreviousImages(executable)
 	return nil
+}
+
+// A running session can keep an old image mapped. Retry deletion on each
+// successful swap, leaving unrelated files and other executables alone.
+var backupSuffix = regexp.MustCompile(`^[A-Z2-7]{26,}$`)
+
+func removePreviousImages(executable string) {
+	dir, name := filepath.Split(executable)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), name+".asb-previous-")
+		if ok && entry.Type().IsRegular() && backupSuffix.MatchString(suffix) {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }

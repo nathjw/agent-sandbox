@@ -175,6 +175,15 @@ func TestUpdateNowRunningImage(t *testing.T) {
 		if err := u.run(t.Context(), true, false); err != nil {
 			t.Fatal(err)
 		}
+		assertBinary(t, exe, payload)
+		// The original copy stays mapped through a second upgrade.
+		stage := exe + ".second"
+		if err := os.WriteFile(stage, []byte("second CLI"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceWindows(exe, stage); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	image, err := os.ReadFile(exe)
@@ -189,5 +198,33 @@ func TestUpdateNowRunningImage(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	assertBinary(t, u.executable, payload)
+	assertBinary(t, u.executable, "second CLI")
+	removePreviousImages(u.executable)
+	entries, err := os.ReadDir(filepath.Dir(u.executable))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected only the installed CLI after exit, got %v (%v)", entries, err)
+	}
+}
+
+// Simulate an occupied backup name even on hosts where running files can be overwritten.
+func TestWindowsSwapWithOccupiedBackup(t *testing.T) {
+	dir := t.TempDir()
+	exe, stage := filepath.Join(dir, "asb.exe"), filepath.Join(dir, "stage")
+	if err := os.Mkdir(exe+".asb-previous", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stage, []byte("new"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceWindows(exe, stage); err != nil {
+		t.Fatal(err)
+	}
+	assertBinary(t, exe, "new")
+	if err := replaceWindows(exe, stage); err == nil {
+		t.Fatal("expected failure when the staged image is missing")
+	}
+	assertBinary(t, exe, "new")
 }
