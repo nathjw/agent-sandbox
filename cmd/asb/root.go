@@ -143,7 +143,7 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "asb",
 		Short: "agent sandbox — disposable VM pairs with a proxy gateway and workspace agents",
-		Long: `asb creates and manages agent sandboxes (Windows + Hyper-V, Linux + KVM/libvirt).
+		Long: `asb creates and manages agent sandboxes (Windows + Hyper-V, Linux + KVM/libvirt, macOS + QEMU/HVF).
 
 Each sandbox is a VM pair (gateway + sandbox) on a private network: the
 gateway terminates an egress allowlist + secrets injection; the sandbox VM

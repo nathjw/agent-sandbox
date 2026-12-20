@@ -43,6 +43,11 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
 	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
 	opts.Rollback = flagBoolOf(cmd, "rollback")
+	// The managed daemon release and its bundle verifier require Linux x64.
+	if app.GuestArch() == "arm64" && (manifest.Release != nil || manifest.Name == "orchestrator" && opts.BundlePath != "") {
+		c.WriteError("the Orchestrator daemon release requires a Linux amd64 guest")
+		return cli.ExitUsage
+	}
 	if err := app.ValidateHarnessBundleOptions(manifest, opts); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage

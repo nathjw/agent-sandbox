@@ -29,6 +29,7 @@ const (
 func CheckBaseImageUpdate(ctx context.Context, env *Env, distroID string) {
 	checkBaseImageUpdate(ctx, env, distroID, GuestArch())
 }
+
 func checkBaseImageUpdate(ctx context.Context, env *Env, distroID, arch string) {
 	d, err := distro.Get(distroID)
 	if err != nil {

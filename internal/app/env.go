@@ -158,7 +158,7 @@ var providerHostOS = map[string][]string{
 
 // resolveProviderName resolves the VM runtime's provider name: the
 // ASB_PROVIDER override when set, else the host-OS default (Windows →
-// hyperv, Linux → libvirt). An unknown override value, or a known one on an
+// hyperv, Linux → libvirt, macOS → qemu). An unknown override value, or a known one on an
 // unsupported host OS, errors — callers surface it on the probe-failure
 // path (exit 4 semantics preserved at the CLI layer). Test seam: the pure
 // ResolveProviderNameFor carries the logic (no env/GOOS reads).
@@ -258,7 +258,7 @@ func (e *Env) VMRuntimeMarkerPath() string {
 }
 
 // VMRuntime resolves this env's VM runtime provider: the host
-// default (Windows → hyperv, Linux → libvirt) or the ASB_PROVIDER override.
+// default (Windows → hyperv, Linux → libvirt, macOS → qemu) or the ASB_PROVIDER override.
 // When nothing resolves (unknown ASB_PROVIDER / unsupported host OS — a
 // state the gated verbs never reach because ProbeVMRuntime fails them with
 // exit 4 first), the returned provider fails every call with the resolution
