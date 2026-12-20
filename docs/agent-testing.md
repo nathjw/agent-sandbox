@@ -103,7 +103,9 @@ The harness drives the REAL `asb` binary against a real hypervisor: one
 fixture + template cache shared across suites. Suite order:
 `core` first (builds the fixture), then `network`, `sync`, `mount`,
 `secrets`, `lifecycle`, `config` **last** (owns teardown). The mount suite
-checks Windows SMB or macOS SFTP and skips on Linux.
+checks Windows SMB or macOS SFTP and skips on Linux. Use a dedicated test
+state root. On an unconfigured root the harness creates a local Git repo with
+its test profile and agents and runs `asb config set` before VM creation.
 
 ### macOS
 
@@ -164,8 +166,9 @@ git-identity check). After a hard-killed run: `virsh list --all` +
 ## 5. Manual tests (quickstart per stack)
 
 ```
+asb config set nathjw/agent-sandbox-config-example  # on a fresh installation
 asb build                          # template pair (cold: ~8 min Ubuntu, longer Windows)
-asb new --profile default --agent claude --name demo
+asb new --profile development --agent claude --name demo
 asb status demo                    # both VMs Running + all [ok] readiness lines
 asb shell demo                     # interactive shell in the sandbox
 ```
@@ -197,8 +200,8 @@ Prerequisites:
 - A config repo whose root carries `harnesses/` — required on every sync
   (even harness-free repos). The dsh seed tree `harnesses/dsh/config/`
   (portable settings only; no credentials) rides the same repo; without a seed dsh boots
-  with its own defaults. The `harnesses/dsh/harness.json` manifest is seeded
-  into the state root on first run either way.
+  with its own defaults. Include `harnesses/dsh/harness.json` in your
+  configuration repo to run DSH.
 
 The `.gitkeep` trap: a repo predating the `harnesses/` synced dir fails its
 next sync naming the missing folder — and a bare `mkdir harnesses` + push
@@ -253,7 +256,7 @@ Troubleshooting (the agent user has passwordless sudo):
 | Symptom | Look at |
 |---|---|
 | harness not up | `asb exec <id> -- tail -40 /data/.config/harness/dsh/web.log` and `asb exec <id> -- sudo journalctl -u asb-harness-dsh --no-pager -n 40` |
-| install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the seeded default does), then re-run with `--force-harness-install` |
+| install failed (`exit 41`) | the profile's `networkAllow` covers `registry.npmjs.org` (the example development profile does), then re-run with `--force-harness-install` |
 | not healthy after a load | the stderr/journal excerpt the error carries (web.log/journalctl); confirm the selected provider endpoints are allowlisted |
 | token lost | `asb harness dsh` again — every start mints a fresh token (prior browser sessions are invalidated) |
 | `InvalidURL: Invalid port ':1]'` (or `[::1]` appearing in `no_proxy`) | dsh itself: its `dsh-http-proxy` boot rewrites `process.env` `no_proxy`/`NO_PROXY`, always appending `localhost,127.0.0.1,::1,[::1]` (deliberate — undici's matcher needs the bracketed form). asb's provisioned env stays clean (`localhost,127.0.0.1`); a consumer that chokes on the bracketed entry is outside dsh's own stack — fix it there (strip brackets before parsing). Verified in-sandbox: a headless model round-trip runs clean through the proxy |
@@ -378,7 +381,7 @@ worth knowing:
 
 **Sizing.** The sandbox defaults (8 CPU / 16 GiB / 50 GB) do not fit inside a
 typical dev VM; pass explicit flags, e.g.
-`asb new --profile default --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
+`asb new --profile development --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
 A nested sandbox needs the KVM/libvirt toolchain baked into the template:
 `asb build --nested` (or just `asb new --nested`, which rebuilds the template
 when the content hash says it lacks the toolchain).

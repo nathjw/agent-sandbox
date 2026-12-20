@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"asb/internal/agents"
-	"asb/internal/harnesses"
 	"asb/internal/state"
+	"asb/internal/testconfig"
 )
 
 func TestSoftwareSelection(t *testing.T) {
@@ -26,11 +25,11 @@ func TestSoftwareSelection(t *testing.T) {
 		}
 	}
 	for _, a := range []string{"claude", "octopus", "claudelocal"} {
-		write("agents/"+a+"/agent.json", agents.SeededManifest)
+		write("agents/"+a+"/agent.json", testconfig.Claude)
 	}
-	write("agents/codex/agent.json", agents.SeededManifests["codex"])
-	write("agents/dsh/agent.json", strings.Replace(harnesses.SeededHarness, `"serve":`, `"globalConfigHarness":"dsh","run":`, 1))
-	write("harnesses/dsh/harness.json", harnesses.SeededHarness)
+	write("agents/codex/agent.json", testconfig.Codex)
+	write("agents/dsh/agent.json", strings.Replace(testconfig.DSH, `"serve":`, `"globalConfigHarness":"dsh","run":`, 1))
+	write("harnesses/dsh/harness.json", testconfig.DSH)
 	for _, a := range []string{"octopus", "claudelocal"} {
 		write("profiles/"+a+"/profile.json", fmt.Sprintf(`{"distro":"ubuntu","globalAgents":{"claude":"%s","dsh":"dsh"}}`, a))
 		write("profiles/"+a+"/ports.json", "{}")
@@ -60,7 +59,7 @@ func TestSoftwareSelection(t *testing.T) {
 			}
 		}
 	}
-	write("agents/claude/agent.json", strings.Replace(agents.SeededManifest, `"desired": "latest"`, `"desired": "latest", "pinned": true`, 1))
+	write("agents/claude/agent.json", strings.Replace(testconfig.Claude, `"desired": "latest"`, `"desired": "latest", "pinned": true`, 1))
 	if got := targets(SoftwareSelection{Agent: "claudelocal"})[0]; got.Err != nil || !got.Spec.Pinned {
 		t.Fatalf("alias hold lost: %+v", got)
 	}
@@ -68,7 +67,7 @@ func TestSoftwareSelection(t *testing.T) {
 	if got := targets(SoftwareSelection{Harness: "custom"})[0]; got.Err != nil || got.Spec != nil {
 		t.Fatalf("custom harness is unsupported: %+v", got)
 	}
-	write("agents/claude/agent.json", strings.Replace(agents.SeededManifest, `"desired": "latest"`, `"desired": "1.2.3"`, 1))
+	write("agents/claude/agent.json", strings.Replace(testconfig.Claude, `"desired": "latest"`, `"desired": "1.2.3"`, 1))
 	if targets(SoftwareSelection{Agent: "claude"})[0].Err == nil {
 		t.Fatal("ignored conflicting alias policy")
 	}

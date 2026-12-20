@@ -1,5 +1,9 @@
 # Command reference
 
+Start with `asb config set <repo>` to [select your configuration](configuration.md).
+Help, shell completion, version, upgrade and config management remain available
+before setup.
+
 Sandbox ids are optional positionals — omitted means "infer from the cwd basename".
 
 | Command | What it does |
@@ -25,7 +29,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb gateway logs\|shell\|ssh\|diag` | Squid access log stream, gateway inspection, DNS/proxy diagnostics |
 | `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated. `diag` also dumps the guest mgmt plane (Default Switch, per-VM IPs as reported via KVP, Key-Value Pair Exchange status) |
 | `asb host netreset [--heavy]` | Restart the Default Switch vNIC (guests re-lease DHCP); `--heavy` restarts the hns service (re-creates ALL HNS networks). Elevated. Host-side recovery for the "VMs report no IP after a host reboot" failure mode |
-| `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (auto-pulled on every command) |
+| `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (automatically synced on most commands) |
 | `asb upgrade [--check]` | Install a newer stable host CLI or check availability without installing |
 | `asb version` | Print the version |
 
@@ -40,7 +44,7 @@ seed + install + health, stamped — later runs skip straight to launch).
 
 Homes are per workspace, so agents in different workspaces never share state:
 each `asb run` can be open in its own terminal and they do not interfere (the
-seeded opencode shape points all four XDG bases — config, data, state, cache —
+example OpenCode manifest points all four XDG bases — config, data, state, cache —
 into the workspace's own home, and gives each workspace its own background
 service port). Everything lands under `/data`, so sessions survive
 `asb delete` + `asb new`.

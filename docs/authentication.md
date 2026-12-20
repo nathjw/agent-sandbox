@@ -113,7 +113,7 @@ existing setup, re-add each GitHub token you want to use for uploads in its
 original scope. If only the global preset includes uploads, a sandbox with
 an older preset uses the global token for uploads and its own token for the
 other GitHub hosts. Ensure `networkAllow` in the profile's `ports.json`
-includes `uploads.github.com`. New default profiles include it.
+includes `uploads.github.com`. The example `development` profile includes it.
 
 The gateway selects the token from the request:
 

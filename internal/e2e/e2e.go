@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"asb/internal/app"
+	"asb/internal/configrepo"
+	"asb/internal/testconfig"
 	"asb/internal/virt"
 )
 
@@ -302,14 +304,65 @@ func oneLine(s string) string {
 	return strings.ReplaceAll(s, "\n", " | ")
 }
 
+// configureFixture supplies a local Git source for a fresh test root.
+// A pinned root with a configured repo keeps the operator's selection.
+func (h *Harness) configureFixture() {
+	cfg, err := configrepo.Load(h.Root)
+	if err != nil {
+		h.Fatalf("fixture config: %v", err)
+	}
+	// The network and secrets suites edit the mirrored ports.json without
+	// advancing Git. Only force a pull for the exact repo we created here.
+	marker := filepath.Join(h.Root, ".e2e-config-source")
+	if cfg != nil {
+		source, err := os.ReadFile(marker)
+		if err != nil && !os.IsNotExist(err) {
+			h.Fatalf("fixture config marker: %v", err)
+		}
+		if cfg.URL == string(source) {
+			if res := h.Run("fixture-refresh", "", "config", "pull"); res.Exit != 0 {
+				h.Fatalf("fixture config pull: %s", oneLine(res.Stderr))
+			}
+		}
+		return
+	}
+	repo, err := os.MkdirTemp(h.Root, "e2e-config-")
+	if err != nil {
+		h.Fatalf("fixture config: %v", err)
+	}
+	repo, err = filepath.Abs(repo)
+	if err != nil {
+		h.Fatalf("fixture config: %v", err)
+	}
+	if err := testconfig.Write(repo); err != nil {
+		h.Fatalf("fixture config: %v", err)
+	}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"add", "-A"},
+		{"-c", "user.name=e2e", "-c", "user.email=e2e@asb", "commit", "-m", "fixture"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			h.Fatalf("fixture config git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(marker, []byte(repo), 0o600); err != nil {
+		h.Fatalf("fixture config marker: %v", err)
+	}
+	if res := h.Run("fixture-config", "", "config", "set", repo); res.Exit != 0 {
+		h.Fatalf("fixture config set: %s", oneLine(res.Stderr))
+	}
+}
+
 // Fixture creates the suite sandbox (vm new ONCE per suite).
 func (h *Harness) Fixture() {
+	h.configureFixture()
 	id := "asb-e2e-" + h.Opts.Suite + "-" + fmt.Sprintf("%d", time.Now().Unix()%100000)
 	h.FixtureID = id
 	h.cleanOrphanVMs(id)
-	// fixture-local profile/agent are seeded by first-run (default/claude);
-	// the harness passes them explicitly (the fixture contract). 2G keeps the
-	// fixture inside a shared host's RAM budget (the template sizing floor).
+	// 2G keeps the fixture inside a shared host's RAM budget.
 	// RAM-failure retry: the host may be running other suites' VMs; one
 	// retry after cleanup gives a clean window.
 	res := h.Run("fixture-new", "", "new", "--profile", "default", "--agent", "claude",

@@ -1,6 +1,6 @@
 # Nested sandboxes
 
-A sandbox can itself be a host: `asb new --profile default --agent claude --nested` exposes hardware
+A sandbox can itself be a host: `asb new --profile development --agent claude --nested` exposes hardware
 virtualization to the guest (plus NIC MAC spoofing — nested frames cross two
 virtual switches) and bakes the KVM/libvirt userspace into the template, so
 `asb` runs inside the sandbox and creates sandboxes of its own. Useful for
@@ -30,14 +30,15 @@ Detection reads `ASB_PARENT_PROXY`, then the host's proxy environment, then
 - Policy is the **intersection** of both allowlists, so chaining can never widen
   what a sandbox reaches. A host the outer proxy blocks stays blocked.
 - `asb build` inside a nested sandbox goes through that sandbox's gateway, so
-  `cloud-images.ubuntu.com` must be allowed there too (it ships in the default
-  seed for exactly this reason).
+  `cloud-images.ubuntu.com` must be allowed there too. Add it to your copy
+  of the example profile before creating the outer sandbox. Inside the guest,
+  run `asb config set` to select the inner sandbox configuration.
 
 Nested builds are slow by nature — the inner template is a full cloud-init
 install running two virtualization layers deep; budget ~25 minutes.
 
 ```bash
-asb new --profile default --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G
+asb new --profile development --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G
 ```
 
 Sizing matters: the sandbox defaults (8 CPU / 16 GiB / 50 GB) assume a real

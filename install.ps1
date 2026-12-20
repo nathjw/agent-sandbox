@@ -86,3 +86,4 @@ if (-not $present) {
 # verify
 & $dstExe version
 if ($LASTEXITCODE -ne 0) { throw "installed binary did not answer 'asb version'" }
+Write-Host "First setup: asb config set nathjw/agent-sandbox-config-example"

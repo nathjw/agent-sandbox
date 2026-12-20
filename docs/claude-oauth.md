@@ -22,7 +22,7 @@ of a rotating refresh token. Keep the host `claude` executable installed.
 
 ```sh
 asb auth login claude
-asb new --profile default --agent claude --name mybox
+asb new --profile development --agent claude --name mybox
 asb run mybox
 ```
 
@@ -90,10 +90,13 @@ mode so it reloads its environment and credential placeholders.
 
 ## Connectors and network policy
 
-The profile still controls egress. Allow `api.anthropic.com` for inference and
-connector discovery, and `mcp-proxy.anthropic.com` for connector traffic. Both
-are in the seeded default profile. OAuth does not add allowlist entries or
-grant direct network access.
+The example `development` profile allows `api.anthropic.com` for inference
+and connector discovery. Connector traffic also needs `mcp-proxy.anthropic.com`.
+In [your own copy of the example](../README.md#make-the-config-yours), add
+`mcp-proxy.anthropic.com` to the `networkAllow.anthropic` array in
+`profiles/development/ports.json`. Commit the change on `main` and push it
+if ASB tracks a remote fork. Run `asb config pull` to sync your changes.
+OAuth does not add allowlist entries or grant direct network access.
 
 Token injection uses HTTPS port 443 and the sandbox's source address. An enabled
 OAuth login takes precedence over static Claude header bindings. Native token

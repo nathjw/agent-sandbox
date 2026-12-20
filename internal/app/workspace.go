@@ -158,7 +158,7 @@ func appSeedAgentConfig(env *Env, agent, agentHome string, sb *GuestAdapter) err
 		}
 	}
 	// ensure the agent-home dir exists even with an empty config; when the
-	// agent's run shape references {agentHome}/settings.json (the seeded claude
+	// agent's run shape references {agentHome}/settings.json (a typical Claude
 	// manifest), materialize a minimal settings.json so the launch works.
 	if _, _, _, err := sb.execRoot(context.Background(), guest.RootBashScriptInvocation("agent-home",
 		fmt.Sprintf("sudo mkdir -p %s && sudo chown agent:agent %s",

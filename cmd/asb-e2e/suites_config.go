@@ -20,8 +20,12 @@ func runConfig(h *e2e.Harness) {
 		return
 	}
 	defer os.RemoveAll(tmp)
+	// Removing the repo must not disable deletion of the shared VM fixture.
+	originalRoot := h.Root
+	h.Root = filepath.Join(tmp, "state")
+	defer func() { h.Root = originalRoot }()
 	repo := filepath.Join(tmp, "repo")
-	remote := filepath.Join(tmp, "remote.git")
+	remote := filepath.Join(tmp, "remote")
 
 	g := func(dir string, args ...string) (string, bool) {
 		argv := append([]string{"-C", dir}, args...)
@@ -62,7 +66,6 @@ func runConfig(h *e2e.Harness) {
 	}
 
 	// --- set: verifies access + mirrors immediately ---
-	setURL := strings.TrimSuffix(remote, ".git") // ExpandURL strips .git
 	set := h.Run("cfg-set", "", "config", "set", remote)
 	h.ExpectExit(set, 0, "config set (local bare remote)")
 	if _, err := os.Stat(filepath.Join(h.Root, "agents", "claude", "config", "settings.json")); err != nil {
@@ -81,14 +84,14 @@ func runConfig(h *e2e.Harness) {
 	}
 	if raw := readFileOrEmpty(filepath.Join(h.Root, "config-repo.json")); raw == "" {
 		h.Failf("config-repo.json not written")
-	} else if err := json.Unmarshal([]byte(raw), &state); err != nil || state.URL != setURL || state.LastCommit == "" {
+	} else if err := json.Unmarshal([]byte(raw), &state); err != nil || state.URL != remote || state.LastCommit == "" {
 		h.Failf("config-repo.json = %q (%v)", raw, err)
 	}
 
 	// --- show ---
 	show := h.Run("cfg-show", "", "config", "show")
 	h.ExpectExit(show, 0, "config show")
-	h.ExpectOut(show, setURL, "config show names the url")
+	h.ExpectOut(show, remote, "config show names the url")
 
 	// --- no-op check: same head → second command pulls nothing (mtime pins) ---
 	portsPath := filepath.Join(h.Root, "profiles", "default", "ports.json")
@@ -147,9 +150,7 @@ func runConfig(h *e2e.Harness) {
 		h.Failf("pull did not repair the hand edit: %q", got)
 	}
 
-	// --- the mirrored profile is LOADABLE: the fixture's profile replaced ---
-	// (assert the seeded default was replaced by the repo's ports.json —
-	// the e2e marker networkAllow key must be present)
+	// The mirrored profile contains the repository's allowlist.
 	if got := readFileOrEmpty(portsPath); !strings.Contains(got, "cfg-e2e.test") {
 		h.Failf("profile not replaced from the repo: %q", got)
 	}
@@ -163,6 +164,9 @@ func runConfig(h *e2e.Harness) {
 	if _, err := os.Stat(hand); err != nil {
 		h.Failf("config remove deleted local files")
 	}
+	blocked := h.Run("cfg-required", "", "list")
+	h.ExpectExit(blocked, 2, "list after config remove")
+	h.ExpectErr(blocked, "asb config set nathjw/agent-sandbox-config-example", "setup hint")
 }
 
 // mtimeOf returns the file's ModTime zero-time when missing.

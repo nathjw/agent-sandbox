@@ -147,7 +147,6 @@ var syncedDirs = []string{"agents", "profiles", "harnesses"}
 // Sync pulls the config repo into the state root when it changed.
 //
 // Semantics:
-//   - not configured → no-op (false, "", 0, nil)
 //   - !force && recorded commit == remote main head → no-op (the cheap
 //     ls-remote check only; no fetch, no copy)
 //   - otherwise: fetch/clone into the cache, require every syncedDirs

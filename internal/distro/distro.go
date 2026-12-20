@@ -149,7 +149,7 @@ func Get(id string) (Distro, error) {
 	return Distro{}, fmt.Errorf("unknown distro %q (supported: %s)", id, strings.Join(IDs(), ", "))
 }
 
-// Default is the distro a seed profile names.
+// Default returns Ubuntu.
 func Default() Distro { return Ubuntu }
 
 // Names renders the supported set for messages ("ubuntu (Ubuntu 26.04 LTS), kali (Kali Linux (current))").

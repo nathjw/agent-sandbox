@@ -45,8 +45,10 @@ $installer = Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sa
 
 On Windows, open a new elevated PowerShell for initial VM setup.
 
-**Sign in on the host.** Load the [example config](https://github.com/nathjw/agent-sandbox-config-example)
-and finish Claude Code login in your browser.
+**Choose a config repo and sign in on the host.** ASB starts with no agents,
+harnesses or profiles. Use the [example config](https://github.com/nathjw/agent-sandbox-config-example)
+below or [clone it to customize it](#make-the-config-yours). Finish Claude Code
+login in your browser.
 
 ```sh
 asb version

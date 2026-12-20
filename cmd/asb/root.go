@@ -1,10 +1,7 @@
 // asb root command.
 //
-// Structure: one flat verb tree (no `vm` group) + a hidden legacy `asb vm …`
-// shim reusing the same constructors. Gating (platform guard, Hyper-V probe,
-// first-run seeding, per-invocation file log) lives in the root
-// PersistentPreRunE; verbs keep the int exit-code contract via the
-// exitCode sentinel.
+// Root PersistentPreRunE checks configuration and platform support and
+// opens the invocation log. Verbs report exit codes via the exitCode sentinel.
 package main
 
 import (
@@ -15,6 +12,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/configrepo"
 	"asb/internal/firstrun"
 
 	"github.com/spf13/cobra"
@@ -151,7 +149,8 @@ runs your agent inside a workspace. Sandboxes are disposable — create, run,
 sync, delete.
 
 Common flow:
-  asb new --profile default --agent claude   create a sandbox (cwd basename = id)
+  ` + exampleConfig + `
+  asb new --profile development --agent claude
   asb run                                    launch the workspace agent
   asb sync push                              push host repo state into the VM
   asb status                                 gateway readiness + drift checks
@@ -163,14 +162,17 @@ Common flow:
 			return cmd.Help()
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			if isMeta(cmd) {
+			top := cmd
+			for top.Parent() != nil && top.Parent().Parent() != nil {
+				top = top.Parent()
+			}
+			if isMeta(top) {
 				return nil
 			}
 			debug, _ := cmd.Flags().GetBool("debug")
 			// Shell completion requests (`asb __complete …` and the
 			// --no-descriptions variant) need only the resolved env: the
-			// gating below (VM-runtime probe, config sync, first-run
-			// seeding) is irrelevant to flag-value completion and would
+			// VM probe, config sync and initialization are irrelevant and would
 			// make every TAB slow and side-effecting — and a probe failure
 			// on a no-VM-runtime host would kill completions that never
 			// touch the runtime.
@@ -179,9 +181,24 @@ Common flow:
 				return nil
 			}
 			env = app.ResolveEnv(debug)
+			c := env.Console
+			// Check local registration before any prompts, VM probes or command
+			// work. Config management must also work with missing or bad state.
+			var cfg *configrepo.Config
+			if top.Name() != "config" {
+				var err error
+				cfg, err = configrepo.Load(env.StateRoot)
+				if err != nil {
+					c.WriteError("%v. Run 'asb config set <repo>' to repair the configuration.", err)
+					return fail(cli.ExitFailure)
+				}
+				if cfg == nil {
+					c.WriteError(setupHint)
+					return fail(cli.ExitUsage)
+				}
+			}
 			offerUpgrade(cmd)
 			armSignals() // stop intentionally leaked: the ctx must live for the whole verb
-			c := env.Console
 			// Updates use the existing configuration and SSH key. Never
 			// implicitly pull configuration or seed files during a software plan.
 			if cmd.Name() == "update" {
@@ -207,18 +224,14 @@ Common flow:
 					return fail(cli.ExitNoVMRuntime)
 				}
 			}
-			// Implicit config-repo sync — BEFORE first-run seeding so
-			// repo files land first (seeds only fill gaps, never overwrite).
-			// config verbs skip it (they manage the repo themselves).
-			if cmd.Parent() == nil || cmd.Parent().Name() != "config" {
-				if err := autoSyncConfig(env.StateRoot, c); err != nil {
+			if cfg != nil {
+				if err := autoSyncConfig(env.StateRoot, cfg, c); err != nil {
 					c.WriteError("%v", err)
 					return fail(cli.ExitFailure)
 				}
 			}
-			// First-run seeding — implicit on any command.
 			if err := env.EnsureFirstRun(); err != nil {
-				c.WriteError("first-run seeding failed: %v", err)
+				c.WriteError("state initialization failed: %v", err)
 				return fail(cli.ExitFailure)
 			}
 			// One file log per invocation (<stamp>-<verb>.log under
