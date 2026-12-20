@@ -1,0 +1,149 @@
+package app
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"asb/internal/oauth"
+	"asb/internal/secrets"
+	"asb/internal/state"
+)
+
+func oauthTargetFixture(t *testing.T) (*Env, *state.State) {
+	t.Helper()
+	root := t.TempDir()
+	if _, err := secrets.EnsureAgeKey(root); err != nil {
+		t.Fatal(err)
+	}
+	return &Env{StateRoot: root}, &state.State{ID: "test", SchemaVersion: state.SchemaVersion, VMS: &state.VMS{Gateway: state.VMRef{Name: "gateway"}, Sandbox: state.VMRef{IP: "10.42.5.10"}}}
+}
+
+func TestOAuthTargetRenewalRequiresActivation(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	save := func(p oauth.Provider, value string) {
+		t.Helper()
+		m := oauth.Manager{Root: env.StateRoot, Provider: p}
+		if err := m.Save(oauth.Token{AccessToken: value, RefreshToken: "private", Scopes: p.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activate := func() {
+		t.Helper()
+		if err := registerOAuthSandbox(env, st, configuredOAuthProviders(env.StateRoot)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(claude string, codex bool) {
+		t.Helper()
+		registered, err := readOAuthTarget(env, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remaining := registered.configured(env.StateRoot)
+		body, err := remaining.renderSecrets(env, st, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(body, "Bearer "+claude) || strings.Contains(body, "Bearer codex-token") != codex || strings.Contains(remaining.decorate(st.VMS.Sandbox.IP, ""), "auth.openai.com") != codex {
+			t.Fatal("renewal uses a stale token or an unactivated provider")
+		}
+	}
+	save(oauth.Claude(), "first")
+	activate()
+	check("first", false)
+	save(oauth.Codex(), "codex-token")
+	save(oauth.Claude(), "rotated")
+	check("rotated", false)
+	activate()
+	check("rotated", true)
+	if err := os.WriteFile(oauthTargetPath(env, st), []byte(st.VMS.Gateway.Name), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("rotated", false)
+	st.VMS.Gateway.Name = "replacement"
+	if oauthSandboxRegistered(env, st) {
+		t.Fatal("legacy registration follows a replacement gateway")
+	}
+}
+
+func TestOAuthLogoutWithMissingLinkedClaude(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".credentials.json")
+	claude := oauth.Token{AccessToken: "access", RefreshToken: "refresh", Scopes: oauth.Claude().Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+	data, _ := json.Marshal(map[string]oauth.Token{"claudeAiOauth": claude})
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (oauth.Manager{Root: env.StateRoot, Provider: oauth.Claude()}).LinkNative(dir); err != nil {
+		t.Fatal(err)
+	}
+	codex := oauth.Manager{Root: env.StateRoot, Provider: oauth.Codex()}
+	if err := codex.Save(oauth.Token{AccessToken: "codex", RefreshToken: "refresh"}); err != nil {
+		t.Fatal(err)
+	}
+	registered := configuredOAuthProviders(env.StateRoot)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := codex.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	remaining := registered.configured(env.StateRoot)
+	if !maps.Equal(remaining, oauthProviders{"claude": true}) {
+		t.Fatal("unavailable Claude login treated as logged out")
+	}
+	plan, err := logoutSandboxPlan(env.StateRoot, st, remaining)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := sandboxOAuthFixture(t)
+	home := t.TempDir()
+	auth := filepath.Join(home, "auth.json")
+	if err := os.WriteFile(auth, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.CodexHomes = []string{home}
+	creds, _ := oauth.CodexSandboxCredentials(oauth.Token{AccountUUID: "account"})
+	fixture.CodexCredentials = string(creds)
+	fixture.Profile = codexProfile + claudeProfile
+	if _, _, err := runSandboxOAuthScript(t, fixture); err != nil {
+		t.Fatal(err)
+	}
+	plan.ProfilePath = fixture.ProfilePath
+	plan.CodexHomes = fixture.CodexHomes
+	if _, _, err := runSandboxOAuthScript(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{auth: "local", plan.ProfilePath: claudeProfile, filepath.Join(fixture.Homes[0], ".credentials.json"): fixture.Credentials} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("incorrect guest file after partial logout: %s", path)
+		}
+	}
+}
+
+func TestOAuthActivationInvalidatesPersistedWarmGates(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	store := state.NewStore(env.SandboxDir(st.ID))
+	st.Security.SecretsHash = "before-login"
+	st.Refresh.AllowlistHash = "before-login"
+	st.Refresh.GitIdentityHash = "unchanged"
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Security.SecretsHash != "" || next.Refresh.AllowlistHash != "" || next.Refresh.GitIdentityHash != "unchanged" {
+		t.Fatal("incorrect warm refresh gates after standalone activation")
+	}
+}

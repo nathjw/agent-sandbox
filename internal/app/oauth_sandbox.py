@@ -81,7 +81,7 @@ def apply_codex(plan, uid, gid):
 
 def apply(plan, uid, gid, root_uid=0, root_gid=0):
     profile = Path(plan['profilePath'])
-    if not plan['enabled'] and not plan['codexCredentials']:
+    if not plan['profile']:
         present = profile.exists()
         profile.unlink(missing_ok=True)
         writes = apply_codex(plan, uid, gid)

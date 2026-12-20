@@ -3,8 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
+	"maps"
 	"sort"
 	"time"
 
@@ -411,10 +410,21 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
 		return err
 	}
+	enabled := configuredOAuthProviders(r.Env.StateRoot)
+	registered, err := readOAuthTarget(r.Env, st)
+	if err != nil {
+		return err
+	}
+	// Reconcile legacy registrations and stopped logouts even if the
+	// persisted hashes predate the last standalone activation.
+	if !maps.Equal(enabled, registered) {
+		st.Security.SecretsHash = ""
+		st.Refresh.AllowlistHash = ""
+	}
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
-	ga.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(r.Env, st, profile.InjectGitCredentials) }
+	ga.CurrentSecretInclude = func() (string, error) { return enabled.renderSecrets(r.Env, st, profile.InjectGitCredentials) }
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -512,10 +522,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	body, err = decorateOAuthPolicy(r.Env.StateRoot, st.VMS.Sandbox.IP, body)
-	if err != nil {
-		return err
-	}
+	body = enabled.decorate(st.VMS.Sandbox.IP, body)
 	dnsBody, err2 := gateway.RenderDNSAllowlist(entries)
 	if err2 != nil {
 		return fmt.Errorf("dns allowlist render: %w", err2)
@@ -560,25 +567,23 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err := r.refreshGlobalAgents(ctx, st, profile); err != nil {
 		return err
 	}
-	if active, err := oauthConfigured(r.Env.StateRoot); err != nil {
-		return err
-	} else if active {
+	if len(enabled) > 0 {
 		if err := r.SubStep("refresh", "oauth", "OAuth placeholder check and repair (one guest exec)", func() error {
 			return configureSandboxOAuth(ctx, r.Env, st, sb)
 		}); err != nil {
 			return err
 		}
-		if err := registerOAuthSandbox(r.Env, st); err != nil {
+		if err := registerOAuthSandbox(r.Env, st, enabled); err != nil {
 			return err
 		}
 		if err := EnsureOAuthWorker(ctx, r.Env); err != nil {
 			return err
 		}
-	} else if oauthSandboxRegistered(r.Env, st) {
+	} else if len(registered) > 0 {
 		if err := configureSandboxOAuth(ctx, r.Env, st, sb); err != nil {
 			return err
 		}
-		if err := os.Remove(filepath.Join(r.Env.StateRoot, "oauth", "targets", st.ID)); err != nil && !os.IsNotExist(err) {
+		if err := registerOAuthSandbox(r.Env, st, enabled); err != nil {
 			return err
 		}
 	}

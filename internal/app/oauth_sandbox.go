@@ -30,9 +30,34 @@ type sandboxOAuthPlan struct {
 	Account          map[string]string `json:"account"`
 }
 
+const (
+	codexProfile     = "unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN\n"
+	claudeProfile    = "unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n"
+	oauthProfilePath = "/etc/profile.d/zz-asb-oauth.sh"
+)
+
+// Logout only changes the shared override and restores removed Codex
+// homes. It never reads or rewrites the remaining provider's credentials.
+func logoutSandboxPlan(root string, st *state.State, remaining oauthProviders) (sandboxOAuthPlan, error) {
+	p := sandboxOAuthPlan{ProfilePath: oauthProfilePath}
+	if remaining["codex"] {
+		p.Profile += codexProfile
+	} else {
+		homes, err := oauthHomes(root, st, "codex")
+		if err != nil {
+			return p, err
+		}
+		p.CodexHomes = homes
+	}
+	if remaining["claude"] {
+		p.Profile += claudeProfile
+	}
+	return p, nil
+}
+
 func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (sandboxOAuthPlan, error) {
 	p := sandboxOAuthPlan{
-		ProfilePath: "/etc/profile.d/zz-asb-oauth.sh", GlobalConfigPath: "/home/agent/.claude.json",
+		ProfilePath: oauthProfilePath, GlobalConfigPath: "/home/agent/.claude.json",
 	}
 	var err error
 	p.CodexHomes, err = oauthHomes(root, st, "codex")
@@ -45,7 +70,7 @@ func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (
 			return p, err
 		}
 		p.CodexCredentials = string(creds)
-		p.Profile += "unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN\n"
+		p.Profile += codexProfile
 	}
 	if token == nil {
 		return p, nil
@@ -59,7 +84,7 @@ func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (
 		return p, err
 	}
 	p.Enabled = true
-	p.Profile += "unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY\n"
+	p.Profile += claudeProfile
 	p.Credentials = string(credentials)
 	p.Account = map[string]string{"accountUuid": token.AccountUUID, "organizationUuid": token.OrganizationUUID}
 	return p, nil
@@ -80,6 +105,10 @@ func configureSandboxOAuth(ctx context.Context, env *Env, st *state.State, sb *G
 	if err != nil {
 		return err
 	}
+	return applySandboxOAuth(ctx, st, sb, plan)
+}
+
+func applySandboxOAuth(ctx context.Context, st *state.State, sb *GuestAdapter, plan sandboxOAuthPlan) error {
 	body, err := json.Marshal(plan)
 	if err != nil {
 		return err

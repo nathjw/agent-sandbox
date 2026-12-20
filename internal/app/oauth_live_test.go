@@ -138,8 +138,10 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 	if dir == "" {
 		dir = filepath.Join(home, "."+login.Name)
 	}
-	if err := m.LinkNative(dir); err != nil {
-		t.Fatal(err)
+	if login.Name != "codex" {
+		if err := m.LinkNative(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 	orch := NewCreateOrchestrator(env, provider, factory, key, string(pub), env.Console, nil, nil)
 	st, err := orch.Run(ctx, &CreateInput{ID: id, Profile: profile, Agent: login.Name, MemoryFlag: "2G", DiskFlag: "20G", WorkspaceDiskFlag: "20G", GitIdentity: create.GitIdentity{Name: "asb live test", Email: "asb-test@localhost"}})
@@ -150,6 +152,27 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 	if login.Name == "codex" {
 		flow := &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
 		if _, err := flow.RunInteractive(ctx, RunOptions{ID: id, Workspace: "default", Agent: "codex", Launch: true}); err != nil {
+			t.Fatal(err)
+		}
+		// Establish no-OAuth gate hashes, then activate only via standalone start.
+		stop := func() {
+			t.Helper()
+			for _, name := range []string{st.VMS.Sandbox.Name, st.VMS.Gateway.Name} {
+				if err := provider.StopVM(ctx, name); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		stop()
+		if err := m.LinkNative(dir); err != nil {
+			t.Fatal(err)
+		}
+		flow = &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
+		st, err = flow.Start(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ActivateOAuthSandbox(ctx, env, st); err != nil {
 			t.Fatal(err)
 		}
 		workspace := st.WorkspaceByName("default").AgentHomePath("codex")
@@ -174,18 +197,82 @@ func testOAuthLive(t *testing.T, login oauth.Provider) {
 			t.Fatalf("Codex exec fails to return expected response: exit=%d err=%v", exit, err)
 		}
 		t.Log("Codex recognizes the placeholder and completes a model request through the gateway")
+		stop()
 		if err := m.Remove(); err != nil {
 			t.Fatal(err)
 		}
 		if err := ClearOAuthGateways(ctx, env); err != nil {
 			t.Fatal(err)
 		}
+		flow = &RunFlow{Env: env, Hyperv: provider, Console: env.Console}
+		st, err = flow.RunInteractive(ctx, RunOptions{ID: id, Workspace: "default", Agent: "codex", Launch: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: key, ResolveIP: env.ResolveVMIP()}
+		checkNoCodex := func() {
+			t.Helper()
+			exit, _, _, err := gw.execRoot(ctx, guest.RootBashScriptInvocation("check-logout", `grep -q 'chatgpt[.]com' /etc/squid/secret.conf; test "$?" = 1 || exit 1
+grep -q asb_codex_auth /etc/squid/allowlist.conf; test "$?" = 1`), 30*time.Second)
+			if err != nil || exit != 0 {
+				t.Errorf("gateway retains Codex injection or auth policy: exit=%d err=%v", exit, err)
+			}
+		}
+		checkNoCodex()
 		exit, _, _, err = sb.execAgent(ctx, "test ! -e ~/.codex/auth.json && test ! -e "+guest.POSIXSingleQuote(workspace+"/auth.json"), 30*time.Second)
 		if err != nil || exit != 0 || oauthSandboxRegistered(env, st) {
 			t.Fatal("logout leaves Codex placeholders or registration")
 		}
 		if _, err := oauth.ReadCodexCredentials(dir); err != nil {
 			t.Fatal("logout alters host login")
+		}
+		// Simulate an already verified Claude login without using another real account.
+		claudeDir := t.TempDir()
+		claude := oauth.Manager{Root: root, Provider: oauth.Claude()}
+		path := filepath.Join(claudeDir, ".credentials.json")
+		body, _ := json.Marshal(map[string]oauth.Token{"claudeAiOauth": {AccessToken: "test-access", RefreshToken: "test-refresh", Scopes: claude.Provider.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}})
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := claude.LinkNative(claudeDir); err != nil {
+			t.Fatal(err)
+		}
+		activate := func() {
+			t.Helper()
+			if err := activateOAuthSandbox(ctx, env, st, snapshotFor(ctx, env, st)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		activate()
+		applied := map[string][32]byte{}
+		if err := refreshOAuthGateways(ctx, env, applied); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.LinkNative(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := refreshOAuthGateways(ctx, env, applied); err != nil {
+			t.Fatal(err)
+		}
+		checkNoCodex()
+		exit, _, _, err = sb.execAgent(ctx, "echo local > ~/.codex/auth.json", 30*time.Second)
+		if err != nil || exit != 0 {
+			t.Fatal("cannot seed guest login")
+		}
+		activate()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Remove(); err != nil {
+			t.Fatal(err)
+		}
+		if err := ClearOAuthGateways(ctx, env); err != nil {
+			t.Error(err)
+		}
+		checkNoCodex()
+		exit, _, _, err = sb.execAgent(ctx, `grep -qx local ~/.codex/auth.json && grep -q CLAUDE_CODE /etc/profile.d/zz-asb-oauth.sh && ! grep -q CODEX /etc/profile.d/zz-asb-oauth.sh`, 30*time.Second)
+		if err != nil || exit != 0 {
+			t.Error("partial logout did not restore guest login and preserve Claude settings")
 		}
 		return
 	}

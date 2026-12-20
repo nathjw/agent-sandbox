@@ -364,10 +364,11 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// The pipeline's final save already happened, so this stamp must be
 	// persisted explicitly: an unsaved stamp is discarded by the reload below
 	// and every first warm run would re-push identical bodies.
+	enabled := configuredOAuthProviders(o.Env.StateRoot)
 	stamped := false
 	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
-			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
+			st.Refresh.AllowlistHash = state.AllowlistHash(enabled.decorate(st.VMS.Sandbox.IP, httpBody), dnsBody)
 			stamped = true
 		}
 	}
@@ -377,16 +378,14 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		}
 	}
 	_ = secretsHash
-	if active, err := oauthConfigured(o.Env.StateRoot); err != nil {
-		return nil, err
-	} else if active {
+	if len(enabled) > 0 {
 		if err := configureSandboxOAuth(ctx, o.Env, st, o.sbAdapter.Guest); err != nil {
 			return nil, err
 		}
 		if err := store.Save(st); err != nil {
 			return nil, err
 		}
-		if err := registerOAuthSandbox(o.Env, st); err != nil {
+		if err := registerOAuthSandbox(o.Env, st, enabled); err != nil {
 			return nil, err
 		}
 		if err := EnsureOAuthWorker(ctx, o.Env); err != nil {

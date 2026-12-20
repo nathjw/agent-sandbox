@@ -43,8 +43,10 @@ usage and plugin requests. The sandbox receives synthetic tokens and account
 metadata in its global and workspace Codex homes. Use file-based credential
 storage there. ASB sets aside an existing guest `auth.json` until logout.
 
-On create, start or run, ASB checks the login and registers the gateway for
-renewal. The shared worker reads the latest host credential and asks Codex
+On create, start or run, ASB checks the login and records which providers
+are active on that gateway. If you add Codex to a running Claude sandbox,
+run `asb run` again to activate Codex there. The shared worker renews only
+active providers. It reads the latest host credential and asks Codex
 to rotate it when needed using
 [`account/read`](https://developers.openai.com/codex/app-server/).
 Only the access token goes to the gateway. Use `asb auth status` to check

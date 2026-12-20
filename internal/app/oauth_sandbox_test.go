@@ -153,6 +153,7 @@ func TestSandboxOAuthRepairsMissingCorruptAndInsecureFiles(t *testing.T) {
 		t.Fatalf("account switch: changed=%v writes=%d err=%v", changed, writes, err)
 	}
 	plan.Enabled = false
+	plan.Profile = ""
 	if changed, _, err := runSandboxOAuthScript(t, plan); err != nil || !changed {
 		t.Fatalf("logout: changed=%v err=%v", changed, err)
 	}

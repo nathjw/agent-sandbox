@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"asb/internal/config"
@@ -53,11 +51,18 @@ func EnsureOAuthLogin(ctx context.Context, env *Env) error {
 }
 
 func resolveGatewaySecrets(root, id string, injectGit bool) ([]secrets.ResolvedBinding, []string, string, error) {
+	return resolveGatewaySecretsFor(root, id, injectGit, nil)
+}
+
+func resolveGatewaySecretsFor(root, id string, injectGit bool, allowed oauthProviders) ([]secrets.ResolvedBinding, []string, string, error) {
 	resolved, warnings, _, err := secrets.ResolveEffective(secrets.NewStore(root), id, injectGit)
 	if err != nil {
 		return nil, warnings, "", err
 	}
 	for _, p := range oauth.Providers() {
+		if allowed != nil && !allowed[p.Name] {
+			continue
+		}
 		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
 		if err != nil {
 			// A broken login must not pin stale tokens or block deployment
@@ -110,9 +115,12 @@ http_access deny asb_oauth_src asb_oauth_api asb_oauth_secret_path
 }
 
 func decorateOAuthPolicy(root, ip, body string) (string, error) {
+	return configuredOAuthProviders(root).decorate(ip, body), nil
+}
+
+func (enabled oauthProviders) decorate(ip, body string) string {
 	for _, p := range oauth.Providers() {
-		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
-		if err == nil && t == nil {
+		if !enabled[p.Name] {
 			continue
 		}
 		switch p.Name {
@@ -125,26 +133,7 @@ http_access deny asb_codex_src asb_codex_auth
 `, ip) + body
 		}
 	}
-	return body, nil
-}
-
-func registerOAuthSandbox(env *Env, st *state.State) error {
-	if st.VMS == nil {
-		return nil
-	}
-	dir := filepath.Join(env.StateRoot, "oauth", "targets")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, st.ID), []byte(st.VMS.Gateway.Name), 0o600)
-}
-
-func oauthSandboxRegistered(env *Env, st *state.State) bool {
-	if st.VMS == nil {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(env.StateRoot, "oauth", "targets", st.ID))
-	return err == nil && string(b) == st.VMS.Gateway.Name
+	return body
 }
 
 // ActivateOAuthSandbox applies an enabled login to a started VM pair.
@@ -169,6 +158,10 @@ func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error 
 }
 
 func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot) error {
+	return syncOAuthSandbox(ctx, env, st, snap, configuredOAuthProviders(env.StateRoot), false)
+}
+
+func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot, enabled oauthProviders, cleanup bool) error {
 	profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
 	if err != nil {
 		return err
@@ -183,15 +176,19 @@ func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *
 	}
 	key := loadGuestKey(env)
 	g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: key, ResolveIP: snap.ResolveIP()}}
-	g.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials) }
-	body, err = decorateOAuthPolicy(env.StateRoot, st.VMS.Sandbox.IP, body)
-	if err != nil {
+	g.CurrentSecretInclude = func() (string, error) { return enabled.renderSecrets(env, st, profile.InjectGitCredentials) }
+	body = enabled.decorate(st.VMS.Sandbox.IP, body)
+	// Standalone start and logout change the live includes outside WarmRefresh.
+	// Invalidate before either swap, so even a partial deployment is retried.
+	if err := state.NewStore(env.SandboxDir(st.ID)).InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
 		return err
 	}
+	st.Security.SecretsHash = ""
+	st.Refresh.AllowlistHash = ""
 	if err := g.PushAllowlistInclude(ctx, body); err != nil {
 		return err
 	}
-	secretBody, err := renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials)
+	secretBody, err := g.CurrentSecretInclude()
 	if err != nil {
 		return err
 	}
@@ -199,24 +196,26 @@ func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
-	if err := configureSandboxOAuth(ctx, env, st, sb); err != nil {
-		return err
-	}
-	active, err := oauthConfigured(env.StateRoot)
-	if err != nil {
-		return err
-	}
-	if !active {
-		if err := os.Remove(filepath.Join(env.StateRoot, "oauth", "targets", st.ID)); err != nil && !os.IsNotExist(err) {
+	if cleanup {
+		plan, err := logoutSandboxPlan(env.StateRoot, st, enabled)
+		if err != nil {
 			return err
 		}
-		return nil
+		if err := applySandboxOAuth(ctx, st, sb, plan); err != nil {
+			return err
+		}
+	} else if err := configureSandboxOAuth(ctx, env, st, sb); err != nil {
+		return err
 	}
-	return registerOAuthSandbox(env, st)
+	return registerOAuthSandbox(env, st, enabled)
 }
 
 func renderOAuthGatewaySecrets(env *Env, st *state.State, injectGit bool) (string, error) {
-	resolved, _, _, err := resolveGatewaySecrets(env.StateRoot, st.ID, injectGit)
+	return oauthProviders(nil).renderSecrets(env, st, injectGit)
+}
+
+func (allowed oauthProviders) renderSecrets(env *Env, st *state.State, injectGit bool) (string, error) {
+	resolved, _, _, err := resolveGatewaySecretsFor(env.StateRoot, st.ID, injectGit, allowed)
 	if err != nil {
 		return "", err
 	}
