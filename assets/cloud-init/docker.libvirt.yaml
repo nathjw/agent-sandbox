@@ -1,0 +1,6 @@
+# Pre-pull the SQL Server image so the first-login asb-sql.sh hook (below,
+# via /etc/profile.d) doesn't block a clone's first login on a ~1.5GB image pull.
+# Best-effort: a transient network blip here must not fail the whole template build —
+# the login hook re-attempts the pull on every clone anyway.
+- 'systemctl start docker || true'
+- 'docker pull mcr.microsoft.com/mssql/server:2022-latest || true'

@@ -433,12 +433,7 @@ runcmd:
   # libvirt dir pool is what install.sh creates on a bare host.
   - 'mkdir -p /var/lib/libvirt/asb/base /var/lib/libvirt/asb/sandboxes/.templates /var/lib/libvirt/asb/workspaces && chown -R agent: /var/lib/libvirt/asb || true'
 
-  # Pre-pull the SQL Server image so the first-login asb-sql.sh hook (below,
-  # via /etc/profile.d) doesn't block a clone's first login on a ~1.5GB image pull.
-  # Best-effort: a transient network blip here must not fail the whole template build —
-  # the login hook re-attempts the pull on every clone anyway.
-  - 'systemctl start docker || true'
-  - 'docker pull mcr.microsoft.com/mssql/server:2022-latest || true'
+  {{include:cloud-init/docker.{{ASB_PROVIDER}}.yaml}}
 
   # Samba: installing the package enables nmbd + samba-ad-dc as a side effect. We ONLY want
   # smbd, and only ON DEMAND. Mask the two we never want (so a clone can't accidentally run a
