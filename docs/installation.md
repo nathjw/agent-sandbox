@@ -1,9 +1,10 @@
 # Installation and host requirements
 
-Install Git and [Go 1.27 or newer](https://go.dev/doc/install) before running the installer. `go version` must
-meet the version in [`go.mod`](../go.mod). The supported host paths are Ubuntu
-22.04/24.04 with KVM/libvirt and Windows with Hyper-V; the default guest is
-Ubuntu 24.04. A macOS provider is not implemented.
+Use the [quick start](../README.md) to install the latest stable x64 CLI or
+switch a source installation to releases. The installers download the binary
+and its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases)
+and verify it before replacing the CLI. Ubuntu needs curl and sudo. Windows
+needs Git and the OpenSSH client. The default guest is Ubuntu 24.04.
 
 On Linux, hardware virtualization must be enabled and `/dev/kvm` available.
 The installer configures the virtualization packages, groups, storage pool
@@ -17,34 +18,23 @@ needs an elevated PowerShell session. Later VM operations accept membership
 in Hyper-V Administrators, but host-network repair still needs elevation.
 Use the same user account so the state and encrypted credentials match.
 
-### Windows (Hyper-V)
+## Optional source install
 
-```powershell
+For development or before the first release, install Git and
+[Go 1.27 or newer](https://go.dev/doc/install), then clone the checkout.
+
+```sh
 git clone https://github.com/nathjw/agent-sandbox.git
 cd agent-sandbox
-.\install.ps1        # installs asb.exe to %LOCALAPPDATA%\asb\bin
 ```
 
-`.\uninstall.ps1` removes both binaries and the PATH entry (host state under `~/.asb/` is kept).
+Run `./install.sh` on Ubuntu or `.\install.ps1` on Windows. Without release
+flags, both installers use the checkout and rebuild missing or stale binaries.
+Run `git pull --ff-only` and repeat to update a development build.
+To install a release instead, run `./install.sh --release` or
+`.\install.ps1 -Release` as your regular user.
 
-### Linux (KVM + libvirt; Ubuntu 22.04 / 24.04)
-
-```bash
-git clone https://github.com/nathjw/agent-sandbox.git
-cd agent-sandbox
-./install.sh         # missing apt deps, groups, pool, AppArmor rules; builds + installs bin/asb
-```
-
-Both installers are local-only: they build this checkout (`build.sh` / `build.ps1`, run
-when a required binary is missing or older than the sources). There is
-no download path and no version option — the binary reports
-`0.0.0-dev+<git short SHA>`, plus `-dirty-<fingerprint>` when the tree has uncommitted
-or untracked changes. Go must satisfy the version in `go.mod` whenever a build runs; an
-up-to-date `bin/asb` is installed as-is. On Linux you can run the installer directly
-(privileged steps use `sudo`) or with `sudo`; both provision your regular account.
-`build.sh` never needs `sudo`; a fully provisioned host (with the kvm/libvirt groups
-active) re-runs `install.sh` without a sudo prompt — package, group, pool, virsh and
-AppArmor steps are skipped when already in place.
+## Linux provisioning
 
 `install.sh` is idempotent (safe to re-run). It installs only the missing packages from
 `qemu-system-x86 libvirt-daemon-system virtinst qemu-utils openssh-client git age`, adds
@@ -91,11 +81,20 @@ Use `--global` only if you want those defaults for every repository.
 
 ## Update and removal
 
-Update your checkout with `git pull --ff-only`, then rerun its installer.
-Existing VM images are separate: see [image updates](images.md).
+Interactive release builds check GitHub at most once every six hours.
+Choose **1** to install for the next invocation, **2** (Enter) to wait 24
+hours, or **3** to skip that version. The current command continues.
+Preferences live in `~/.asb/cli-update.json` under the active state root.
+A failed automatic lookup is silent. Development builds, CI, pipes and JSON
+output skip the prompt. Set `ASB_NO_UPDATE_CHECK=1` to disable automatic checks.
+
+Use `asb upgrade --check` to check now or `asb upgrade` to install the latest
+newer stable version, even after a skip. This replaces only the host CLI.
+See [sandbox tools](agents.md#software-updates) and [VM images](images.md)
+for separate updates.
 
 On Linux, remove `~/.local/bin/asb` to uninstall the CLI. On Windows, run
-`.\uninstall.ps1` from the source checkout. Neither removes VM state or disks.
+`.\uninstall.ps1` from the [repository](../uninstall.ps1). Neither removes VM state or disks.
 Use `asb delete` for sandbox lifecycle before removing the binary, and see
 [storage retention](workspaces.md#lifecycle-and-storage) before deleting data.
 

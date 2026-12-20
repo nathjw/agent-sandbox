@@ -19,6 +19,20 @@ The code and tests are authoritative. [Archived design records](archive/README.m
 are historical context, not current requirements or an active backlog.
 See [the testing guide](agent-testing.md) for unit, contract and live VM checks.
 
+## Publish a release
+
+In [Actions → Build and release asb](https://github.com/nathjw/agent-sandbox/actions/workflows/build.yml),
+choose **Run workflow**, select the branch (normally `main`) and enter a new
+stable tag such as `v1.2.3`. Use a version higher than the last stable release.
+
+Pull requests and pushes to `main` build, vet and smoke-test both x64 binaries,
+run the full Go suite on Linux and exercise Windows installation and upgrades
+natively. Only a manual run publishes. After both builds pass, the workflow
+checks the artifacts, tags the selected commit and publishes the draft with
+generated notes, the two binaries, their `.sha256` files and a `VERSION` file.
+The installers and CLI read `VERSION` from the latest release, then fetch assets
+by that tag.
+
 ## Repository layout
 
 | Path | Purpose |
