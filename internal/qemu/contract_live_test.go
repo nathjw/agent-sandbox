@@ -10,7 +10,7 @@ import (
 	"asb/internal/virt/virttest"
 )
 
-func TestContract(t *testing.T) {
+func TestProviderContractLive(t *testing.T) {
 	if os.Getenv(virttest.EnvGate) != "1" {
 		t.Skip("set ASB_CONTRACT_TEST=1")
 	}
@@ -18,5 +18,5 @@ func TestContract(t *testing.T) {
 	if err := s.Probe(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	virttest.Run(t, s, virttest.Config{SourceDisk: os.Getenv("ASB_CONTRACT_SOURCE"), Networks: []string{s.MgmtNetworkName()}})
+	virttest.Run(t, s, virttest.Config{SourceDisk: os.Getenv("ASB_CONTRACT_SOURCE_DISK"), Networks: []string{s.MgmtNetworkName()}})
 }
