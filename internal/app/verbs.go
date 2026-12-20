@@ -46,6 +46,11 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 	if id == "" {
 		return fmt.Errorf("delete: empty sandbox id (refusing to touch the state root)")
 	}
+	releaseMounts, mountErr := detachWorkspaceMounts(ctx, env, id, "")
+	if mountErr != nil {
+		return mountErr
+	}
+	defer releaseMounts()
 	store := state.NewStore(env.SandboxDir(id))
 	var st *state.State
 	if store.Exists() {

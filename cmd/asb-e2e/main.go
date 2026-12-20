@@ -23,8 +23,7 @@
 //	asb-e2e -keep -vv              # retain fixture + stream asb output
 //	asb-e2e -asb=./bin/asb.exe     # test a specific binary (./bin/asb on Linux)
 //
-// mount is windows-host-only (the SMB/MPR client) and SKIPs with a
-// reason everywhere else.
+// mount exercises Windows SMB and macOS rclone volumes.
 package main
 
 import (
@@ -57,7 +56,7 @@ func main() {
 		case a == "-vv":
 			opts.VV = true
 		default:
-			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|full|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n       (mount: windows-host-only, SKIPped elsewhere)\n", a)
+			fmt.Fprintf(os.Stderr, "unknown flag %q\nusage: asb-e2e -suite=core|network|sync|lifecycle|secrets|mount|full|all [-asb <path>] [-root <dir>] [-keep] [-vv]\n       (mount: Windows or macOS)\n", a)
 			os.Exit(2)
 		}
 	}
@@ -113,7 +112,7 @@ func runAll(opts e2e.Options) int {
 		return 1
 	}
 	for i, s := range chain {
-		// host-bound suites (mount) SKIP with a reason on a non-windows
+		// host-bound suites (mount) SKIP with a reason on an unsupported
 		// host and ride on: the fixture is shared, later suites still run.
 		// The teardown rider is config (the LAST suite, never host-bound),
 		// so the fixture pair is always cleaned up.

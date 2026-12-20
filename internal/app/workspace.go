@@ -120,6 +120,11 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 	if name == "default" {
 		return fmt.Errorf("workspace 'default' cannot be deleted (the sandbox's anchor)")
 	}
+	releaseMounts, mountErr := detachWorkspaceMounts(ctx, env, id, name)
+	if mountErr != nil {
+		return mountErr
+	}
+	defer releaseMounts()
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadGuestKey(env), ResolveIP: env.ResolveVMIP()}
 	// the agent-home root lives OUTSIDE the repo tree: remove BOTH the
 	// repo dir and the config dir — the root covers every agent's home

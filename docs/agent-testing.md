@@ -102,8 +102,8 @@ kill bypasses cleanup.
 The harness drives the REAL `asb` binary against a real hypervisor: one
 fixture + template cache shared across suites. Suite order:
 `core` first (builds the fixture), then `network`, `sync`, `mount`,
-`secrets`, `lifecycle`, `config` **last** (owns teardown). `mount` is a
-Windows-host-only surface (SMB/MPR) and prints **SKIP** elsewhere.
+`secrets`, `lifecycle`, `config` **last** (owns teardown). The mount suite
+checks Windows SMB or macOS SFTP and skips on Linux.
 
 ### macOS
 
@@ -118,7 +118,9 @@ ASB_STATE_ROOT="$(mktemp -d)" E2E_TEMPLATE_CACHE="$HOME/.asb" \
   ./bin/asb-e2e -asb="$PWD/bin/asb" -suite=all -vv
 ```
 
-The Windows mount suite skips on macOS. The network suite needs internet
+Install rclone with `nfsmount` support for the mount suite, which exercises
+both host-to-guest and guest-to-host writes. Run just that suite with
+`-suite=mount` in a fresh state root. The network suite needs internet
 access. The core suite creates a second pair during its disk deletion test.
 
 ### Windows
@@ -177,9 +179,9 @@ env -i curl -s https://github.com                                               
 ```
 
 Then `asb sync push demo` / `asb sync pull demo`, `asb exec demo -- <cmd>`, and
-`asb delete demo` (verify no hypervisor leftovers). Windows-only surfaces:
-`asb mount`/`unmount` (SMB), `asb host diag`, `asb host natfix`; on Linux the
-workspace rides `sync` (mount is unsupported by design).
+`asb delete demo` (verify no hypervisor leftovers). Check `asb mount` and
+`asb unmount` on macOS or Windows. Linux uses sync or SSH. Only Windows
+supports `asb host diag` and `asb host natfix`.
 
 ### dsh global harness (the harness verb)
 

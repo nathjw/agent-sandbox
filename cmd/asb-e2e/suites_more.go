@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -419,6 +420,10 @@ func runSecrets(h *e2e.Harness) {
 // harness's one remaining INTENTIONAL host-exec; the deviation note
 // stands: the mapping outcome is deliberately unverified.
 func runMount(h *e2e.Harness) {
+	if runtime.GOOS == "darwin" {
+		runMacMount(h)
+		return
+	}
 	// guest-side path is always verifiable
 	sbxIP := h.SandboxMgmtIP()
 	res := sshGuest(h, sbxIP, "systemctl list-unit-files smbd.service --no-legend | head -1")
@@ -437,4 +442,42 @@ func runMount(h *e2e.Harness) {
 		h.Failf("smbd not enabled by the mount flow")
 	}
 	_ = drive
+}
+
+// Exercise actual Finder-visible file operations. Never recursively remove the
+// mount point on failure: it may still be the live guest repository.
+func runMacMount(h *e2e.Harness) {
+	dir, err := os.MkdirTemp("", "asb mount ")
+	if err != nil {
+		h.Failf("mount directory: %v", err)
+		return
+	}
+	defer os.Remove(dir)
+	mount := h.Run("mount-workspace", "", "mount", h.FixtureID, "--path", dir)
+	h.ExpectExit(mount, 0, "mount macOS workspace")
+	if mount.Exit != 0 {
+		return
+	}
+	defer func() {
+		h.ExpectExit(h.Run("unmount-workspace", "", "unmount", h.FixtureID), 0, "unmount macOS workspace")
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			h.Failf("mount point not empty after unmount: %v", err)
+		}
+	}()
+	name := fmt.Sprintf("asb-mount-%d", time.Now().UnixNano())
+	file := filepath.Join(dir, name)
+	if err := os.WriteFile(file, []byte("from-mac\n"), 0600); err != nil {
+		h.Failf("write over mount: %v", err)
+		return
+	}
+	defer os.Remove(file)
+	h.ExpectExit(h.ExecIn(fmt.Sprintf("grep -qx from-mac %s && echo from-guest > %s.reply", name, name)), 0, "mounted file read by guest")
+	defer os.Remove(file + ".reply")
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		if data, err := os.ReadFile(file + ".reply"); err == nil && string(data) == "from-guest\n" {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	h.Failf("guest reply missing from macOS mount")
 }

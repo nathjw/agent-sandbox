@@ -58,9 +58,57 @@ shared DSH-home behaviour. Refreshing templates does not upgrade existing VMs;
 see [images](images.md).
 
 On Linux, disk storage is under `/var/lib/libvirt/asb`; configuration, keys,
-secrets and logs are under `~/.asb`. Windows state and disks use `~/.asb`.
+secrets and logs are under `~/.asb`. Windows and macOS store state and disks in `~/.asb`.
 `asb show sandbox-demo` reports actual paths and sizing. Windows additionally
 supports `asb mount` for an SMB drive mapping; Linux uses sync or SSH.
+
+## Mount a workspace on macOS
+
+Use `asb mount` to browse and edit a running guest's repository in Finder or a
+Mac editor. Install [rclone](https://rclone.org/downloads/) with `nfsmount`
+support on the Mac. The commands below use Homebrew. Only mounting needs
+this dependency.
+
+```sh
+brew install rclone
+rclone nfsmount --help
+asb start sandbox-demo
+asb mount sandbox-demo
+open ~/asb-mounts/sandbox-demo/default
+```
+
+The default path is `~/asb-mounts/<sandbox>/<workspace>`. Use `-w` to select
+another workspace and `--path` to choose an empty local directory outside
+asb's state and disk directories. Each workspace can have one mount.
+
+```sh
+asb mount sandbox-demo -w backend --path "$HOME/Projects/guest-backend"
+asb unmount sandbox-demo -w backend
+asb unmount sandbox-demo
+```
+
+Without `-w`, unmount disconnects every workspace for that sandbox.
+Stopping or deleting the sandbox also unmounts it, and deleting a workspace
+unmounts just that workspace. Close files and leave the directory in your
+terminal if macOS reports it as busy. After a restart, run `asb mount` again.
+
+Edits go to the guest. Your original host checkout changes only when you
+sync back. Directory listings can take a few seconds to refresh. Run builds,
+dependency installs and Git operations inside the guest for native performance
+and Linux filesystem semantics.
+
+**Local access** — rclone uses the existing SSH connection details for SFTP.
+It exposes the selected repository through a temporary NFS service listening
+on Mac loopback. Other local users and processes may be able to access this
+service. Use only on a trusted Mac. Keep sensitive files out of the workspace.
+The guest gets no new access to Mac directories. The SSH host key policy is
+the same as the CLI's managed connections. No guest SMB service or macFUSE
+driver is needed.
+
+Mount logs and the private write cache are under
+`~/.asb/mounts/<sandbox>/` by default. Writes flush on close. Normal
+`asb unmount` removes the cache. If the process crashes, inspect the cache
+and the guest for unsaved changes before deleting any files.
 
 ## Agent and shell tabs
 

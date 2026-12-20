@@ -11,9 +11,6 @@ import (
 	"asb/internal/app"
 )
 
-// TestSuiteSkipReasonFor: mount is the only host-bound suite — SKIPped
-// everywhere except the Hyper-V backend on windows; every other suite runs
-// unmodified on both backends (assertions are provider-neutral).
 func TestSuiteSkipReasonFor(t *testing.T) {
 	for _, suite := range []string{"core", "network", "sync", "lifecycle", "secrets", "config"} {
 		if reason := suiteSkipReasonFor("linux", "libvirt", suite); reason != "" {
@@ -22,6 +19,9 @@ func TestSuiteSkipReasonFor(t *testing.T) {
 		if reason := suiteSkipReasonFor("windows", "hyperv", suite); reason != "" {
 			t.Errorf("%s gated on windows: %q", suite, reason)
 		}
+	}
+	if reason := suiteSkipReasonFor("darwin", "qemu", "mount"); reason != "" {
+		t.Errorf("mount must run on macOS: %s", reason)
 	}
 	if reason := suiteSkipReasonFor("windows", "hyperv", "mount"); reason != "" {
 		t.Errorf("mount must run on the windows/Hyper-V harness: %q", reason)
