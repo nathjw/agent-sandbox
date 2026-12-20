@@ -121,7 +121,7 @@ func TestEnsureAgeKeyAtFirstRun(t *testing.T) {
 	if err := Ensure(root, nil); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		if _, err := os.Stat(secrets.AgeKeyPath(root)); !os.IsNotExist(err) {
 			t.Errorf("non-linux first run must not create the age keyfile: %v", err)
 		}

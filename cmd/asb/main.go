@@ -12,11 +12,19 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/qemu"
 
 	"github.com/charmbracelet/fang"
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "__qemu-network" {
+		if err := qemu.New(os.Args[2]).Relay(os.Args[3]); err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "__oauth-worker" {
 		e := &app.Env{StateRoot: os.Args[2], DiskRoot: os.Args[3]}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

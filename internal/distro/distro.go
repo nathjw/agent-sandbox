@@ -161,3 +161,19 @@ func Names() string {
 	sort.Strings(parts)
 	return strings.Join(parts, ", ")
 }
+
+// ImageForArch selects a native cloud image without modifying the shared
+// distro catalog. Empty architecture retains the existing x86 default.
+func ImageForArch(d Distro, arch string) (Distro, error) {
+	switch arch {
+	case "", "amd64":
+		return d, nil
+	case "arm64":
+		if d.ID == UbuntuID {
+			d.Stem = "noble-server-cloudimg-arm64"
+			d.SumsEntry = d.Stem + ".img"
+			return d, nil
+		}
+	}
+	return Distro{}, fmt.Errorf("no %s guest image for %s", arch, d.ID)
+}

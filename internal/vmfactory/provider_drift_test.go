@@ -276,3 +276,25 @@ func TestLibvirtFragmentNICNaming(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandTemplatePinnedQEMUHashes(t *testing.T) {
+	root := asb.ArtifactFS()
+	for key, want := range map[string]string{
+		state.ImageKeySandbox: "8bc653626cea5f8dc2b80dc374f7c7991fbfc2240f7db0fba63e3ef344920091",
+		state.ImageKeyGateway: "700a9b276f7ce9481bf8d1b6f7828ac50eabad78fb3ca01024c3f1f2093dcae7",
+	} {
+		data, hash, err := ExpandTemplate(root, key, imageTemplates[key], proofPubkey, "qemu")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(data, "net.ifnames=0") || !strings.Contains(data, "update-grub") || strings.Contains(stripIncludedArtifact(t, root, imageTemplates[key], data, "scripts/guest/diag-capture.sh"), "qemu-guest-agent") {
+			t.Fatalf("%s: missing native NIC setup or unexpected agent dependency", key)
+		}
+		if strings.Contains(data, "docker pull mcr.microsoft.com/mssql/") {
+			t.Fatal("arm64 guests cannot run the x86 SQL Server image")
+		}
+		if hash != want {
+			t.Errorf("%s qemu hash: %s", key, hash)
+		}
+	}
+}

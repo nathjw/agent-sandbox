@@ -79,21 +79,6 @@ type Harness struct {
 // given; the name follows the host OS — asb.exe on windows, asb elsewhere).
 func New(opts Options) (*Harness, error) {
 	h := &Harness{Opts: opts, started: time.Now()}
-	h.vp = opts.Provider
-	if h.vp == nil {
-		// resolve the backend the same way the asb-under-test does
-		// (provider.go: ASB_PROVIDER override, else the host-OS default) so
-		// the harness's helper routing matches the binary's own
-		name, err := resolveProviderName()
-		if err != nil {
-			return nil, err
-		}
-		p, err := newProviderFor(name)
-		if err != nil {
-			return nil, err
-		}
-		h.vp = p
-	}
 	if opts.Root != "" {
 		h.Root = opts.Root
 		h.pinnedRoot = true
@@ -109,6 +94,21 @@ func New(opts Options) (*Harness, error) {
 			return nil, err
 		}
 		h.Root = root
+	}
+	h.vp = opts.Provider
+	if h.vp == nil {
+		// resolve the backend the same way the asb-under-test does
+		// (provider.go: ASB_PROVIDER override, else the host-OS default) so
+		// the harness's helper routing matches the binary's own
+		name, err := resolveProviderName()
+		if err != nil {
+			return nil, err
+		}
+		p, err := newProviderFor(name, h.Root)
+		if err != nil {
+			return nil, err
+		}
+		h.vp = p
 	}
 	// Disk-root resolution (two-root layout): explicit option > the
 	// ASB_DISK_ROOT env (the SAME override the spawned asb honors) > the
@@ -439,7 +439,11 @@ func (h *Harness) mgmtIP(prefix string) string {
 	}
 	for _, n := range names {
 		if info := snap[n]; info.Found && info.IP != "" {
-			return info.IP
+			address, err := virt.SSHAddress(h.vp, n, info.IP)
+			if err != nil {
+				h.Failf("management endpoint for %s: %v", n, err)
+			}
+			return address
 		}
 	}
 	return ""

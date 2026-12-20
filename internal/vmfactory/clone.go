@@ -50,6 +50,8 @@ func (b *Builder) Clone(ctx context.Context, spec CloneSpec, opts CreateVMOption
 	}
 	err := b.Hyperv.CreateVM(ctx, virt.VMSpec{
 		Name:           spec.VmName,
+		WorkspacePath:  opts.WorkspaceDiskPath,
+		WorkspaceBytes: opts.WorkspaceDiskSize,
 		DiskPath:       spec.CloneVhdx,
 		SourceDisk:     spec.TemplateVhdx,
 		SourceDiskSize: spec.SizeBytes,

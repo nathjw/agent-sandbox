@@ -161,7 +161,7 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	paths, _ := guest.EnsureHostKey(env.StateRoot)
 	pub, _ := guest.ReadHostPublicKey(paths)
 	return &vmfactory.Builder{
-		Hyperv:      svc,
+		Hyperv: svc, GuestArch: app.GuestArch(),
 		StateRoot:   env.StateRoot,
 		DiskRoot:    env.DiskRoot,
 		ArtifactsFS: app.Artifacts(),
@@ -289,7 +289,7 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath, dialH
 		GatewayIP:     st.VMS.Gateway.IP,
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      hostLine,
-		SSHUserHost:   "agent@" + dialHost,
+		SSHUserHost:   strings.Join(guest.SSHDestination(dialHost), " "),
 		SSHKeyPath:    keyPath,
 		NextCmds:      next,
 	})

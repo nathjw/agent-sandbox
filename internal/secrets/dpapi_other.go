@@ -1,4 +1,4 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package secrets
 
@@ -11,7 +11,7 @@ import "errors"
 // the crypto).
 const cryptoName = "secret-at-rest"
 
-var errNoPlatformCrypto = errors.New("value encryption requires a Windows (DPAPI) or Linux (age) host; this platform has no at-rest crypto")
+var errNoPlatformCrypto = errors.New("value encryption requires a Windows (DPAPI) or Linux or macOS (age) host; this platform has no at-rest crypto")
 
 func protect(_ string, plain []byte) ([]byte, error) {
 	return nil, errNoPlatformCrypto

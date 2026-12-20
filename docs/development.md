@@ -6,7 +6,7 @@ go test ./... -count=1      # unit + integration
 ```
 
 ```bash
-./build.sh                  # same on Linux -> bin/asb + bin/asb-e2e
+./build.sh                  # same on Linux and macOS -> bin/asb + bin/asb-e2e
 ```
 
 Both build scripts take no options: the version is `0.0.0-dev+<git short SHA>`,
@@ -21,8 +21,8 @@ See [the testing guide](agent-testing.md) for unit, contract and live VM checks.
 
 ## Pull request checks
 
-Pull requests and pushes to `main` build, vet and smoke-test both x64 binaries,
-run the full Go suite on Linux and exercise Windows installation and upgrades
+Pull requests and pushes to `main` build, vet and smoke-test Linux and Windows x64
+and macOS arm64 binaries, run the full Go suite on Linux and macOS and exercise Windows installation and upgrades
 natively. Pull requests also check Go formatting and run the suite with the
 race detector on Linux. A new push to a PR cancels its previous checks.
 
@@ -35,9 +35,9 @@ In [Actions → Build and release asb](https://github.com/nathjw/agent-sandbox/a
 choose **Run workflow**, select the branch (normally `main`) and enter a new
 stable tag such as `v1.2.3`. Use a version higher than the last stable release.
 
-Only a manual run publishes. After both builds pass, the workflow
+Only a manual run publishes. After all three builds pass, the workflow
 checks the artifacts, tags the selected commit and publishes the draft with
-generated notes, the two binaries, their `.sha256` files and a `VERSION` file.
+generated notes, the three binaries, their `.sha256` files and a `VERSION` file.
 The installers and CLI read `VERSION` from the latest release, then fetch assets
 by that tag.
 

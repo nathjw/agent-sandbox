@@ -1,0 +1,5 @@
+# Native arm64 guests cannot run the amd64-only SQL Server image. Remove
+# its login hook before any installer can start a login shell as agent.
+- 'rm -f /etc/profile.d/asb-sql.sh /usr/local/share/asb/setup-sql.sh /usr/local/share/asb/workspace-CLAUDE.md'
+- 'sed -i "/^export SQL_IntegrationTest_/d" /etc/profile.d/asb-env.sh'
+- 'systemctl start docker || true'

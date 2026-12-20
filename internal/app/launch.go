@@ -45,7 +45,7 @@ func launchOverSSH(env *Env, st *state.State, snap *VMSnapshot, inner string) in
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(SSHInteractiveOpts(), "agent@"+target,
+	cmd := exec.Command(ssh, append([]string{"-t", "-i", keyPath}, append(append(SSHInteractiveOpts(), guest.SSHDestination(target)...),
 		"bash", "-lc", guest.POSIXSingleQuote(inner))...)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

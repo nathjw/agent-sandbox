@@ -33,19 +33,17 @@ func runNetwork(h *e2e.Harness) {
 	// a timeout); raw DNS to an external resolver is dropped by the NIC ACL.
 	// The resolve probe RETRIES: a warm-refresh DNS swap (dnsmasq restart)
 	// immediately before can answer REFUSED for one query (run-9 lesson).
-	dns := h.ExecIn("bash -c 'for i in 1 2 3 4; do dig +time=2 +tries=1 github.com A +noall +comments | grep -cE \"status: NOERROR\" && exit 0; sleep 1; done; echo 0'")
-	if !strings.Contains(dns.Stdout, "1") {
-		h.Failf("dns gate: allowlisted github.com did not resolve from the sandbox (out: %s)", oneLineOut(dns.Stdout))
-	}
+	// The CLI banner includes the fixture ID. Assert on exit status, since
+	// looking for a single digit in stdout also matches random fixture IDs.
+	dns := h.ExecIn(`bash -c 'for i in 1 2 3 4; do dig +time=2 +tries=1 github.com A +noall +comments | grep -q "status: NOERROR" && exit 0; sleep 1; done; exit 1'`)
+	h.ExpectExit(dns, 0, "dns gate: allowlisted github.com resolves")
 	rnd := fmt.Sprintf("asb-e2e-%d.invalid", time.Now().UnixNano())
-	deny := h.ExecIn(fmt.Sprintf("bash -c 'dig +time=3 +tries=1 %s A +noall +comments | grep -cE \"status: (NXDOMAIN|REFUSED|SERVFAIL)\" || true'", rnd))
-	if !strings.Contains(deny.Stdout, "1") {
-		h.Failf("dns gate: random name %s was not NXDOMAIN/REFUSED (channel OPEN?) (out: %s)", rnd, oneLineOut(deny.Stdout))
-	}
-	ext := h.ExecIn("bash -c 'for i in 1 2 3 4; do n=$(dig +time=3 +tries=1 @8.8.8.8 github.com A +noall +comments 2>/dev/null | grep -cE \"status: NOERROR\" || true); [ \"$n\" = \"0\" ] && exit 0; sleep 2; done; echo 1'")
-	if strings.Contains(ext.Stdout, "1") {
-		h.Failf("dns gate: direct upstream @8.8.8.8 was reachable from the sandbox (NIC ACL gap)")
-	}
+	deny := h.ExecIn(fmt.Sprintf(`bash -c 'dig +time=3 +tries=1 %s A +noall +comments | grep -qE "status: (NXDOMAIN|REFUSED|SERVFAIL)"'`, rnd))
+	h.ExpectExit(deny, 0, "dns gate: random name refused")
+	// dig exits 9 when no reply arrives. Any DNS response, including a
+	// refusal, means the upstream resolver was reachable.
+	ext := h.ExecIn(`bash -c 'dig +time=3 +tries=1 @8.8.8.8 github.com A; test $? -eq 9'`)
+	h.ExpectExit(ext, 0, "dns gate: direct upstream @8.8.8.8 blocked")
 
 	// --- vm gateway logs streams (traffic via exec curl) ---
 	logStream := startGatewayLogs(h)
@@ -323,9 +321,7 @@ func runSecrets(h *e2e.Harness) {
 	eff := h.Run("sec-list-effective", "", "secret", "list", h.FixtureID)
 	h.ExpectExit(eff, 0, "secret list <id>")
 	h.ExpectOut(eff, "(sandbox)", "effective list labels the local source")
-	if strings.Contains(eff.Stdout, "(global)\n") {
-		h.Failf("local gh must shadow the global gh in the effective view")
-	}
+	h.ExpectOut(eff, "(global)", "effective list retains the global Claude binding")
 	// global-only view shows the global scope and no source labels
 	glob := h.Run("sec-list-global", "", "secret", "list", "global")
 	h.ExpectExit(glob, 0, "secret list global")
@@ -357,10 +353,24 @@ func runSecrets(h *e2e.Harness) {
 		if !doc.Effective {
 			h.Failf("secret list --json effective = false for a sandbox view")
 		}
+		sources := map[string]string{"github-token": "sandbox", "anthropic-auth-token": "global"}
 		for _, s := range doc.Secrets {
-			if s.LogicalName == "github-token" && len(s.Bindings) != 4 {
-				h.Failf("gh preset bindings = %d, want 4", len(s.Bindings))
+			want, ok := sources[s.LogicalName]
+			if !ok {
+				continue
 			}
+			if len(s.Bindings) == 0 || s.LogicalName == "github-token" && len(s.Bindings) != 4 {
+				h.Failf("unexpected %s binding count: %d", s.LogicalName, len(s.Bindings))
+			}
+			for _, b := range s.Bindings {
+				if b["source"] != want {
+					h.Failf("%s binding source = %v, want %s", s.LogicalName, b["source"], want)
+				}
+			}
+			delete(sources, s.LogicalName)
+		}
+		if len(sources) != 0 {
+			h.Failf("missing effective secrets: %v", sources)
 		}
 	}
 	// custom binding against a host sink (verify injection at the sink)

@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -50,6 +52,10 @@ func nullDeviceFor(goos string) string {
 // silently dropped - an idle session would freeze); CountMax 6 (~3 min of
 // dead air) detects a dead VM promptly.
 func RenderSSHBlock(alias, dialHost, keyPath string) string {
+	host, port := SSHHostPort(dialHost)
+	if port != 22 {
+		host += fmt.Sprintf("\n    Port %d", port)
+	}
 	return fmt.Sprintf(`%s
 Host %s
     HostName %s
@@ -60,7 +66,7 @@ Host %s
     UserKnownHostsFile %s
     ServerAliveInterval 30
     ServerAliveCountMax 6
-%s`, sshBlockStart, alias, dialHost, keyPath, nullDeviceFor(runtime.GOOS), sshBlockEnd)
+%s`, sshBlockStart, alias, host, keyPath, nullDeviceFor(runtime.GOOS), sshBlockEnd)
 }
 
 // SSHOneLiner is the connection one-liner printed by vm ssh/banner.
@@ -68,8 +74,8 @@ Host %s
 // preferred; the DNS-suffix name only as the resolution fallback).
 // Keepalives match RenderSSHBlock (stateful ACL idle timeout).
 func SSHOneLiner(dialHost, keyPath string) string {
-	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=%s -o ServerAliveInterval=30 -o ServerAliveCountMax=6 agent@%s`,
-		keyPath, nullDeviceFor(runtime.GOOS), dialHost)
+	return fmt.Sprintf(`ssh -i "%s" -o StrictHostKeyChecking=no -o UserKnownHostsFile=%s -o ServerAliveInterval=30 -o ServerAliveCountMax=6 %s`,
+		keyPath, nullDeviceFor(runtime.GOOS), strings.Join(SSHDestination(dialHost), " "))
 }
 
 // UpsertSSHBlock idempotently writes the marker block into ~/.ssh/config:
@@ -185,4 +191,24 @@ func extractBlockByHost(block string) string {
 		return ""
 	}
 	return block
+}
+
+// SSHHostPort accepts the ordinary management IPv4 or DNS name, or a
+// loopback address with an explicit per-VM port.
+func SSHHostPort(address string) (string, int) {
+	if h, p, err := net.SplitHostPort(address); err == nil {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 && n <= 65535 {
+			return h, n
+		}
+	}
+	return address, 22
+}
+
+// SSHDestination renders argv for the system OpenSSH client.
+func SSHDestination(address string) []string {
+	host, port := SSHHostPort(address)
+	if port == 22 {
+		return []string{"agent@" + host}
+	}
+	return []string{"-p", strconv.Itoa(port), "agent@" + host}
 }

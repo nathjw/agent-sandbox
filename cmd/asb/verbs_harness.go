@@ -10,6 +10,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/guest"
 	"asb/internal/harnesses"
 	"asb/internal/state"
 
@@ -42,6 +43,11 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
 	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
 	opts.Rollback = flagBoolOf(cmd, "rollback")
+	// The managed daemon release and its bundle verifier require Linux x64.
+	if app.GuestArch() == "arm64" && (manifest.Release != nil || manifest.Name == "orchestrator" && opts.BundlePath != "") {
+		c.WriteError("the Orchestrator daemon release requires a Linux amd64 guest")
+		return cli.ExitUsage
+	}
 	if err := app.ValidateHarnessBundleOptions(manifest, opts); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
@@ -132,8 +138,8 @@ func harnessResultText(res app.LoadResult, id string) string {
 // option set rides verbatim from app.SSHInteractiveOpts).
 func sshForwardOneLiner(hostPort, guestPort int, keyPath, target string) string {
 	opts := strings.Join(app.SSHInteractiveOpts(), " ")
-	return fmt.Sprintf(`ssh -N -L %d:127.0.0.1:%d -i "%s" %s agent@%s`,
-		hostPort, guestPort, keyPath, opts, target)
+	return fmt.Sprintf(`ssh -N -L %d:127.0.0.1:%d -i "%s" %s %s`,
+		hostPort, guestPort, keyPath, opts, strings.Join(guest.SSHDestination(target), " "))
 }
 
 // runSSHForward holds the foreground local forward (the LaunchAgentTTY
@@ -144,7 +150,7 @@ func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
 	args := []string{"-N", "-L", fmt.Sprintf("%d:127.0.0.1:%d", hostPort, guestPort),
 		"-i", keyPath}
 	args = append(args, app.SSHInteractiveOpts()...)
-	args = append(args, "agent@"+target)
+	args = append(args, guest.SSHDestination(target)...)
 	cmd := exec.Command(findSSH(), args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

@@ -50,6 +50,7 @@ func TestAsbBinaryName(t *testing.T) {
 func TestHarnessResolverMatchesApp(t *testing.T) {
 	for _, c := range []struct{ goos, override, want string }{
 		{"windows", "", "hyperv"},
+		{"darwin", "", "qemu"},
 		{"linux", "", "libvirt"},
 		{"linux", "  LIBVIRT ", "libvirt"},
 	} {

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# install.sh — asb installer for Linux hosts (Ubuntu 22.04 / 24.04, KVM + libvirt).
+# install.sh — asb installer for Ubuntu x64 and Apple Silicon macOS.
 #
 # Idempotent: every step is safe to re-run. Run it from your regular account
 # (privileged steps go through sudo; everything is provisioned for YOU):
 #
 #   ./install.sh
 #
-# Use --release for the latest stable Linux x64 binary. Without arguments,
+# Use --release for the latest stable binary. Without arguments,
 # install this checkout, rebuilding bin/asb when missing or stale.
 #
-# What it does, in order:
+# On Ubuntu, the installer runs these steps in order.
 #   0. downloads and verifies a release or builds the local CLI
 #   1. verifies the host is Ubuntu (the installer is apt-based)
 #   2. apt-installs only the MISSING packages from qemu-system-x86
@@ -53,7 +53,7 @@ fi
 
 download_release() {
     local base=https://github.com/nathjw/agent-sandbox/releases
-    local asset=asb-linux-amd64 tag url expected actual
+    local asset="${1:-asb-linux-amd64}" tag url expected actual
     local -a fetch=(curl -q -fsSL --proto '=https' --proto-redir '=https')
     tag="$("${fetch[@]}" "$base/latest/download/VERSION")" || die "cannot find the latest stable asb release"
     [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "invalid release tag"
@@ -61,9 +61,54 @@ download_release() {
     step "downloading asb $tag"
     expected="$("${fetch[@]}" "$url.sha256")" || die "cannot download checksum"
     "${fetch[@]}" "$url" -o "$BIN_SRC" || die "cannot download $asset"
-    actual="$(sha256sum < "$BIN_SRC")"
+    if [ "$asset" = asb-darwin-arm64 ]; then
+        actual="$(shasum -a 256 < "$BIN_SRC")"
+    else
+        actual="$(sha256sum < "$BIN_SRC")"
+    fi
     [ "$expected" = "${actual%% *}  $asset" ] || die "SHA-256 mismatch for $asset"
 }
+
+# QEMU runs as the login user. No bridge, system daemon or host firewall
+# rules are installed. Stage in the destination directory for atomic updates.
+install_macos() {
+    [ "$(uname -m)" = arm64 ] || die "macOS requires Apple silicon and a native arm64 shell"
+    [ "$(id -u)" -ne 0 ] || die "run as your regular user without sudo"
+    [ "$(sysctl -n kern.hv_support)" = 1 ] || die "hardware virtualization is unavailable"
+    if ! command -v qemu-system-aarch64 >/dev/null || ! command -v qemu-img >/dev/null; then
+        command -v brew >/dev/null || die "install Homebrew and run brew install qemu"
+        brew install qemu
+    fi
+    for tool in qemu-system-aarch64 qemu-img git ssh; do
+        command -v "$tool" >/dev/null || die "missing $tool on PATH"
+    done
+    local dir="$HOME/.local/bin"
+    mkdir -p "$dir"
+    BIN_SRC="$(mktemp "$dir/.asb-install-XXXXXXXX")"
+    trap 'rm -f -- "$BIN_SRC"' EXIT
+    if [ "$release" -eq 1 ]; then
+        download_release asb-darwin-arm64
+    else
+        local checkout
+        checkout="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+        "$checkout/build.sh"
+        cp "$checkout/bin/asb" "$BIN_SRC"
+    fi
+    chmod 0755 "$BIN_SRC"
+    "$BIN_SRC" version
+    mv -f "$BIN_SRC" "$dir/asb"
+    trap - EXIT
+    echo "Installed $dir/asb"
+    case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) echo 'Add to your shell profile: export PATH="$HOME/.local/bin:$PATH"' ;;
+    esac
+}
+
+if [ "$(uname -s)" = Darwin ]; then
+    install_macos
+    exit 0
+fi
 
 # The installer provisions for the INVOKING user (pool ownership, groups,
 # binary install). A root login shell hides who that is — refuse.

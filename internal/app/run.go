@@ -860,7 +860,7 @@ func (r *RunFlow) resolveVMIP(vm string) (string, error) {
 	if r.Hyperv == nil {
 		r.Hyperv = r.Env.VMRuntime()
 	}
-	return r.Hyperv.GetVMIP(context.Background(), vm)
+	return virt.ResolveSSH(context.Background(), r.Hyperv, vm)
 }
 
 // vmRunningStates maps the provider's ONE batch snapshot onto the

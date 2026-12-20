@@ -63,7 +63,9 @@ type createHyperv struct {
 func (h *createHyperv) EnsureNetwork(ctx context.Context, privateSw, egressSw, hostIP, cidr string) error {
 	// The NAT-network name is NOT an argument: it is provider-owned
 	// (hyperv.natNetworkName) — the interface carries only names/IPs/ports.
+	policy := h.egressSpec(nil, nil)
 	return h.o.hyperv.EnsureNetwork(ctx, virt.NetworkPlan{
+		InitialPolicy:  &policy,
 		PrivateNetwork: privateSw,
 		EgressNetwork:  egressSw,
 		EgressCIDR:     cidr,

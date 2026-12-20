@@ -46,7 +46,7 @@ func chdir(t *testing.T, dir string) {
 // production).
 func ensureStoreKey(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := secrets.EnsureAgeKey(env.StateRoot); err != nil {
 			t.Fatalf("EnsureAgeKey: %v", err)
 		}

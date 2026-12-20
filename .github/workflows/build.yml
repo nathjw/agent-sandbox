@@ -31,6 +31,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             asset: asb-linux-amd64
+          - os: macos-26
+            asset: asb-darwin-arm64
           - os: windows-2025
             asset: asb-windows-amd64.exe
     runs-on: ${{ matrix.os }}
@@ -60,10 +62,14 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.13'
       - run: go build ./...
       - run: go vet ./...
       - name: Run unit tests
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: go test ./... -count=1
       - name: Test Windows installation and upgrades
         if: runner.os == 'Windows'
@@ -74,7 +80,12 @@ jobs:
           go build -trimpath -ldflags "-s -w -X asb/internal/cli.versionOverride=$VERSION" -o "dist/$ASSET" ./cmd/asb
           cd dist
           test "$(./"$ASSET" version)" = "$VERSION"
-          hash=$(sha256sum --binary "$ASSET")
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$(uname -m)" = arm64
+            hash=$(shasum -a 256 "$ASSET")
+          else
+            hash=$(sha256sum --binary "$ASSET")
+          fi
           printf '%s  %s\n' "${hash%% *}" "$ASSET" > "$ASSET.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -99,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          assets=(asb-linux-amd64 asb-windows-amd64.exe)
+          assets=(asb-linux-amd64 asb-darwin-arm64 asb-windows-amd64.exe)
           for asset in "${assets[@]}"; do
             test "$(sha256sum "$asset")" = "$(cat "$asset.sha256")"
           done

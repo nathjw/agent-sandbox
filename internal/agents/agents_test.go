@@ -340,7 +340,7 @@ repeat)
 	ocmig config; ocmig config; ocmig config || fail repeat helper
 	[ "$(cat "$ocst/config/opencode/opencode.json")" = cfg ] || fail repeat "contents lost"
 	[ ! -e "$ocst/config/opencode.json" ] || fail repeat "legacy file re-appeared"
-	[ "$(ls "$ocst/config/opencode/opencode.json" | wc -l)" = 1 ] || fail repeat "duplicate copy"
+	[ "$(ls "$ocst/config/opencode/opencode.json" | wc -l)" -eq 1 ] || fail repeat "duplicate copy"
 	;;
 conflict)
 	echo legacy > "$ocst/config/opencode.json"
@@ -353,7 +353,7 @@ fresh)
 	echo new > "$ocst/config/opencode/opencode.json"
 	ocmig config || fail fresh helper
 	[ "$(cat "$ocst/config/opencode/opencode.json")" = new ] || fail fresh "fresh layout disturbed"
-	[ "$(ls -A "$ocst/config" | wc -l)" = 1 ] || fail fresh "fresh layout gained entries"
+	[ "$(ls -A "$ocst/config" | wc -l)" -eq 1 ] || fail fresh "fresh layout gained entries"
 	;;
 *)
 	fail setup "unknown OC_CASE: $OC_CASE"

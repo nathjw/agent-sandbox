@@ -59,7 +59,8 @@ func (g *GuestAdapter) dialTarget(vmName string) (string, string) {
 			Logf("dial %s: no provider IP (ip=%q err=%v) — falling back to the DNS name", vmName, ip, err)
 		}
 	}
-	return host, net.JoinHostPort(host, "22")
+	h, p := guest.SSHHostPort(host)
+	return host, net.JoinHostPort(h, fmt.Sprint(p))
 }
 
 // Connect dials the VM's management address (agent user +
@@ -80,7 +81,8 @@ func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		host, _ := g.dialTarget(g.VMName)
-		c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
+		host, port := guest.SSHHostPort(host)
+		c, err := guest.Dial(ctx, host, port, "agent", g.Key)
 		if err == nil {
 			return c, nil
 		}
@@ -109,7 +111,8 @@ func (g *GuestAdapter) WaitSSH(ctx context.Context, vmName string, timeout time.
 		if err == nil {
 			_ = conn.Close()
 			// TCP up: try a real SSH handshake with the CLI key
-			c, err := guest.Dial(ctx, host, 22, "agent", g.Key)
+			host, port := guest.SSHHostPort(host)
+			c, err := guest.Dial(ctx, host, port, "agent", g.Key)
 			if err == nil {
 				_ = c.Close()
 				return nil

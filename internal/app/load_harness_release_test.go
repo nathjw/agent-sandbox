@@ -25,7 +25,7 @@ import (
 
 func daemonFixture(t *testing.T, broken string) (string, state.HarnessRelease) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := guestTempDir(t)
 	filename := filepath.Join(dir, "linux.tar.gz")
 	f, err := os.Create(filename)
 	if err != nil {
@@ -95,7 +95,7 @@ func TestHarnessRecreateExactOffline(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			t.Setenv("ASB_PROVIDER", provider)
 			file, rel := daemonFixture(t, "")
-			root := t.TempDir()
+			root := guestTempDir(t)
 			cached, digest, err := cacheHarnessBundle(root, file)
 			if err != nil {
 				t.Fatal(err)
@@ -173,7 +173,7 @@ func TestHarnessResumeAfterFirstSwitch(t *testing.T) {
 		t.Skip("requires Python")
 	}
 	archive, release := daemonFixture(t, "")
-	root := t.TempDir()
+	root := guestTempDir(t)
 	stage := func() (string, string) {
 		out, err := exec.Command(python, "-c", stageHarnessBundlePython, archive, root, release.SHA256, "resources/daemon/ao").CombinedOutput()
 		if err != nil {
@@ -261,7 +261,7 @@ func TestHarnessResumeRetainedRollback(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("requires Python")
 	}
-	root := t.TempDir()
+	root := guestTempDir(t)
 	bundle := &harnesses.BundleSpec{Root: root, Executable: "resources/daemon/ao", Verify: "{release}/resources/daemon/ao version"}
 	old := filepath.Join(root, "releases", "legacy")
 	current := filepath.Join(root, "releases", "current-build")
@@ -391,7 +391,7 @@ func TestDaemonBackupAndPairingRetention(t *testing.T) {
 	if err != nil {
 		t.Skip("requires Python")
 	}
-	root := t.TempDir()
+	root := guestTempDir(t)
 	data := filepath.Join(root, "data")
 	current := filepath.Join(root, "release")
 	write := func(file, text string) {
@@ -521,7 +521,7 @@ func TestHarnessPublishedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := guestTempDir(t)
 	archive, err := releaseArchive(t.Context(), dir, source, offer.Release, offer)
 	if err != nil {
 		t.Fatal(err)
@@ -534,4 +534,14 @@ func TestHarnessPublishedRelease(t *testing.T) {
 	if cached, err := releaseArchive(ctx, dir, source, offer.Release, nil); err != nil || cached != archive {
 		t.Fatalf("cache reuse: %s %v", cached, err)
 	}
+}
+
+// The Linux guest scripts require canonical paths. macOS aliases /var to /private/var.
+func guestTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }

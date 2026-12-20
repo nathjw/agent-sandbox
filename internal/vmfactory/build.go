@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -59,6 +60,9 @@ type BuildOptions struct {
 // built from. A new base is part of the build-if-changed gate, so the
 // templates rebuild onto it without --force.
 func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]string, error) {
+	if (opts.Nested || b.Nested) && b.GuestArch == "arm64" {
+		return nil, fmt.Errorf("nested sandboxes require an amd64 guest")
+	}
 	if b.SSHKey == nil {
 		return nil, fmt.Errorf("builder SSHKey (guest deps) not wired")
 	}
@@ -73,6 +77,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	bases := map[string]BaseImage{} // distro id → base
 	for _, key := range keys {
 		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		d, err = distro.ImageForArch(d, b.GuestArch)
 		if err != nil {
 			return nil, err
 		}

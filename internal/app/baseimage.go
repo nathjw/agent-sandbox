@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"time"
 
 	"asb/internal/distro"
@@ -26,9 +27,17 @@ const (
 // logged and leaves CheckedAt untouched, so the next run retries; it never
 // fails the run and never blocks longer than baseImageCheckTimeout.
 func CheckBaseImageUpdate(ctx context.Context, env *Env, distroID string) {
+	checkBaseImageUpdate(ctx, env, distroID, GuestArch())
+}
+
+func checkBaseImageUpdate(ctx context.Context, env *Env, distroID, arch string) {
 	d, err := distro.Get(distroID)
 	if err != nil {
 		Logf("base image check: %v", err)
+		return
+	}
+	d, err = distro.ImageForArch(d, arch)
+	if err != nil {
 		return
 	}
 	store := state.NewBuildInfoStore(env.StateRoot)
@@ -93,4 +102,12 @@ func shortSHA(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// GuestArch selects the native guest architecture for the supported host.
+func GuestArch() string {
+	if runtime.GOOS == "darwin" {
+		return "arm64"
+	}
+	return "amd64"
 }

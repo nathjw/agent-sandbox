@@ -154,8 +154,12 @@ func installerFunction(t *testing.T, file, declaration string) string {
 // Exercise the actual download functions with fixture responses. The host
 // package manager, registry and installation directories stay untouched.
 func TestReleaseDownload(t *testing.T) {
-	for _, shell := range []string{"bash", "pwsh"} {
-		t.Run(shell, func(t *testing.T) {
+	for _, platform := range []string{"linux", "darwin", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			shell := "bash"
+			if platform == "windows" {
+				shell = "pwsh"
+			}
 			if shell == "bash" && runtime.GOOS == "windows" {
 				t.Skip("Linux installer")
 			}
@@ -180,6 +184,14 @@ curl() {
 }
 download_release
 `
+				if platform == "darwin" {
+					if _, err := exec.LookPath("shasum"); err != nil {
+						t.Skip(err)
+					}
+					script = strings.ReplaceAll(script, "/v1.2.3/asb-linux-amd64", "/v1.2.3/asb-darwin-arm64")
+					script = strings.ReplaceAll(script, "$HASH  asb-linux-amd64", "$HASH  asb-darwin-arm64")
+					script = strings.TrimSuffix(script, "download_release\n") + "download_release asb-darwin-arm64\n"
+				}
 				args = []string{"-c", script}
 			} else {
 				script = installerFunction(t, "install.ps1", "function Get-AsbRelease {") + `

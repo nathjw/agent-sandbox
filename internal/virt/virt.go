@@ -54,6 +54,10 @@ type NICSpec struct{ Network, MAC string }
 // BOTH the template build (SeedISO set) and the seedless sandbox/gateway
 // clone (SeedISO "") — the backend dispatches internally.
 type VMSpec struct {
+	// WorkspacePath and WorkspaceBytes allow cold attachment before first
+	// boot. EnsureWorkspaceDisk still runs for providers using hotplug.
+	WorkspacePath  string
+	WorkspaceBytes int64
 	// Name is the new VM's name (DNS-label safe).
 	Name string
 	// DiskPath is the host path of the disk THIS call creates (the clone's
@@ -130,6 +134,9 @@ type VMSpec struct {
 // backends own the name instead of threading a constant through every call
 // site (create pipeline + natfix verb).
 type NetworkPlan struct {
+	// InitialPolicy identifies the pair before boot. It has no optional
+	// grants until ApplyEgressPolicy supplies the selected profile.
+	InitialPolicy  *EgressSpec
 	PrivateNetwork string
 	EgressNetwork  string
 	// EgressCIDR is the shared egress plane (192.168.64.0/24): drives the

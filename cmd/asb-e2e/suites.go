@@ -6,10 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"asb/internal/e2e"
+	guestssh "asb/internal/guest"
 )
 
 // runCore covers the e2e core suite: template+create+run.
@@ -137,7 +139,11 @@ func runCore(h *e2e.Harness) {
 
 	// --- toolchain health (core list) ---
 	_, out = guest(`bash -lc 'docker --version >/dev/null 2>&1 && echo docker-ok;
-		docker image inspect mcr.microsoft.com/mssql/server:2022-latest >/dev/null 2>&1 && echo sql-image-ok;
+		if [ "$(uname -m)" = aarch64 ]; then
+			test ! -e /etc/profile.d/asb-sql.sh && docker info >/dev/null 2>&1 && ! docker inspect sqlserver >/dev/null 2>&1 && echo sql-arm-ok;
+		else
+			docker image inspect mcr.microsoft.com/mssql/server:2022-latest >/dev/null 2>&1 && echo sql-image-ok;
+		fi;
 		claude --version >/dev/null 2>&1 && echo claude-ok;
 		dotnet --version >/dev/null 2>&1 && echo dotnet-ok;
 		node --version >/dev/null 2>&1 && echo node-ok;
@@ -150,7 +156,11 @@ func runCore(h *e2e.Harness) {
 		go version >/dev/null 2>&1 && echo go-ok;
 		cargo --version >/dev/null 2>&1 && echo cargo-ok;
 		rustc --version >/dev/null 2>&1 && echo rustc-ok'`)
-	for _, mark := range []string{"docker-ok", "sql-image-ok", "claude-ok", "dotnet-ok", "node-ok",
+	sqlCheck := "sql-image-ok"
+	if runtime.GOOS == "darwin" {
+		sqlCheck = "sql-arm-ok"
+	}
+	for _, mark := range []string{"docker-ok", sqlCheck, "claude-ok", "dotnet-ok", "node-ok",
 		"terraform-ok", "gh-ok", "pnpm-ok", "uv-ok", "pwsh-ok", "csharpier-ok",
 		"go-ok", "cargo-ok", "rustc-ok"} {
 		if !strings.Contains(out, mark) {
@@ -262,8 +272,12 @@ func runCore(h *e2e.Harness) {
 	h.ExpectOut(sr, "Host asb-asb-sbx-", "vm ssh block alias")
 	h.ExpectOut(sr, "User agent", "vm ssh block user")
 	if ip := h.SandboxMgmtIP(); ip != "" {
-		h.ExpectOut(sr, "    HostName "+ip, "vm ssh block HostName")
-		h.ExpectOut(sr, "agent@"+ip, "vm ssh one-liner")
+		host, port := guestssh.SSHHostPort(ip)
+		if port != 22 {
+			h.ExpectOut(sr, "    Port "+strconv.Itoa(port), "vm ssh port")
+		}
+		h.ExpectOut(sr, "    HostName "+host, "vm ssh block HostName")
+		h.ExpectOut(sr, "agent@"+host, "vm ssh one-liner")
 	} else {
 		h.ExpectOut(sr, "    HostName asb-sbx-", "vm ssh block HostName (name fallback)")
 		h.ExpectOut(sr, "agent@asb-sbx-", "vm ssh one-liner (name fallback)")
@@ -363,10 +377,11 @@ func runCore(h *e2e.Harness) {
 // harness talks directly — vm exec rides the default workspace).
 func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
 	key := filepath.Join(h.Root, "ssh", "id_ed25519")
-	cmd := exec.Command("ssh", "-i", key,
+	host, port := guestssh.SSHHostPort(ip)
+	cmd := exec.Command("ssh", "-p", strconv.Itoa(port), "-i", key,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile="+knownHostsFile(),
 		"-o", "ConnectTimeout=20",
-		"agent@"+ip, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
+		"agent@"+host, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
 	var out strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &out
