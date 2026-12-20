@@ -62,7 +62,7 @@ await copyFile("../LICENSE", join(stage, "LICENSE"));
 const asset = "asb-desktop-" + target + ".tar.gz";
 const archive = join(dest, asset);
 execFileSync(
-  windows ? "tar.exe" : "tar",
+  windows ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar",
   ["-czf", archive, "-C", stage, "app", "asb" + extension, "BUILD", "LICENSE"],
   { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } },
 );
