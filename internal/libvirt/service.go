@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/qcow2"
 	"asb/internal/virt"
 	"libvirt.org/go/libvirtxml"
 )
@@ -104,6 +105,7 @@ const (
 // here requires elevation at this layer (libvirt group membership is
 // the access model).
 type Service struct {
+	qcow2.Store
 	runner *Runner
 
 	// Poll/budget knobs: production defaults are pinned by NewService;
@@ -117,12 +119,14 @@ type Service struct {
 
 // NewService wires the runner (virsh).
 func NewService(r *Runner) *Service {
-	return &Service{
+	s := &Service{
 		runner:       r,
 		startBudget:  defaultStartBudget,
 		stopGrace:    defaultStopGrace,
 		pollInterval: defaultPollEvery,
 	}
+	s.Store.Run = s.qemuImg
+	return s
 }
 
 // ID is the provider identifier (virt.Provider contract): the value
