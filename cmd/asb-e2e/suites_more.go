@@ -33,19 +33,17 @@ func runNetwork(h *e2e.Harness) {
 	// a timeout); raw DNS to an external resolver is dropped by the NIC ACL.
 	// The resolve probe RETRIES: a warm-refresh DNS swap (dnsmasq restart)
 	// immediately before can answer REFUSED for one query (run-9 lesson).
-	dns := h.ExecIn("bash -c 'for i in 1 2 3 4; do dig +time=2 +tries=1 github.com A +noall +comments | grep -cE \"status: NOERROR\" && exit 0; sleep 1; done; echo 0'")
-	if !strings.Contains(dns.Stdout, "1") {
-		h.Failf("dns gate: allowlisted github.com did not resolve from the sandbox (out: %s)", oneLineOut(dns.Stdout))
-	}
+	// The CLI banner includes the fixture ID. Assert on exit status, since
+	// looking for a single digit in stdout also matches random fixture IDs.
+	dns := h.ExecIn(`bash -c 'for i in 1 2 3 4; do dig +time=2 +tries=1 github.com A +noall +comments | grep -q "status: NOERROR" && exit 0; sleep 1; done; exit 1'`)
+	h.ExpectExit(dns, 0, "dns gate: allowlisted github.com resolves")
 	rnd := fmt.Sprintf("asb-e2e-%d.invalid", time.Now().UnixNano())
-	deny := h.ExecIn(fmt.Sprintf("bash -c 'dig +time=3 +tries=1 %s A +noall +comments | grep -cE \"status: (NXDOMAIN|REFUSED|SERVFAIL)\" || true'", rnd))
-	if !strings.Contains(deny.Stdout, "1") {
-		h.Failf("dns gate: random name %s was not NXDOMAIN/REFUSED (channel OPEN?) (out: %s)", rnd, oneLineOut(deny.Stdout))
-	}
-	ext := h.ExecIn("bash -c 'for i in 1 2 3 4; do n=$(dig +time=3 +tries=1 @8.8.8.8 github.com A +noall +comments 2>/dev/null | grep -cE \"status: NOERROR\" || true); [ \"$n\" = \"0\" ] && exit 0; sleep 2; done; echo 1'")
-	if strings.Contains(ext.Stdout, "1") {
-		h.Failf("dns gate: direct upstream @8.8.8.8 was reachable from the sandbox (NIC ACL gap)")
-	}
+	deny := h.ExecIn(fmt.Sprintf(`bash -c 'dig +time=3 +tries=1 %s A +noall +comments | grep -qE "status: (NXDOMAIN|REFUSED|SERVFAIL)"'`, rnd))
+	h.ExpectExit(deny, 0, "dns gate: random name refused")
+	// dig exits 9 when no reply arrives. Any DNS response, including a
+	// refusal, means the upstream resolver was reachable.
+	ext := h.ExecIn(`bash -c 'dig +time=3 +tries=1 @8.8.8.8 github.com A; test $? -eq 9'`)
+	h.ExpectExit(ext, 0, "dns gate: direct upstream @8.8.8.8 blocked")
 
 	// --- vm gateway logs streams (traffic via exec curl) ---
 	logStream := startGatewayLogs(h)
