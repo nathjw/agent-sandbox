@@ -23,13 +23,16 @@ installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox
   bash -c "$installer" -- --release
 ```
 
-**Windows with Hyper-V** — install Git and the OpenSSH client first. Run in
-PowerShell, then open a new elevated PowerShell for initial VM setup.
+**Windows with Hyper-V** — install Git, the OpenSSH client, PowerShell 7 and
+QEMU. Open PowerShell and check both tools are on PATH before installing.
 
 ```powershell
+Get-Command pwsh, qemu-img -CommandType Application -ErrorAction Stop
 $installer = Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1
 & ([scriptblock]::Create($installer)) -Release
 ```
+
+On Windows, open a new elevated PowerShell for initial VM setup.
 
 **Sign in on the host.** Load the [example config](https://github.com/nathjw/agent-sandbox-config-example)
 and finish Claude Code login in your browser.

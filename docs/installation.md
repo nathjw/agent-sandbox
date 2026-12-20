@@ -3,18 +3,27 @@
 Use the [quick start](../README.md) to install the latest stable x64 CLI or
 switch a source installation to releases. The installers download the binary
 and its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases)
-and verify it before replacing the CLI. Ubuntu needs curl and sudo. Windows
-needs Git and the OpenSSH client. The default guest is Ubuntu 24.04.
+and verify it before replacing the CLI. The default guest is Ubuntu 24.04.
 
-On Linux, hardware virtualization must be enabled and `/dev/kvm` available.
+On Ubuntu, enable hardware virtualization and check that `/dev/kvm`, curl and sudo are available.
 The installer configures the virtualization packages, groups, storage pool
 and AppArmor access; log out and back in after group changes. Verify with
 `test -r /dev/kvm` and `virsh -c qemu:///system uri`.
 
 On Windows, [enable Hyper-V](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/install-hyper-v)
-through Windows Features and reboot if requested.
-Install the OpenSSH client optional feature. The first host-network setup
-needs an elevated PowerShell session. Later VM operations accept membership
+through Windows Features and reboot if requested. Install Git, the OpenSSH
+client optional feature, PowerShell 7 and QEMU. Hyper-V commands use `pwsh`,
+and the first VM build uses `qemu-img` to convert the base image to VHDX.
+
+Open a new elevated PowerShell session for initial network setup. Before
+`asb new`, check that both commands resolve to applications.
+
+```powershell
+Get-Command pwsh, qemu-img -CommandType Application -ErrorAction Stop
+```
+
+If either is missing, add its installation directory to PATH and reopen
+PowerShell. Later VM operations accept membership
 in Hyper-V Administrators, but host-network repair still needs elevation.
 Use the same user account so the state and encrypted credentials match.
 
