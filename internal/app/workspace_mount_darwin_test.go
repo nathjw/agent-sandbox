@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"asb/internal/state"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -63,6 +65,29 @@ func TestMountIdentity(t *testing.T) {
 	}
 }
 
+func TestMacMountTargets(t *testing.T) {
+	st := &state.State{ID: "demo", Workspaces: []state.Workspace{
+		{Name: "default", InVmPath: "/data/workspace/default"},
+		{Name: "data", InVmPath: "/data/workspace/data"},
+		{Name: "bad", InVmPath: "/data"},
+	}}
+	for _, tc := range []struct{ name, label, remote string }{
+		{"", "@data", "/data"},
+		{"default", "default", "/data/workspace/default"},
+		{"data", "data", "/data/workspace/data"},
+	} {
+		label, remote, err := mountTarget(st, tc.name)
+		if err != nil || label != tc.label || remote != tc.remote {
+			t.Errorf("workspace %q: got (%q, %q, %v)", tc.name, label, remote, err)
+		}
+	}
+	for _, name := range []string{"missing", "bad", "@data", "..", "../data"} {
+		if _, remote, err := mountTarget(st, name); err == nil || remote != "" {
+			t.Errorf("invalid workspace %q exposed %q", name, remote)
+		}
+	}
+}
+
 func TestStaleMountCleanupIsScoped(t *testing.T) {
 	env := &Env{StateRoot: t.TempDir()}
 	dir := mountDir(env, "demo")
@@ -74,7 +99,7 @@ func TestStaleMountCleanupIsScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"default", "other"} {
+	for _, name := range []string{dataMountLabel, "default", "other"} {
 		if err := os.WriteFile(mountRecord(dir, name), record, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -82,8 +107,10 @@ func TestStaleMountCleanupIsScoped(t *testing.T) {
 	if err := UnmountWorkspace(t.Context(), env, "demo", "other"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(mountRecord(dir, "default")); err != nil {
-		t.Fatal("default receipt removed during targeted unmount")
+	for _, name := range []string{dataMountLabel, "default"} {
+		if _, err := os.Stat(mountRecord(dir, name)); err != nil {
+			t.Fatalf("%s receipt removed during targeted unmount", name)
+		}
 	}
 	if _, err := os.Stat(mountRecord(dir, "other")); !os.IsNotExist(err) {
 		t.Fatal("stale receipt not removed")
@@ -92,6 +119,9 @@ func TestStaleMountCleanupIsScoped(t *testing.T) {
 		if err := UnmountWorkspace(t.Context(), env, "demo", ""); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := os.Stat(mountRecord(dir, dataMountLabel)); !os.IsNotExist(err) {
+		t.Fatal("/data record survived unmount-all")
 	}
 	if _, err := os.Stat(local); err != nil {
 		t.Fatal("local directory must survive")
@@ -110,7 +140,8 @@ func TestMountCommandUsesLoopbackAndSynchronousWrites(t *testing.T) {
 		t.Fatal(args)
 	}
 	for flag, value := range map[string]string{
-		"--addr": "127.0.0.1:0", "--sftp-host": "127.0.0.1", "--sftp-user": "agent",
+		"--option": "nonegnamecache,actimeo=1",
+		"--addr":   "127.0.0.1:0", "--sftp-host": "127.0.0.1", "--sftp-user": "agent",
 		"--sftp-port": "23456", "--sftp-key-file": "/key", "--sftp-shell-type": "none",
 		"--vfs-cache-mode": "writes", "--vfs-write-back": "0s", "--config": os.DevNull,
 	} {

@@ -74,7 +74,7 @@ four vCPUs and 2 GiB. QEMU uses fixed guest memory. Reserve additional memory
 for macOS and disk space for the base, templates and growing workspace disks.
 Use `asb ssh NAME` for the current forwarded port. Use `asb sync` to exchange
 project changes. For Finder access, install rclone and
-[mount the guest workspace](workspaces.md#mount-a-workspace-on-macos).
+[mount sandbox data or a single workspace](workspaces.md#mount-sandbox-data-on-macos).
 
 Choose an [Ubuntu profile](images.md#choosing-a-guest-distro). Both guests run
 Linux arm64. [Orchestrator](harness-bundles.md#orchestrator-releases) requires a

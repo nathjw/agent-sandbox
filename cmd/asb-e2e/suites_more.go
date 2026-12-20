@@ -453,31 +453,57 @@ func runMacMount(h *e2e.Harness) {
 		return
 	}
 	defer os.Remove(dir)
-	mount := h.Run("mount-workspace", "", "mount", h.FixtureID, "--path", dir)
-	h.ExpectExit(mount, 0, "mount macOS workspace")
+	mount := h.Run("mount-data", "", "mount", h.FixtureID, "--path", dir)
+	h.ExpectExit(mount, 0, "mount macOS /data")
 	if mount.Exit != 0 {
 		return
 	}
 	defer func() {
-		h.ExpectExit(h.Run("unmount-workspace", "", "unmount", h.FixtureID), 0, "unmount macOS workspace")
+		h.ExpectExit(h.Run("unmount-data", "", "unmount", h.FixtureID), 0, "unmount macOS /data")
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 			h.Failf("mount point not empty after unmount: %v", err)
 		}
 	}()
+	// A root mount and a targeted mount must have independent lifecycles.
+	repo, err := os.MkdirTemp("", "asb workspace ")
+	if err != nil {
+		h.Failf("workspace directory: %v", err)
+		return
+	}
+	defer os.Remove(repo)
+	scoped := h.Run("mount-workspace", "", "mount", h.FixtureID, "-w", "default", "--path", repo)
+	h.ExpectExit(scoped, 0, "mount just the default workspace")
+	if scoped.Exit != 0 {
+		return
+	}
 	name := fmt.Sprintf("asb-mount-%d", time.Now().UnixNano())
-	file := filepath.Join(dir, name)
+	file := filepath.Join(dir, "workspace", "default", name)
 	if err := os.WriteFile(file, []byte("from-mac\n"), 0600); err != nil {
 		h.Failf("write over mount: %v", err)
 		return
 	}
 	defer os.Remove(file)
+	expectMountedFile(h, filepath.Join(repo, name), "from-mac\n")
+	h.ExpectExit(h.Run("unmount-workspace", "", "unmount", h.FixtureID, "-w", "default"), 0, "unmount only the workspace")
+	if entries, err := os.ReadDir(repo); err != nil || len(entries) != 0 {
+		h.Failf("workspace mount still present: %v", err)
+	}
 	h.ExpectExit(h.ExecIn(fmt.Sprintf("grep -qx from-mac %s && echo from-guest > %s.reply", name, name)), 0, "mounted file read by guest")
 	defer os.Remove(file + ".reply")
+	expectMountedFile(h, file+".reply", "from-guest\n")
+}
+
+// Each mount has independent NFS and rclone directory caches. Allow the same
+// refresh window for changes from a second mount as for direct guest writes.
+func expectMountedFile(h *e2e.Harness, path, want string) {
+	var err error
+	var data []byte
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
-		if data, err := os.ReadFile(file + ".reply"); err == nil && string(data) == "from-guest\n" {
+		data, err = os.ReadFile(path)
+		if err == nil && string(data) == want {
 			return
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	h.Failf("guest reply missing from macOS mount")
+	h.Failf("mounted file %s did not match after 15s (bytes=%d, err=%v)", path, len(data), err)
 }
