@@ -29,7 +29,7 @@ Use the same user account so the state and encrypted credentials match.
 
 ## Optional source install
 
-For development or before the first release, install Git and
+For development, install Git and
 [Go 1.27 or newer](https://go.dev/doc/install), then clone the checkout.
 
 ```sh
@@ -45,26 +45,29 @@ To install a release instead, run `./install.sh --release` or
 
 ## macOS on Apple silicon
 
-Use a native arm64 shell and a Mac with hardware virtualization available.
-On a virtual Mac the outer host must expose virtualization. Check both
-before downloading images. Run the installer as your regular login user.
+Use the [one-command installer](../README.md#run-claude-code) from a native
+arm64 terminal as your regular user. It fetches the latest stable
+`asb-darwin-arm64`, verifies its SHA-256 checksum with `shasum` and installs it
+in `~/.local/bin`. It needs Git and SSH, and runs `brew install qemu` if
+QEMU is missing. Go is only needed for [source builds](#optional-source-install).
+
+If `~/.local/bin` isn't already on PATH, add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile` for future zsh login
+sessions. The quick start also sets it in the current terminal.
+
+Check the installation before creating a sandbox. On a virtual Mac, the
+outer host must expose hardware virtualization.
 
 ```sh
 uname -m                     # arm64
 sysctl -n kern.hv_support    # 1
-brew install qemu            # also done by install.sh if missing
 command -v qemu-img qemu-system-aarch64 git ssh
-./install.sh                 # from a source checkout with Go
-export PATH="$HOME/.local/bin:$PATH"
 asb version
 asb build                    # optional, also runs on the first asb new
 ```
 
-Add the PATH export to `~/.zprofile` to keep it across terminal sessions.
-Once a stable release includes `asb-darwin-arm64`, use `./install.sh --release`
-without Go. The installer verifies the download with `shasum`. The native
-QEMU package provides the ARM UEFI firmware alongside the executables.
-If the firmware is missing, check which QEMU is first on PATH.
+The native QEMU package provides the ARM UEFI firmware alongside the
+executables. If the firmware is missing, check which QEMU is first on PATH.
 
 A new sandbox defaults to two vCPUs and 4 GiB of memory. The gateway uses
 four vCPUs and 2 GiB. QEMU uses fixed guest memory. Reserve additional memory

@@ -15,17 +15,16 @@ A gateway VM limits network access and supplies [host-managed credentials](docs/
 **Or install manually** with hardware virtualization enabled and at least
 6 GiB free for the pair shown below. Windows and Ubuntu use x64 hosts.
 
-**macOS on Apple silicon** runs two Ubuntu ARM64 guests using QEMU and
-Apple's Hypervisor framework. Install Git and Go, then run the following
-from this checkout in a native arm64 shell. The installer uses Homebrew
-if QEMU is missing. See [macOS setup](docs/installation.md#macos-on-apple-silicon)
-for release installation and guest limitations.
+**macOS on Apple silicon** — run this command in a native arm64 terminal
+as your regular user. Have Git and SSH on PATH. The installer uses Homebrew
+if QEMU is missing. You don't need Go or a checkout of this repository.
 
-```bash
-./install.sh
-export PATH="$HOME/.local/bin:$PATH"
-asb version
+```sh
+installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) && bash -c "$installer" -- --release && export PATH="$HOME/.local/bin:$PATH"
 ```
+
+If the installer prints a PATH reminder, add the export to `~/.zprofile`
+for future terminals. See [macOS setup](docs/installation.md#macos-on-apple-silicon).
 
 **Ubuntu 22.04 / 24.04 with KVM** — run as your regular user. Setup uses
 `sudo` for missing dependencies. Log out and back in if prompted.
