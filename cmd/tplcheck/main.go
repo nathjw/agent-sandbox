@@ -28,7 +28,7 @@ func main() {
 	} {
 		// Each template renders for EVERY provider — each render must
 		// resolve its provider-selected fragments AND parse as YAML.
-		for _, provider := range []string{"hyperv", "libvirt"} {
+		for _, provider := range []string{"hyperv", "libvirt", "qemu"} {
 			// The sandbox template carries the build-option-gated nested
 			// package block; both shapes must render (the flag is part of the
 			// template's identity, and a broken --nested render would only
