@@ -1,6 +1,5 @@
 import { build } from "esbuild";
-import { copyFile, readFile, writeFile } from "node:fs/promises";
-import { rm } from "node:fs/promises";
+import { copyFile, readFile, writeFile, rm } from "node:fs/promises";
 await rm("dist", { recursive: true, force: true });
 await build({
   entryPoints: ["src/main.ts", "src/preload.ts"],
@@ -19,7 +18,7 @@ await build({
 });
 await copyFile("src/index.html", "dist/index.html");
 const notices = [
-  "Agent Orchestrator frontend design tokens (src/tokens.css), Apache-2.0. See LICENSE-AO.",
+  "Agent Orchestrator frontend design tokens and update activation (src/tokens.css, src/update), Apache-2.0. See LICENSE-AO.",
 ];
 for (const pkg of [
   "react",

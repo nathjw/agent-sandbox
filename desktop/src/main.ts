@@ -8,6 +8,12 @@ import {
   type SandboxService,
 } from "./service.ts";
 
+import { releaseFolder, cliName } from "./package.ts";
+const folder = app.isPackaged ? releaseFolder(app.getVersion()) : undefined;
+if (folder) {
+  process.env.ASB_DESKTOP_CLI = join(folder, cliName);
+  process.env.ASB_NO_UPDATE_CHECK = "1";
+}
 const page = pathToFileURL(join(__dirname, "index.html")).href;
 function openDesktop(service: SandboxService) {
   const win = new BrowserWindow({

@@ -87,6 +87,18 @@ jobs:
             hash=$(sha256sum --binary "$ASSET")
           fi
           printf '%s  %s\n' "${hash%% *}" "$ASSET" > "$ASSET.sha256"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Package the desktop with the matching CLI
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          export ASB_PACKAGE_VERSION="${VERSION%+*}"
+          npm run release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.asset }}
@@ -110,7 +122,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          assets=(asb-linux-amd64 asb-darwin-arm64 asb-windows-amd64.exe)
+          assets=(asb-linux-amd64 asb-darwin-arm64 asb-windows-amd64.exe
+                  asb-desktop-linux-amd64.tar.gz asb-desktop-darwin-arm64.tar.gz asb-desktop-windows-amd64.tar.gz)
           for asset in "${assets[@]}"; do
             test "$(sha256sum "$asset")" = "$(cat "$asset.sha256")"
           done

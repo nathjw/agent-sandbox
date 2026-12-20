@@ -10,3 +10,6 @@ asb-e2e.exe
 
 # Editor state
 /.vs/
+
+# Native release bundles
+/dist/

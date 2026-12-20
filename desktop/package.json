@@ -10,6 +10,7 @@
     "build": "node build.mjs",
     "start": "npm run build && electron .",
     "package": "npm run build && node package.mjs",
+    "release": "npm run package && node release.mjs",
     "smoke": "npm run build && node test/smoke.mjs",
     "check": "tsc --noEmit",
     "test": "npm run build && node --test --test-isolation=none test/*.test.ts"
