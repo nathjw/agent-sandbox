@@ -50,7 +50,21 @@ func Dial(ctx context.Context, host string, port int, user string, privKey []byt
 	// timeout 3600) even when the session is idle (gateway logs
 	// tail), so long-lived in-process sessions never idle out of the mgmt path.
 	_ = tcpConn.SetKeepAlivePeriod(30 * time.Second)
+	// A forwarded port may accept TCP before sshd starts. NewClientConn
+	// does not apply ClientConfig.Timeout to an existing connection.
+	deadline := time.Now().Add(cfg.Timeout)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	c, chans, reqs, err := gossh.NewClientConn(conn, net.JoinHostPort(host, fmt.Sprintf("%d", port)), cfg)
+	if !stop() {
+		return nil, ctx.Err()
+	}
+	if err == nil {
+		err = conn.SetDeadline(time.Time{})
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("ssh handshake %s: %w", host, err)
