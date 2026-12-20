@@ -70,7 +70,8 @@ A new sandbox defaults to two vCPUs and 4 GiB of memory. The gateway uses
 four vCPUs and 2 GiB. QEMU uses fixed guest memory. Reserve additional memory
 for macOS and disk space for the base, templates and growing workspace disks.
 Use `asb ssh NAME` for the current forwarded port. Use `asb sync` to exchange
-project changes. The Windows SMB mount command is unavailable.
+project changes. For Finder access, install rclone and
+[mount the guest workspace](workspaces.md#mount-a-workspace-on-macos).
 
 Choose an [Ubuntu profile](images.md#choosing-a-guest-distro). Both guests run
 Linux arm64. Intel Macs, macOS guests, nested sandboxes and x86-only tools
