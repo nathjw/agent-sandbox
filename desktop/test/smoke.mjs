@@ -39,8 +39,13 @@ try {
       workspaces: [{ name: "default", agent: "claude" }],
     }),
   );
+  const executablePath = process.argv[2];
   const app = await _electron.launch({
-    args: ["--user-data-dir=" + join(root, "profile"), "."],
+    executablePath,
+    args: [
+      "--user-data-dir=" + join(root, "profile"),
+      ...(executablePath ? [] : ["."]),
+    ],
     env: {
       ...process.env,
       ASB_STATE_ROOT: join(root, "data"),
