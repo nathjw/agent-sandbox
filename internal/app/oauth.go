@@ -91,7 +91,7 @@ func resolveGatewaySecrets(root, id string, injectGit bool) ([]secrets.ResolvedB
 			access = t.AccessToken
 		}
 		for _, host := range p.Hosts {
-			resolved = append(resolved, secrets.ResolvedBinding{Binding: state.BindingRecord{LogicalName: "oauth-" + p.Name, HeaderName: "Authorization", TargetHostPattern: host, TargetPort: 443, Scheme: "bearer"}, Value: access})
+			resolved = append(resolved, secrets.ResolvedBinding{Binding: state.BindingRecord{LogicalName: "oauth:" + p.Name, HeaderName: "Authorization", TargetHostPattern: host, TargetPort: 443, Scheme: "bearer"}, Value: access})
 		}
 	}
 	return resolved, warnings, secrets.ResolvedHash(resolved), nil

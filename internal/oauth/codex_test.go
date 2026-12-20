@@ -1,6 +1,9 @@
 package oauth
 
 import (
+	"asb/internal/secrets"
+	"asb/internal/state"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -142,4 +145,49 @@ esac
 			}
 		})
 	}
+}
+
+func TestCodexPreservesCustomSecret(t *testing.T) {
+	m := testManager(t, Codex())
+	store := secrets.NewStore(m.Root)
+	binding := state.BindingRecord{LogicalName: "oauth-codex", TargetHostPattern: "example.org", HeaderName: "X-Token", Scheme: "raw"}
+	if err := store.Set(secrets.GlobalScope, binding.LogicalName, secrets.NewSecret("custom-value"), []state.BindingRecord{binding}); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := m.Load(); err != nil || token != nil {
+		t.Error("user secret interpreted as Codex login")
+	}
+	check := func() {
+		t.Helper()
+		v, err := store.Get(secrets.GlobalScope, binding.LogicalName)
+		if err != nil || v == nil || v.Reveal() != "custom-value" {
+			t.Error("custom secret lost")
+		}
+		records, err := store.List(secrets.GlobalScope)
+		if err != nil || len(records) != 1 || records[0] != binding {
+			t.Error("custom bindings lost")
+		}
+	}
+	dir := t.TempDir()
+	writeCodexAuth(t, filepath.Join(dir, "auth.json"), time.Now().Add(time.Hour).Unix(), "private-refresh")
+	if err := m.LinkNative(dir); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := m.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	tok, err := ReadCodexCredentials(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(*tok); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := m.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

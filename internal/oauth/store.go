@@ -22,13 +22,21 @@ func (m Manager) lock() (func(), error) {
 	return state.AcquireFileLock(filepath.Join(m.Root, "oauth", m.Provider.Name+".lock"))
 }
 
+func (m Manager) credentialStore() *secrets.Store {
+	// Keep existing Claude sessions readable at their original location.
+	if m.Provider.Name == "claude" {
+		return secrets.NewStore(m.Root)
+	}
+	return secrets.NewOAuthStore(m.Root)
+}
+
 func (m Manager) Load() (*Token, error) {
 	if dir, err := m.nativeDirectory(); err != nil {
 		return nil, err
 	} else if dir != "" {
 		return m.readNative(dir)
 	}
-	v, err := secrets.NewStore(m.Root).Get(secrets.GlobalScope, "oauth-"+m.Provider.Name)
+	v, err := m.credentialStore().Get(secrets.GlobalScope, "oauth-"+m.Provider.Name)
 	if err != nil || v == nil {
 		return nil, err
 	}
@@ -59,7 +67,7 @@ func (m Manager) save(t Token) error {
 	if err != nil {
 		return err
 	}
-	return secrets.NewStore(m.Root).Set(secrets.GlobalScope, "oauth-"+m.Provider.Name, secrets.NewSecret(string(body)), nil)
+	return m.credentialStore().Set(secrets.GlobalScope, "oauth-"+m.Provider.Name, secrets.NewSecret(string(body)), nil)
 }
 
 func (m Manager) Save(t Token) error {
@@ -77,7 +85,7 @@ func (m Manager) Remove() error {
 		return err
 	}
 	defer release()
-	if err := secrets.NewStore(m.Root).Remove(secrets.GlobalScope, "oauth-"+m.Provider.Name); err != nil {
+	if err := m.credentialStore().Remove(secrets.GlobalScope, "oauth-"+m.Provider.Name); err != nil {
 		return err
 	}
 	if err := os.Remove(m.sourcePath()); err != nil && !os.IsNotExist(err) {
