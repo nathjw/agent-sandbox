@@ -19,6 +19,43 @@ The `claude` secret preset is a separate bearer-token path:
 enabled managed OAuth login takes precedence. For a provider API key, bind
 its actual header explicitly as below.
 
+## Codex login
+
+To share a host Codex CLI login with ASB, run
+
+```sh
+asb auth login codex --import-local
+asb auth status codex
+asb run sandbox-demo --agent codex
+```
+
+Import links the file-backed ChatGPT session in `$CODEX_HOME/auth.json`
+(default `~/.codex/auth.json`). API keys and keyring-only logins cannot be
+imported. For a separate login, run `asb auth login codex`. This runs
+`codex login` on the host in a temporary Codex home and saves the session in
+ASB's encrypted host store. Keep Codex on the host PATH for both modes.
+
+The profile must allow `chatgpt.com`. For WebSocket transport, add a
+[WebSocket grant](networking.md#websocket-wss) for `chatgpt.com` on port 443
+with `pathPrefix` set to `/backend-api/codex/`. Login leaves network grants
+unchanged. The gateway replaces the bearer on Codex API, workspace discovery,
+usage and plugin requests. The sandbox receives synthetic tokens and account
+metadata in its global and workspace Codex homes. Use file-based credential
+storage there. ASB sets aside an existing guest `auth.json` until logout.
+
+On create, start or run, ASB checks the login and registers the gateway for
+renewal. The shared worker reads the latest host credential and asks Codex
+to rotate it when needed using
+[`account/read`](https://developers.openai.com/codex/app-server/).
+Only the access token goes to the gateway. Use `asb auth status` to check
+both providers and the worker. Use `asb auth login codex --force` to sign
+in again with the current login mode.
+
+`asb auth logout codex` removes the ASB login and updates running registered
+gateways. Stopped pairs update on their next start. A linked host login and
+any Claude login stay active. Log out of ASB before switching from a linked
+login to a dedicated one.
+
 ## API keys through the gateway
 
 Store a key on the host, with the destination and header its client uses:
@@ -43,7 +80,7 @@ credential should be available to every sandbox. Sandbox-scoped bindings take
 precedence over matching global bindings. Inspect names and scopes with
 `asb secret list sandbox-demo`; values are not printed.
 
-`asb auth` manages Claude OAuth only. Other agents can use their own native
+Other agents can use their own native
 login, but credentials entered inside the sandbox are stored there. See
 [agent setup](agents.md) and [credential boundaries](networking.md).
 
