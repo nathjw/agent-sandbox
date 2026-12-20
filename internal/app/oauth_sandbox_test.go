@@ -267,3 +267,55 @@ func TestCodexSandboxHomesAndLogout(t *testing.T) {
 		t.Fatal("Codex logout removes Claude profile")
 	}
 }
+
+func TestCodexLogoutAfterAliasChange(t *testing.T) {
+	for _, action := range []string{"reassigned", "removed"} {
+		t.Run(action, func(t *testing.T) {
+			root := t.TempDir()
+			writeAgentDef(t, root, "alias", "codex", nil)
+			st := &state.State{Workspaces: []state.Workspace{{Name: "default", Agents: map[string]state.AgentStamp{"alias": {}}}}}
+			plan, err := planSandboxOAuth(root, st, nil, &oauth.Token{AccountUUID: "account"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			localize := func(p *sandboxOAuthPlan) {
+				p.ProfilePath = filepath.Join(root, "profile")
+				for i, name := range p.CodexHomes {
+					p.CodexHomes[i] = filepath.Join(root, name)
+				}
+			}
+			localize(&plan)
+			if len(plan.CodexHomes) != 2 {
+				t.Fatal("expected global and alias Codex homes")
+			}
+			for _, home := range plan.CodexHomes {
+				if err := os.MkdirAll(home, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte("old-login"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := runSandboxOAuthScript(t, plan); err != nil {
+				t.Fatal(err)
+			}
+			if action == "removed" {
+				if err := os.Remove(filepath.Join(root, "agents", "alias", "agent.json")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeAgentDef(t, root, "alias", "opencode", nil)
+			}
+			logout := logoutSandboxPlan(st, oauthProviders{})
+			localize(&logout)
+			if _, _, err := runSandboxOAuthScript(t, logout); err != nil {
+				t.Fatal(err)
+			}
+			for _, home := range plan.CodexHomes {
+				if data, err := os.ReadFile(filepath.Join(home, "auth.json")); err != nil || string(data) != "old-login" {
+					t.Errorf("original login missing in %s", home)
+				}
+			}
+		})
+	}
+}

@@ -197,10 +197,7 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
 	if cleanup {
-		plan, err := logoutSandboxPlan(env.StateRoot, st, enabled)
-		if err != nil {
-			return err
-		}
+		plan := logoutSandboxPlan(st, enabled)
 		if err := applySandboxOAuth(ctx, st, sb, plan); err != nil {
 			return err
 		}

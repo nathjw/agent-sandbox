@@ -98,10 +98,7 @@ func TestOAuthLogoutWithMissingLinkedClaude(t *testing.T) {
 	if !maps.Equal(remaining, oauthProviders{"claude": true}) {
 		t.Fatal("unavailable Claude login treated as logged out")
 	}
-	plan, err := logoutSandboxPlan(env.StateRoot, st, remaining)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plan := logoutSandboxPlan(st, remaining)
 	fixture := sandboxOAuthFixture(t)
 	home := t.TempDir()
 	auth := filepath.Join(home, "auth.json")

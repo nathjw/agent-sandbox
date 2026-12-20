@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"asb/internal/agents"
+	"asb/internal/cli"
 	"asb/internal/guest"
 	"asb/internal/oauth"
 	"asb/internal/state"
@@ -38,21 +39,35 @@ const (
 
 // Logout only changes the shared override and restores removed Codex
 // homes. It never reads or rewrites the remaining provider's credentials.
-func logoutSandboxPlan(root string, st *state.State, remaining oauthProviders) (sandboxOAuthPlan, error) {
+func logoutSandboxPlan(st *state.State, remaining oauthProviders) sandboxOAuthPlan {
 	p := sandboxOAuthPlan{ProfilePath: oauthProfilePath}
 	if remaining["codex"] {
 		p.Profile += codexProfile
 	} else {
-		homes, err := oauthHomes(root, st, "codex")
-		if err != nil {
-			return p, err
-		}
-		p.CodexHomes = homes
+		p.CodexHomes = codexCleanupHomes(st)
 	}
 	if remaining["claude"] {
 		p.Profile += claudeProfile
 	}
-	return p, nil
+	return p
+}
+
+// An alias may change CLI or disappear while its home survives on disk.
+// Only the guest's ASB placeholder and backup identify a managed login.
+func codexCleanupHomes(st *state.State) []string {
+	homes := []string{globalAgentDestinations["codex"]}
+	for _, ws := range st.Workspaces {
+		if cli.ValidateWorkspaceName(ws.Name) != nil {
+			continue
+		}
+		for name := range ws.Agents {
+			if cli.ValidateConfigName("agent", name) == nil {
+				homes = append(homes, ws.AgentHomePath(name))
+			}
+		}
+	}
+	sort.Strings(homes)
+	return homes
 }
 
 func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (sandboxOAuthPlan, error) {
@@ -60,11 +75,13 @@ func planSandboxOAuth(root string, st *state.State, token, codex *oauth.Token) (
 		ProfilePath: oauthProfilePath, GlobalConfigPath: "/home/agent/.claude.json",
 	}
 	var err error
-	p.CodexHomes, err = oauthHomes(root, st, "codex")
-	if err != nil {
-		return p, err
-	}
-	if codex != nil {
+	if codex == nil {
+		p.CodexHomes = codexCleanupHomes(st)
+	} else {
+		p.CodexHomes, err = oauthHomes(root, st, "codex")
+		if err != nil {
+			return p, err
+		}
 		creds, err := oauth.CodexSandboxCredentials(*codex)
 		if err != nil {
 			return p, err
