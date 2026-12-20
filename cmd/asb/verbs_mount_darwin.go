@@ -13,11 +13,11 @@ func newMountCmd(verb string) *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 	}
 	if verb == "mount" {
-		c.Short = "Mount a running sandbox workspace on this Mac using rclone over SFTP"
-		c.Flags().StringP("workspace", "w", "default", "guest workspace to mount")
-		c.Flags().String("path", "", "empty local directory (default ~/asb-mounts/<id>/<workspace>)")
+		c.Short = "Mount the sandbox's /data on this Mac using rclone over SFTP"
+		c.Flags().StringP("workspace", "w", "", "mount only /data/workspace/<name> instead of all of /data")
+		c.Flags().String("path", "", "empty local directory (default ~/asb-mounts/<id>/@data or <workspace> with -w)")
 	} else {
-		c.Short = "Unmount this sandbox's workspaces from the Mac"
+		c.Short = "Unmount this sandbox's volumes from the Mac"
 		c.Flags().StringP("workspace", "w", "", "unmount just this workspace (default all)")
 	}
 	c.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
@@ -27,6 +27,10 @@ func newMountCmd(verb string) *cobra.Command {
 			return cli.ExitFailure
 		}
 		name := flagString(cmd, "workspace")
+		if cmd.Flags().Changed("workspace") && name == "" {
+			env.Console.WriteError("a workspace name is required with -w")
+			return cli.ExitUsage
+		}
 		if verb == "mount" {
 			var path string
 			path, err = app.MountWorkspace(cmd.Context(), env, id, name, flagString(cmd, "path"))

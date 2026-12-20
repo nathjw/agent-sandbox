@@ -153,13 +153,28 @@ func emptyMountPoint(path string, roots ...string) (string, error) {
 	return path, nil
 }
 
-// MountWorkspace exposes one guest repository over the existing SSH forward.
+// The label is used for both the local directory and the mount record.
+// "@" cannot occur in a workspace name, including on case-insensitive Macs.
+const dataMountLabel = "@data"
+
+func mountTarget(st *state.State, workspace string) (label, remote string, err error) {
+	if workspace == "" {
+		return dataMountLabel, "/data", nil
+	}
+	if err := cli.ValidateWorkspaceName(workspace); err != nil {
+		return "", "", err
+	}
+	ws := st.WorkspaceByName(workspace)
+	if ws == nil || ws.InVmPath != "/data/workspace/"+workspace {
+		return "", "", fmt.Errorf("unknown workspace %q in sandbox %q", workspace, st.ID)
+	}
+	return workspace, ws.InVmPath, nil
+}
+
+// MountWorkspace exposes /data by default or one explicitly requested workspace.
 // The per-sandbox lock is also held across teardown, so a new mount cannot
 // slip between the unmount check and a poweroff.
-func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (string, error) {
-	if err := cli.ValidateWorkspaceName(name); err != nil {
-		return "", err
-	}
+func MountWorkspace(ctx context.Context, env *Env, id, workspace, path string) (string, error) {
 	dir := mountDir(env, id)
 	unlock, err := lockMounts(ctx, dir)
 	if err != nil {
@@ -170,9 +185,9 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 	if err != nil {
 		return "", err
 	}
-	ws := st.WorkspaceByName(name)
-	if ws == nil || ws.InVmPath != "/data/workspace/"+name {
-		return "", fmt.Errorf("unknown workspace %q in sandbox %q", name, id)
+	label, remote, err := mountTarget(st, workspace)
+	if err != nil {
+		return "", err
 	}
 	if st.VMS == nil {
 		return "", fmt.Errorf("sandbox %q has no VM record", id)
@@ -190,13 +205,13 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 		if err != nil {
 			return "", err
 		}
-		path = filepath.Join(home, "asb-mounts", id, name)
+		path = filepath.Join(home, "asb-mounts", id, label)
 	}
 	path, err = mountPath(path)
 	if err != nil {
 		return "", err
 	}
-	record := mountRecord(dir, name)
+	record := mountRecord(dir, label)
 	if old, err := readMount(record); err == nil {
 		fs, err := mountAt(old.Path)
 		if err != nil {
@@ -206,7 +221,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 			if old.Path == path {
 				return old.Path, nil
 			}
-			return "", fmt.Errorf("%s is mounted at %s, unmount it first", name, old.Path)
+			return "", fmt.Errorf("%s is mounted at %s, unmount it first", remote, old.Path)
 		}
 	} else if !os.IsNotExist(err) {
 		return "", err
@@ -220,7 +235,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, name, path string) (strin
 		return "", err
 	}
 	key := filepath.Join(env.StateRoot, "ssh", "id_ed25519")
-	return launchMount(ctx, exe, record, path, ws.InVmPath, key, port)
+	return launchMount(ctx, exe, record, path, remote, key, port)
 }
 
 func rcloneArgs(path, remote, key, cache string, port int) []string {
