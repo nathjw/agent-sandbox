@@ -16,6 +16,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/hyperv"
 	"asb/internal/libvirt"
+	"asb/internal/qemu"
 	"asb/internal/virt"
 )
 
@@ -30,8 +31,10 @@ func resolveProviderName() (string, error) {
 // same shape as app's constructProvider; both backends compile on both
 // GOOSes, so the switch is build-tag-free). Constructing spawns nothing
 // (all methods exec on demand), so this is safe on any host.
-func newProviderFor(name string) (virt.Provider, error) {
+func newProviderFor(name, root string) (virt.Provider, error) {
 	switch name {
+	case "qemu":
+		return qemu.New(root), nil
 	case "hyperv":
 		return hyperv.NewService(hyperv.NewRunner()), nil
 	case "libvirt":

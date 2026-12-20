@@ -21,6 +21,7 @@ import (
 	"asb/internal/guest"
 	"asb/internal/hyperv"
 	"asb/internal/libvirt"
+	"asb/internal/qemu"
 	"asb/internal/virt"
 )
 
@@ -87,12 +88,11 @@ func ResolveDiskRootFor(goos, stateRoot, envDiskRoot string) string {
 	return stateRoot
 }
 
-// GuardPlatform enforces the host-OS support matrix: Windows and the
-// Linux (KVM/libvirt) backend share the verb surface. Any other host OS
+// GuardPlatform enforces the host OS support matrix. Any other host OS
 // refuses with the platform exit code (cli.NoBackendError — there is no
 // VM-runtime backend to probe).
 func GuardPlatform() error {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return fmt.Errorf("%w (this host is %s)", cli.NoBackendError, runtime.GOOS)
 	}
 	return nil
@@ -134,8 +134,7 @@ func (e *Env) ListSandboxIDs() ([]string, error) {
 	return ids, nil
 }
 
-// Elevated reports the Windows elevated token (OpenProcessToken +
-// TokenElevation). Non-Windows returns false.
+// Elevated reports whether the caller has the privileges the host runtime needs.
 func Elevated() bool { return elevatedToken() }
 
 // --- provider selection ---
@@ -147,12 +146,14 @@ const providerHyperv = "hyperv"
 // providerLibvirt is the KVM/libvirt backend's provider name (the host-OS
 // default on Linux).
 const providerLibvirt = "libvirt"
+const providerQEMU = "qemu"
 
 // providerHostOS records which host OS each backend supports (an
 // override is validated against BOTH the known names and the host OS).
 var providerHostOS = map[string][]string{
 	providerHyperv:  {"windows"},
 	providerLibvirt: {"linux"},
+	providerQEMU:    {"darwin"},
 }
 
 // resolveProviderName resolves the VM runtime's provider name: the
@@ -174,8 +175,8 @@ func ResolveProviderNameFor(goos, override string) (string, error) {
 	if v := strings.ToLower(strings.TrimSpace(override)); v != "" {
 		supported, known := providerHostOS[v]
 		if !known {
-			return "", fmt.Errorf("unknown ASB_PROVIDER %q (supported: %s, %s)",
-				override, providerHyperv, providerLibvirt)
+			return "", fmt.Errorf("unknown ASB_PROVIDER %q (supported: %s, %s, %s)",
+				override, providerHyperv, providerLibvirt, providerQEMU)
 		}
 		if !osSupported(supported, goos) {
 			return "", fmt.Errorf("ASB_PROVIDER=%s cannot run on host OS %q — %s is only supported on %s (clear ASB_PROVIDER to use the host default)",
@@ -184,6 +185,8 @@ func ResolveProviderNameFor(goos, override string) (string, error) {
 		return v, nil
 	}
 	switch goos {
+	case "darwin":
+		return providerQEMU, nil
 	case "windows":
 		return providerHyperv, nil
 	case "linux":
@@ -277,7 +280,10 @@ func (e *Env) VMRuntime() virt.Provider {
 // constructProvider builds the named backend (the provider dispatch point).
 // The switch is the ONLY place in app that knows the concrete backends.
 func (e *Env) constructProvider(name string) virt.Provider {
+	artifacts.SetFS(asbArtifacts())
 	switch name {
+	case providerQEMU:
+		return qemu.New(e.StateRoot)
 	case providerHyperv:
 		return newHypervService(e)
 	case providerLibvirt:
@@ -410,7 +416,6 @@ func (e *Env) EnsureFirstRun() error {
 // construction site of the provider dispatch — the only place in app that
 // knows the concrete backend).
 func newHypervService(e *Env) *hyperv.Service {
-	artifacts.SetFS(asbArtifacts())
 	r := hyperv.NewRunner()
 	if e.Debug {
 		// Debug surface: PowerShell invocations logged (script + arg
@@ -451,11 +456,6 @@ func newLibvirtService(e *Env) *libvirt.Service {
 			}
 		}
 	}
-	// the embedded-artifact loader (guest scripts: finalize-template.sh,
-	// apply-egress-masquerade.sh, …) — the hyperv wiring sets it in
-	// newHypervService; the libvirt path needs the same (a template build's
-	// finalize runs the embedded script through the in-process channel).
-	artifacts.SetFS(asbArtifacts())
 	return libvirt.NewService(r)
 }
 

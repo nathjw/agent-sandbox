@@ -119,7 +119,12 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	}
 	suffix := vmfactory.NewSuffix()
 	if st == nil {
-		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
+		var defaults *vmfactory.Sizing
+		if GuestArch() == "arm64" {
+			// Leave room for the gateway and macOS on a 16 GiB laptop.
+			defaults = &vmfactory.Sizing{CPUs: 2, MemoryBytes: 4 << 30}
+		}
+		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, defaults)
 		if err != nil {
 			return nil, "", vmfactory.Sizing{}, err
 		}

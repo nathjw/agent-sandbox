@@ -11,11 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"asb/internal/e2e"
+	"asb/internal/guest"
 )
 
 // ---- host sink (probe injected headers without external services) ----
@@ -87,9 +89,10 @@ func startGatewayLogs(h *e2e.Harness) string {
 	gwIP := gatewayMgmtIP(h)
 	key := filepath.Join(h.Root, "ssh", "id_ed25519")
 	out := filepath.Join(h.Root, "e2e-logs", "gateway-stream.txt")
-	cmd := exec.Command("ssh", "-i", key,
+	host, port := guest.SSHHostPort(gwIP)
+	cmd := exec.Command("ssh", "-p", strconv.Itoa(port), "-i", key,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile="+knownHostsFile(),
-		"agent@"+gwIP, "sudo tail -F -n 5 /var/log/squid/access.log")
+		"agent@"+host, "sudo tail -F -n 5 /var/log/squid/access.log")
 	f, err := os.Create(out)
 	if err != nil {
 		h.Failf("gateway log stream open: %v", err)

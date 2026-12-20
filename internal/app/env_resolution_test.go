@@ -30,7 +30,8 @@ func TestResolveProviderNameFor(t *testing.T) {
 		{"hyperv rejected on linux", "linux", "hyperv", "", "cannot run on host OS"},
 		{"libvirt rejected on windows", "windows", "libvirt", "", "cannot run on host OS"},
 		{"unknown provider", "linux", "virtualbox", "", "unknown ASB_PROVIDER"},
-		{"unsupported host OS", "darwin", "", "", "no VM runtime supports host OS"},
+		{"macOS default", "darwin", "", "qemu", ""},
+		{"unsupported host OS", "freebsd", "", "", "no VM runtime supports host OS"},
 		{"unsupported host OS with override", "darwin", "libvirt", "", "cannot run on host OS"},
 	}
 	for _, c := range cases {

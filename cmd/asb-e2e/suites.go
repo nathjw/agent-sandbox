@@ -6,10 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"asb/internal/e2e"
+	guestssh "asb/internal/guest"
 )
 
 // runCore covers the e2e core suite: template+create+run.
@@ -262,8 +264,12 @@ func runCore(h *e2e.Harness) {
 	h.ExpectOut(sr, "Host asb-asb-sbx-", "vm ssh block alias")
 	h.ExpectOut(sr, "User agent", "vm ssh block user")
 	if ip := h.SandboxMgmtIP(); ip != "" {
-		h.ExpectOut(sr, "    HostName "+ip, "vm ssh block HostName")
-		h.ExpectOut(sr, "agent@"+ip, "vm ssh one-liner")
+		host, port := guestssh.SSHHostPort(ip)
+		if port != 22 {
+			h.ExpectOut(sr, "    Port "+strconv.Itoa(port), "vm ssh port")
+		}
+		h.ExpectOut(sr, "    HostName "+host, "vm ssh block HostName")
+		h.ExpectOut(sr, "agent@"+host, "vm ssh one-liner")
 	} else {
 		h.ExpectOut(sr, "    HostName asb-sbx-", "vm ssh block HostName (name fallback)")
 		h.ExpectOut(sr, "agent@asb-sbx-", "vm ssh one-liner (name fallback)")
@@ -363,10 +369,11 @@ func runCore(h *e2e.Harness) {
 // harness talks directly — vm exec rides the default workspace).
 func sshGuest(h *e2e.Harness, ip, body string) e2e.RunResult {
 	key := filepath.Join(h.Root, "ssh", "id_ed25519")
-	cmd := exec.Command("ssh", "-i", key,
+	host, port := guestssh.SSHHostPort(ip)
+	cmd := exec.Command("ssh", "-p", strconv.Itoa(port), "-i", key,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile="+knownHostsFile(),
 		"-o", "ConnectTimeout=20",
-		"agent@"+ip, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
+		"agent@"+host, "bash -c '"+strings.ReplaceAll(body, "'", `'\''`)+"'")
 	var out strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &out
