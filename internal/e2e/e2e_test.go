@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"asb/internal/configrepo"
 	"asb/internal/virt"
 )
 
@@ -376,5 +378,62 @@ func TestNewResolvesTwoRootsFromEnv(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(envDisk, "base")); err != nil {
 		t.Errorf("base not wired into the env disk root: %v", err)
+	}
+}
+
+func TestConfigureFixtureReusedRoot(t *testing.T) {
+	root := t.TempDir()
+	opts := Options{Root: root, DiskRoot: root, SetCacheRoot: root, SetCacheDiskRoot: root, Provider: &fakeProvider{}}
+	setup := func() *Harness {
+		t.Helper()
+		h, err := New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Asb = h.Opts.Asb
+		h.configureFixture()
+		return h
+	}
+	h := setup()
+	path := filepath.Join(root, "profiles", "default", "ports.json")
+	read := func() string {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	original := read()
+	if !strings.Contains(original, `"github.com"`) {
+		t.Fatal("fixture lacks github.com")
+	}
+	const edited = `{"networkAllow":{},"hostServices":[{"name":"sink","port":1234}]}`
+	if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setup()
+	if got := read(); got != original {
+		t.Fatalf("second setup left a modified fixture profile: %s", got)
+	}
+
+	// An operator can switch to their own repo in the same state root.
+	cfg, err := configrepo.Load(root)
+	if err != nil || cfg == nil {
+		t.Fatalf("fixture config: %v, %v", cfg, err)
+	}
+	own := filepath.Join(root, "e2e-config-personal")
+	if out, err := exec.Command("git", "clone", cfg.URL, own).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v: %s", err, out)
+	}
+	if res := h.Run("operator-config", "", "config", "set", own); res.Exit != 0 {
+		t.Fatal(res.Stderr)
+	}
+	if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setup()
+	if read() != edited {
+		t.Fatal("setup overwrote operator edits")
 	}
 }

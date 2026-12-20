@@ -311,7 +311,19 @@ func (h *Harness) configureFixture() {
 	if err != nil {
 		h.Fatalf("fixture config: %v", err)
 	}
+	// The network and secrets suites edit the mirrored ports.json without
+	// advancing Git. Only force a pull for the exact repo we created here.
+	marker := filepath.Join(h.Root, ".e2e-config-source")
 	if cfg != nil {
+		source, err := os.ReadFile(marker)
+		if err != nil && !os.IsNotExist(err) {
+			h.Fatalf("fixture config marker: %v", err)
+		}
+		if cfg.URL == string(source) {
+			if res := h.Run("fixture-refresh", "", "config", "pull"); res.Exit != 0 {
+				h.Fatalf("fixture config pull: %s", oneLine(res.Stderr))
+			}
+		}
 		return
 	}
 	repo, err := os.MkdirTemp(h.Root, "e2e-config-")
@@ -335,6 +347,9 @@ func (h *Harness) configureFixture() {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			h.Fatalf("fixture config git %v: %v: %s", args, err, out)
 		}
+	}
+	if err := os.WriteFile(marker, []byte(repo), 0o600); err != nil {
+		h.Fatalf("fixture config marker: %v", err)
 	}
 	if res := h.Run("fixture-config", "", "config", "set", repo); res.Exit != 0 {
 		h.Fatalf("fixture config set: %s", oneLine(res.Stderr))
