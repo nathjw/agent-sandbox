@@ -11,6 +11,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const exampleConfig = "asb config set nathjw/agent-sandbox-config-example"
+
+const setupHint = `No config repo set. Run 'asb config set <repo>' first.
+To use the example configuration, run
+  ` + exampleConfig + `
+To customize it, clone the example and commit your changes on main.
+  git clone https://github.com/nathjw/agent-sandbox-config-example.git my-asb
+  cd my-asb
+  asb config set "$(pwd)"`
+
 func newConfigCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "config",
@@ -19,10 +29,10 @@ func newConfigCmd() *cobra.Command {
 
 The repo must have agents/, profiles/, and harnesses/ folders at its root
 (on main). 'asb config set' verifies access with git, pulls it into ~/.asb,
-and every later command re-checks the repo (cheap ls-remote) and pulls when
-main moved. Files are added/replaced — local files not in the repo are
-never deleted.
+and most commands then check for changes to main and pull updates.
+Local files absent from the repo stay in place.
 
+  ` + exampleConfig + `
   asb config set owner/repo     (GitHub shorthand; full URLs + local paths work)
   asb config show
   asb config pull               (force re-pull; also repairs local edits)
@@ -92,7 +102,7 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	if cfg == nil {
-		c.WriteLine("no config repo set ('asb config set owner/repo' to centralize profiles/agents/harnesses)")
+		c.WriteLine(setupHint)
 		return cli.ExitOK
 	}
 	c.WriteLine("url:         %s", cfg.URL)
@@ -108,7 +118,7 @@ func verbConfigPull(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	if cfg == nil {
-		c.WriteError("no config repo set ('asb config set owner/repo' first)")
+		c.WriteError(setupHint)
 		return cli.ExitUsage
 	}
 	var pulled bool
@@ -135,31 +145,19 @@ func verbConfigRemove(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	if cfg == nil {
-		c.WriteLine("no config repo set")
+		c.WriteLine(setupHint)
 		return cli.ExitOK
 	}
 	if err := configrepo.Remove(env.StateRoot); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	c.Success("config repo forgotten (local profiles/agents/harnesses stay)")
+	c.Success("config repo forgotten (local files stay). Run 'asb config set <repo>' before using asb again.")
 	return cli.ExitOK
 }
 
-// autoSyncConfig is the implicit per-command config-repo check: when
-// configured, a cheap ls-remote compare against the recorded commit; a moved
-// main pulls + mirrors. Not-configured → silent no-op. Transport failures
-// (offline, auth hiccups) warn + continue with the local copies; an explicit
-// `asb config pull` is the hard-error path.
-func autoSyncConfig(stateRoot string, c *cli.Console) error {
-	cfg, err := configrepo.Load(stateRoot)
-	if err != nil {
-		c.WriteWarning("config repo state unreadable: %v", err)
-		return nil
-	}
-	if cfg == nil {
-		return nil
-	}
+// autoSyncConfig keeps the local copies usable when the remote is offline.
+func autoSyncConfig(stateRoot string, cfg *configrepo.Config, c *cli.Console) error {
 	pulled, commit, files, err := configrepo.Sync(stateRoot, cfg.URL, cfg.LastCommit, false)
 	if err != nil {
 		if errors.Is(err, configrepo.ErrUnreachable) {

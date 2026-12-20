@@ -11,11 +11,11 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
-	"asb/internal/harnesses"
 	"asb/internal/state"
+	"asb/internal/testconfig"
 )
 
-// seedDSH writes the seeded dsh manifest into a temp state root's
+// seedDSH writes the fixture dsh manifest into a temp state root's
 // harnesses/ dir (harnesses.Load reads only from disk; the available-set
 // error text comes from the dir listing).
 func seedDSH(t *testing.T, e *app.Env) {
@@ -24,7 +24,7 @@ func seedDSH(t *testing.T, e *app.Env) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "harness.json"), []byte(harnesses.SeededHarness), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "harness.json"), []byte(testconfig.DSH), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -56,7 +56,7 @@ func TestVerbHarnessPositionalArity(t *testing.T) {
 }
 
 // An unknown harness fails BEFORE any VM work; the stderr error names the
-// available set (the seeded dsh must appear). The error rides the console's
+// available set (the fixture dsh must appear). The error rides the console's
 // error stream, so the capture swaps the CONSOLE's Err (NewConsole binds
 // os.Stderr at construction — a global os.Stderr swap after withEnv would
 // miss it).

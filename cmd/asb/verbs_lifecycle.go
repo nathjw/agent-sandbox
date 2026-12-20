@@ -185,7 +185,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 		return cli.ExitOK
 	}
 	if len(entries) == 0 {
-		c.WriteLine("no sandboxes (create one with 'asb new --profile default --agent claude')")
+		c.WriteLine("no sandboxes (create one with 'asb new --profile <profile> --agent <agent>')")
 		return cli.ExitOK
 	}
 	plain := c.NoColor || !cli.IsTTY(c.Out)

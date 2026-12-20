@@ -1,6 +1,6 @@
 // Package harnesses: global service-harness definitions — manifest
 // parse/validation, {port} token substitution, systemd unit rendering,
-// config/ seed paths, first-install seeds. A harness is a sandbox-global
+// config/ seed paths. A harness is a sandbox-global
 // service (a web-app agent): no TTY to hand off, no single workspace, a
 // long-lived service lifecycle instead of a per-run launch — bound to the
 // guest loopback and reached through an SSH tunnel.
@@ -290,64 +290,4 @@ func ConfigDir(stateRoot, name string) string {
 func HasConfig(stateRoot, name string) bool {
 	st, err := os.Stat(ConfigDir(stateRoot, name))
 	return err == nil && st.IsDir()
-}
-
-// ---- first-install seeds (content-addressed-if-absent, never overwrite) ----
-
-// SeededHarness is the EXACT dsh harness.json content. Seed ONLY the
-// manifest: no default config/ tree ships with asb — dsh's own profile
-// defaults are fine out of the box, and a shipped config would run a
-// first-boot dance for a config the user didn't choose. The user's
-// portable seed (models, providers, presets, credentials) rides the asb
-// config git repo (harnesses/dsh/config/) or a manual edit in the state
-// root. The npm --prefix install lands in ~/.local/bin: the agent user
-// must not need sudo to install its harness.
-const SeededHarness = `{
-  "name": "dsh",
-  "software": {
-    "executable": "dsh",
-    "package": "@deepseek-ai/dsh",
-    "desired": "latest",
-    "tested": "0.2.2-rc.5",
-    "probe": "--version",
-    "update": "npm-stage",
-    "health": "--help"
-  },
-  "install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh",
-  "serve": "dsh --profile web --no-open --port {port}",
-  "health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'",
-  "port": 3080,
-  "home": "/data/.config/harness/dsh",
-  "homeEnv": "DSH_HOME",
-  "logFile": "web.log",
-  "urlPattern": "dsh web:\\s*(\\S+)",
-  "env": {
-    "DSH_PERMISSION_MODE": "danger-full-access",
-    "DSH_TELEMETRY_DISABLED": "1"
-  },
-  "workdir": "/data/workspace"
-}
-`
-
-// SeededHarnesses is the full first-install harness seed set: the keys
-// name the harness dir, the values the EXACT harness.json content.
-var SeededHarnesses = map[string]string{
-	"dsh": SeededHarness,
-}
-
-// SeedHarness wires one seeded harness by name from the seed set.
-func SeedHarness(name string) (manifest string, ok bool) {
-	m, ok := SeededHarnesses[name]
-	return m, ok
-}
-
-// SeedHarnessNames returns the seeded harness names (sorted; the seed
-// loop order).
-func SeedHarnessNames() []string {
-	out := make([]string, 0, len(SeededHarnesses))
-	for n := range SeededHarnesses {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
 }

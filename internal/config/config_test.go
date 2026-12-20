@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"asb/internal/firstrun"
+	"asb/internal/testconfig"
 )
 
 func writeProfile(t *testing.T, root, name, portsJSON, manifestJSON string) {
@@ -246,36 +246,29 @@ func TestInjectGitCredentialsFilter(t *testing.T) {
 	// the filter itself lives in internal/secrets; here assert the flag load
 }
 
-func TestDefaultAllowlistExact(t *testing.T) {
-	// The default allowlist is the seeded profile's — assert via a seeded
-	// profile end-to-end (EffectiveAllowlist has no baked union).
-	must := []string{"api.anthropic.com", "github.com", "codeload.github.com", "uploads.github.com",
-		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com"}
-	dir := filepath.Join(t.TempDir(), "profiles", "default")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+func TestSandboxFixtureAllowlist(t *testing.T) {
+	root := t.TempDir()
+	if err := testconfig.Write(root); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(firstrun.SeededPortsJSON()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(`{"distro":"ubuntu"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p, err := Load(filepath.Dir(filepath.Dir(dir)), "default")
+	p, err := Load(root, "default")
 	if err != nil {
-		t.Fatalf("seeded profile does not load: %v", err)
+		t.Fatal(err)
 	}
 	eff, err := EffectiveAllowlist(p, "host.agent-sbx.internal")
 	if err != nil {
-		t.Fatalf("seeded entries fail grammar: %v", err)
+		t.Fatal(err)
 	}
+	must := []string{"api.anthropic.com", "github.com", "codeload.github.com", "uploads.github.com",
+		"registry.npmjs.org", "mcr.microsoft.com", "*.data.mcr.microsoft.com", "login.ubuntu.com",
+		"auth.docker.io", "registry-1.docker.io", "production.cloudfront.docker.com", "download.docker.com", "ghcr.io", "cloud-images.ubuntu.com"}
 	set := map[string]bool{}
 	for _, e := range eff {
 		set[e] = true
 	}
 	for _, m := range must {
 		if !set[m] {
-			t.Errorf("seeded allowlist missing %q", m)
+			t.Errorf("fixture allowlist missing %q", m)
 		}
 	}
 }

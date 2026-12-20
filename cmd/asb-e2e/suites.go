@@ -229,7 +229,7 @@ func runCore(h *e2e.Harness) {
 
 	// --- run --agent: per-run override on the claude-default workspace ---
 	// an unknown agent fails EARLY (before any flow or VM work — the pair
-	// is live here) naming the seeded agents
+	// is live here) naming the fixture agents
 	bogus := h.Run("core-run-agent-bogus", "", "run", h.FixtureID, "--agent", "bogus")
 	if bogus.Exit != 1 || !strings.Contains(bogus.Stderr+bogus.Stdout, "available:") {
 		h.Failf("run --agent bogus: exit %d, want 1 + 'available:' error (stderr: %s)", bogus.Exit, oneLineOut(bogus.Stderr))

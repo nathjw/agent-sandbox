@@ -1,9 +1,17 @@
 # Configuration
 
-Use the [public example](https://github.com/nathjw/agent-sandbox-config-example)
-as a starting point. It contains a `development` profile, terminal agents,
-and a DSH service harness. The built-in `default` profile and agent manifests
-are seeded on first use without overwriting existing files.
+ASB starts with empty `agents/`, `harnesses/` and `profiles/` directories.
+Before running sandbox commands, select a trusted Git repository. To try the
+[public example](https://github.com/nathjw/agent-sandbox-config-example)
+with its `development` profile, run
+
+```sh
+asb config set nathjw/agent-sandbox-config-example
+```
+
+To customize it, [clone the example](../README.md#make-the-config-yours)
+and commit your changes on `main`. If you already have a repo configured,
+ASB keeps using it. Existing local files alone do not satisfy the setup step.
 
 ## Three separate concepts
 
@@ -36,7 +44,7 @@ and absolute local Git repository paths also work. A local repo must have a
 committed `main` branch; unstaged working files are not the sync source.
 Private repo access uses the host's Git credentials.
 
-Each command checks whether remote `main` has changed and refreshes the local
+Most commands check whether remote `main` has changed and refresh the local
 copies when necessary. A failed automatic change check warns and continues
 with the cached config; explicit `config set`/`pull` reports failure.
 Config sync adds/replaces files and never deletes local files absent from the
@@ -45,8 +53,10 @@ Back up local edits before changing config sources or pulling: tracked seed
 files are owned by the selected repository.
 
 `asb config remove` stops tracking the repo and leaves the local config in place.
-An empty directory is not tracked by Git: a harness-free repo still needs a
-file such as `harnesses/README.md` to preserve the required folder.
+Run `asb config set` again before using sandbox commands.
+
+Git ignores empty directories. A harness-free repo still needs a file such as
+`harnesses/README.md` to preserve the required folder.
 
 Agent and harness manifests contain executable commands. Use a config repo
 you trust and control who can push to it; updates are picked up automatically.

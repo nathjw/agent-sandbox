@@ -225,7 +225,7 @@ func (e *Env) ProbeVMRuntime() error {
 	// disk root, so it must exist and be writable by the invoking user
 	// (libvirt re-owns files for qemu AT START; on Windows the root is
 	// ~/.asb). A missing root is created on the spot — pre-first-run Windows
-	// reaches the probe before the first-run seeding (which runs after gating in
+	// reaches the probe before the state initialization (which runs after gating in
 	// the CLI) and would create the state root moments later anyway — while
 	// a root that CANNOT be created (the linux pool before install.sh ran)
 	// fails the probe with the installer pointer.
@@ -407,9 +407,9 @@ func dnsSuffix() string {
 // name-based dial targets / UNCs. "" when no provider resolves.
 func (e *Env) DNSDomain() string { return dnsSuffix() }
 
-// EnsureFirstRun performs the implicit first-run seeding.
+// EnsureFirstRun performs the implicit state initialization.
 func (e *Env) EnsureFirstRun() error {
-	return firstrun.Ensure(e.StateRoot, asbArtifacts())
+	return firstrun.Ensure(e.StateRoot)
 }
 
 // newHypervService wires the Hyper-V service + runner for this env (the

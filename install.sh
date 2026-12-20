@@ -99,6 +99,7 @@ install_macos() {
     mv -f "$BIN_SRC" "$dir/asb"
     trap - EXIT
     echo "Installed $dir/asb"
+    echo "First setup: asb config set nathjw/agent-sandbox-config-example"
     case ":$PATH:" in
         *":$dir:"*) ;;
         *) echo 'Add to your shell profile: export PATH="$HOME/.local/bin:$PATH"' ;;
@@ -390,4 +391,4 @@ elif [ "$bin_dir_created" -eq 1 ]; then
 else
     echo "verify with: asb version"
 fi
-echo "next: asb build   # one-time base image + VM templates (also runs on demand via 'asb new')"
+echo "First setup: asb config set nathjw/agent-sandbox-config-example"

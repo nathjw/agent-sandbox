@@ -1,13 +1,14 @@
 package harnesses
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"asb/internal/testconfig"
 )
 
 func TestBundleVerificationTimeout(t *testing.T) {
@@ -40,7 +41,7 @@ func writeHarness(t *testing.T, root, name, manifest string) {
 
 func TestLoadAndValidate(t *testing.T) {
 	root := t.TempDir()
-	writeHarness(t, root, "dsh", SeededHarness)
+	writeHarness(t, root, "dsh", testconfig.DSH)
 	m, dir, err := Load(root, "dsh")
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestLoadAndValidate(t *testing.T) {
 
 func TestLoadMissingListsAvailable(t *testing.T) {
 	root := t.TempDir()
-	writeHarness(t, root, "dsh", SeededHarness)
+	writeHarness(t, root, "dsh", testconfig.DSH)
 	_, _, err := Load(root, "other")
 	if err == nil || !strings.Contains(err.Error(), "available: dsh") {
 		t.Errorf("missing harness error: %v", err)
@@ -201,7 +202,7 @@ WantedBy=multi-user.target
 
 func TestRenderUnitDshGolden(t *testing.T) {
 	root := t.TempDir()
-	writeHarness(t, root, "dsh", SeededHarness)
+	writeHarness(t, root, "dsh", testconfig.DSH)
 	m, _, err := Load(root, "dsh")
 	if err != nil {
 		t.Fatal(err)
@@ -322,62 +323,6 @@ func TestRenderUnitPostStartAndKillMode(t *testing.T) {
 	}
 }
 
-func TestSeededHarness(t *testing.T) {
-	names := SeedHarnessNames()
-	if len(names) != 1 || names[0] != "dsh" {
-		t.Fatalf("seed set: %v", names)
-	}
-	raw, ok := SeedHarness("dsh")
-	if !ok {
-		t.Fatal("dsh not seeded")
-	}
-	if raw != SeededHarness {
-		t.Errorf("SeedHarness(dsh) does not match the SeededHarness const")
-	}
-	var parsed Manifest
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		t.Fatalf("seed unparseable: %v", err)
-	}
-	if err := parsed.Validate(); err != nil {
-		t.Errorf("seed fails Manifest validation: %v", err)
-	}
-	if parsed.Name != "dsh" || parsed.Port != 3080 || parsed.Workdir != "/data/workspace" {
-		t.Errorf("seed fields: %+v", parsed)
-	}
-	if parsed.Home != "/data/.config/harness/dsh" || parsed.HomeEnv != "DSH_HOME" ||
-		parsed.LogFile != "web.log" || parsed.URLPattern != `dsh web:\s*(\S+)` {
-		t.Errorf("seed home knobs: %+v", parsed)
-	}
-	if len(parsed.Env) != 2 || parsed.Env["DSH_PERMISSION_MODE"] != "danger-full-access" || parsed.Env["DSH_TELEMETRY_DISABLED"] != "1" {
-		t.Errorf("seed env: %+v", parsed.Env)
-	}
-	// pinned exact lines
-	if !strings.Contains(SeededHarness, `"install": "dsh --version >/dev/null 2>&1 || npm install -g --prefix ~/.local @deepseek-ai/dsh"`) {
-		t.Errorf("install line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"serve": "dsh --profile web --no-open --port {port}"`) {
-		t.Errorf("serve line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"health": "curl -so /dev/null -w '%{http_code}' http://127.0.0.1:{port}/ | grep -qE '200|401|302'"`) {
-		t.Errorf("health line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"home": "/data/.config/harness/dsh"`) {
-		t.Errorf("home line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"homeEnv": "DSH_HOME"`) {
-		t.Errorf("homeEnv line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"logFile": "web.log"`) {
-		t.Errorf("logFile line: %s", SeededHarness)
-	}
-	if !strings.Contains(SeededHarness, `"urlPattern": "dsh web:\\s*(\\S+)"`) {
-		t.Errorf("urlPattern line: %s", SeededHarness)
-	}
-	if _, ok := SeedHarness("nope"); ok {
-		t.Errorf("unknown harness seeded")
-	}
-}
-
 // TestLogPath pins the join rule: Home + "/" + LogFile when both are set,
 // "" when either half is missing (the unit then logs to journald only).
 func TestLogPath(t *testing.T) {
@@ -392,29 +337,8 @@ func TestLogPath(t *testing.T) {
 	}
 }
 
-// TestSeededHarnessMatchesConfigRepo pins byte-equality between the
-// SeededHarness const and the config repo's checked-in harness.json — the
-// const seeds fresh state roots, the repo file mirrors into existing ones,
-// and the two must ship IDENTICAL bytes. Skipped when the sibling checkout
-// is absent (the pin lives in both repos).
-func TestSeededHarnessMatchesConfigRepo(t *testing.T) {
-	p := filepath.Join("..", "..", "..", "agent-sandbox-config", "harnesses", "dsh", "harness.json")
-	raw, err := os.ReadFile(p)
-	if os.IsNotExist(err) {
-		t.Skipf("config repo checkout not found at %s", p)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != SeededHarness {
-		t.Errorf("seed drift vs %s (repo SHA-256 %x):\nconst:\n%s\nrepo:\n%s",
-			p, sha256.Sum256(raw), SeededHarness, raw)
-	}
-}
-
 // TestOrchestratorConfigRepoManifest validates the checked-in orchestrator
-// manifest when the sibling config-repo checkout is present (the same
-// skip-if-absent rule as the dsh byte pin). It pins the three fields the
+// manifest when the sibling config-repo checkout is present. It pins the three fields the
 // desktop-client flow relies on: postStart, credentialPattern, killMode.
 func TestOrchestratorConfigRepoManifest(t *testing.T) {
 	p := filepath.Join("..", "..", "..", "agent-sandbox-config", "harnesses", "orchestrator", "harness.json")

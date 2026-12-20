@@ -22,7 +22,7 @@ of a rotating refresh token. Keep the host `claude` executable installed.
 
 ```sh
 asb auth login claude
-asb new --profile default --agent claude --name mybox
+asb new --profile development --agent claude --name mybox
 asb run mybox
 ```
 
@@ -92,7 +92,7 @@ mode so it reloads its environment and credential placeholders.
 
 The profile still controls egress. Allow `api.anthropic.com` for inference and
 connector discovery, and `mcp-proxy.anthropic.com` for connector traffic. Both
-are in the seeded default profile. OAuth does not add allowlist entries or
+are covered by the example `development` profile. OAuth does not add allowlist entries or
 grant direct network access.
 
 Token injection uses HTTPS port 443 and the sandbox's source address. An enabled

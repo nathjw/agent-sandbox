@@ -105,7 +105,7 @@ func TestConfigVerbFlowLocalRepo(t *testing.T) {
 	}
 
 	// auto-check no-op (same head): another verb's PreRun calls this.
-	if err := autoSyncConfig(root, env.Console); err != nil {
+	if err := autoSyncConfig(root, cfg, env.Console); err != nil {
 		t.Fatalf("autoSyncConfig unchanged: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestConfigVerbFlowLocalRepo(t *testing.T) {
 	g("commit", "-m", "codex")
 	pushCfg(t, wt, remote)
 
-	if err := autoSyncConfig(root, env.Console); err != nil {
+	if err := autoSyncConfig(root, cfg, env.Console); err != nil {
 		t.Fatalf("autoSyncConfig after change: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "agents", "codex", "agent.json")); err != nil {
@@ -205,10 +205,6 @@ func TestConfigUnconfigured(t *testing.T) {
 	if code := mapExit(runLeaf(t, findChild(t, c, "remove"))); code != 0 {
 		t.Errorf("remove unconfigured exit = %d, want 0", code)
 	}
-	// auto-check with nothing configured → silent no-op
-	if err := autoSyncConfig(env.StateRoot, env.Console); err != nil {
-		t.Errorf("autoSyncConfig unconfigured: %v", err)
-	}
 }
 
 // The config subtree is gate-free (works without the Hyper-V probe).
@@ -219,4 +215,65 @@ func TestConfigGateFree(t *testing.T) {
 			t.Errorf("%s not gate-free", sub.Name())
 		}
 	}
+}
+
+// Exercise the real root pre-run, including the commands that bypass VM
+// probing or automatic sync. Each invocation owns its signals and log.
+func TestConfigRequired(t *testing.T) {
+	if os.Getenv("ASB_TEST_CONFIG_CLI") == "1" {
+		os.Args = append([]string{"asb"}, os.Args[3:]...)
+		main()
+		return
+	}
+	root := t.TempDir()
+	run := func(want int, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestConfigRequired$", "--"}, args...)...)
+		cmd.Env = append(os.Environ(), "ASB_TEST_CONFIG_CLI=1", "ASB_STATE_ROOT="+root, "ASB_NO_UPDATE_CHECK=1", "ASB_PROVIDER=invalid")
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
+			t.Fatalf("asb %v: want exit %d, got %v: %s", args, want, err, out)
+		}
+		return string(out)
+	}
+	blocked := func(args ...string) {
+		t.Helper()
+		out := run(cli.ExitUsage, args...)
+		for _, hint := range []string{"asb config set nathjw/agent-sandbox-config-example", "git clone", "commit"} {
+			if !strings.Contains(out, hint) {
+				t.Fatalf("asb %v missing %q: %s", args, hint, out)
+			}
+		}
+	}
+	run(0, "--help")
+	run(0, "version")
+	run(0, "completion", "bash")
+	blocked("new")
+	blocked("list")
+	blocked("auth", "status")
+	blocked("update")
+	run(0, "config", "show")
+	blocked("config", "pull")
+	remote, _ := initCfgRepo(t, map[string]string{
+		"agents/custom/agent.json":    `{"run":"custom","health":"true"}`,
+		"profiles/local/profile.json": `{"distro":"ubuntu"}`,
+		"harnesses/.gitkeep":          "",
+	})
+	run(0, "config", "set", remote)
+	run(0, "list")
+	for dir, want := range map[string]string{"agents": "custom", "profiles": "local", "harnesses": ".gitkeep"} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil || len(entries) != 1 || entries[0].Name() != want {
+			t.Fatalf("%s: %v, %v", dir, entries, err)
+		}
+	}
+	// A configured repo remains usable offline.
+	if err := os.Rename(remote, remote+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(0, "list"); !strings.Contains(out, "unreachable") {
+		t.Fatalf("missing offline warning: %s", out)
+	}
+	run(0, "config", "remove")
+	blocked("list")
 }

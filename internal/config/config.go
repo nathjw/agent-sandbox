@@ -195,9 +195,8 @@ func ListAgents(stateRoot string) ([]string, error) {
 
 // EffectiveAllowlist computes the profile-resolved render input: the
 // profile's networkAllow (pooled across label keys) ∪ gateway-path host-service
-// entries (`host.agent-sbx.internal:<port>`) → trim/distinct/sort. There is NO
-// baked/hidden union — the FULL seeded set lives in the default profile's
-// ports.json (seedAllowGroups) so an operator can fine-tune any line.
+// entries (`host.agent-sbx.internal:<port>`) → trim/distinct/sort. Only entries from
+// the selected profile contribute to the allowlist.
 func EffectiveAllowlist(p *Profile, hostHostname string) ([]string, error) {
 	pool := map[string]bool{}
 	add := func(e string) error {

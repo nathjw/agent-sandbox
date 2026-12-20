@@ -20,6 +20,7 @@ import (
 	"asb/internal/guest"
 	"asb/internal/oauth"
 	"asb/internal/state"
+	"asb/internal/testconfig"
 	"asb/internal/vmfactory"
 )
 
@@ -78,7 +79,10 @@ func testOAuthLive(t *testing.T, login oauth.Provider, recovery bool) {
 		}
 		return nil
 	})
-	if err := firstrun.Ensure(root, asb.ArtifactFS()); err != nil {
+	if err := firstrun.Ensure(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := testconfig.Write(root); err != nil {
 		t.Fatal(err)
 	}
 	env := &Env{StateRoot: root, DiskRoot: ResolveDiskRootFor("linux", root, os.Getenv("ASB_DISK_ROOT")), Console: cli.NewConsole(), testOAuthWorker: func(context.Context) error { return nil }}
@@ -102,7 +106,7 @@ func testOAuthLive(t *testing.T, login oauth.Provider, recovery bool) {
 	factory := &vmfactory.Builder{Hyperv: provider, StateRoot: root, DiskRoot: env.DiskRoot, ArtifactsFS: asb.ArtifactFS(), HostPubkey: strings.TrimSpace(string(pub))}
 	if login.Name == "codex" {
 		var ports map[string]any
-		if err := json.Unmarshal([]byte(firstrun.SeededPortsJSON()), &ports); err != nil {
+		if err := json.Unmarshal([]byte(testconfig.Ports), &ports); err != nil {
 			t.Fatal(err)
 		}
 		ports["networkAllow"].(map[string]any)["codex"] = []string{"chatgpt.com"}

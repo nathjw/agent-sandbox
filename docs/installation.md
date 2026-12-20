@@ -5,6 +5,10 @@ switch a source installation to releases. The installers download the binary
 and its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases)
 and verify it before replacing the CLI. The default guest is Ubuntu 24.04.
 
+After installing on any platform, [choose a config repo](configuration.md)
+before running `asb build` or creating a sandbox. For the example setup, run
+`asb config set nathjw/agent-sandbox-config-example`.
+
 On Ubuntu, enable hardware virtualization and check that `/dev/kvm`, curl and sudo are available.
 The installer configures the virtualization packages, groups, storage pool
 and AppArmor access; log out and back in after group changes. Verify with
@@ -63,6 +67,7 @@ uname -m                     # arm64
 sysctl -n kern.hv_support    # 1
 command -v qemu-img qemu-system-aarch64 git ssh
 asb version
+asb config set nathjw/agent-sandbox-config-example  # on a fresh installation
 asb build                    # optional, also runs on the first asb new
 ```
 
@@ -100,7 +105,7 @@ pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no
 `~/.local/bin`) only apply to sessions started afterwards - `install.sh` says when that
 applies. Verify with `asb version`.
 
-> **Sizing note:** the default profile sizes the pair at 16 GiB (sandbox) +
+> **Sizing note:** the default VM sizes on Ubuntu and Windows start at 16 GiB (sandbox) +
 > 2 GiB (gateway).
 >
 > **Memory is dynamic (Hyper-V).** A VM boots with its requested amount, the
