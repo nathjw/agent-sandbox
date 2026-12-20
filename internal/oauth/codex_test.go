@@ -92,7 +92,7 @@ func TestCodexNativeLoginAndRenewal(t *testing.T) {
 	script := `#!/bin/sh
 set -eu
 test -z "${OPENAI_API_KEY+x}"
-test "$CODEX_HOME" = "$PWD"
+test "$CODEX_HOME" -ef .
 case "$1" in
 login) cp "$FIXTURE/initial" auth.json ;;
 app-server)
