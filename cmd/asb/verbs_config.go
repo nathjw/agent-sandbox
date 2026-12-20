@@ -51,6 +51,7 @@ Local files absent from the repo stay in place.
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigShow),
 	}
+	show.Flags().Bool("json", false, "include local profile, agent and harness names in machine-readable output")
 	pull := &cobra.Command{
 		Use:   "pull",
 		Short: "force re-pull of the configuration repo (also repairs local edits)",
@@ -100,6 +101,22 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
+	}
+	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+		view := map[string]any{"repository": cfg}
+		for _, kind := range []string{"agents", "profiles", "harnesses"} {
+			names, err := cli.ListSubdirs(env.StateRoot, kind)
+			if err != nil {
+				c.WriteError("cannot list %s: %v", kind, err)
+				return cli.ExitFailure
+			}
+			if names == nil {
+				names = []string{}
+			}
+			view[kind] = names
+		}
+		fmt.Fprintln(c.Out, jsonOut(view))
+		return cli.ExitOK
 	}
 	if cfg == nil {
 		c.WriteLine(setupHint)

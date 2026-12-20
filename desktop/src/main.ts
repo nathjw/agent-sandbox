@@ -1,0 +1,173 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { CliService } from "./cli.ts";
+import {
+  action as actionSchema,
+  sandboxId,
+  type SandboxService,
+} from "./service.ts";
+
+import { Updater, type Update } from "./update/controller.ts";
+import { installation, type Installation } from "./update/install.ts";
+import { monitor } from "./update/activation.ts";
+import { releaseFolder, cliName, root } from "./package.ts";
+const folder = app.isPackaged ? releaseFolder(app.getVersion()) : undefined;
+if (folder) {
+  process.env.ASB_DESKTOP_CLI = join(folder, cliName);
+  process.env.ASB_NO_UPDATE_CHECK = "1";
+}
+const current = "v" + app.getVersion();
+const managed = folder === join(root, "releases", current);
+const monitorId = managed && process.env.ASB_DESKTOP_MONITOR;
+const trial =
+  managed &&
+  process.env.ASB_DESKTOP_ATTEMPT &&
+  process.env.ASB_DESKTOP_ATTEMPT !== "retry";
+if (monitorId) {
+  app.setPath("userData", join(root, "monitor"));
+  app.setPath("sessionData", join(root, "monitor"));
+}
+const page = pathToFileURL(join(__dirname, "index.html")).href;
+function openDesktop(service: SandboxService, install?: Installation) {
+  const win = new BrowserWindow({
+    width: 1240,
+    height: 830,
+    minWidth: 820,
+    minHeight: 600,
+    backgroundColor: "#18191a",
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.session.setPermissionRequestHandler(
+    (_contents, _permission, respond) => respond(false),
+  );
+  const handle = (name: string, fn: (value: unknown) => unknown) =>
+    ipcMain.handle(name, (event, value) => {
+      if (
+        event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== page
+      )
+        throw Error("Invalid sender");
+      return fn(value);
+    });
+  handle("catalog", () => service.catalog());
+  handle("list", () => service.list());
+  handle("inspect", (id) => service.inspect(sandboxId.parse(id)));
+  handle(
+    "chooseDirectory",
+    async () =>
+      (await dialog.showOpenDialog(win, { properties: ["openDirectory"] }))
+        .filePaths[0],
+  );
+  let busy = false;
+  const updater = install
+    ? new Updater(
+        install,
+        (state) => {
+          if (!win.isDestroyed()) win.webContents.send("update", state);
+        },
+        () => app.exit(),
+      )
+    : undefined;
+  let ready = false;
+  const timeout = trial ? setTimeout(() => app.exit(1), 45000) : undefined;
+  handle("mounted", async (): Promise<Update> => {
+    if (!ready) {
+      try {
+        await updater?.start();
+      } catch {
+        if (trial) return app.exit(1) as never;
+        dialog.showErrorBox(
+          "Desktop updates unavailable",
+          "Check the installation before updating.",
+        );
+      }
+      ready = true;
+      clearTimeout(timeout);
+      win.show();
+    }
+    return (
+      updater?.state || {
+        current,
+        phase: "unmanaged",
+        error: managed ? "Installation could not be verified." : undefined,
+      }
+    );
+  });
+  handle("checkUpdate", () => updater?.check(true));
+  handle("later", () => updater?.later());
+  handle("applyUpdate", (tag) => {
+    if (!busy) return updater?.apply(tag);
+  });
+  handle("perform", async (action) => {
+    if (updater?.busy) throw Error("The desktop is updating.");
+    if (busy) throw Error("An operation is already running.");
+    busy = true;
+    try {
+      return await service.perform(actionSchema.parse(action), (text) => {
+        if (!win.isDestroyed()) win.webContents.send("progress", text);
+      });
+    } finally {
+      busy = false;
+    }
+  });
+  win.on("close", (e) => {
+    if (updater?.busy) {
+      e.preventDefault();
+      return;
+    }
+    if (
+      busy &&
+      dialog.showMessageBoxSync(win, {
+        message: "An operation is running",
+        detail:
+          "Closing the window loses progress output and may interrupt the operation.",
+        buttons: ["Keep open", "Close"],
+        cancelId: 0,
+      }) === 0
+    )
+      e.preventDefault();
+  });
+  if (!trial) win.once("ready-to-show", () => win.show());
+  app.on("second-instance", () => {
+    if (ready) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+  void win.loadURL(page);
+}
+async function start() {
+  if (managed && !monitorId && !app.requestSingleInstanceLock())
+    return app.quit();
+  await app.whenReady();
+  const install = managed
+    ? await installation(app.getVersion()).catch(() => undefined)
+    : undefined;
+  if (monitorId) {
+    if (install) await monitor(install, monitorId).catch(() => {});
+    return app.exit();
+  }
+  if (trial && !install) return app.exit(1);
+  if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  else
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: "appMenu" },
+        { role: "editMenu" },
+        { role: "windowMenu" },
+      ]),
+    );
+  openDesktop(new CliService(), install);
+}
+void start();
+app.on("window-all-closed", () => app.quit());

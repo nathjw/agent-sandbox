@@ -1,0 +1,35 @@
+{
+  "name": "agent-sandbox-desktop",
+  "productName": "Agent Sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "package": "npm run build && node package.mjs",
+    "release": "npm run package && node release.mjs",
+    "smoke": "npm run build && node test/smoke.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run build && node --test --test-isolation=none test/*.test.ts"
+  },
+  "devDependencies": {
+    "@electron/packager": "^19.0.0",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "electron": "45.4.1",
+    "esbuild": "^0.27.0",
+    "lucide-react": "^1.78.0",
+    "playwright": "1.65.1",
+    "prettier": "^3",
+    "react": "^19",
+    "react-dom": "^19",
+    "typescript": "^5.9.3",
+    "zod": "^4"
+  }
+}

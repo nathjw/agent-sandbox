@@ -3,6 +3,10 @@
 Run coding agents in a disposable Linux VM with a copy of your Git project.
 A gateway VM limits network access and supplies [host-managed credentials](docs/networking.md).
 
+**[Agent Sandbox Desktop](desktop/README.md)** manages local sandboxes, workspaces,
+network access and host settings. [Install the desktop in one command](desktop/README.md#install-the-desktop)
+on Windows, Linux or macOS. The release includes its own matching `asb` CLI.
+
 ## Run Claude Code
 
 **Give your agent this prompt**

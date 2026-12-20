@@ -1,0 +1,33 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { Desktop } from "./service.ts";
+
+const api: Desktop = {
+  platform: process.platform,
+  chooseDirectory: () => ipcRenderer.invoke("chooseDirectory"),
+  catalog: () => ipcRenderer.invoke("catalog"),
+  list: () => ipcRenderer.invoke("list"),
+  inspect: (id) => ipcRenderer.invoke("inspect", id),
+  async perform(action, progress) {
+    const listener = (_: unknown, text: string) => progress(text);
+    ipcRenderer.on("progress", listener);
+    try {
+      return await ipcRenderer.invoke("perform", action);
+    } finally {
+      ipcRenderer.removeListener("progress", listener);
+    }
+  },
+};
+contextBridge.exposeInMainWorld("sandbox", api);
+
+import type { Update } from "./update/controller.ts";
+contextBridge.exposeInMainWorld("updates", {
+  mounted: () => ipcRenderer.invoke("mounted"),
+  check: () => ipcRenderer.invoke("checkUpdate"),
+  later: () => ipcRenderer.invoke("later"),
+  apply: (tag: string) => ipcRenderer.invoke("applyUpdate", tag),
+  subscribe: (fn: (state: Update) => void) => {
+    const listener = (_: unknown, state: Update) => fn(state);
+    ipcRenderer.on("update", listener);
+    return () => ipcRenderer.removeListener("update", listener);
+  },
+});

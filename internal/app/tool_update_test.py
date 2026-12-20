@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -193,8 +194,12 @@ class Transaction(unittest.TestCase):
 
 class Activity(unittest.TestCase):
     def test_active_cli(self):
-        with subprocess.Popen(["codex", "10"], executable="/bin/sleep") as process:
+        # Wait for the fixture itself before sampling its /proc command line.
+        script = "import sys; print('ready', flush=True); sys.stdin.read()"
+        with subprocess.Popen(["codex", "-c", script], executable=sys.executable,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
             try:
+                self.assertEqual(process.stdout.readline(), b"ready\n")
                 self.assertEqual(update.activity("codex", "@openai/codex"), "busy")
             finally:
                 process.terminate()

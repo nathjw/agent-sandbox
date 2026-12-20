@@ -2,6 +2,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,4 +278,52 @@ func TestConfigRequired(t *testing.T) {
 	}
 	run(0, "config", "remove")
 	blocked("list")
+}
+
+func TestConfigShowJSON(t *testing.T) {
+	root := t.TempDir()
+	var buf bytes.Buffer
+	console := cli.NewConsole()
+	console.Out = &buf
+	withEnv(t, &app.Env{StateRoot: root, Console: console})
+	show := findChild(t, newConfigCmd(), "show")
+	if err := show.Flags().Set("json", "true"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]any {
+		t.Helper()
+		buf.Reset()
+		if err := runLeaf(t, show); err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	empty := read()
+	if repo, ok := empty["repository"]; !ok || repo != nil {
+		t.Fatal(empty)
+	}
+	for _, kind := range []string{"profiles", "agents", "harnesses"} {
+		if names, ok := empty[kind].([]any); !ok || len(names) != 0 {
+			t.Fatal(empty)
+		}
+		if err := os.MkdirAll(filepath.Join(root, kind, "demo"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := configrepo.Save(root, &configrepo.Config{URL: "local", LastCommit: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	got := read()
+	if got["repository"].(map[string]any)["lastCommit"] != "abc" {
+		t.Fatal(got)
+	}
+	for _, kind := range []string{"profiles", "agents", "harnesses"} {
+		if names := got[kind].([]any); len(names) != 1 || names[0] != "demo" {
+			t.Fatal(got)
+		}
+	}
 }

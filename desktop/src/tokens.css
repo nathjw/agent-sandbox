@@ -1,0 +1,64 @@
+/* Adapted from Agent Orchestrator frontend/src/styles/tokens.css (Apache-2.0, see LICENSE-AO).
+   Only the default dark and light tokens used by this desktop are included. */
+:root {
+  color-scheme: dark;
+  --background: oklch(0.21 0.002 250);
+  --foreground: oklch(0.97 0.002 250);
+  --card: oklch(0.25 0.002 250);
+  --popover: oklch(0.3 0.002 250);
+  --primary: oklch(0.9 0.002 250);
+  --primary-foreground: oklch(0.21 0.002 250);
+  --secondary: oklch(0.295 0.002 250);
+  --muted-foreground: oklch(0.72 0.002 250);
+  --accent: oklch(0.295 0.002 250);
+  --border: oklch(1 0 0 / 7%);
+  --input: oklch(1 0 0 / 4%);
+  --ring: oklch(0.62 0.002 250);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.18 0.002 250);
+  --sidebar-accent: oklch(0.295 0.002 250);
+  --color-brand-logo: #79b0dc;
+  --color-status-working: #60a5fa;
+  --color-status-needs-you: #f06445;
+  --color-status-in-review: #f59e0b;
+  --color-status-ready: #4ade80;
+  --color-scrollbar: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --font-family-base:
+    "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-mono:
+    "Geist Mono Variable", "Geist Mono", "JetBrainsMono Nerd Font Mono",
+    "JetBrainsMono Nerd Font", "FiraCode Nerd Font Mono", "FiraCode Nerd Font",
+    "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+  --font-size-sm: 12px;
+  --font-size-base: 13px;
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-panel: calc(var(--radius) * 1.4);
+  --radius-topbar-control: 7px;
+  --shadow-control-inset:
+    inset 0 1px 0 oklch(100% 0 0 / 6%), inset 0 -1px 0 oklch(0% 0 0 / 10%);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.18 0 0);
+  --card: oklch(1 0 0);
+  --popover: oklch(1 0 0);
+  --primary: oklch(0.24 0 0);
+  --primary-foreground: oklch(0.97 0 0);
+  --secondary: oklch(0.955 0 0);
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: oklch(0.945 0 0);
+  --border: oklch(0 0 0 / 8%);
+  --input: oklch(0 0 0 / 4%);
+  --ring: oklch(0.64 0 0);
+  --sidebar: oklch(0.968 0 0);
+  --sidebar-accent: oklch(0.94 0 0);
+  --color-brand-logo: #304c83;
+  --color-status-working: #2563eb;
+  --color-status-needs-you: #c2412d;
+  --color-status-in-review: #d97706;
+  --color-status-ready: #16a34a;
+  --color-scrollbar: color-mix(in oklch, var(--foreground) 12%, transparent);
+}

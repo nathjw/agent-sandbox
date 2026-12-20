@@ -1,0 +1,176 @@
+import { z } from "zod";
+
+const name = z
+  .string()
+  .regex(
+    /^(?!-|\.{1,2}$)[\w.-]+$/,
+    "Use a name with letters, digits, dots, underscores or hyphens.",
+  );
+export const sandboxId = name.refine((value) => value !== "_global");
+const id = sandboxId;
+const text = z.string();
+const names = text.array();
+const identity = { id: text, status: text, profile: text, distro: text };
+export const inventory = z.object({
+  sandboxes: z.array(
+    z.object({ ...identity, vms: z.object({ sandbox: text, gateway: text }) }),
+  ),
+});
+export const catalog = z.object({
+  repository: z.object({ url: text, lastCommit: text }).nullable(),
+  profiles: names,
+  agents: names,
+  harnesses: names,
+});
+const vm = z.object({ name: text, ip: text, state: text });
+export const detail = z.object({
+  ...identity,
+  createdAt: text,
+  updatedAt: text,
+  nested: z.boolean(),
+  agent: text,
+  network: z.object({ subnet: text, switch: text, egress: text }),
+  vms: z.object({ sandbox: vm, gateway: vm }),
+  sizing: z.object({
+    cpus: z.number(),
+    memoryBytes: z.number(),
+    diskBytes: z.number(),
+    workspaceDiskBytes: z.number(),
+  }),
+  workspaceDisk: z.object({ path: text, sizeBytes: z.number() }).optional(),
+  caFingerprint: text,
+  secrets: names,
+  harnesses: names,
+  workspaces: z.array(
+    z.object({
+      name: text,
+      hostPath: text.nullable(),
+      agent: text,
+      agents: names.nullable(),
+    }),
+  ),
+  hostServices: z.array(z.object({ name: text, port: z.number() })),
+  directRules: z.array(z.object({ ip: text, port: z.number() })),
+  webSocketGrants: z
+    .array(
+      z.object({
+        host: text,
+        port: z.number(),
+        pathPrefix: text,
+        subprotocols: names.optional(),
+      }),
+    )
+    .default([]),
+});
+export type Summary = z.infer<typeof inventory>["sandboxes"][number];
+export type Catalog = z.infer<typeof catalog>;
+export type Sandbox = z.infer<typeof detail>;
+
+const size = text.regex(/^[1-9]\d*[KMGT]?$/i).optional();
+const resources = {
+  cpus: text.regex(/^[1-9]\d*$/).optional(),
+  memory: size,
+  disk: size,
+  workspaceDisk: size,
+};
+const directory = text.min(1);
+const workspace = { id, workspace: name };
+const provider = z.enum(["claude", "codex"]);
+export const action = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.enum([
+      "start",
+      "stop",
+      "status",
+      "ssh",
+      "gatewaySSH",
+      "gatewayDiagnostics",
+      "gatewayShell",
+      "gatewayLogs",
+      "mount",
+      "unmount",
+      "checkUpdates",
+      "applyUpdates",
+    ]),
+    id,
+  }),
+  z.object({
+    kind: z.enum([
+      "version",
+      "pullConfig",
+      "removeConfig",
+      "authStatus",
+      "hostDiagnostics",
+      "stopAll",
+    ]),
+  }),
+  z.object({
+    kind: z.literal("configure"),
+    repository: text
+      .trim()
+      .min(1)
+      .regex(/^(?!-)[^\r\n\0]+$/),
+  }),
+  z.object({
+    kind: z.literal("build"),
+    distro: z.enum(["ubuntu", "kali"]).optional(),
+    force: z.boolean(),
+    nested: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("create"),
+    id: id.refine(
+      (value) => !value.startsWith("."),
+      "Choose a visible sandbox name.",
+    ),
+    profile: name,
+    agent: name,
+    directory,
+    nested: z.boolean(),
+    diagnostics: z.boolean(),
+    ...resources,
+  }),
+  z.object({ kind: z.literal("resize"), id, ...resources }),
+  z.object({
+    kind: z.literal("delete"),
+    id,
+    forget: z.boolean(),
+    deleteDisk: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("addWorkspace"),
+    ...workspace,
+    directory,
+    agent: name,
+  }),
+  z.object({ kind: z.literal("setAgent"), ...workspace, agent: name }),
+  z.object({
+    kind: z.enum(["removeWorkspace", "push", "pull", "code", "shell"]),
+    ...workspace,
+  }),
+  z.object({ kind: z.literal("run"), ...workspace, agent: name.optional() }),
+  z.object({
+    kind: z.literal("execute"),
+    ...workspace,
+    command: text.trim().min(1),
+  }),
+  z.object({ kind: z.literal("harness"), id, harness: name }),
+  z.object({ kind: z.enum(["login", "logout"]), provider }),
+  z.object({ kind: z.literal("bindings"), scope: name }),
+  z.object({
+    kind: z.enum(["addSecret", "removeSecret"]),
+    scope: name,
+    preset: text.regex(/^(gh(:[\w.-]+)?|claude)$/),
+  }),
+]);
+export type Action = z.infer<typeof action>;
+export interface SandboxService {
+  catalog(): Promise<Catalog>;
+  list(): Promise<Summary[]>;
+  inspect(id: string): Promise<Sandbox>;
+  perform(action: Action, progress: (text: string) => void): Promise<string>;
+}
+export interface Desktop extends SandboxService {
+  platform: string;
+  chooseDirectory(): Promise<string | undefined>;
+}

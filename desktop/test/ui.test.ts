@@ -1,0 +1,217 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import type { Action, Desktop, Sandbox, Summary } from "../src/service.ts";
+
+const items: Summary[] = ["api-server", "docs-site", "playground"].map(
+  (id, i) => {
+    const power = i === 0 ? "Running" : "Stopped";
+    return {
+      id,
+      status: "Ready",
+      profile: i === 2 ? "research" : "development",
+      distro: "ubuntu",
+      vms: { sandbox: power, gateway: power },
+    };
+  },
+);
+const sample: Sandbox = {
+  ...items[0],
+  agent: "claude",
+  nested: false,
+  createdAt: "2026-05-11T12:00:00Z",
+  updatedAt: "2026-05-18T12:30:00Z",
+  vms: {
+    sandbox: { name: "asb-api-server", ip: "192.168.122.77", state: "Running" },
+    gateway: {
+      name: "asb-api-server-gw",
+      ip: "192.168.122.78",
+      state: "Running",
+    },
+  },
+  network: {
+    subnet: "10.50.1.0/24",
+    switch: "asb-private",
+    egress: "10.50.1.1",
+  },
+  sizing: {
+    cpus: 4,
+    memoryBytes: 8 * 2 ** 30,
+    diskBytes: 80 * 2 ** 30,
+    workspaceDiskBytes: 60 * 2 ** 30,
+  },
+  workspaceDisk: {
+    path: "/home/dev/.asb/sandboxes/api-server/workspace.qcow2",
+    sizeBytes: 60 * 2 ** 30,
+  },
+  caFingerprint: "SHA256:ABC",
+  secrets: ["github-token (global)"],
+  harnesses: ["dsh"],
+  workspaces: [
+    {
+      name: "default",
+      agent: "claude",
+      agents: ["claude", "codex"],
+      hostPath: "/home/dev/api-server",
+    },
+  ],
+  hostServices: [],
+  directRules: [],
+  webSocketGrants: [],
+};
+declare global {
+  interface Window {
+    calls: Action[];
+  }
+}
+test("inventory, selection, theme, dialogs and operation output", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1160, height: 790 },
+  });
+  page.setDefaultTimeout(3500);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      const api: Desktop = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "owner/config", lastCommit: "af25" },
+          profiles: ["development"],
+          agents: ["claude", "codex"],
+          harnesses: ["dsh"],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        chooseDirectory: async () => "/repo",
+        perform: async (action) => {
+          window.calls.push(action);
+          return "All checks passed";
+        },
+      };
+      window.sandbox = api;
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/overview.png" });
+  await button("Check health").click();
+  await page.getByText("All checks passed").waitFor();
+  await button("Hide output").click();
+  await button("Use light theme").click();
+  await page.getByRole("searchbox").fill("docs");
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await button("Manage").click();
+  await button("Delete").click();
+  await page.getByLabel("Type docs-site to confirm").fill("wrong");
+  await button("Delete sandbox").click();
+  await page.getByRole("alert").waitFor();
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "status", id: "api-server" },
+  ]);
+  await button("New sandbox").click();
+  await page.getByLabel("Sandbox name").fill("demo");
+  await button("Choose folder").click();
+  await button("Create sandbox").click();
+  await page.getByText("All checks passed").waitFor();
+  assert.equal(await page.evaluate(() => window.calls[1].kind), "create");
+  await page.setViewportSize({ width: 820, height: 600 });
+  await button("Hide output").click();
+  await button("Workspaces").click();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/workspaces.png" });
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    820,
+  );
+  await button("Choose agent").click();
+  await page.getByLabel("Agent", { exact: true }).fill("codex");
+  await page.getByRole("checkbox").check();
+  await button("Continue").click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "setAgent",
+    id: "api-server",
+    workspace: "default",
+    agent: "codex",
+  });
+  await button("Hide output").click();
+  await button("Push").click();
+  await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "push",
+    id: "api-server",
+    workspace: "default",
+  });
+  await button("Host settings").click();
+  await button("Hide output").click();
+  await button("Store ↗").click();
+  await page.getByLabel("GitHub owner (optional)").fill("dev");
+  await button("Continue in terminal ↗").click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "addSecret",
+    scope: "global",
+    preset: "gh:dev",
+  });
+  assert.deepEqual(errors, []);
+});
+test("retry, stale selection and failed actions preserve the current sandbox", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      let first = true;
+      const api: Desktop = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => {
+          if (first) {
+            first = false;
+            throw Error("Connection lost");
+          }
+          return items;
+        },
+        inspect: async (id) => {
+          if (id === items[0].id)
+            await new Promise((resolve) =>
+              window.addEventListener("finish", resolve, { once: true }),
+            );
+          return { ...sample, id };
+        },
+        chooseDirectory: async () => undefined,
+        perform: async () => {
+          throw Error("VM runtime not available");
+        },
+      };
+      window.sandbox = api;
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.getByText("Connection lost").waitFor();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: /docs-site/ }).click();
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByRole("button", { name: "Check health" }).click();
+  await page.getByText("VM runtime not available").waitFor();
+  assert.equal(await page.locator("h1").innerText(), "docs-site");
+});
