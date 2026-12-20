@@ -46,3 +46,34 @@ func TestAuthRejectsUnsupportedProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexAuthStatusAndLogoutPreserveClaude(t *testing.T) {
+	withEnv(t, testEnv(t))
+	ensureStoreKey(t)
+	var out bytes.Buffer
+	env.Console.Out = &out
+	for _, p := range oauth.Providers() {
+		m := oauth.Manager{Root: env.StateRoot, Provider: p}
+		if err := m.Save(oauth.Token{AccessToken: "private-access", RefreshToken: "private-refresh", Scopes: p.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{nil, {"codex"}} {
+		out.Reset()
+		if got := mapExit(runLeaf(t, findChild(t, newAuthCmd(), "status"), args...)); got != cli.ExitOK {
+			t.Fatalf("status exit=%d", got)
+		}
+		if strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "Codex OAuth: configured") || strings.Contains(out.String(), "Claude OAuth: configured") != (args == nil) {
+			t.Fatal("incorrect status scope or redaction")
+		}
+	}
+	if got := mapExit(runLeaf(t, findChild(t, newAuthCmd(), "logout"), "codex")); got != cli.ExitOK {
+		t.Fatalf("logout exit=%d", got)
+	}
+	for _, p := range oauth.Providers() {
+		token, err := (oauth.Manager{Root: env.StateRoot, Provider: p}).Load()
+		if err != nil || (token != nil) != (p.Name == "claude") {
+			t.Fatalf("incorrect %s session after logout", p.Name)
+		}
+	}
+}

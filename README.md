@@ -54,6 +54,9 @@ asb config set nathjw/agent-sandbox-config-example
 asb auth login claude
 ```
 
+For [Codex](docs/authentication.md#codex-login), use `asb auth login codex` or
+`asb auth login codex --import-local` to share your host ChatGPT login.
+
 Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
 for just your project. Paste it at the terminal prompt, never into chat.
 

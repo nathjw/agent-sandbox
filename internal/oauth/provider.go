@@ -1,5 +1,5 @@
-// Package oauth owns host-side OAuth sessions. Provider credentials stay in
-// the encrypted host store; gateways receive short-lived access tokens.
+// Package oauth owns host-side OAuth sessions. Provider credentials stay on
+// the host; gateways receive short-lived access tokens.
 package oauth
 
 import (
@@ -22,15 +22,15 @@ const RefreshMargin = 5 * time.Minute
 
 var ErrReauthRequired = errors.New("OAuth login requires browser authorization")
 
-// Provider describes an authorization-code provider with S256 PKCE.
+// Provider describes gateway targets, verification and optional PKCE endpoints.
 type Provider struct {
-	Name, ClientID, AuthorizeURL, TokenURL, ProfileURL string
-	Scopes, Hosts                                      []string
+	Name, DisplayName, ClientID, AuthorizeURL, TokenURL, ProfileURL string
+	Scopes, Hosts                                                   []string
 }
 
 func Claude() Provider {
 	return Provider{
-		Name: "claude", ClientID: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+		Name: "claude", DisplayName: "Claude", ClientID: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
 		AuthorizeURL: "https://claude.com/cai/oauth/authorize",
 		TokenURL:     "https://platform.claude.com/v1/oauth/token",
 		ProfileURL:   "https://api.anthropic.com/api/oauth/profile",
@@ -39,24 +39,29 @@ func Claude() Provider {
 	}
 }
 
+func Providers() []Provider { return []Provider{Claude(), Codex()} }
+
 func Lookup(name string) (Provider, error) {
-	if name == "claude" {
-		return Claude(), nil
+	for _, p := range Providers() {
+		if p.Name == name {
+			return p, nil
+		}
 	}
-	return Provider{}, fmt.Errorf("unknown OAuth provider %q (available: claude)", name)
+	return Provider{}, fmt.Errorf("unknown OAuth provider %q (available: claude, codex)", name)
 }
 
 // Token is an encrypted session, including rotation and account metadata.
 type Token struct {
-	AccessToken           string   `json:"accessToken"`
-	RefreshToken          string   `json:"refreshToken"`
-	ExpiresAt             int64    `json:"expiresAt"`
-	RefreshTokenExpiresAt int64    `json:"refreshTokenExpiresAt,omitempty"`
-	Scopes                []string `json:"scopes"`
-	SubscriptionType      string   `json:"subscriptionType,omitempty"`
-	RateLimitTier         string   `json:"rateLimitTier,omitempty"`
-	AccountUUID           string   `json:"accountUuid,omitempty"`
-	OrganizationUUID      string   `json:"organizationUuid,omitempty"`
+	CodexAuth             json.RawMessage `json:"codexAuth,omitempty"`
+	AccessToken           string          `json:"accessToken"`
+	RefreshToken          string          `json:"refreshToken"`
+	ExpiresAt             int64           `json:"expiresAt"`
+	RefreshTokenExpiresAt int64           `json:"refreshTokenExpiresAt,omitempty"`
+	Scopes                []string        `json:"scopes"`
+	SubscriptionType      string          `json:"subscriptionType,omitempty"`
+	RateLimitTier         string          `json:"rateLimitTier,omitempty"`
+	AccountUUID           string          `json:"accountUuid,omitempty"`
+	OrganizationUUID      string          `json:"organizationUuid,omitempty"`
 }
 
 func (t Token) ValidFor(d time.Duration) bool {

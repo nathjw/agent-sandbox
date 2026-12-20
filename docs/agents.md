@@ -37,18 +37,17 @@ Claude.ai connectors. Enable connectors deliberately and allow their endpoints. 
 ## Codex
 
 The definition installs `@openai/codex` and sets `CODEX_HOME` to the persistent
-workspace agent home. Use Codex's own authentication for your chosen provider,
-or configure an API-key flow using [gateway injection](authentication.md).
-`asb auth login` currently manages Claude, not Codex subscriptions.
+workspace agent home. For a ChatGPT subscription, use the
+[host-managed Codex login](authentication.md#codex-login).
 
-A native login performed inside the sandbox stores credentials there. The
-gateway cannot hide a credential that you enter directly into an agent.
-Follow the [Codex authentication guide](https://developers.openai.com/codex/auth/)
-for supported login methods. For a headless sandbox, choose device-code login
-in the Codex sign-in UI and complete it in your host browser; account policy
-must permit that login method. The example allows `api.openai.com`,
-`auth.openai.com` and `chatgpt.com`; additional login or transport endpoints
-must be explicitly added if your chosen flow needs them.
+```sh
+asb auth login codex --import-local
+asb run sandbox-demo --agent codex
+```
+
+Omit `--import-local` for a dedicated login. You can also configure an
+[API key through the gateway](authentication.md#api-keys-through-the-gateway).
+The example allows `chatgpt.com` for Codex.
 
 WebSocket upgrades are disabled in the example. If your Codex transport needs
 them, add an exact endpoint/path grant as described in [WebSockets](networking.md#websocket-wss).

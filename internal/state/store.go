@@ -116,6 +116,26 @@ func (s *Store) Save(st *State) error {
 	})
 }
 
+// InvalidateGatewayHashes forces a full policy refresh after an out-of-band
+// deployment without overwriting unrelated state or a replacement VM.
+func (s *Store) InvalidateGatewayHashes(gateway string) error {
+	return withLock(s.lockPath(), func() error {
+		st, err := s.Load()
+		if err != nil {
+			return err
+		}
+		if st.VMS == nil || st.VMS.Gateway.Name != gateway {
+			return fmt.Errorf("gateway changed during OAuth deployment")
+		}
+		if st.Security.SecretsHash == "" && st.Refresh.AllowlistHash == "" {
+			return nil
+		}
+		st.Security.SecretsHash = ""
+		st.Refresh.AllowlistHash = ""
+		return s.saveLocked(st)
+	})
+}
+
 // SaveHarness updates deployment fields on the latest state without reverting
 // workspace or VM changes made during a long download. Callers hold harness.lock.
 func (s *Store) SaveHarness(st *State) error {

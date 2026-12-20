@@ -322,8 +322,9 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	o.multi.sbx.ResolveIP = o.resolveVMIP
 	o.multi.gw.ResolveIP = o.resolveVMIP
 	o.caPEM = ca.CertPEM + "\n" + ca.KeyPEM
+	enabled := configuredOAuthProviders(o.Env.StateRoot)
 	o.gwAdapter = &GatewayAdapter{
-		CurrentSecretInclude: func() (string, error) { return renderOAuthGatewaySecrets(o.Env, st, in.Profile.InjectGitCredentials) },
+		CurrentSecretInclude: enabled.activationInclude(o.Env, st, in.Profile.InjectGitCredentials),
 		HostStateRoot:        o.Env.StateRoot,
 		Guest:                &GuestAdapter{VMName: names.GatewayVM, Key: o.GuestKey, ResolveIP: o.resolveVMIP},
 		GatewayIP:            network.GatewayIP(octet),
@@ -367,7 +368,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	stamped := false
 	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
-			st.Refresh.AllowlistHash = state.AllowlistHash(httpBody, dnsBody)
+			st.Refresh.AllowlistHash = state.AllowlistHash(enabled.decorate(st.VMS.Sandbox.IP, httpBody), dnsBody)
 			stamped = true
 		}
 	}
@@ -377,16 +378,27 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		}
 	}
 	_ = secretsHash
-	if t, err := oauthManager(o.Env).Load(); err != nil {
-		return nil, err
-	} else if t != nil {
+	if adopted != nil && len(enabled) == 0 {
+		// A deleted pair leaves the workspace disk behind. The previous
+		// gateway registration cannot describe this replacement VM.
+		if err := registerOAuthSandbox(o.Env, st, oauthProviders{"codex": false}); err != nil {
+			return nil, err
+		}
+		if err := applySandboxOAuth(ctx, st, o.sbAdapter.Guest, logoutSandboxPlan(st, enabled)); err != nil {
+			return nil, err
+		}
+		if err := registerOAuthSandbox(o.Env, st, enabled); err != nil {
+			return nil, err
+		}
+	}
+	if len(enabled) > 0 {
 		if err := configureSandboxOAuth(ctx, o.Env, st, o.sbAdapter.Guest); err != nil {
 			return nil, err
 		}
 		if err := store.Save(st); err != nil {
 			return nil, err
 		}
-		if err := registerOAuthSandbox(o.Env, st); err != nil {
+		if err := registerOAuthSandbox(o.Env, st, enabled); err != nil {
 			return nil, err
 		}
 		if err := EnsureOAuthWorker(ctx, o.Env); err != nil {

@@ -1,4 +1,4 @@
-"""Converge public OAuth placeholders without changing unrelated Claude state."""
+"""Converge public OAuth placeholders without changing unrelated CLI state."""
 import json
 import os
 from pathlib import Path
@@ -48,17 +48,49 @@ def prepare_home(home, uid, gid):
         os.chown(path, uid, gid)
 
 
+def apply_codex(plan, uid, gid):
+    credentials = plan['codexCredentials']
+    writes = 0
+    for name in plan['codexHomes'] or []:
+        home = Path(name)
+        path = home / 'auth.json'
+        backup = home / '.asb-pre-oauth-auth.json'
+        managed = False
+        if path.is_file():
+            try:
+                data = json.loads(path.read_bytes())
+                managed = data['tokens']['refresh_token'] == 'asb-codex-oauth-refresh-placeholder'
+            except (ValueError, KeyError, TypeError):
+                pass
+        if credentials:
+            prepare_home(home, uid, gid)
+            if os.path.lexists(path) and not managed:
+                if os.path.lexists(backup):
+                    raise ValueError('Codex home contains two unmanaged login files')
+                path.rename(backup)
+            writes += write_changed(path, credentials.encode(), 0o600, uid, gid)
+        elif managed or not os.path.lexists(path):
+            if managed:
+                path.unlink()
+                writes += 1
+            if os.path.lexists(backup):
+                backup.rename(path)
+                writes += 1
+    return writes
+
+
 def apply(plan, uid, gid, root_uid=0, root_gid=0):
     profile = Path(plan['profilePath'])
-    if not plan['enabled']:
+    if not plan['profile']:
         present = profile.exists()
         profile.unlink(missing_ok=True)
-        return {'changed': present, 'writes': 0}
+        writes = apply_codex(plan, uid, gid)
+        return {'changed': present or writes > 0, 'writes': writes}
 
-    homes = [Path(home) for home in plan['homes']]
+    homes = [Path(home) for home in plan['homes'] or []]
     metadata_paths = [Path(plan['globalConfigPath'])] + [home / '.claude.json' for home in homes]
     metadata = []
-    for path in metadata_paths:
+    for path in metadata_paths if plan['enabled'] else []:
         try:
             original = path.read_bytes()
             current = json.loads(original)
@@ -76,6 +108,7 @@ def apply(plan, uid, gid, root_uid=0, root_gid=0):
         writes += write_changed(home / '.credentials.json', plan['credentials'].encode(), 0o600, uid, gid)
     for path, content in metadata:
         writes += write_changed(path, content, 0o600, uid, gid)
+    writes += apply_codex(plan, uid, gid)
     return {'changed': writes > 0, 'writes': writes}
 
 

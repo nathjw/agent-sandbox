@@ -19,7 +19,7 @@ func TestSandboxOAuthPlanIsStableAcrossTokenRotation(t *testing.T) {
 	writeAgentDef(t, root, "octopus", "claude", nil)
 	st := &state.State{Workspaces: []state.Workspace{{Name: "default", Agents: map[string]state.AgentStamp{"octopus": {}}}}}
 	token := oauth.Token{AccessToken: "real-access", RefreshToken: "real-refresh", ExpiresAt: time.Now().UnixMilli(), Scopes: oauth.Claude().Scopes, AccountUUID: "account", OrganizationUUID: "org"}
-	plan, err := planSandboxOAuth(root, st, &token)
+	plan, err := planSandboxOAuth(root, st, &token, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestSandboxOAuthPlanIsStableAcrossTokenRotation(t *testing.T) {
 	token.AccessToken, token.RefreshToken = "rotated-access", "rotated-refresh"
 	token.ExpiresAt += 3600000
 	token.RefreshTokenExpiresAt += 3600000
-	rotated, err := planSandboxOAuth(root, st, &token)
+	rotated, err := planSandboxOAuth(root, st, &token, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestSandboxOAuthPlanIsStableAcrossTokenRotation(t *testing.T) {
 		t.Fatal("rotating real tokens changes the static sandbox placeholders")
 	}
 	token.AccountUUID = "different-account"
-	changed, _ := planSandboxOAuth(root, st, &token)
+	changed, _ := planSandboxOAuth(root, st, &token, nil)
 	after, _ = json.Marshal(changed)
 	if string(after) == string(before) {
 		t.Fatal("account changes do not update the sandbox login")
@@ -153,6 +153,7 @@ func TestSandboxOAuthRepairsMissingCorruptAndInsecureFiles(t *testing.T) {
 		t.Fatalf("account switch: changed=%v writes=%d err=%v", changed, writes, err)
 	}
 	plan.Enabled = false
+	plan.Profile = ""
 	if changed, _, err := runSandboxOAuthScript(t, plan); err != nil || !changed {
 		t.Fatalf("logout: changed=%v err=%v", changed, err)
 	}
@@ -210,5 +211,111 @@ func TestSandboxOAuthPreservesPersistentConfigLinks(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(metadata); !strings.Contains(string(data), `"theme": "keep"`) || !strings.Contains(string(data), "accountUuid") {
 		t.Fatal("linked metadata loses preferences or managed account fields")
+	}
+}
+
+func TestCodexSandboxHomesAndLogout(t *testing.T) {
+	root := t.TempDir()
+	writeAgentDef(t, root, "custom", "codex", nil)
+	writeAgentDef(t, root, "claude", "claude", nil)
+	st := &state.State{Workspaces: []state.Workspace{{Name: "default", Agents: map[string]state.AgentStamp{"custom": {}, "claude": {}}}}}
+	dirs, err := oauthHomes(root, st, "codex")
+	if err != nil || strings.Join(dirs, ",") != "/data/.config/workspace/default/agent-home/custom,/home/agent/.codex" {
+		t.Fatalf("Codex homes=%v err=%v", dirs, err)
+	}
+	plan := sandboxOAuthFixture(t)
+	plan.CodexHomes = []string{filepath.Join(root, "custom"), filepath.Join(root, ".codex")}
+	credentials, err := oauth.CodexSandboxCredentials(oauth.Token{AccountUUID: "account"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.CodexCredentials = string(credentials)
+	if err := os.Mkdir(plan.CodexHomes[0], 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(plan.CodexHomes[0], "auth.json")
+	if err := os.WriteFile(old, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runSandboxOAuthScript(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range plan.CodexHomes {
+		file := filepath.Join(home, "auth.json")
+		data, err := os.ReadFile(file)
+		if err != nil || string(data) != string(credentials) {
+			t.Fatal("missing Codex placeholder")
+		}
+		if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0600 {
+			t.Fatal("bad auth.json mode")
+		}
+	}
+	if changed, _, err := runSandboxOAuthScript(t, plan); err != nil || changed {
+		t.Fatal("unchanged credentials rewritten")
+	}
+	plan.CodexCredentials = ""
+	if _, _, err := runSandboxOAuthScript(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(old); err != nil || string(data) != "local" {
+		t.Fatal("logout loses original login")
+	}
+	if _, err := os.Stat(filepath.Join(plan.CodexHomes[1], "auth.json")); !os.IsNotExist(err) {
+		t.Fatal("logout leaves Codex placeholder")
+	}
+	if _, err := os.Stat(plan.ProfilePath); err != nil {
+		t.Fatal("Codex logout removes Claude profile")
+	}
+}
+
+func TestCodexLogoutAfterAliasChange(t *testing.T) {
+	for _, action := range []string{"reassigned", "removed"} {
+		t.Run(action, func(t *testing.T) {
+			root := t.TempDir()
+			writeAgentDef(t, root, "alias", "codex", nil)
+			st := &state.State{Workspaces: []state.Workspace{{Name: "default", Agents: map[string]state.AgentStamp{"alias": {}}}}}
+			plan, err := planSandboxOAuth(root, st, nil, &oauth.Token{AccountUUID: "account"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			localize := func(p *sandboxOAuthPlan) {
+				p.ProfilePath = filepath.Join(root, "profile")
+				for i, name := range p.CodexHomes {
+					p.CodexHomes[i] = filepath.Join(root, name)
+				}
+			}
+			localize(&plan)
+			if len(plan.CodexHomes) != 2 {
+				t.Fatal("expected global and alias Codex homes")
+			}
+			for _, home := range plan.CodexHomes {
+				if err := os.MkdirAll(home, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte("old-login"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := runSandboxOAuthScript(t, plan); err != nil {
+				t.Fatal(err)
+			}
+			if action == "removed" {
+				if err := os.Remove(filepath.Join(root, "agents", "alias", "agent.json")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeAgentDef(t, root, "alias", "opencode", nil)
+			}
+			logout := logoutSandboxPlan(st, oauthProviders{})
+			localize(&logout)
+			if _, _, err := runSandboxOAuthScript(t, logout); err != nil {
+				t.Fatal(err)
+			}
+			for _, home := range plan.CodexHomes {
+				if data, err := os.ReadFile(filepath.Join(home, "auth.json")); err != nil || string(data) != "old-login" {
+					t.Errorf("original login missing in %s", home)
+				}
+			}
+		})
 	}
 }

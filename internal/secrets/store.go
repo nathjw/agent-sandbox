@@ -66,6 +66,12 @@ func NewStore(stateRoot string) *Store {
 	return &Store{root: filepath.Join(stateRoot, "secrets"), keyPath: AgeKeyPath(stateRoot)}
 }
 
+// NewOAuthStore keeps encrypted sessions outside the user binding tree,
+// using the same host encryption key and atomic writes.
+func NewOAuthStore(stateRoot string) *Store {
+	return &Store{root: filepath.Join(stateRoot, "oauth", "credentials"), keyPath: AgeKeyPath(stateRoot)}
+}
+
 // scopeDir maps the CLI scope token to the directory (global → _global).
 func scopeDir(root, scope string) string {
 	if scope == GlobalScope {

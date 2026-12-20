@@ -14,6 +14,19 @@ import (
 // Login opens the provider's consent page and receives its code on loopback.
 // State and PKCE bind the callback to this invocation; no token enters a URL.
 func (m Manager) Login(ctx context.Context, showURL func(string), open func(string) error) error {
+	if m.Provider.Name == "codex" {
+		release, err := m.lock()
+		if err != nil {
+			return err
+		}
+		defer release()
+		dir, err := m.nativeDirectory()
+		if err != nil {
+			return err
+		}
+		_, err = m.runCodex(ctx, dir, nil)
+		return err
+	}
 	if dir, err := m.nativeDirectory(); err != nil {
 		return err
 	} else if dir != "" {

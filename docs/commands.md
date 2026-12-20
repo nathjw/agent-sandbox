@@ -18,7 +18,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
 | `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox, `add gh:<owner>` = one GitHub account/org; `list` shows the effective view with each binding's source |
-| `asb auth login\|status\|logout` | Host OAuth login and gateway renewal for Claude Code; `login claude --import-local` shares the native host login. See [Claude OAuth](claude-oauth.md) |
+| `asb auth login\|status\|logout` | Host OAuth login and gateway renewal for [Claude Code](claude-oauth.md) and [Codex](authentication.md#codex-login). Use `login <provider> --import-local` to share the host login. |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox and grow its guest filesystems; disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |

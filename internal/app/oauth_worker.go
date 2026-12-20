@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"asb/internal/config"
+	"asb/internal/oauth"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -203,7 +205,7 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 			status.LastError = ""
 		}
 		mu.Unlock()
-		if token, loadErr := oauthManager(env).Load(); loadErr == nil && token == nil {
+		if active, loadErr := oauthConfigured(env.StateRoot); loadErr == nil && !active {
 			return nil
 		}
 		select {
@@ -216,23 +218,18 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 	}
 }
 
+// A nil applied cache is a logout pass. It only reconciles registrations
+// that lost a provider, without attempting to renew any other login.
 func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]byte) error {
-	m := oauthManager(env)
-	t, err := m.Load()
-	if err != nil {
-		return err
-	}
 	var renewalErr error
-	if t != nil {
-		_, renewalErr = m.Access(ctx)
-	}
 	entries, err := os.ReadDir(filepath.Join(env.StateRoot, "oauth", "targets"))
 	if os.IsNotExist(err) {
-		return renewalErr
+		return nil
 	}
 	if err != nil {
 		return err
 	}
+	needed := oauthProviders{}
 	var states []*state.State
 	var names []string
 	for _, entry := range entries {
@@ -243,15 +240,39 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		if err != nil || st.VMS == nil {
 			continue
 		}
-		registered, _ := os.ReadFile(filepath.Join(env.StateRoot, "oauth", "targets", entry.Name()))
-		if string(registered) != st.VMS.Gateway.Name {
+		registered, err := readOAuthTarget(env, st)
+		if err != nil {
+			renewalErr = errors.Join(renewalErr, err)
 			continue
+		}
+		if len(registered) == 0 {
+			continue
+		}
+		for name, active := range registered {
+			if active {
+				needed[name] = true
+			}
 		}
 		states = append(states, st)
 		names = append(names, st.VMS.Gateway.Name, st.VMS.Sandbox.Name)
 	}
 	if len(names) == 0 {
 		return renewalErr
+	}
+	if applied != nil {
+		for _, p := range oauth.Providers() {
+			if !needed[p.Name] {
+				continue
+			}
+			m := oauth.Manager{Root: env.StateRoot, Provider: p}
+			t, err := m.Load()
+			if err == nil && t != nil {
+				_, err = m.Access(ctx)
+			}
+			if err != nil {
+				renewalErr = errors.Join(renewalErr, fmt.Errorf("%s: %w", p.DisplayName, err))
+			}
+		}
 	}
 	facts, err := env.VMRuntime().SnapshotVMs(ctx, names)
 	if err != nil {
@@ -263,18 +284,31 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 		if fact.State != virt.StateRunning {
 			continue
 		}
+		registered, err := readOAuthTarget(env, st)
+		if err != nil {
+			renewalErr = errors.Join(renewalErr, err)
+			continue
+		}
+		if len(registered) == 0 {
+			continue
+		}
+		remaining := registered.configured(env.StateRoot)
+		if !maps.Equal(remaining, registered) {
+			delete(applied, st.VMS.Gateway.Name)
+			if err := syncOAuthSandbox(ctx, env, st, snap, remaining, true); err != nil {
+				renewalErr = errors.Join(renewalErr, err)
+			}
+			continue
+		}
+		if applied == nil || !remaining.hasActive() {
+			continue
+		}
 		profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
 		if err != nil {
 			renewalErr = errors.Join(renewalErr, err)
 			continue
 		}
-		if t == nil {
-			if err := activateOAuthSandbox(ctx, env, st, snap); err != nil {
-				renewalErr = errors.Join(renewalErr, err)
-			}
-			continue
-		}
-		body, err := renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials)
+		body, err := remaining.renderSecrets(env, st, profile.InjectGitCredentials)
 		if err != nil {
 			renewalErr = errors.Join(renewalErr, err)
 			continue
@@ -284,7 +318,7 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 			continue
 		}
 		g := &GatewayAdapter{HostStateRoot: env.StateRoot, Guest: &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadGuestKey(env), ResolveIP: snap.ResolveIP()}}
-		g.CurrentSecretInclude = func() (string, error) { return renderOAuthGatewaySecrets(env, st, profile.InjectGitCredentials) }
+		g.CurrentSecretInclude = func() (string, error) { return remaining.renderSecrets(env, st, profile.InjectGitCredentials) }
 		if err := g.PushSecretInclude(ctx, body); err != nil {
 			renewalErr = errors.Join(renewalErr, fmt.Errorf("OAuth access-token deployment to %s failed", st.ID))
 			continue
@@ -297,5 +331,5 @@ func refreshOAuthGateways(ctx context.Context, env *Env, applied map[string][32]
 // ClearOAuthGateways removes deployed access tokens from running registered
 // gateways. No native host credential is removed or revoked.
 func ClearOAuthGateways(ctx context.Context, env *Env) error {
-	return refreshOAuthGateways(ctx, env, map[string][32]byte{})
+	return refreshOAuthGateways(ctx, env, nil)
 }
