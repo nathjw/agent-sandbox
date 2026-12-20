@@ -565,3 +565,28 @@ details > * + * {
     gap: 5px;
   }
 }
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.identity svg {
+  color: var(--color-brand-logo);
+}
+.workspace .row:first-child {
+  background: var(--input);
+}
+textarea {
+  font-family: var(--font-family-mono);
+  resize: vertical;
+}
+.panel button.danger:hover:enabled {
+  background: var(--color-status-needs-you);
+}
+.panel button.primary {
+  background: var(--primary);
+}
+.panel button.primary:hover:enabled {
+  background: var(--foreground);
+}

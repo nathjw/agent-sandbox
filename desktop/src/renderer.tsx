@@ -39,7 +39,9 @@ import {
 import { configure, create, destroy, resize } from "./forms.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
-const tabs = ["Overview", "Network", "Manage"] as const;
+import { Workspaces } from "./workspaces.tsx";
+import { HostTools, Secrets } from "./settings.tsx";
+const tabs = ["Overview", "Workspaces", "Network", "Manage"] as const;
 type Task = {
   label: string;
   state: "Running" | "Failed" | "Done";
@@ -147,33 +149,64 @@ function Inspector(props: PageProps) {
         ))}
       </nav>
       {tab === "Overview" && <Overview {...props} />}
+      {tab === "Workspaces" && <Workspaces {...props} />}
       {tab === "Network" && <Network {...props} />}
       {tab === "Manage" && (
-        <Section title="Sandbox settings">
-          <Row
-            title="Resources"
-            description="Adjust CPUs, memory and disk capacity while stopped."
-          >
-            <button
-              disabled={busy || state === "Running"}
-              onClick={() => prompt(resize(id))}
+        <>
+          <Secrets
+            run={run}
+            prompt={prompt}
+            busy={busy}
+            id={id}
+            labels={box.secrets}
+          />
+          <Section title="Sandbox settings">
+            <Row
+              title="Software updates"
+              description="Review installed tools and approve updates in a terminal."
             >
-              Resize
-            </button>
-          </Row>
-          <Row
-            title="Delete sandbox"
-            description="Remove the VM pair and choose which data to keep."
-          >
-            <button
-              disabled={busy}
-              className="danger"
-              onClick={() => prompt(destroy(id))}
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run("Check updates · " + id, { kind: "checkUpdates", id })
+                }
+              >
+                Check
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run("Update · " + id, { kind: "applyUpdates", id })
+                }
+              >
+                Update ↗
+              </button>
+            </Row>
+            <Row
+              title="Resources"
+              description="Adjust CPUs, memory and disk capacity while stopped."
             >
-              Delete
-            </button>
-          </Row>
-        </Section>
+              <button
+                disabled={busy || state === "Running"}
+                onClick={() => prompt(resize(id))}
+              >
+                Resize
+              </button>
+            </Row>
+            <Row
+              title="Delete sandbox"
+              description="Remove the VM pair and choose which data to keep."
+            >
+              <button
+                disabled={busy}
+                className="danger"
+                onClick={() => prompt(destroy(id))}
+              >
+                Delete
+              </button>
+            </Row>
+          </Section>
+        </>
       )}
     </>
   );
@@ -245,6 +278,7 @@ function Host({ catalog, prompt, run, busy }: Controls) {
             />
           ))}
       </Section>
+      {repo && <HostTools run={run} prompt={prompt} busy={busy} />}
     </>
   );
 }

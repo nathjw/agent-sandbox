@@ -124,5 +124,45 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await button("Create sandbox").click();
   await page.getByText("All checks passed").waitFor();
   assert.equal(await page.evaluate(() => window.calls[1].kind), "create");
+  await page.setViewportSize({ width: 820, height: 600 });
+  await button("Hide output").click();
+  await button("Workspaces").click();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/workspaces.png" });
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    820,
+  );
+  await button("Choose agent").click();
+  await page.getByLabel("Agent", { exact: true }).fill("codex");
+  await page.getByRole("checkbox").check();
+  await button("Continue").click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "setAgent",
+    id: "api-server",
+    workspace: "default",
+    agent: "codex",
+  });
+  await button("Hide output").click();
+  await button("Push").click();
+  await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "push",
+    id: "api-server",
+    workspace: "default",
+  });
+  await button("Host settings").click();
+  await button("Hide output").click();
+  await button("Store ↗").click();
+  await page.getByLabel("GitHub owner (optional)").fill("dev");
+  await button("Continue in terminal ↗").click();
+  await page.getByText("All checks passed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "addSecret",
+    scope: "global",
+    preset: "gh:dev",
+  });
   assert.deepEqual(errors, []);
 });
