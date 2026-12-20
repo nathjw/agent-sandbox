@@ -10,21 +10,24 @@ try {
     function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $OutFile) {
         Copy-Item -LiteralPath (Join-Path $dir ($Uri.Split('/')[-1])) -Destination $OutFile
     }
-    # Keep shortcuts out of the runner's Start menu.
+    # Exercise real .lnk creation without touching the runner's Start menu.
+    $shortcutPath = Join-Path $dir 'Agent Sandbox.lnk'
+    $shortcutShell = Microsoft.PowerShell.Utility\New-Object -ComObject WScript.Shell
     function New-Object($ComObject) {
         if ($ComObject -ne 'WScript.Shell') { throw 'Unexpected COM object' }
         $shell = [PSCustomObject]@{}
         Add-Member -InputObject $shell -MemberType ScriptMethod -Name CreateShortcut -Value {
-            $link = [PSCustomObject]@{TargetPath=''; Arguments=''; IconLocation=''}
-            Add-Member -InputObject $link -MemberType ScriptMethod -Name Save -Value {
-                if (!$this.Arguments.Contains('versions')) { throw 'Missing launch pointer' }
-            }
-            return $link
+            if ([IO.Path]::GetFileName($args[0]) -ne 'Agent Sandbox.lnk') { throw 'Wrong shortcut name' }
+            return $shortcutShell.CreateShortcut($shortcutPath)
         }
         return $shell
     }
+    $oldLink = $shortcutShell.CreateShortcut($shortcutPath)
+    $oldLink.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $oldLink.Arguments = 'obsolete arguments'
+    $oldLink.Save()
     $script = Join-Path $PSScriptRoot '..\..\install-desktop.ps1'
-    foreach ($version in 'v1.0.0', 'v1.0.1') {
+    foreach ($version in 'v1.0.0', 'v1.0.0', 'v1.0.1') {
         [IO.File]::WriteAllText("$dir\VERSION", $version)
         [IO.File]::WriteAllText("$dir\fixture\BUILD", "$version windows-amd64")
         & "$env:SystemRoot\System32\tar.exe" -czf "$dir\$asset" -C "$dir\fixture" app asb.exe BUILD
@@ -32,6 +35,11 @@ try {
         $hash = (Get-FileHash -LiteralPath "$dir\$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
         [IO.File]::WriteAllText("$dir\$asset.sha256", "$hash  $asset")
         . $script
+        $saved = $shortcutShell.CreateShortcut($shortcutPath)
+        $exe = "$dir\.asb-desktop\releases\$version\app\agent-sandbox.exe"
+        if ($saved.TargetPath -ne $exe -or $saved.Arguments -or $saved.WorkingDirectory -ne "$dir\.asb-desktop") {
+            throw 'The Start menu shortcut must open the installed desktop directly without arguments.'
+        }
         if ([IO.File]::ReadAllLines("$dir\.asb-desktop\versions")[0] -ne $version) { throw 'Wrong version.' }
     }
     [IO.File]::AppendAllText("$dir\$asset", 'corrupt')

@@ -58,16 +58,13 @@
             if ($old) { [IO.File]::Replace("$scratch\versions", $pointer, "$scratch\previous") }
             else { [IO.File]::Move("$scratch\versions", $pointer) }
         }
-        $launch = @'
-$root = Join-Path $HOME '.asb-desktop'
-$tag = [IO.File]::ReadAllLines((Join-Path $root 'versions'))[0]
-if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid version.' }
-Start-Process -FilePath (Join-Path $root ('releases\' + $tag + '\app\agent-sandbox.exe')) -WorkingDirectory $root
-'@
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Agent Sandbox.lnk'))
-        $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $link.Arguments = '-NoProfile -WindowStyle Hidden -Command "' + ($launch -replace '[\r\n]+', '; ') + '"'
+        # A reinstall also clears any command saved in an older shortcut.
+        $link.TargetPath = "$release\app\agent-sandbox.exe"
+        $link.Arguments = ''
+        $link.WorkingDirectory = $root
+        $link.WindowStyle = 1
         $link.IconLocation = "$release\app\agent-sandbox.exe,0"
         $link.Save()
         Write-Host "Installed Agent Sandbox $tag. Open Agent Sandbox from Start."

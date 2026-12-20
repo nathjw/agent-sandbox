@@ -26,7 +26,9 @@ Chrome or Chromium sandbox helper.
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.ps1)))
 ```
 
-Open **Agent Sandbox** from Start.
+Open **Agent Sandbox** from Start. The shortcut points directly to
+`agent-sandbox.exe` with no arguments. Rerunning the installer replaces an
+older shortcut, even when the installed version is already current.
 
 The installer downloads the platform archive from the latest stable tag,
 checks its SHA-256 against the sidecar from that tag and installs the desktop

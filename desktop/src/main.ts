@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { existsSync } from "node:fs";
+import { refreshShortcut } from "./update/windows.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliService } from "./cli.ts";
@@ -84,6 +86,24 @@ function openDesktop(service: SandboxService, install?: Installation) {
     if (!ready) {
       try {
         await updater?.start();
+        if (install && process.platform === "win32") {
+          const link = join(
+            app.getPath("appData"),
+            "Microsoft",
+            "Windows",
+            "Start Menu",
+            "Programs",
+            "Agent Sandbox.lnk",
+          );
+          try {
+            if (existsSync(link)) refreshShortcut(shell, link, install);
+          } catch {
+            dialog.showErrorBox(
+              "Start menu shortcut unavailable",
+              "Run the desktop installer again to repair the shortcut.",
+            );
+          }
+        }
       } catch {
         if (trial) return app.exit(1) as never;
         dialog.showErrorBox(
