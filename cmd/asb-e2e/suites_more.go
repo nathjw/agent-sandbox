@@ -321,9 +321,7 @@ func runSecrets(h *e2e.Harness) {
 	eff := h.Run("sec-list-effective", "", "secret", "list", h.FixtureID)
 	h.ExpectExit(eff, 0, "secret list <id>")
 	h.ExpectOut(eff, "(sandbox)", "effective list labels the local source")
-	if strings.Contains(eff.Stdout, "(global)\n") {
-		h.Failf("local gh must shadow the global gh in the effective view")
-	}
+	h.ExpectOut(eff, "(global)", "effective list retains the global Claude binding")
 	// global-only view shows the global scope and no source labels
 	glob := h.Run("sec-list-global", "", "secret", "list", "global")
 	h.ExpectExit(glob, 0, "secret list global")
@@ -355,10 +353,24 @@ func runSecrets(h *e2e.Harness) {
 		if !doc.Effective {
 			h.Failf("secret list --json effective = false for a sandbox view")
 		}
+		sources := map[string]string{"github-token": "sandbox", "anthropic-auth-token": "global"}
 		for _, s := range doc.Secrets {
-			if s.LogicalName == "github-token" && len(s.Bindings) != 4 {
-				h.Failf("gh preset bindings = %d, want 4", len(s.Bindings))
+			want, ok := sources[s.LogicalName]
+			if !ok {
+				continue
 			}
+			if len(s.Bindings) == 0 || s.LogicalName == "github-token" && len(s.Bindings) != 4 {
+				h.Failf("unexpected %s binding count: %d", s.LogicalName, len(s.Bindings))
+			}
+			for _, b := range s.Bindings {
+				if b["source"] != want {
+					h.Failf("%s binding source = %v, want %s", s.LogicalName, b["source"], want)
+				}
+			}
+			delete(sources, s.LogicalName)
+		}
+		if len(sources) != 0 {
+			h.Failf("missing effective secrets: %v", sources)
 		}
 	}
 	// custom binding against a host sink (verify injection at the sink)
