@@ -112,6 +112,9 @@ func globalAgentPlan(stateRoot string, mapping map[string]string) ([]globalAgent
 // 0644. The destination may hold CLI-owned auth/state; only the seed's files
 // are overwritten, never deleted.
 func pushGlobalAgentTargets(ctx context.Context, sb *GuestAdapter, targets []globalAgentTarget) error {
+	if err := prepareGlobalAgentDirs(ctx, sb, targets); err != nil {
+		return err
+	}
 	for _, t := range targets {
 		if _, err := bindGlobalAgentHome(ctx, sb, t); err != nil {
 			return err

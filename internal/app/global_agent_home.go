@@ -14,6 +14,32 @@ import (
 //go:embed global_agent_home.py
 var globalAgentHomeScript string
 
+//go:embed global_agent_dirs.py
+var globalAgentDirsScript string
+
+// prepareGlobalAgentDirs batches ordinary CLI homes in one guest call.
+// File transfers create missing directories as root even for agent-owned files.
+func prepareGlobalAgentDirs(ctx context.Context, sb *GuestAdapter, targets []globalAgentTarget) error {
+	var dirs []string
+	for _, target := range targets {
+		if target.PersistentHome == "" && len(target.Files) != 0 {
+			dirs = append(dirs, target.Dest)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	argv := guest.RootBashScriptInvocation("global-agent-dirs", guest.PythonStdin(globalAgentDirsScript, dirs...))
+	code, _, stderr, err := sb.execRoot(ctx, argv, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("prepare global agent directories: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("prepare global agent directories: %s", stderr)
+	}
+	return nil
+}
+
 // bindGlobalAgentHome preserves the default home before replacing it with a
 // link. Its result tells the refresh gate when the persistent seed is absent.
 func bindGlobalAgentHome(ctx context.Context, sb *GuestAdapter, target globalAgentTarget) (bool, error) {
@@ -51,9 +77,12 @@ func bindGlobalAgentHome(ctx context.Context, sb *GuestAdapter, target globalAge
 	return created || result.Created, nil
 }
 
-// refreshGlobalAgentHomes repairs links after VM recreation without overwriting
+// refreshGlobalAgentHomes repairs ownership and links without overwriting
 // live configuration when the seed hash is unchanged.
 func refreshGlobalAgentHomes(ctx context.Context, sb *GuestAdapter, targets []globalAgentTarget) error {
+	if err := prepareGlobalAgentDirs(ctx, sb, targets); err != nil {
+		return err
+	}
 	for _, target := range targets {
 		created, err := bindGlobalAgentHome(ctx, sb, target)
 		if err != nil {
