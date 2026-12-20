@@ -658,7 +658,7 @@ func (r *RunFlow) refreshGlobalAgents(ctx context.Context, st *state.State, prof
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	if st.Refresh.GlobalAgentsHash == hash {
-		Logf("gate=global-agents unchanged (seed skipped; checking persistent links)")
+		Logf("gate=global-agents unchanged (seed skipped; checking global homes)")
 		return refreshGlobalAgentHomes(ctx, sb, targets)
 	}
 	if err := r.SubStep("refresh", "global-agents", "global agent config re-push (profile '"+profile.Name+"')", func() error {
