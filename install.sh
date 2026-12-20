@@ -6,12 +6,11 @@
 #
 #   ./install.sh
 #
-# Installs THIS checkout: bin/asb, built by build.sh when it is missing or
-# older than the sources, into ~/.local/bin/asb. There is no download path and
-# no version option — the binary always reports 0.0.0-dev+<git short SHA>.
+# Use --release for the latest stable Linux x64 binary. Without arguments,
+# install this checkout, rebuilding bin/asb when missing or stale.
 #
 # What it does, in order:
-#   0. builds bin/asb (as the invoking user) when it is missing or stale
+#   0. downloads and verifies a release or builds the local CLI
 #   1. verifies the host is Ubuntu (the installer is apt-based)
 #   2. apt-installs only the MISSING packages from qemu-system-x86
 #      libvirt-daemon-system virtinst qemu-utils openssh-client git age
@@ -45,10 +44,26 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
-[ "$#" -eq 0 ] || die "install.sh takes no arguments"
+release=0
+if [ "$#" -eq 1 ] && [ "$1" = --release ]; then
+    release=1
+elif [ "$#" -ne 0 ]; then
+    die "usage: install.sh [--release]"
+fi
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-BIN_SRC="$SCRIPT_DIR/bin/asb"
+download_release() {
+    local base=https://github.com/nathjw/agent-sandbox/releases
+    local asset=asb-linux-amd64 tag url expected actual
+    local -a fetch=(curl -q -fsSL --proto '=https' --proto-redir '=https')
+    tag="$("${fetch[@]}" "$base/latest/download/VERSION")" || die "cannot find the latest stable asb release"
+    [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "invalid release tag"
+    url="$base/download/$tag/$asset"
+    step "downloading asb $tag"
+    expected="$("${fetch[@]}" "$url.sha256")" || die "cannot download checksum"
+    "${fetch[@]}" "$url" -o "$BIN_SRC" || die "cannot download $asset"
+    actual="$(sha256sum < "$BIN_SRC")"
+    [ "$expected" = "${actual%% *}  $asset" ] || die "SHA-256 mismatch for $asset"
+}
 
 # The installer provisions for the INVOKING user (pool ownership, groups,
 # binary install). A root login shell hides who that is — refuse.
@@ -79,7 +94,7 @@ fi
 USER_HOME="$(getent passwd "$INVOKING_USER" | cut -d: -f6)"
 [ -n "$USER_HOME" ] || die "cannot resolve the home directory of user '$INVOKING_USER'"
 
-# bin/asb is the only install source. Rebuild when it is missing or older than
+# For local installs rebuild when bin/asb is missing or older than
 # anything that ends up in the binary (sources + embedded assets).
 bin_is_stale() {
     [ -f "$BIN_SRC" ] || return 0
@@ -94,10 +109,20 @@ bin_is_stale() {
     return 1
 }
 
-if bin_is_stale; then
-    step "building bin/asb as '$INVOKING_USER'"
-    run_user "$SCRIPT_DIR/build.sh"
-    [ -f "$BIN_SRC" ] || die "build.sh did not produce $BIN_SRC"
+if [ "$release" -eq 1 ]; then
+    [ "$(uname -sm)" = "Linux x86_64" ] || die "releases require Linux x64"
+    [ "$(id -u)" -ne 0 ] || die "run --release from your regular account without sudo"
+    BIN_SRC="$(mktemp)"
+    trap 'rm -f -- "$BIN_SRC"' EXIT
+    download_release
+else
+    SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    BIN_SRC="$SCRIPT_DIR/bin/asb"
+    if bin_is_stale; then
+        step "building bin/asb as '$INVOKING_USER'"
+        run_user "$SCRIPT_DIR/build.sh"
+        [ -f "$BIN_SRC" ] || die "build.sh did not produce $BIN_SRC"
+    fi
 fi
 
 groups_added=0
@@ -163,17 +188,11 @@ if [ ! -e /dev/kvm ]; then
     sudo modprobe kvm_intel   # Intel
     sudo modprobe kvm_amd     # AMD"
 fi
-if ! run_user sh -c '[ -r /dev/kvm ] && [ -w /dev/kvm ]'; then
+# A new login sees freshly assigned groups before this shell does.
+if ! run_user sh -c '[ -r /dev/kvm ] && [ -w /dev/kvm ]' &&
+   ! run_root runuser -u "$INVOKING_USER" -- sh -c '[ -r /dev/kvm ] && [ -w /dev/kvm ]'; then
     detail="$(stat -c 'owner=%U:%G mode=%a' /dev/kvm)"
-    if [ "$groups_added" -eq 1 ]; then
-        die "/dev/kvm is not accessible to '$INVOKING_USER' in this session (it is
-  $detail; expected root:kvm 0660). The kvm/libvirt membership added above only
-  takes effect on the NEXT login — log out and back in (or: newgrp kvm), then
-  re-run this installer to verify."
-    fi
-    die "/dev/kvm exists but '$INVOKING_USER' cannot read/write it ($detail; expected
-  root:kvm 0660). If the group membership is recent, log out and back in, then
-  re-run this installer."
+    die "/dev/kvm is not accessible to '$INVOKING_USER' ($detail; expected root:kvm 0660)"
 fi
 echo "/dev/kvm present and accessible to '$INVOKING_USER'"
 
@@ -272,7 +291,11 @@ run_user mkdir -p "$BIN_DIR"
 if [ "$(id -u)" -eq 0 ]; then
     run_root install -o "$INVOKING_USER" -g "$(id -gn "$INVOKING_USER")" -m 0755 "$BIN_SRC" "$BIN_DIR/asb"
 else
-    install -m 0755 "$BIN_SRC" "$BIN_DIR/asb"
+    stage="$(mktemp "$BIN_DIR/.asb-install-XXXXXXXX")"
+    if ! install -m 0755 "$BIN_SRC" "$stage" || ! mv -fT "$stage" "$BIN_DIR/asb"; then
+        rm -f -- "$stage"
+        die "cannot install $BIN_DIR/asb"
+    fi
 fi
 echo "installed $BIN_DIR/asb"
 # The default ~/.profile only adds ~/.local/bin to PATH when the dir exists at
