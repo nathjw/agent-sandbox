@@ -3,7 +3,7 @@
 // source): the harness's hypervisor-facing helpers (orphan sweep, mgmt-IP
 // resolution) route through the SAME backend the asb binary under test
 // resolves — the ASB_PROVIDER override when set, else the host-OS default
-// (windows → hyperv, linux → libvirt). Only the backend CONSTRUCTION stays
+// (windows → hyperv, linux → libvirt, darwin → qemu). Only the backend CONSTRUCTION stays
 // local (newProviderFor): app's constructor wires CLI debug surfaces an
 // *app.Env carries, which the harness does not have.
 package e2e
@@ -59,13 +59,7 @@ func asbBinaryNameFor(goos string) string {
 	return "asb"
 }
 
-// SuiteSkipReason reports why a suite cannot run on this host, or "" when it
-// can. Only HOST-OS-bound suites are gated — every suite body's assertions
-// are provider-neutral (only the harness plumbing is portable). The only
-// one is mount: its host-side mapping is the Windows SMB/MPR client
-// (`asb mount` is unsupported on Linux by design), so it runs only under
-// the Hyper-V backend on windows. cmd/asb-e2e prints the reason as a SKIP
-// (never a failure) for both -suite=mount and the -suite=all sweep.
+// SuiteSkipReason gates the Windows SMB and macOS SFTP mount tests.
 func SuiteSkipReason(suite string) string {
 	name, err := resolveProviderName()
 	if err != nil {
@@ -80,8 +74,11 @@ func suiteSkipReasonFor(goos, provider, suite string) string {
 	if suite != "mount" {
 		return ""
 	}
+	if goos == "darwin" {
+		return ""
+	}
 	if goos != "windows" {
-		return "asb mount rides the Windows SMB/MPR host client and is unsupported on this host by design"
+		return "asb mount is available on macOS and Windows"
 	}
 	if provider != "hyperv" {
 		return fmt.Sprintf("the host-side SMB mapping needs the Hyper-V backend (resolved provider %q)", provider)
