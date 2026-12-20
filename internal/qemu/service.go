@@ -52,6 +52,7 @@ func New(root string) *Service {
 	}
 	return s
 }
+
 func (*Service) ID() string                                        { return "qemu" }
 func (*Service) GuestAgentPackage() string                         { return "" }
 func (*Service) DNSDomain() string                                 { return "" }
@@ -72,6 +73,7 @@ func firmware() (string, error) {
 	_, err = os.Stat(path)
 	return path, err
 }
+
 func (s *Service) Probe(ctx context.Context) error {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		return errors.New("QEMU requires a native Apple Silicon macOS build")
@@ -90,7 +92,6 @@ func (s *Service) Probe(ctx context.Context) error {
 }
 
 // Keep socket names short even when the state root is deeply nested.
-
 func (s *Service) socket(name, kind string) string {
 	sum := sha256.Sum256([]byte(name))
 	dir := s.runtimeDir
@@ -99,6 +100,7 @@ func (s *Service) socket(name, kind string) string {
 	}
 	return filepath.Join(dir, fmt.Sprintf("%x.%s", sum[:10], kind))
 }
+
 func (s *Service) definition(name string) string { return s.socket(name, "json") }
 func writeJSON(path string, v any) error {
 	data, err := json.Marshal(v)
@@ -118,6 +120,7 @@ func writeJSON(path string, v any) error {
 	}
 	return os.Rename(f.Name(), path)
 }
+
 func readJSON(path string, v any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -125,6 +128,7 @@ func readJSON(path string, v any) error {
 	}
 	return json.Unmarshal(data, v)
 }
+
 func (s *Service) load(name string) (machine, error) {
 	var m machine
 	err := readJSON(s.definition(name), &m)
@@ -165,6 +169,7 @@ func (s *Service) ListVMs(_ context.Context, prefix string) ([]string, error) {
 	}
 	return names, nil
 }
+
 func (s *Service) SnapshotVMs(ctx context.Context, names []string) (map[string]virt.VMInfo, error) {
 	out := make(map[string]virt.VMInfo, len(names))
 	for _, name := range names {
@@ -192,6 +197,7 @@ func (s *Service) GetVMIP(ctx context.Context, name string) (string, error) {
 	}
 	return "", err
 }
+
 func (s *Service) GetNicMAC(_ context.Context, name, network string) (string, error) {
 	m, err := s.load(name)
 	if err != nil {
@@ -309,9 +315,11 @@ func (s *Service) stop(ctx context.Context, name string, grace time.Duration) er
 	}
 	return fmt.Errorf("VM %s did not stop", name)
 }
+
 func (s *Service) StopVM(ctx context.Context, name string) error {
 	return s.stop(ctx, name, 110*time.Second)
 }
+
 func (s *Service) DestroyVM(ctx context.Context, name string) error {
 	if err := s.stop(ctx, name, 0); err != nil {
 		return err
@@ -323,6 +331,7 @@ func (s *Service) DestroyVM(ctx context.Context, name string) error {
 	}
 	return nil
 }
+
 func (s *Service) TeardownSandbox(ctx context.Context, sb, gw, network string, grace int) error {
 	for _, name := range []string{sb, gw} {
 		if err := s.stop(ctx, name, time.Duration(grace)*time.Second); err != nil {

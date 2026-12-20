@@ -42,6 +42,7 @@ func packet(src, dst peer, proto byte, sp, dp uint16) []byte {
 	}
 	return frame
 }
+
 func TestPrivatePolicy(t *testing.T) {
 	f, err := newFilter(testSpec())
 	if err != nil {

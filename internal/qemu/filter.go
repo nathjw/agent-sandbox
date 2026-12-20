@@ -82,6 +82,7 @@ func newFilter(spec virt.EgressSpec) (*filter, error) {
 	}
 	return f, nil
 }
+
 func addr(b []byte) netip.Addr { return netip.AddrFrom4([4]byte(b)) }
 func u16(b []byte) uint16      { return binary.BigEndian.Uint16(b) }
 
@@ -171,6 +172,9 @@ func (f *filter) track(d direction, key flow, payload []byte, now time.Time) boo
 			}
 		}
 		f.nextSweep = now.Add(30 * time.Second)
+	}
+	if d == toSandbox && key.proto == 6 && payload[13]&0x12 == 2 {
+		return false // a SYN without ACK initiates a new connection
 	}
 	if !f.flows[key].After(now) {
 		if d != fromSandbox || len(f.flows) >= 65536 || key.proto == 6 && payload[13]&0x17 != 2 {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"time"
 
@@ -20,7 +21,7 @@ var _ virt.Provider = (*Service)(nil)
 
 // Each stream terminates on the host. The isolated hub contains only
 // slirp and the filtered uplink. No guest NIC connects directly to it.
-func (s *Service) networkArgs(m machine) []string {
+func (s *Service) networkArgs(m machine, egressIP string) []string {
 	link := m.NICs[1].Network
 	stream := func(id string) string {
 		return "stream,id=" + id + ",server=on,addr.type=unix,addr.path=" + escape(s.socket(link, id))
@@ -29,14 +30,21 @@ func (s *Service) networkArgs(m machine) []string {
 	if len(m.NICs) == 2 {
 		return []string{"-netdev", stream("sandbox"), "-device", nic("sandbox", m.NICs[1].MAC)}
 	}
+	// slirp owns .3 for DNS by default. That address is also assigned to
+	// the second pair. Keep the NAT's internal resolver off the VM's IP.
+	dns := "192.168.64.3"
+	if egressIP == dns {
+		dns = "192.168.64.4"
+	}
 	return []string{
 		"-netdev", stream("gateway"), "-device", nic("gateway", m.NICs[1].MAC),
 		"-netdev", stream("wan"), "-device", nic("wan", m.NICs[2].MAC),
-		"-netdev", "user,id=nat,ipv6=off,net=192.168.64.0/24,host=192.168.64.1",
+		"-netdev", "user,id=nat,ipv6=off,net=192.168.64.0/24,host=192.168.64.1,dns=" + dns,
 		"-netdev", "hubport,id=natport,hubid=0,netdev=nat",
 		"-netdev", stream("uplink"), "-netdev", "hubport,id=up,hubid=0,netdev=uplink",
 	}
 }
+
 func (s *Service) EnsureNetwork(_ context.Context, plan virt.NetworkPlan) error {
 	if plan.InitialPolicy == nil || plan.InitialPolicy.PrivateNetwork != plan.PrivateNetwork {
 		return errors.New("missing initial pair policy")
@@ -52,6 +60,7 @@ func (s *Service) EnsureNetwork(_ context.Context, plan virt.NetworkPlan) error 
 	}
 	return writeJSON(s.socket(plan.PrivateNetwork, "policy"), spec)
 }
+
 func (s *Service) policy(link string) (virt.EgressSpec, error) {
 	var spec virt.EgressSpec
 	if err := readJSON(s.socket(link, "policy"), &spec); err != nil {
@@ -63,6 +72,7 @@ func (s *Service) policy(link string) (virt.EgressSpec, error) {
 	_, err := newFilter(spec)
 	return spec, err
 }
+
 func (s *Service) EnsureNetworksActive(ctx context.Context, plan virt.NetworkPlan) error {
 	spec, err := s.policy(plan.PrivateNetwork)
 	if err != nil {
@@ -88,6 +98,7 @@ func (s *Service) removeNetwork(link string) error {
 	}
 	return nil
 }
+
 func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) error {
 	if _, err := newFilter(spec); err != nil {
 		return err
@@ -182,16 +193,22 @@ func (s *Service) startNetwork(ctx context.Context, link string) error {
 // failure disconnects the private and egress paths, leaving only management.
 func (s *Service) Relay(link string) error {
 	var current atomic.Pointer[filter]
+	var applied virt.EgressSpec
 	load := func() error {
 		spec, err := s.policy(link)
 		if err != nil {
 			return err
+		}
+		// A routine health check must not drop established connections.
+		if reflect.DeepEqual(spec, applied) {
+			return nil
 		}
 		f, err := newFilter(spec)
 		if err != nil {
 			return err
 		}
 		current.Store(f)
+		applied = spec
 		return nil
 	}
 	if err := load(); err != nil {
@@ -218,17 +235,25 @@ func (s *Service) Relay(link string) error {
 	}
 	defer listener.Close()
 	// The sandbox can start after the gateway or reboot independently.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	go func() {
 		for {
 			sb, err := dial("sandbox")
 			if err == nil {
 				gw, err := dial("gateway")
 				if err == nil {
+					stop := context.AfterFunc(ctx, func() { sb.Close() })
 					bridge(&current, sb, gw, fromSandbox, toSandbox)
+					stop()
 				}
 				sb.Close()
 			}
-			time.Sleep(200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
 	}()
 	done := make(chan error, 1)

@@ -122,6 +122,7 @@ func (s *Service) EnsureWorkspaceDisk(ctx context.Context, name, path string, si
 		return err
 	}
 }
+
 func (s *Service) ApplySizing(ctx context.Context, name string, cpus, memory int64, disk string, size int64) error {
 	m, err := s.load(name)
 	if err != nil {
@@ -144,8 +145,15 @@ func (s *Service) ApplySizing(ctx context.Context, name string, cpus, memory int
 // QEMU key/value options escape a literal comma by doubling it.
 func escape(path string) string { return strings.ReplaceAll(path, ",", ",,") }
 
-func (s *Service) args(m machine, bios string) []string {
-	args := []string{"-machine", "virt", "-accel", "hvf", "-cpu", "host", "-smp", fmt.Sprint(m.CPUs), "-m", fmt.Sprint(m.MemoryBytes >> 20), "-nodefaults", "-display", "none", "-bios", bios, "-serial", "file:" + s.socket(m.Name, "log"), "-qmp", "unix:" + escape(s.socket(m.Name, "qmp")) + ",server=on,wait=off", "-daemonize", "-drive", "if=virtio,format=qcow2,file=" + escape(m.DiskPath)}
+func (s *Service) args(m machine, bios, egressIP string) []string {
+	args := []string{
+		"-machine", "virt", "-accel", "hvf", "-cpu", "host",
+		"-smp", fmt.Sprint(m.CPUs), "-m", fmt.Sprint(m.MemoryBytes >> 20),
+		"-nodefaults", "-display", "none", "-bios", bios,
+		"-serial", "file:" + escape(s.socket(m.Name, "log")),
+		"-qmp", "unix:" + escape(s.socket(m.Name, "qmp")) + ",server=on,wait=off",
+		"-daemonize", "-drive", "if=virtio,format=qcow2,file=" + escape(m.DiskPath),
+	}
 	if m.WorkspacePath != "" {
 		args = append(args, "-drive", "if=virtio,format=qcow2,file="+escape(m.WorkspacePath))
 	}
@@ -157,10 +165,11 @@ func (s *Service) args(m machine, bios string) []string {
 	}
 	args = append(args, "-netdev", mgmt, "-device", "virtio-net-pci,netdev=mgmt,mac="+m.NICs[0].MAC)
 	if len(m.NICs) > 1 {
-		args = append(args, s.networkArgs(m)...)
+		args = append(args, s.networkArgs(m, egressIP)...)
 	}
 	return args
 }
+
 func (s *Service) StartVM(ctx context.Context, name string) error {
 	m, err := s.load(name)
 	if err != nil {
@@ -186,7 +195,21 @@ func (s *Service) StartVM(ctx context.Context, name string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "qemu-system-aarch64", s.args(m, bios)...)
+	if err := s.prepareDirs(); err != nil {
+		return err
+	}
+	var egressIP string
+	if len(m.NICs) == 3 {
+		spec, err := s.policy(m.NICs[1].Network)
+		if err != nil {
+			return err
+		}
+		if spec.GatewayVM != m.Name || spec.EgressNetwork != m.NICs[2].Network {
+			return errors.New("gateway does not match saved network policy")
+		}
+		egressIP = spec.GatewayEgressIP
+	}
+	cmd := exec.CommandContext(ctx, "qemu-system-aarch64", s.args(m, bios, egressIP)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("start %s: %w: %s", name, err, out)
