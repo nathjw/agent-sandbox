@@ -428,7 +428,7 @@ func (o *CreateOrchestrator) resolveVMIP(vm string) (string, error) {
 	if o.hyperv == nil {
 		return "", fmt.Errorf("vm runtime not wired")
 	}
-	return o.hyperv.GetVMIP(context.Background(), vm)
+	return virt.ResolveSSH(context.Background(), o.hyperv, vm)
 }
 
 // persistCA writes asb-ca.crt + asb-ca.key (unencrypted PKCS#1) under

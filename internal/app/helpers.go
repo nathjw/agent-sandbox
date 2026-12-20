@@ -245,7 +245,7 @@ func vmSSHTarget(env *Env, vmName, stateIP string) (string, error) {
 	svc := env.VMRuntime()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ip, err := svc.GetVMIP(ctx, vmName)
+	ip, err := virt.ResolveSSH(ctx, svc, vmName)
 	if err == nil && ip != "" {
 		return ip, nil
 	}

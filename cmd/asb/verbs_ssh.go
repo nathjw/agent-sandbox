@@ -177,7 +177,7 @@ func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	// 3600 s idle-session timeout) so an idle shell/run session never freezes,
 	// and detects a dead VM within ~3 min.
 	args := append([]string{"-t", "-i", keyPath}, app.SSHInteractiveOpts()...)
-	cmd := execCmd(ssh, append(args, "agent@"+target, "bash -lc "+guest.POSIXSingleQuote(inner))...)
+	cmd := execCmd(ssh, append(append(args, guest.SSHDestination(target)...), "bash -lc "+guest.POSIXSingleQuote(inner))...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

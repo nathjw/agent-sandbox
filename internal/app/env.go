@@ -482,7 +482,7 @@ func (e *Env) EnsureHostKeyWired() error {
 // provider (re-resolve the management IPv4 before every SSH attempt).
 func (e *Env) ResolveVMIP() func(string) (string, error) {
 	svc := e.VMRuntime()
-	return func(vm string) (string, error) { return svc.GetVMIP(context.Background(), vm) }
+	return func(vm string) (string, error) { return virt.ResolveSSH(context.Background(), svc, vm) }
 }
 
 // ResolveVMIPSnapshot returns a cache-backed resolver for ONE VM (hot

@@ -99,7 +99,7 @@ func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 	s.mu.RUnlock()
 	if ok {
 		if info.IP != "" {
-			return info.IP, nil
+			return virt.SSHAddress(s.svc, name, info.IP)
 		}
 		if info.IPChecked {
 			return "", errNoCachedIP(name)
@@ -125,7 +125,7 @@ func (s *VMSnapshot) IP(ctx context.Context, name string) (string, error) {
 	entry.IP = ip
 	s.byName[name] = entry
 	s.mu.Unlock()
-	return ip, nil
+	return virt.SSHAddress(s.svc, name, ip)
 }
 
 // noteEmptyIPVerdict records the negative-cache verdict for a live-queried

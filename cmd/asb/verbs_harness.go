@@ -10,6 +10,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/guest"
 	"asb/internal/harnesses"
 	"asb/internal/state"
 
@@ -132,8 +133,8 @@ func harnessResultText(res app.LoadResult, id string) string {
 // option set rides verbatim from app.SSHInteractiveOpts).
 func sshForwardOneLiner(hostPort, guestPort int, keyPath, target string) string {
 	opts := strings.Join(app.SSHInteractiveOpts(), " ")
-	return fmt.Sprintf(`ssh -N -L %d:127.0.0.1:%d -i "%s" %s agent@%s`,
-		hostPort, guestPort, keyPath, opts, target)
+	return fmt.Sprintf(`ssh -N -L %d:127.0.0.1:%d -i "%s" %s %s`,
+		hostPort, guestPort, keyPath, opts, strings.Join(guest.SSHDestination(target), " "))
 }
 
 // runSSHForward holds the foreground local forward (the LaunchAgentTTY
@@ -144,7 +145,7 @@ func runSSHForward(hostPort, guestPort int, keyPath, target string) int {
 	args := []string{"-N", "-L", fmt.Sprintf("%d:127.0.0.1:%d", hostPort, guestPort),
 		"-i", keyPath}
 	args = append(args, app.SSHInteractiveOpts()...)
-	args = append(args, "agent@"+target)
+	args = append(args, guest.SSHDestination(target)...)
 	cmd := exec.Command(findSSH(), args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

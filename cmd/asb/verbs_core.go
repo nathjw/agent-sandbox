@@ -289,7 +289,7 @@ func printBanner(c *cli.Console, st *state.State, profile, agent, keyPath, dialH
 		GatewayIP:     st.VMS.Gateway.IP,
 		WorkspacePath: "/data/workspace/default",
 		HostPath:      hostLine,
-		SSHUserHost:   "agent@" + dialHost,
+		SSHUserHost:   strings.Join(guest.SSHDestination(dialHost), " "),
 		SSHKeyPath:    keyPath,
 		NextCmds:      next,
 	})
