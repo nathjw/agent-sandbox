@@ -10,8 +10,9 @@
     "build": "node build.mjs",
     "start": "npm run build && electron .",
     "package": "npm run build && node package.mjs",
+    "smoke": "npm run build && node test/smoke.mjs",
     "check": "tsc --noEmit",
-    "test": "node --test --test-isolation=none test/*.test.ts"
+    "test": "npm run build && node --test --test-isolation=none test/*.test.ts"
   },
   "devDependencies": {
     "@electron/packager": "^19.0.0",
