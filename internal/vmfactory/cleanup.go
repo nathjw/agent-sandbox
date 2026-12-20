@@ -246,6 +246,10 @@ func (b *Builder) SweepBaseImages(ctx context.Context, bi *state.BuildInfo, keep
 				if err != nil {
 					continue
 				}
+				d, err = distro.ImageForArch(d, b.GuestArch)
+				if err != nil {
+					continue
+				}
 				protected[strings.ToLower(BasePathForDigest(b.DiskRoot, d, remote.SHA256))] = true
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/virt"
 )
@@ -73,6 +74,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	bases := map[string]BaseImage{} // distro id → base
 	for _, key := range keys {
 		d, err := DistroForImageKey(key)
+		if err != nil {
+			return nil, err
+		}
+		d, err = distro.ImageForArch(d, b.GuestArch)
 		if err != nil {
 			return nil, err
 		}

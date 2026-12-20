@@ -32,6 +32,7 @@ const (
 // hash → skip-if-fresh → render ISO → build-template.ps1 → ssh-wait →
 // cloud-init wait → host-IP gate → finalize → graceful stop → build-info.
 type Builder struct {
+	GuestArch string
 	// Hyperv is the backend provider (virt.Provider — wired from
 	// env.VMRuntime(); vmfactory never touches PowerShell — no
 	// Runner(), no inline scripts).

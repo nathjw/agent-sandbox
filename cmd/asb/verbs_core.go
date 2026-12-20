@@ -161,7 +161,7 @@ func newFactory(env *app.Env, svc virt.Provider) *vmfactory.Builder {
 	paths, _ := guest.EnsureHostKey(env.StateRoot)
 	pub, _ := guest.ReadHostPublicKey(paths)
 	return &vmfactory.Builder{
-		Hyperv:      svc,
+		Hyperv: svc, GuestArch: app.GuestArch(),
 		StateRoot:   env.StateRoot,
 		DiskRoot:    env.DiskRoot,
 		ArtifactsFS: app.Artifacts(),

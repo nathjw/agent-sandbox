@@ -1,0 +1,6 @@
+# Seedless clones match their management adapter as eth0.
+- path: /etc/default/grub.d/99-asb-eth-name.cfg
+  permissions: "0644"
+  owner: root:root
+  content: |
+    GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT net.ifnames=0"
