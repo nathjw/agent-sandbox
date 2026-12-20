@@ -3,6 +3,51 @@
 Use the desktop to manage the same local sandboxes as the CLI. It targets Windows
 x64 with Hyper-V, Linux x64 with KVM/libvirt and macOS arm64 with QEMU/HVF.
 
+## Install the desktop
+
+Run the command for your platform as your regular user. The installers need a
+[stable release](https://github.com/nathjw/agent-sandbox/releases/latest)
+with desktop archives. Before the first such release, use the source instructions below.
+
+**Ubuntu x64 or macOS on Apple silicon** in Bash
+
+```sh
+installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.sh) && bash -c "$installer"
+```
+
+Open Agent Sandbox from the Linux application menu, double-click
+`~/Applications/Agent Sandbox.command` on macOS, or run `~/.local/bin/asb-desktop`.
+Linux needs a working Chromium sandbox, either user namespaces or a system
+Chrome or Chromium sandbox helper.
+
+**Windows x64** in PowerShell
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.ps1)))
+```
+
+Open **Agent Sandbox** from Start.
+
+The installer downloads the platform archive from the latest stable tag,
+checks its SHA-256 against the sidecar from that tag and installs the desktop
+and matching CLI in `~/.asb-desktop/releases/<tag>`. It leaves any standalone
+CLI on PATH alone. You still need the [VM host prerequisites](../docs/installation.md)
+to run sandboxes. The desktop shares your existing ASB configuration and state.
+
+### Updates
+
+Managed installations check for a newer stable release on startup and every
+30 minutes. Select the update in the toolbar or open **Host settings → Desktop
+updates**. **Later** hides that offer until a new version appears, the next
+launch or a manual check. **Update and restart** downloads and verifies both
+components. Finish active operations first. The launcher switches versions
+only after the new interface starts. If the trial fails, the previous version
+opens again. Old release directories stay on disk.
+
+Development builds and manually unpacked archives run without automatic
+updates. Desktop updates leave guest software and separately installed CLIs
+alone. For sandbox software use **Manage → Software updates**.
+
 ## Run from source
 
 Install [asb and the host prerequisites](../docs/installation.md), Git and Node.js 24.
@@ -75,7 +120,16 @@ Pass an executable path to `node test/smoke.mjs` to exercise a packaged build.
 Packaging writes an unsigned application directory under `out/` for the current
 host. To target another platform, use `npm run package -- win32 x64`,
 `npm run package -- linux x64` or `npm run package -- darwin arm64`.
-Distribute the entire directory. The CLI remains a separate installation.
+This developer package expects a separate CLI.
+
+The [ASB release workflow](../.github/workflows/build.yml) also runs
+`npm run release` on each native runner. It passes the CLI asset name, stamped
+CLI version and desktop version, then wraps the packaged application and CLI
+in `asb-desktop-<platform>-<arch>.tar.gz` with a matching `.sha256` sidecar.
+Pull requests and main builds upload workflow artifacts. The existing manual
+stable release step verifies all six assets before publishing them together.
+For a workflow artifact, unpack the outer ZIP and then the desktop tarball.
+Keep the app, CLI and BUILD file together.
 
 ## Service boundary
 
@@ -89,6 +143,6 @@ terminal. A host client can implement the same service and replace
 `new CliService()` in [main.ts](src/main.ts). A remote implementation needs
 a way to map host paths and hand off interactive sessions.
 
-The dark and light tokens are adapted from Agent Orchestrator's frontend
+The theme tokens and updater activation logic are adapted from Agent Orchestrator
 under the [Apache 2.0 license](LICENSE-AO). The build includes notices for
 the bundled fonts, icons and libraries.
