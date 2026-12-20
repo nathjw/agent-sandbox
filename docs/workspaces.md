@@ -62,10 +62,13 @@ secrets and logs are under `~/.asb`. Windows and macOS store state and disks in 
 `asb show sandbox-demo` reports actual paths and sizing. Windows additionally
 supports `asb mount` for an SMB drive mapping; Linux uses sync or SSH.
 
-## Mount a workspace on macOS
+## Mount sandbox data on macOS
 
-Use `asb mount` to browse and edit a running guest's repository in Finder or a
-Mac editor. Install [rclone](https://rclone.org/downloads/) with `nfsmount`
+Like the Windows SMB share, `asb mount` opens the running sandbox's entire
+`/data` tree. Finder shows files accessible to the guest's `agent` account.
+The default repository is under `workspace/default` inside the mount.
+
+Install [rclone](https://rclone.org/downloads/) with `nfsmount`
 support on the Mac. The commands below use Homebrew. Only mounting needs
 this dependency.
 
@@ -74,12 +77,14 @@ brew install rclone
 rclone nfsmount --help
 asb start sandbox-demo
 asb mount sandbox-demo
-open ~/asb-mounts/sandbox-demo/default
+open ~/asb-mounts/sandbox-demo/@data
 ```
 
-The default path is `~/asb-mounts/<sandbox>/<workspace>`. Use `-w` to select
-another workspace and `--path` to choose an empty local directory outside
-asb's state and disk directories. Each workspace can have one mount.
+To expose only one repository, use `-w`. For example, `asb mount sandbox-demo
+-w default` exposes just `/data/workspace/default` at
+`~/asb-mounts/sandbox-demo/default`. The full mount and scoped mounts can
+coexist. Use `--path` with either form to choose an empty directory outside
+asb's state and disk directories.
 
 ```sh
 asb mount sandbox-demo -w backend --path "$HOME/Projects/guest-backend"
@@ -87,7 +92,7 @@ asb unmount sandbox-demo -w backend
 asb unmount sandbox-demo
 ```
 
-Without `-w`, unmount disconnects every workspace for that sandbox.
+Without `-w`, unmount disconnects every volume for that sandbox.
 Stopping or deleting the sandbox also unmounts it, and deleting a workspace
 unmounts just that workspace. Close files and leave the directory in your
 terminal if macOS reports it as busy. After a restart, run `asb mount` again.
@@ -98,9 +103,11 @@ dependency installs and Git operations inside the guest for native performance
 and Linux filesystem semantics.
 
 **Local access** — rclone uses the existing SSH connection details for SFTP.
-It exposes the selected repository through a temporary NFS service listening
-on Mac loopback. Other local users and processes may be able to access this
-service. Use only on a trusted Mac. Keep sensitive files out of the workspace.
+It exposes the selected tree through a temporary NFS service listening on
+Mac loopback. Other local users and processes may be able to access it.
+Use only on a trusted Mac. A full mount can include hidden configuration,
+agent sessions and logs. If you want access limited to one project, unmount
+the full volume before mounting that workspace alone.
 The guest gets no new access to Mac directories. The SSH host key policy is
 the same as the CLI's managed connections. No guest SMB service or macFUSE
 driver is needed.
