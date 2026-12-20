@@ -1,0 +1,111 @@
+name: Build and release asb
+run-name: ${{ inputs.tag && format('Release {0}', inputs.tag) || format('Build {0}', github.head_ref || github.ref_name) }}
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New stable version (v1.2.3) on the selected branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.asset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            asset: asb-linux-amd64
+          - os: windows-2025
+            asset: asb-windows-amd64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSET: ${{ matrix.asset }}
+      CGO_ENABLED: '0'
+    steps:
+      - name: Select version
+        run: |
+          version=0.0.0-dev
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            number='(0|[1-9][0-9]*)'
+            [[ "$GITHUB_REF_TYPE" == branch && "$RELEASE_TAG" =~ ^v$number\.$number\.$number$ ]] || {
+              echo 'Select a branch and supply a stable tag such as v1.2.3' >&2
+              exit 1
+            }
+            version=${RELEASE_TAG#v}
+          fi
+          echo "VERSION=$version+${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - name: Run unit tests
+        if: runner.os == 'Linux'
+        run: go test ./... -count=1
+      - name: Test Windows installation and upgrades
+        if: runner.os == 'Windows'
+        run: go test . ./internal/selfupdate ./cmd/asb -count=1
+      - name: Build, smoke test and checksum the CLI
+        run: |
+          mkdir dist
+          go build -trimpath -ldflags "-s -w -X asb/internal/cli.versionOverride=$VERSION" -o "dist/$ASSET" ./cmd/asb
+          cd dist
+          test "$(./"$ASSET" version)" = "$VERSION"
+          hash=$(sha256sum --binary "$ASSET")
+          printf '%s  %s\n' "${hash%% *}" "$ASSET" > "$ASSET.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nathjw/agent-sandbox'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: publish-asb
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          merge-multiple: true
+      - name: Verify assets and publish a new stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(asb-linux-amd64 asb-windows-amd64.exe)
+          for asset in "${assets[@]}"; do
+            test "$(sha256sum "$asset")" = "$(cat "$asset.sha256")"
+          done
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$latest" ]] && ! printf '%s\n' "$latest" "$RELEASE_TAG" | sort -VCu; then
+            echo "Choose a version newer than $latest" >&2
+            exit 1
+          fi
+          echo "$RELEASE_TAG" > VERSION
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
+          gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --title "$RELEASE_TAG" \
+            VERSION "${assets[@]}" "${assets[@]/%/.sha256}"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
