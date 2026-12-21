@@ -331,6 +331,7 @@ export interface Desktop extends Omit<
 > {
   perform(action: Action, progress: (text: string) => void): Promise<Result>;
   cancelReport(): Promise<void>;
+  copyText(text: string): Promise<void>;
   platform: string;
   chooseDirectory(): Promise<string | undefined>;
 }

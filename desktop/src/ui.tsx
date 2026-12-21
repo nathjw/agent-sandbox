@@ -6,7 +6,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Check, ChevronDown, Copy, FolderOpen, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  FolderOpen,
+  X,
+} from "lucide-react";
 import type { Action, Catalog, Desktop } from "./service.ts";
 
 declare global {
@@ -58,18 +65,32 @@ export function IconButton({
     </button>
   );
 }
-export function CopyButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
+export function CopyButton({
+  value,
+  label = "Copy",
+}: {
+  value: string;
+  label?: string;
+}) {
+  const [status, setStatus] = useState<"Copied" | "Copy failed">();
+  useEffect(() => {
+    if (!status) return;
+    const timeout = setTimeout(() => setStatus(undefined), 1400);
+    return () => clearTimeout(timeout);
+  }, [status]);
   return (
     <IconButton
-      label={copied ? "Copied" : "Copy"}
+      label={status ?? label}
       onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
+        try {
+          await api.copyText(value);
+          setStatus("Copied");
+        } catch {
+          setStatus("Copy failed");
+        }
       }}
     >
-      {copied ? <Check /> : <Copy />}
+      {status === "Copied" ? <Check /> : status ? <CircleAlert /> : <Copy />}
     </IconButton>
   );
 }
