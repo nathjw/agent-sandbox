@@ -294,7 +294,8 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		Console: o.consoleDeps(),
 		State:   &create.StateRecord{ID: in.ID, Status: state.StatusProvisioning},
 		Input: create.Input{
-			ID: in.ID,
+			PreserveWorkspace: in.replace != nil,
+			ID:                in.ID,
 			Profile: &create.ProfileManifest{
 				Name:                 in.Profile.Name,
 				InjectGitCredentials: in.Profile.InjectGitCredentials,
