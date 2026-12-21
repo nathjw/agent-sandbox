@@ -1912,8 +1912,12 @@ test("first run connects, retries the selected image pair, and resumes at projec
   );
 });
 
-async function codexSignInPage(t: TestContext, statusError = false) {
-  const page = await firstRunPage(t, ["codex"]);
+async function signInPage(
+  t: TestContext,
+  agents: string[],
+  statusError = false,
+) {
+  const page = await firstRunPage(t, agents);
   await page.addInitScript((statusError) => {
     localStorage.repo = "/config";
     localStorage.built = "ubuntu";
@@ -1924,8 +1928,27 @@ async function codexSignInPage(t: TestContext, statusError = false) {
   return page;
 }
 
-test("first run detects a delayed login without a focus change", async (t) => {
-  const page = await codexSignInPage(t);
+test("first run allows reauthorization for expired logins and recognizes renewable access", async (t) => {
+  const page = await signInPage(t, ["claude", "codex"]);
+  await page.evaluate(() => {
+    const expiredAccess =
+      "configured\nAccess expires: 2001-01-01T00:00:00Z\nLogin ends: ";
+    localStorage.claude = expiredAccess + "2001-01-02T00:00:00Z";
+    localStorage.codex = expiredAccess + "2099-01-01T00:00:00Z";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByText("Codex connected").waitFor();
+  assert.equal(await page.getByText("Claude connected").count(), 0);
+  await page.getByText("Sign in to Claude ↗").click();
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((a) => a.kind === "login")),
+    [{ kind: "login", provider: "claude" }],
+  );
+});
+
+test("first run detects overlapping logins finishing in reverse order without a focus change", async (t) => {
+  const page = await signInPage(t, ["claude", "codex"]);
+  await page.getByText("Sign in to Claude ↗").click();
   await page.getByText("Sign in to Codex ↗").click();
   await page.waitForFunction(() => window.calls.at(-1)?.kind === "authStatus");
   assert.ok(await page.getByRole("button", { name: "Skip" }).isEnabled());
@@ -1933,12 +1956,17 @@ test("first run detects a delayed login without a focus change", async (t) => {
     localStorage.codex = "configured";
   });
   await page.getByText("Codex connected").waitFor();
+  await page.evaluate(() => {
+    localStorage.claude = "configured";
+  });
+  await page.getByText("Claude connected").waitFor();
+  assert.ok(await page.getByText("Codex connected").isDisabled());
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByText(/Step 5 of 5/).waitFor();
 });
 
 test("first run offers only available sign-ins and can skip even when status fails", async (t) => {
-  const page = await codexSignInPage(t, true);
+  const page = await signInPage(t, ["codex"], true);
   await page.getByText("Could not check sign-in status.").waitFor();
   assert.equal(await page.getByText(/Sign in to Claude/).count(), 0);
   assert.ok(await page.getByText("Sign in to Codex ↗").isEnabled());

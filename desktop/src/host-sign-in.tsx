@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, Row, Section, type Controls } from "./ui.tsx";
 
 export const providers = [
@@ -15,7 +15,10 @@ function parseStatus(text: string) {
   const details: Record<string, string[]> = {};
   const connected = new Set<string>();
   const renewal: string[] = [];
-  let current: string[] | undefined;
+  const now = Date.now();
+  let current: string | undefined;
+  let accessExpired = false;
+  let loginExpired = false;
   const lines = text.trim().split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     // The CLI prints joined worker errors as one final multiline field.
@@ -25,8 +28,10 @@ function parseStatus(text: string) {
     }
     const header = line.match(/^(Claude|Codex) OAuth: (.+)$/);
     if (header) {
-      if (header[2] === "configured") connected.add(header[1]);
-      current = details[header[1]] = [
+      current = header[1];
+      accessExpired = loginExpired = false;
+      if (header[2] === "configured") connected.add(current);
+      details[current] = [
         header[2] === "configured"
           ? "Configured"
           : header[2].startsWith("not configured")
@@ -38,7 +43,11 @@ function parseStatus(text: string) {
     const expiry = line.match(/^(Access expires|Login ends): (.+)$/);
     if (expiry && current) {
       const date = new Date(expiry[2]);
-      current.push(
+      // Expired access can renew unless the login has also ended.
+      if (expiry[1] === "Access expires") accessExpired = date.getTime() <= now;
+      else loginExpired = date.getTime() <= now;
+      if (accessExpired && loginExpired) connected.delete(current);
+      details[current].push(
         isNaN(date.getTime()) ? line : expiry[1] + " " + dateTime.format(date),
       );
     } else if (/^(Gateway renewal|Worker build): /.test(line)) {
@@ -51,7 +60,7 @@ function parseStatus(text: string) {
 }
 
 export function useHostSignIn(busy: boolean) {
-  const [pending, setPending] = useState<{ name: string; until: number }>();
+  const pending = useRef(new Map<string, number>());
   const [status, setStatus] = useState<ReturnType<typeof parseStatus>>();
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
@@ -70,12 +79,11 @@ export function useHostSignIn(busy: boolean) {
         const next = parseStatus(result);
         setStatus(next);
         // The terminal can return before browser authorization finishes.
-        if (
-          pending &&
-          !next.connected.has(pending.name) &&
-          Date.now() < pending.until
-        )
-          timer = window.setTimeout(check, 2000);
+        for (const [name, until] of pending.current) {
+          if (next.connected.has(name) || Date.now() >= until)
+            pending.current.delete(name);
+        }
+        if (pending.current.size) timer = window.setTimeout(check, 2000);
       })
       .catch((e) => {
         if (stale) return;
@@ -88,14 +96,16 @@ export function useHostSignIn(busy: boolean) {
       window.clearTimeout(timer);
       window.removeEventListener("focus", check);
     };
-  }, [busy, revision, pending]);
+  }, [busy, revision]);
 
   return {
     status,
     error,
     retry: () => refresh((n) => n + 1),
-    watchLogin: (name: string) =>
-      setPending({ name, until: Date.now() + 120_000 }),
+    watchLogin: (name: string) => {
+      pending.current.set(name, Date.now() + 120_000);
+      refresh((n) => n + 1);
+    },
   };
 }
 
