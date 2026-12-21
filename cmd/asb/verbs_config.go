@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/config"
 	"asb/internal/configrepo"
@@ -104,6 +105,46 @@ func verbConfigSet(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
+// Each template has its own build record, even when the Ubuntu sandbox
+// and gateway share a single upstream observation.
+type baseImageView struct {
+	Role     string                   `json:"role"`
+	Distro   string                   `json:"distro"`
+	Name     string                   `json:"name"`
+	Build    *state.TemplateBuildInfo `json:"build,omitempty"`
+	Upstream *state.RemoteImageInfo   `json:"upstream,omitempty"`
+}
+
+func recordedBuild(info *state.BuildInfo, key string) *state.TemplateBuildInfo {
+	image := info.Get(key)
+	if image == nil || image.TemplateVmName == "" || image.ContentHash == "" {
+		return nil
+	}
+	return image
+}
+
+func baseImages(info *state.BuildInfo, arch string) []baseImageView {
+	var images []baseImageView
+	for _, key := range vmfactory.KnownImageKeys() {
+		d, err := vmfactory.DistroForImageKey(key)
+		if err != nil {
+			continue
+		}
+		if _, err := distro.ImageForArch(d, arch); err != nil {
+			continue
+		}
+		role := "sandbox"
+		if key == state.ImageKeyGateway {
+			role = "gateway"
+		}
+		images = append(images, baseImageView{
+			Role: role, Distro: d.ID, Name: d.Name,
+			Build: recordedBuild(info, key), Upstream: info.Remote[d.ID],
+		})
+	}
+	return images
+}
+
 func verbConfigShow(cmd *cobra.Command, args []string) int {
 	c := env.Console
 	cfg, err := configrepo.Load(env.StateRoot)
@@ -137,13 +178,10 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 		// gate still checks the actual disks and freshness before cloning.
 		built := []string{}
 		if info, err := state.NewBuildInfoStore(env.StateRoot).Load(); err == nil {
-			has := func(key string) bool {
-				image := info.Get(key)
-				return image != nil && image.TemplateVmName != "" && image.ContentHash != ""
-			}
-			if has(state.ImageKeyGateway) {
+			view["baseImages"] = baseImages(info, app.GuestArch())
+			if recordedBuild(info, state.ImageKeyGateway) != nil {
 				for _, id := range distro.IDs() {
-					if has(state.SandboxImageKeyFor(id)) {
+					if recordedBuild(info, state.SandboxImageKeyFor(id)) != nil {
 						built = append(built, id)
 					}
 				}

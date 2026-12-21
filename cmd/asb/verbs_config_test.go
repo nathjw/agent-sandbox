@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"asb/internal/app"
 	"asb/internal/cli"
@@ -305,6 +306,9 @@ func TestConfigShowJSON(t *testing.T) {
 		return v
 	}
 	empty := read()
+	if images, ok := empty["baseImages"].([]any); !ok || len(images) == 0 {
+		t.Fatal("missing supported templates on a fresh host", empty)
+	}
 	defaults := vmfactory.DefaultSizing()
 	sizing := empty["defaultSizing"].(map[string]any)
 	if sizing["cpus"] != float64(defaults.CPUs) || sizing["memoryBytes"] != float64(defaults.MemoryBytes) ||
@@ -342,11 +346,30 @@ func TestConfigShowJSON(t *testing.T) {
 	if len(read()["builtDistros"].([]any)) != 0 {
 		t.Fatal("sandbox without gateway is incomplete")
 	}
-	info.Set("gateway", &state.TemplateBuildInfo{TemplateVmName: "gateway", ContentHash: "b"})
+	builtAt := time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
+	info.Set("gateway", &state.TemplateBuildInfo{
+		TemplateVmName: "gateway", ContentHash: "b", BaseImageHash: "old",
+		BuiltAt: builtAt, AsbVersion: "0.3.1",
+	})
+	info.Remote = map[string]*state.RemoteImageInfo{
+		"ubuntu": {SHA256: "new", CheckedAt: builtAt.Add(time.Hour)},
+	}
 	if err := store.Save(info); err != nil {
 		t.Fatal(err)
 	}
 	got := read()
+	images := got["baseImages"].([]any)
+	sandbox, gateway := images[0].(map[string]any), images[1].(map[string]any)
+	if sandbox["build"] != nil || sandbox["role"] != "sandbox" || gateway["role"] != "gateway" || gateway["distro"] != "ubuntu" {
+		t.Fatal(images)
+	}
+	build := gateway["build"].(map[string]any)
+	upstream := gateway["upstream"].(map[string]any)
+	if build["templateVmName"] != "gateway" || build["contentHash"] != "b" || build["baseImageHash"] != "old" ||
+		build["asbVersion"] != "0.3.1" || build["builtAt"] != "2026-01-01T12:30:00Z" ||
+		upstream["sha256"] != "new" || upstream["checkedAt"] != "2026-01-01T13:30:00Z" {
+		t.Fatal(gateway)
+	}
 	if got["profileDistros"].(map[string]any)["demo"] != "kali" {
 		t.Fatal(got)
 	}
@@ -360,5 +383,27 @@ func TestConfigShowJSON(t *testing.T) {
 		if names := got[kind].([]any); len(names) != 1 || names[0] != "demo" {
 			t.Fatal(got)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".build-info.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if view := read(); view["baseImages"] != nil || len(view["builtDistros"].([]any)) != 0 {
+		t.Fatal("unreadable build history", view)
+	}
+}
+
+func TestBaseImagesByArchitecture(t *testing.T) {
+	info := &state.BuildInfo{Remote: map[string]*state.RemoteImageInfo{
+		"ubuntu": {SHA256: "ubuntu"}, "kali": {SHA256: "kali"},
+	}}
+	info.Set("sandbox", &state.TemplateBuildInfo{TemplateVmName: "incomplete"})
+	info.Set("sandbox-kali", &state.TemplateBuildInfo{TemplateVmName: "kali", ContentHash: "a"})
+	images := baseImages(info, "amd64")
+	if len(images) != 3 || images[0].Build != nil || images[0].Upstream != images[1].Upstream ||
+		images[2].Distro != "kali" || images[2].Build != info.Get("sandbox-kali") || images[2].Upstream.SHA256 != "kali" {
+		t.Fatal(images)
+	}
+	if arm := baseImages(info, "arm64"); len(arm) != 2 || arm[0].Distro != "ubuntu" || arm[1].Distro != "ubuntu" {
+		t.Fatal(arm)
 	}
 }
