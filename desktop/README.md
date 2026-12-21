@@ -150,7 +150,7 @@ every sandbox using it.
 
 ### Harness sessions
 
-Select **Launch harness** beside **Run agent** or go to **Workspaces → Harnesses**.
+Select **Launch harness** beside **Run agent** or open the **Harnesses** tab.
 Choose **Launch** beside an available or installed harness. The desktop starts a background CLI process for that
 sandbox and harness. Expand **Setup progress** for the recent steps or choose
 **Cancel setup** to interrupt the launch. Other sessions remain connected.

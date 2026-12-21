@@ -6,18 +6,10 @@ import {
   Plus,
   Terminal,
 } from "lucide-react";
-import { Harnesses } from "./harnesses.tsx";
 import type { PageProps } from "./overview.tsx";
 import { Choice, Folder, Row, Section, api } from "./ui.tsx";
 
-export function Workspaces({
-  box,
-  catalog,
-  prompt,
-  run,
-  busy,
-  sessions,
-}: PageProps) {
+export function Workspaces({ box, catalog, prompt, run, busy }: PageProps) {
   const { id } = box;
   return (
     <>
@@ -266,13 +258,6 @@ export function Workspaces({
           </Row>
         </Section>
       )}
-      <Harnesses
-        id={id}
-        installed={box.harnesses}
-        available={catalog.harnesses}
-        items={sessions}
-        busy={busy}
-      />
     </>
   );
 }
