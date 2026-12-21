@@ -1,7 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import type { Action, Desktop, Sandbox, Summary } from "../src/service.ts";
+import type {
+  Action,
+  BindingReport,
+  Desktop,
+  Sandbox,
+  Summary,
+} from "../src/service.ts";
 
 const items: Summary[] = ["api-server", "docs-site", "playground"].map(
   (id, i) => {
@@ -1672,13 +1678,29 @@ test("first run connects, retries the selected image pair, and resumes at projec
   );
 });
 
+// Playwright exposes these host calls to each new document, as the preload does.
+declare function readTestSecrets(): Promise<BindingReport["secrets"]>;
+declare function saveTestGitHubBinding(): Promise<void>;
+
 test("first run saves a masked global GitHub token and recognizes it on reload", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(4200);
-  await page.addInitScript((githubBindings) => {
-    let failRead = !localStorage.bindings;
+  // Keep the simulated host store independent of file:// storage across reloads.
+  let secrets: BindingReport["secrets"] = [];
+  let failRead = true;
+  await page.exposeFunction("readTestSecrets", () => {
+    if (failRead) {
+      failRead = false;
+      throw Error("Unavailable");
+    }
+    return secrets;
+  });
+  await page.exposeFunction("saveTestGitHubBinding", () => {
+    secrets = [{ logicalName: "github-token", bindings: githubBindings }];
+  });
+  await page.addInitScript(() => {
     window.calls = [];
     window.sandbox = {
       platform: "linux",
@@ -1697,21 +1719,10 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
       },
       perform: async (action) => {
         window.calls.push(action);
-        if (failRead) {
-          failRead = false;
-          throw Error("Unavailable");
-        }
         return {
           scope: "global",
           effective: false,
-          secrets: localStorage.bindings
-            ? [
-                {
-                  logicalName: "github-token",
-                  bindings: JSON.parse(localStorage.bindings),
-                },
-              ]
-            : [],
+          secrets: await readTestSecrets(),
         };
       },
     };
@@ -1719,10 +1730,10 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
       store: async (target, value) => {
         if (value !== "synthetic-token") throw Error(value);
         document.body.dataset.target = JSON.stringify(target);
-        localStorage.bindings = JSON.stringify(githubBindings);
+        await saveTestGitHubBinding();
       },
     };
-  }, githubBindings);
+  });
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -1763,15 +1774,18 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
     { kind: "bindings", scope: "global" },
   ]);
 
-  await page.evaluate(() => {
-    localStorage.bindings = JSON.stringify([
-      {
-        targetHostPattern: "git.example.org",
-        headerName: "Authorization",
-        scheme: "bearer",
-      },
-    ]);
-  });
+  secrets = [
+    {
+      logicalName: "github-token",
+      bindings: [
+        {
+          targetHostPattern: "git.example.org",
+          headerName: "Authorization",
+          scheme: "bearer",
+        },
+      ],
+    },
+  ];
   await page.reload();
   await page.getByRole("alert").waitFor();
   assert.match(await page.locator(".setup .hero").innerText(), /Step 3 of 4/);
