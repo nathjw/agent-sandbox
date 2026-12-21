@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Desktop, HarnessBridge, HarnessSession } from "./service.ts";
+import type {
+  SecretBridge,
+  Desktop,
+  HarnessBridge,
+  HarnessSession,
+} from "./service.ts";
 
 const api: Desktop = {
   platform: process.platform,
@@ -19,6 +24,11 @@ const api: Desktop = {
   },
 };
 contextBridge.exposeInMainWorld("sandbox", api);
+const secrets: SecretBridge = {
+  store: (target, value) =>
+    ipcRenderer.invoke("storeSecret", { target, value }),
+};
+contextBridge.exposeInMainWorld("secrets", secrets);
 
 import type { Update } from "./update/controller.ts";
 contextBridge.exposeInMainWorld("updates", {

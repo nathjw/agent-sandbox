@@ -78,6 +78,26 @@ const resources = {
 };
 const directory = text.min(1);
 const workspace = { id, workspace: name };
+const secretName = name.refine((n) => !n.startsWith("__"));
+export const secretTarget = z.object({
+  scope: sandboxId,
+  binding: z.union([
+    z.object({
+      preset: text.regex(/^(gh(:[a-zA-Z0-9][a-zA-Z0-9-]{0,38})?|claude)$/),
+    }),
+    z.object({
+      name: secretName,
+      host: text.regex(/^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$/),
+      header: text.regex(/^[A-Za-z0-9._-]+$/),
+      scheme: z.enum(["bearer", "basic", "token", "raw"]),
+      username: text.regex(/^[^\x00-\x1f\x7f:]+$/).optional(),
+    }),
+  ]),
+});
+export type SecretTarget = z.infer<typeof secretTarget>;
+export interface SecretBridge {
+  store(target: SecretTarget, value: string): Promise<void>;
+}
 const provider = z.enum(["claude", "codex"]);
 export const action = z.discriminatedUnion("kind", [
   z.object({
@@ -162,11 +182,11 @@ export const action = z.discriminatedUnion("kind", [
     id,
     plan: text.regex(/^[a-f0-9]{64}$/),
   }),
-  z.object({ kind: z.literal("bindings"), scope: name }),
+  z.object({ kind: z.literal("bindings"), scope: sandboxId }),
   z.object({
-    kind: z.enum(["addSecret", "removeSecret"]),
-    scope: name,
-    preset: text.regex(/^(gh(:[\w.-]+)?|claude)$/),
+    kind: z.literal("removeSecret"),
+    scope: sandboxId,
+    name: secretName,
   }),
 ]);
 export type Action = z.infer<typeof action>;
@@ -179,6 +199,7 @@ export const bindingReport = z.object({
       bindings: z.array(
         z.object({
           targetHostPattern: text,
+          targetPort: z.number().int().optional(),
           headerName: text,
           scheme: text,
           basicUsername: text.optional(),
@@ -262,6 +283,7 @@ export interface HarnessBridge {
 }
 export interface SandboxService {
   readonly harnesses: HarnessService;
+  storeSecret: SecretBridge["store"];
   catalog(): Promise<Catalog>;
   list(): Promise<Summary[]>;
   inspect(id: string): Promise<Sandbox>;
@@ -271,7 +293,10 @@ export interface SandboxService {
     signal?: AbortSignal,
   ): Promise<Result>;
 }
-export interface Desktop extends Omit<SandboxService, "perform" | "harnesses"> {
+export interface Desktop extends Omit<
+  SandboxService,
+  "perform" | "harnesses" | "storeSecret"
+> {
   perform(action: Action, progress: (text: string) => void): Promise<Result>;
   cancelReport(): Promise<void>;
   platform: string;

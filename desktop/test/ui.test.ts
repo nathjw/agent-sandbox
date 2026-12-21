@@ -183,16 +183,6 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   });
   await button("Host settings").click();
   await button("Collapse output").click();
-  await button("Store ↗").click();
-  await page.getByLabel("GitHub owner (optional)").fill("dev");
-  await button("Continue in terminal ↗").click();
-  await button("Expand output").click();
-  await page.getByText("All checks passed").waitFor();
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
-    kind: "addSecret",
-    scope: "global",
-    preset: "gh:dev",
-  });
   assert.deepEqual(errors, []);
 });
 test("retry, stale selection and failed actions preserve the current sandbox", async (t) => {
@@ -514,8 +504,14 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByText("*.githubusercontent.com").waitFor();
   await page.getByText("host.agent-sbx.internal").waitFor();
   await page.getByText("api.anthropic.com").waitFor();
-  if (process.env.SCREENSHOTS)
+  if (process.env.SCREENSHOTS) {
+    await page
+      .getByRole("heading", { name: "Allowed hosts" })
+      .evaluate((e) =>
+        e.closest("section")!.scrollIntoView({ block: "center" }),
+      );
     await page.screenshot({ path: "../bin/allowed-hosts.png" });
+  }
   const hosts = page.getByRole("searchbox", { name: "Filter allowed hosts" });
   await hosts.fill("8443");
   assert.equal(await page.locator(".allowed-hosts tbody tr").count(), 1);
@@ -542,11 +538,15 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByText("blocked.example:443").waitFor();
   await click("Close");
   await page.waitForFunction(() => document.body.dataset.cancelled === "true");
-  await click("Manage");
-  await click("View bindings");
+  await click("Secrets");
   await page.getByText("api.github.com").waitFor();
   await page.getByText("Authorization · Bearer").waitFor();
-  await click("Done");
+  await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Remove", exact: true }).count(),
+    0,
+  );
+  await click("Manage");
   await click("Check for updates");
   await page.getByText("agent codex").waitFor();
   if (process.env.SCREENSHOTS)
@@ -778,4 +778,146 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   await click("Close");
   await page.getByRole("button", { name: "Harnesses · 1" }).waitFor();
   assert.equal(await page.locator(".output-tabs").count(), 0);
+});
+
+test("manage global and sandbox secrets without logging values or removing inherited credentials", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1240, height: 830 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      window.secrets = {
+        store: async (target, value) => {
+          if (value !== "fixture only")
+            throw Error("Expected a synthetic secret");
+          document.body.dataset.target = JSON.stringify(target);
+        },
+      };
+      window.sandbox = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "owner/config", lastCommit: "test" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        cancelReport: async () => {},
+        chooseDirectory: async () => undefined,
+        perform: async (action) => {
+          window.calls.push(action);
+          if (action.kind !== "bindings") return "Done";
+          const global = action.scope === "global";
+          return {
+            scope: action.scope,
+            effective: !global,
+            secrets: [
+              {
+                logicalName: "github-token",
+                bindings: [
+                  "api.github.com",
+                  "uploads.github.com",
+                  "github.com",
+                  "codeload.github.com",
+                ].map((targetHostPattern, i) => ({
+                  targetHostPattern,
+                  scheme: i < 2 ? "token" : "basic",
+                  headerName: "Authorization",
+                  source: "global",
+                })),
+              },
+              {
+                logicalName: "registry-token",
+                bindings: [
+                  {
+                    targetHostPattern: "registry.example.org",
+                    targetPort: 8443,
+                    scheme: "bearer",
+                    headerName: "Authorization",
+                    source: global ? "global" : "sandbox",
+                  },
+                ],
+              },
+            ],
+          };
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  assert.deepEqual(await page.locator("aside .host").allTextContents(), [
+    "Global secrets",
+    "Host settings",
+  ]);
+  await click("Global secrets");
+  await page.getByText("registry.example.org:8443").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/global-secrets.png" });
+  await click("Add secret");
+  await page.getByLabel("GitHub owner (optional)").fill("Acme-Team");
+  const input = page.getByLabel("Secret value");
+  assert.equal(await input.getAttribute("type"), "password");
+  await input.fill("fixture only");
+  await click("Save secret");
+  await page.getByText("Secret saved in global.").waitFor();
+  const target = () =>
+    page.evaluate(() => JSON.parse(document.body.dataset.target!));
+  assert.deepEqual(await target(), {
+    scope: "global",
+    binding: { preset: "gh:acme-team" },
+  });
+  await page.locator(".list button").first().click();
+  await click("Secrets");
+  await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Remove", exact: true }).count(),
+    1,
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/sandbox-secrets.png" });
+  await page.setViewportSize({ width: 820, height: 600 });
+  await click("Replace");
+  assert.equal(await input.inputValue(), "");
+  assert.equal(
+    await page.getByLabel("Exact host and optional port").inputValue(),
+    "registry.example.org:8443",
+  );
+  await input.fill("fixture only");
+  await click("Replace secret");
+  await page.getByText("Secret saved in api-server.").waitFor();
+  assert.deepEqual(await target(), {
+    scope: "api-server",
+    binding: {
+      name: "registry-token",
+      host: "registry.example.org:8443",
+      header: "Authorization",
+      scheme: "bearer",
+    },
+  });
+  await click("Remove");
+  await page.getByText("Remove registry-token from api-server?").waitFor();
+  await click("Remove secret");
+  await page.getByText("Done", { exact: true }).first().waitFor();
+  const actions = await page.evaluate(() => window.calls);
+  assert.ok(
+    actions.some(
+      (a) =>
+        a.kind === "removeSecret" &&
+        a.scope === "api-server" &&
+        a.name === "registry-token",
+    ),
+  );
+  assert.ok(!JSON.stringify(actions).includes("fixture only"));
+  assert.ok(
+    !(await page.locator("body").textContent())?.includes("fixture only"),
+  );
 });

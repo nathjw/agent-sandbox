@@ -903,3 +903,23 @@ textarea {
 .allowed-hosts tr:hover {
   background: var(--accent);
 }
+
+.host + .host {
+  margin-top: 2px;
+}
+.host[aria-current="true"] svg {
+  color: var(--color-brand-logo);
+}
+.secret-hint {
+  margin: 14px 0;
+}
+.secret-binding {
+  padding-block: 9px;
+}
+.secret-binding span:not(.badge) {
+  color: var(--muted-foreground);
+}
+.secret-binding code {
+  user-select: text;
+  overflow-wrap: anywhere;
+}

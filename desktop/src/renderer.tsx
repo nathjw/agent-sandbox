@@ -7,6 +7,7 @@ import {
   X,
   ChevronDown,
   ChevronRight,
+  KeyRound,
   LoaderCircle,
   Monitor,
   Moon,
@@ -44,9 +45,16 @@ import { Network, Overview, type PageProps } from "./overview.tsx";
 import { HarnessList, LaunchHarness, useHarnesses } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
-import { HostTools, Secrets } from "./settings.tsx";
+import { Secrets } from "./secrets.tsx";
+import { HostTools } from "./settings.tsx";
 import { usePaneSize } from "./panes.tsx";
-const tabs = ["Overview", "Workspaces", "Network", "Manage"] as const;
+const tabs = [
+  "Overview",
+  "Workspaces",
+  "Network",
+  "Secrets",
+  "Manage",
+] as const;
 function operationScope(action: Action) {
   if ("id" in action) return action.id;
   if ("scope" in action && action.scope !== "global") return action.scope;
@@ -244,15 +252,11 @@ function Inspector(props: PageProps) {
       {tab === "Overview" && <Overview {...props} />}
       {tab === "Workspaces" && <Workspaces {...props} />}
       {tab === "Network" && <Network {...props} />}
+      {tab === "Secrets" && (
+        <Secrets key={id} id={id} busy={busy} prompt={prompt} />
+      )}
       {tab === "Manage" && (
         <>
-          <Secrets
-            run={run}
-            prompt={prompt}
-            busy={busy}
-            id={id}
-            labels={box.secrets}
-          />
           <Section title="Sandbox settings">
             <Row
               title="Software updates"
@@ -383,7 +387,7 @@ function App() {
   const [catalog, setCatalog] = useState<Catalog>();
   const [items, setItems] = useState<Summary[]>([]);
   const [selected, select] = useState<string>(localStorage.selected || "");
-  const [host, setHost] = useState(false);
+  const [host, setHost] = useState<"settings" | "secrets" | undefined>();
   const [box, setBox] = useState<Sandbox>();
   const [query, search] = useState("");
   const [error, setError] = useState("");
@@ -404,7 +408,7 @@ function App() {
       ["downloading", "verifying", "restarting"].includes(update.phase)
     );
   const setup = catalog && !catalog.repository;
-  const showingHost = host || setup;
+  const showingHost = !!host || setup;
   const scope = showingHost ? "" : selected;
   const task =
     tasks.find((t) => t.key === active) ?? tasks.find((t) => t.scope === scope);
@@ -514,10 +518,10 @@ function App() {
       }));
       if (action.kind === "create") {
         select(action.id);
-        setHost(false);
+        setHost(undefined);
         search("");
       }
-      if (action.kind === "configure") setHost(false);
+      if (action.kind === "configure") setHost(undefined);
     } catch (e) {
       change((t) => ({
         ...t,
@@ -555,7 +559,7 @@ function App() {
   const choose = (id: string) => {
     focus(undefined);
     select(id);
-    setHost(false);
+    setHost(undefined);
     if (id !== selected) setBox(undefined);
   };
   return (
@@ -621,10 +625,21 @@ function App() {
         </div>
         <button
           className="host"
-          aria-current={!!showingHost}
+          aria-current={host === "secrets"}
           onClick={() => {
             focus(undefined);
-            setHost(true);
+            setHost("secrets");
+          }}
+        >
+          <KeyRound />
+          Global secrets
+        </button>
+        <button
+          className="host"
+          aria-current={!!showingHost && host !== "secrets"}
+          onClick={() => {
+            focus(undefined);
+            setHost("settings");
           }}
         >
           <Settings2 />
@@ -637,13 +652,17 @@ function App() {
           Local host
           <ChevronRight />
           <strong className="grow">
-            {showingHost ? "Settings" : selected || "Sandboxes"}
+            {host === "secrets"
+              ? "Global secrets"
+              : showingHost
+                ? "Settings"
+                : selected || "Sandboxes"}
           </strong>
           {update && update.phase === "available" && !showingHost && (
             <button
               onClick={() => {
                 focus(undefined);
-                setHost(true);
+                setHost("settings");
               }}
             >
               Update {update.tag}
@@ -664,7 +683,7 @@ function App() {
             {theme === "dark" ? <Sun /> : <Moon />}
           </IconButton>
         </header>
-        <div className="scroll" key={showingHost ? "host" : selected}>
+        <div className="scroll" key={showingHost ? "host:" + host : selected}>
           <article>
             {error && (
               <div className="error" role="alert">
@@ -679,7 +698,9 @@ function App() {
                 </div>
               </div>
             )}
-            {controls && showingHost ? (
+            {controls && host === "secrets" ? (
+              <Secrets {...controls} />
+            ) : controls && showingHost ? (
               <Host {...controls} update={update} />
             ) : error ? null : controls && box?.id === selected ? (
               <Inspector {...controls} box={box} sessions={sessions} />

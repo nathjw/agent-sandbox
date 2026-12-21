@@ -6,50 +6,8 @@ import {
   LoaderCircle,
   X,
 } from "lucide-react";
-import type {
-  Action,
-  BindingReport,
-  Result,
-  SoftwareReport,
-} from "./service.ts";
+import type { Action, Result, SoftwareReport } from "./service.ts";
 import { api, CopyButton, errorMessage, IconButton, Row } from "./ui.tsx";
-
-function Bindings({ report }: { report: BindingReport }) {
-  return (
-    <>
-      <p>
-        {report.effective
-          ? "Effective bindings, including inherited credentials."
-          : "Global bindings shared across sandboxes."}{" "}
-        Values are never displayed.
-      </p>
-      {!report.secrets.length && <p>No bindings in this scope.</p>}
-      {report.secrets.map((secret) => (
-        <section key={secret.logicalName}>
-          <h2>{secret.logicalName}</h2>
-          <div className="panel">
-            {secret.bindings.map((b, i) => (
-              <Row
-                key={i}
-                title={<code>{b.targetHostPattern}</code>}
-                description={[
-                  b.headerName,
-                  b.scheme,
-                  b.githubOwner && "Owner " + b.githubOwner,
-                  b.basicUsername,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                <span className="badge">{b.source || report.scope}</span>
-              </Row>
-            ))}
-          </div>
-        </section>
-      ))}
-    </>
-  );
-}
 
 function Software({
   report,
@@ -387,10 +345,8 @@ export function Report({
           result !== undefined &&
           (typeof result === "string" ? (
             <Details text={result || "No results."} kind={action.kind} />
-          ) : "tools" in result ? (
-            <Software report={result} applied={applied} />
           ) : (
-            <Bindings report={result} />
+            "tools" in result && <Software report={result} applied={applied} />
           ))
         )}
         {error && <p role="alert">{error}</p>}

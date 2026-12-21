@@ -19,6 +19,7 @@ import {
   action as actionSchema,
   isReport,
   harnessCommand,
+  secretTarget,
   sandboxId,
   type SandboxService,
 } from "./service.ts";
@@ -193,10 +194,26 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("applyUpdate", (tag) => {
     if (!busy && confirmDisconnect()) return updater?.apply(tag);
   });
+  handle("storeSecret", async (data) => {
+    if (busy || updater?.busy)
+      throw Error("Wait for the current operation to finish.");
+    const request = data as { target: unknown; value: unknown };
+    const parsed = secretTarget.safeParse(request?.target);
+    if (!parsed.success || typeof request.value !== "string")
+      throw Error("Invalid secret details.");
+    busy = true;
+    try {
+      await service.storeSecret(parsed.data, request.value);
+    } finally {
+      busy = false;
+    }
+  });
   handle("perform", async (action) => {
     if (updater?.busy) throw Error("The desktop is updating.");
-    if (busy) throw Error("An operation is already running.");
     const request = actionSchema.parse(action);
+    // Metadata reads are independent of the foreground command and its log.
+    if (request.kind === "bindings") return service.perform(request, () => {});
+    if (busy) throw Error("An operation is already running.");
     if (isReport(request)) report = new AbortController();
     busy = true;
     try {
