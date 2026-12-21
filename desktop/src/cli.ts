@@ -5,6 +5,13 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripVTControlCharacters as plain } from "node:util";
 import {
+  configDocuments,
+  configChange,
+  configPull,
+  configApplied,
+  configPublished,
+  type ConfigChange,
+  type ConfigPull,
   sandboxId,
   secretTarget,
   type SecretTarget,
@@ -111,7 +118,7 @@ export const run: Run = async (
     }
     if (input !== undefined) {
       child.stdin!.on("error", () =>
-        reject(Error("Could not send the secret to the CLI.")),
+        reject(Error("Could not send input to the CLI.")),
       );
       child.stdin!.end(input);
     }
@@ -180,6 +187,37 @@ export class CliService implements SandboxService {
   private run: Run;
   constructor(runner: Run = run) {
     this.run = runner;
+  }
+  async documents() {
+    return configDocuments.parse(
+      parse(await this.run({ args: ["config", "documents", "--json"] })),
+    );
+  }
+  async publish(change: ConfigChange) {
+    const body = JSON.stringify(configChange.parse(change));
+    return configPublished.parse(
+      parse(
+        await this.run(
+          { args: ["config", "publish", "--json"] },
+          undefined,
+          undefined,
+          body,
+        ),
+      ),
+    );
+  }
+  async apply(request: ConfigPull) {
+    const body = JSON.stringify(configPull.parse(request));
+    return configApplied.parse(
+      parse(
+        await this.run(
+          { args: ["config", "apply", "--json"] },
+          undefined,
+          undefined,
+          body,
+        ),
+      ),
+    );
   }
   async catalog() {
     try {

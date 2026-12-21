@@ -262,3 +262,33 @@ test("secret writes use stdin only and never relay CLI output, even on failure",
     value,
   );
 });
+
+test("configuration transport keeps document contents out of argv and progress", async () => {
+  const base = "c".repeat(40);
+  const change = {
+    repository: "acme/config",
+    files: { "agents/app/agent.json": "{}" },
+    base,
+    message: "Update agent",
+    merge: true,
+  };
+  const service = new CliService(async ({ args }, progress, _, input) => {
+    assert.deepEqual(args, ["config", "publish", "--json"]);
+    assert.equal(progress, undefined);
+    assert.deepEqual(JSON.parse(input!), change);
+    return JSON.stringify({ merged: true, commit: base });
+  });
+  assert.deepEqual(await service.publish(change), {
+    merged: true,
+    commit: base,
+  });
+  await assert.rejects(
+    new CliService(async () =>
+      JSON.stringify({
+        merged: false,
+        commit: base,
+        url: "https://untrusted.example",
+      }),
+    ).publish(change),
+  );
+});

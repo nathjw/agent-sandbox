@@ -28,9 +28,14 @@ for (const pkg of [
   "@fontsource-variable/geist",
   "@fontsource-variable/geist-mono",
   "zod",
+  "diff",
 ]) {
   notices.push(
     pkg + "\n" + (await readFile("node_modules/" + pkg + "/LICENSE", "utf8")),
   );
 }
+notices.push(
+  "jsonc-parser\n" +
+    (await readFile("node_modules/jsonc-parser/LICENSE.md", "utf8")),
+);
 await writeFile("dist/NOTICES.txt", notices.join("\n\n"));
