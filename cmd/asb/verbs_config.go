@@ -10,6 +10,7 @@ import (
 	"asb/internal/configrepo"
 	"asb/internal/distro"
 	"asb/internal/state"
+	"asb/internal/vmfactory"
 
 	"github.com/spf13/cobra"
 )
@@ -54,7 +55,7 @@ Local files absent from the repo stay in place.
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigShow),
 	}
-	show.Flags().Bool("json", false, "include local profiles, agents, harnesses and template build history in machine-readable output")
+	show.Flags().Bool("json", false, "include local profiles, agents, harnesses, sizing defaults and template build history in machine-readable output")
 	pull := &cobra.Command{
 		Use:   "pull",
 		Short: "force re-pull of the configuration repo (also repairs local edits)",
@@ -111,7 +112,7 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
-		view := map[string]any{"repository": cfg}
+		view := map[string]any{"repository": cfg, "defaultSizing": state.Sizing(vmfactory.DefaultSizing())}
 		for _, kind := range []string{"agents", "profiles", "harnesses"} {
 			names, err := cli.ListSubdirs(env.StateRoot, kind)
 			if err != nil {

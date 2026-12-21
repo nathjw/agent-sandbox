@@ -75,8 +75,7 @@ asb build                    # optional, also runs on the first asb new
 The native QEMU package provides the ARM UEFI firmware alongside the
 executables. If the firmware is missing, check which QEMU is first on PATH.
 
-A new sandbox defaults to two vCPUs and 4 GiB of memory. The gateway uses
-four vCPUs and 2 GiB. QEMU uses fixed guest memory. Reserve additional memory
+QEMU uses fixed guest memory. Reserve additional memory
 for macOS and disk space for the base, templates and growing workspace disks.
 Use `asb ssh NAME` for the current forwarded port. Use `asb sync` to exchange
 project changes. For Finder access, install rclone and
@@ -106,9 +105,18 @@ pool paths, and installs the binary to `~/.local/bin/asb`. It also warns when no
 `~/.local/bin`) only apply to sessions started afterwards - `install.sh` says when that
 applies. Verify with `asb version`.
 
-> **Sizing note:** the default VM sizes on Ubuntu and Windows start at 16 GiB (sandbox) +
-> 2 GiB (gateway).
->
+## Sandbox sizing
+
+On all platforms, a new sandbox gets one fewer vCPU than the host's logical
+CPU count (at least one) and half the total physical memory reported by the
+OS, rounded down to whole MiB. If the memory probe fails, the fallback is
+4 GiB. The gateway uses an additional four vCPUs and 2 GiB of memory.
+The sandbox and workspace disks each default to 50 GiB.
+
+Choose smaller values in **New sandbox** or pass `--cpus` and `--memory`
+to `asb new` if you run several sandboxes together. Recreating a sandbox
+keeps its saved sizes unless you override them.
+
 > **Memory is dynamic (Hyper-V).** A VM boots with its requested amount, the
 > host reclaims idle guest memory down to that same minimum, and a busy guest
 > bursts to **double** it. That is what lets a host run many sandboxes at once:

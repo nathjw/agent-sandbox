@@ -379,8 +379,9 @@ worth knowing:
 - The inner gateway must trust the outer CA (asb installs it) because the inner
   squid is a TLS client of the outer MITM proxy.
 
-**Sizing.** The sandbox defaults (8 CPU / 16 GiB / 50 GB) do not fit inside a
-typical dev VM; pass explicit flags, e.g.
+**Sizing.** The sandbox defaults to one fewer logical CPU than the host,
+half the host's RAM and a 50 GiB disk. For reproducible tests inside a dev
+VM, pass explicit flags, e.g.
 `asb new --profile development --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
 A nested sandbox needs the KVM/libvirt toolchain baked into the template:
 `asb build --nested` (or just `asb new --nested`, which rebuilds the template

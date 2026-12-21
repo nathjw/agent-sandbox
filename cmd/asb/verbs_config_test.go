@@ -14,6 +14,7 @@ import (
 	"asb/internal/cli"
 	"asb/internal/configrepo"
 	"asb/internal/state"
+	"asb/internal/vmfactory"
 
 	"github.com/spf13/cobra"
 )
@@ -304,6 +305,12 @@ func TestConfigShowJSON(t *testing.T) {
 		return v
 	}
 	empty := read()
+	defaults := vmfactory.DefaultSizing()
+	sizing := empty["defaultSizing"].(map[string]any)
+	if sizing["cpus"] != float64(defaults.CPUs) || sizing["memoryBytes"] != float64(defaults.MemoryBytes) ||
+		sizing["diskBytes"] != float64(defaults.DiskBytes) || sizing["workspaceDiskBytes"] != float64(defaults.WorkspaceDiskBytes) {
+		t.Fatalf("desktop defaults do not match creation: %v", sizing)
+	}
 	if repo, ok := empty["repository"]; !ok || repo != nil {
 		t.Fatal(empty)
 	}

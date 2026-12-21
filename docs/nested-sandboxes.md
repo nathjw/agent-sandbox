@@ -41,7 +41,8 @@ install running two virtualization layers deep; budget ~25 minutes.
 asb new --profile development --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G
 ```
 
-Sizing matters: the sandbox defaults (8 CPU / 16 GiB / 50 GB) assume a real
-host, so pass explicit flags when the outer machine is itself a VM.
+Each new sandbox defaults to one fewer logical CPU than its immediate host
+and half that host's RAM. Leave space for the additional gateway when sizing
+the outer VM.
 
 [Documentation index](README.md) · [Getting started](../README.md)
