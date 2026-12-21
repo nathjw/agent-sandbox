@@ -19,6 +19,12 @@ home without launcher-specific `DSH_HOME` settings. The Web service can keep its
 existing explicit environment setting. Installation stays with `asb harness dsh`;
 global configuration provisioning does not install a CLI.
 
+ASB also prepares the directories containing the shared seed, including
+`profiles/web`, so DSH can save settings such as the preview acknowledgement.
+If the acknowledgement fails on an existing sandbox, update ASB and run
+`asb harness dsh <id>` again. The refresh repairs root-owned seed directories
+even when the seed is unchanged. No `--reseed` is needed.
+
 On migration, missing files from the old default home are copied into the
 persistent directory. Existing destination files win, and the complete original
 home is copied to `<persistent-home>/.asb-home-backups/home-<id>` before the link

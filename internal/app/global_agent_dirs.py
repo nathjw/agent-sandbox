@@ -26,5 +26,6 @@ def prepare(home, destination, uid, gid):
 
 if __name__ == '__main__':
     agent = pwd.getpwnam('agent')
-    for destination in sys.argv[1:]:
-        prepare(Path('/home/agent'), Path(destination), agent.pw_uid, agent.pw_gid)
+    home = Path(sys.argv[1])
+    for destination in sys.argv[2:]:
+        prepare(home, Path(destination), agent.pw_uid, agent.pw_gid)
