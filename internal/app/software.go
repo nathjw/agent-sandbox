@@ -156,6 +156,8 @@ func softwareTargets(root string, st *state.State, sel SoftwareSelection) ([]sof
 }
 
 type toolStatus struct {
+	Native    bool   `json:"native,omitempty"`
+	Checksum  string `json:"checksum,omitempty"`
 	Installed string `json:"installed"`
 	Available string `json:"available"`
 	Identity  string `json:"identity"`
@@ -239,7 +241,7 @@ func (r *RunFlow) PlanSoftware(ctx context.Context, id string, sel SoftwareSelec
 
 func (p *SoftwarePlan) planTool(status toolStatus, err error) {
 	p.toolStatus, p.Err = status, err
-	if strings.HasPrefix(p.Action, "unsupported native") {
+	if p.Native {
 		p.Source = "Claude native installer"
 	}
 	if p.Err != nil {
