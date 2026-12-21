@@ -140,6 +140,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   );
   await button("Choose agent").click();
   await page.getByLabel("Agent", { exact: true }).fill("codex");
+  await page.getByRole("option", { name: "codex", exact: true }).click();
   await page.getByRole("checkbox").check();
   await button("Continue").click();
   await button("Expand output").click();
@@ -527,4 +528,64 @@ test("gateway traffic, effective bindings and software review stay inside the de
   });
   await click("Done");
   assert.equal(await page.locator(".output-tabs").count(), 0);
+});
+
+test("prefilled choices show all options on each open and filter only new typing", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 820, height: 600 } });
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(() => {
+    window.sandbox = {
+      platform: "win32",
+      catalog: async () => ({
+        repository: { url: "local", lastCommit: "abc" },
+        profiles: ["agent", "development"],
+        agents: [
+          "claude",
+          "claudelocal",
+          "codex",
+          "dsh",
+          "octopus",
+          "octopusopencode",
+          "opencode",
+        ],
+        harnesses: [],
+      }),
+      list: async () => [],
+      inspect: async () => {
+        throw Error("no sandbox");
+      },
+      perform: async () => "",
+      chooseDirectory: async () => undefined,
+      cancelReport: async () => {},
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.locator("aside .new").click();
+  const agent = page.getByRole("combobox", { name: "Agent", exact: true });
+  const options = page.getByRole("option");
+  await agent.click();
+  assert.equal(await agent.inputValue(), "claude");
+  assert.equal(await options.count(), 7);
+  await agent.pressSequentially("cod");
+  assert.deepEqual(await options.allTextContents(), [
+    "codex",
+    "octopusopencode",
+    "opencode",
+  ]);
+  await agent.press("ArrowDown");
+  await agent.press("Enter");
+  assert.equal(await agent.inputValue(), "codex");
+  await agent.click();
+  assert.equal(await options.count(), 7);
+  await options.last().click();
+  assert.equal(await agent.inputValue(), "opencode");
+  const profile = page.getByRole("combobox", { name: "Profile" });
+  await profile.click();
+  assert.equal(await options.count(), 2);
+  await profile.fill("dev");
+  await profile.press("Escape");
+  assert.equal(await profile.inputValue(), "agent");
+  assert.ok(await page.locator("dialog").isVisible());
 });

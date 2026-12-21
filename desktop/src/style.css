@@ -765,3 +765,55 @@ textarea {
     display: none;
   }
 }
+.choice {
+  min-width: 0;
+}
+.choice label {
+  display: block;
+}
+.choice-input {
+  position: relative;
+}
+.choice-input input {
+  width: 100%;
+}
+.choice-input [role="combobox"] {
+  padding-right: 32px;
+}
+.choice-input svg {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted-foreground);
+}
+.choice-list {
+  position: fixed;
+  z-index: 2;
+  padding: 4px;
+  overflow: auto;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 20px #0003;
+}
+.choice-list [role="option"],
+.choice-list p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.choice-list [role="option"] {
+  cursor: pointer;
+}
+.choice-list [role="option"]:is(:hover, [data-highlight="true"]) {
+  background: var(--sidebar-accent);
+}
+.choice-list [aria-selected="true"] {
+  color: var(--color-brand-logo);
+}
