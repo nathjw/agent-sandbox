@@ -1108,3 +1108,58 @@ textarea {
     background: var(--card);
   }
 }
+
+.setup {
+  max-width: 680px;
+  margin: 2vh auto 0;
+}
+.setup .panel {
+  list-style: none;
+  margin: 24px 0;
+  padding: 0;
+}
+.setup li {
+  display: flex;
+  gap: 15px;
+  padding: 18px 22px;
+}
+.setup li + li {
+  border-top: 1px solid var(--border);
+}
+.setup li[aria-current] {
+  background: color-mix(in oklch, var(--color-brand-logo) 4%, transparent);
+}
+.setup li[aria-current] ~ li {
+  color: var(--muted-foreground);
+}
+.setup li .line {
+  min-height: 26px;
+}
+.step-index {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-weight: 600;
+}
+.setup li[aria-current] .step-index {
+  background: var(--color-brand-logo);
+  color: var(--background);
+}
+.setup-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 12px 0;
+}
+.setup-options label {
+  flex: 1;
+  min-width: 140px;
+}
+.setup li p + p {
+  margin-top: 8px;
+}

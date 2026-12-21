@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Box,
-  Boxes,
+  ListChecks,
   ChevronUp,
   X,
   ChevronDown,
@@ -48,6 +48,7 @@ import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { ConfigEditor } from "./config-editor.tsx";
 import { Secrets } from "./secrets.tsx";
+import { Setup, setupProfiles } from "./setup.tsx";
 import { HostTools } from "./settings.tsx";
 import { usePaneSize } from "./panes.tsx";
 const tabs = [
@@ -63,6 +64,8 @@ function operationScope(action: Action) {
   return "";
 }
 type Task = {
+  kind: Action["kind"];
+  distro?: string;
   key: number;
   scope: string;
   label: string;
@@ -392,6 +395,7 @@ function App() {
   const [host, setHost] = useState<
     "settings" | "secrets" | "config" | undefined
   >();
+  const [setupProfile, selectProfile] = useState("");
   const [configBusy, lockConfig] = useState(false);
   const [box, setBox] = useState<Sandbox>();
   const [query, search] = useState("");
@@ -413,7 +417,7 @@ function App() {
       update &&
       ["downloading", "verifying", "restarting"].includes(update.phase)
     );
-  const setup = catalog && !catalog.repository;
+  const setup = !!catalog && (!catalog.repository || !items.length);
   const showingHost = !!host || setup;
   const scope = showingHost ? "" : selected;
   const task =
@@ -444,9 +448,14 @@ function App() {
     async function load() {
       const c = await api.catalog();
       if (stale) return;
-      setCatalog(c);
-      const list = c.repository ? await api.list() : [];
+      const list = c.repository
+        ? await api.list().catch((error) => {
+            if (!stale) setCatalog(c);
+            throw error;
+          })
+        : [];
       if (stale) return;
+      setCatalog(c);
       setItems(list);
       select((old) =>
         list.some((s) => s.id === old) ? old : list[0]?.id || "",
@@ -501,6 +510,8 @@ function App() {
       ? [" · " + scope, " " + scope].find((end) => name.endsWith(end))
       : undefined;
     const next: Task = {
+      kind: action.kind,
+      distro: action.kind === "build" ? action.distro : undefined,
       key,
       scope,
       label: suffix ? name.slice(0, -suffix.length) : name,
@@ -547,6 +558,7 @@ function App() {
         "removeWorkspace",
         "setAgent",
         "configure",
+        "build",
         "removeConfig",
         "pullConfig",
         "removeSecret",
@@ -561,7 +573,14 @@ function App() {
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
-  const add = () => catalog && prompt(create(catalog));
+  const add = () =>
+    catalog &&
+    prompt(
+      create(
+        catalog,
+        setup ? setupProfiles(catalog, setupProfile).profile : undefined,
+      ),
+    );
   const choose = (id: string) => {
     focus(undefined);
     select(id);
@@ -578,7 +597,7 @@ function App() {
         </div>
         <button
           className="new"
-          disabled={busy || loading || !catalog || setup}
+          disabled={busy || loading || !catalog?.repository}
           onClick={add}
         >
           <Plus />
@@ -629,6 +648,19 @@ function App() {
             <p>{query ? "No matches" : "No sandboxes"}</p>
           )}
         </div>
+        {setup && (
+          <button
+            className="host"
+            aria-current={!host}
+            onClick={() => {
+              focus(undefined);
+              setHost(undefined);
+            }}
+          >
+            <ListChecks />
+            Get started
+          </button>
+        )}
         <button
           className="host"
           aria-current={host === "secrets"}
@@ -653,9 +685,7 @@ function App() {
         </button>
         <button
           className="host"
-          aria-current={
-            !!showingHost && host !== "secrets" && host !== "config"
-          }
+          aria-current={host === "settings"}
           onClick={() => {
             focus(undefined);
             setHost("settings");
@@ -675,9 +705,11 @@ function App() {
               ? "Configuration"
               : host === "secrets"
                 ? "Global secrets"
-                : showingHost
+                : host === "settings"
                   ? "Settings"
-                  : selected || "Sandboxes"}
+                  : setup
+                    ? "Get started"
+                    : selected || "Sandboxes"}
           </strong>
           {update && update.phase === "available" && !showingHost && (
             <button
@@ -734,30 +766,27 @@ function App() {
               )}
               {controls && host === "secrets" ? (
                 <Secrets {...controls} />
-              ) : controls && showingHost ? (
+              ) : controls && host === "settings" ? (
                 <Host {...controls} update={update} />
               ) : error ? null : controls && box?.id === selected ? (
                 <Inspector {...controls} box={box} sessions={sessions} />
               ) : !loading && inspectionError ? (
                 <p role="alert">{inspectionError}</p>
-              ) : loading || selected ? (
+              ) : (loading && !catalog) || selected ? (
                 <div className="empty">
                   <LoaderCircle className="spin" />
                   Reading local state…
                 </div>
-              ) : (
-                <div className="empty">
-                  <Boxes />
-                  <h1>Create your first sandbox</h1>
-                  <p>
-                    Choose a Git project, a profile and an agent to get started.
-                  </p>
-                  <button className="primary" disabled={busy} onClick={add}>
-                    <Plus />
-                    New sandbox
-                  </button>
-                </div>
-              )}
+              ) : controls ? (
+                <Setup
+                  {...controls}
+                  choice={setupProfile}
+                  selectProfile={selectProfile}
+                  operation={tasks.find(
+                    (t) => t.kind === "configure" || t.kind === "build",
+                  )}
+                />
+              ) : null}
             </article>
           </div>
         )}

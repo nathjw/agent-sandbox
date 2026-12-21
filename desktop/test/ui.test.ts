@@ -600,7 +600,7 @@ test("prefilled choices show all options on each open and filter only new typing
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   await page.locator("aside .new").click();
   const agent = page.getByRole("combobox", { name: "Agent", exact: true });
-  const options = page.getByRole("option");
+  const options = page.getByRole("dialog").getByRole("option");
   await agent.click();
   assert.equal(await agent.inputValue(), "claude");
   assert.equal(await options.count(), 7);
@@ -624,7 +624,9 @@ test("prefilled choices show all options on each open and filter only new typing
   assert.equal(await options.count(), 7);
   await options.last().click();
   assert.equal(await agent.inputValue(), "opencode");
-  const profile = page.getByRole("combobox", { name: "Profile" });
+  const profile = page
+    .getByRole("dialog")
+    .getByRole("combobox", { name: "Profile" });
   await profile.click();
   assert.equal(await options.count(), 2);
   await profile.fill("dev");
@@ -1082,5 +1084,129 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   assert.equal(
     await page.getByRole("button", { name: /Add field|Add item/ }).count(),
     0,
+  );
+});
+
+test("first run connects, retries the selected image pair, and resumes at project creation", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1110, height: 780 },
+  });
+  page.setDefaultTimeout(4200);
+  await page.addInitScript(() => {
+    window.calls = [];
+    window.sandbox = {
+      cancelReport: async () => {},
+      platform: "win32",
+      catalog: async () => ({
+        repository: localStorage.repo
+          ? { url: localStorage.repo, lastCommit: "abc" }
+          : null,
+        profiles: ["development", "research"],
+        profileDistros: { development: "ubuntu", research: "kali" },
+        builtDistros: localStorage.built ? [localStorage.built] : [],
+        agents: ["claude", "codex"],
+        harnesses: [],
+      }),
+      list: async () => [],
+      inspect: async () => {
+        throw Error("unexpected inspection");
+      },
+      chooseDirectory: async () => "/repo",
+      perform: async (action, progress) => {
+        window.calls.push(action);
+        if (action.kind === "configure") {
+          if (action.repository === "/repo")
+            throw Error("Cannot read this repository");
+          localStorage.repo = action.repository;
+        }
+        if (action.kind === "build") {
+          if (window.calls.filter((a) => a.kind === "build").length === 1)
+            throw Error("Hyper-V is unavailable");
+          progress("Preparing the gateway");
+          await new Promise((resolve) =>
+            window.addEventListener("finish", resolve, { once: true }),
+          );
+          localStorage.built = action.distro;
+        }
+        return "Completed";
+      },
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByText("Step 1 of 3", { exact: false }).waitFor();
+  assert.ok(await button("New sandbox").isDisabled());
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/first-run.png" });
+  await button("Use my repository…").click();
+  await button("Choose folder").click();
+  await button("Connect").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Cannot read this repository" })
+    .waitFor();
+  await button("Use example repository").click();
+  await button("Build templates").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "configure", repository: "/repo" },
+    { kind: "configure", repository: "nathjw/agent-sandbox-config-example" },
+  ]);
+  await page.reload();
+  await page.getByText(/Step 2 of 3/).waitFor();
+  await page.getByLabel("Profile").selectOption("research");
+  await page.getByText(/Kali sandbox and Ubuntu gateway/).waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/build-templates.png" });
+  await button("Build templates").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Hyper-V is unavailable" })
+    .waitFor();
+  await button("Retry build").click();
+  await page.getByText("Preparing the gateway").waitFor();
+  assert.ok(await page.getByLabel("Profile").isDisabled());
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByText(/Step 3 of 3/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "build",
+    distro: "kali",
+    force: false,
+    nested: false,
+  });
+  await page.setViewportSize({ width: 820, height: 600 });
+  await button("Host settings").click();
+  await button("Get started").click();
+  await page.locator("aside .new").click();
+  assert.equal(
+    await page
+      .locator("dialog")
+      .getByLabel("Profile", { exact: true })
+      .inputValue(),
+    "research",
+  );
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.getByText(/Step 3 of 3/).waitFor();
+  assert.equal(await page.getByLabel("Profile").inputValue(), "research");
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/setup-ready.png" });
+  await button("Sign in to Claude ↗").click();
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "login", provider: "claude" },
+  ]);
+  await page
+    .locator(".setup")
+    .getByRole("button", { name: "New sandbox" })
+    .click();
+  assert.equal(
+    await page
+      .locator("dialog")
+      .getByLabel("Profile", { exact: true })
+      .inputValue(),
+    "research",
   );
 });

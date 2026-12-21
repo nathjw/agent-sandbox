@@ -31,6 +31,20 @@ Open **Agent Sandbox** from Start, the Ubuntu application menu or
 `~/Applications` on macOS. Windows needs administrator rights for initial
 network setup. Use the same account throughout.
 
+### First launch
+
+**Get started** guides you through three steps.
+
+1. Choose the [example configuration](https://github.com/nathjw/agent-sandbox-config-example)
+   or connect a trusted Git repository or local clone.
+2. Select a profile and click **Build templates**. The first build downloads
+   the sandbox and gateway images and can take several minutes.
+3. Sign in if needed, then click **New sandbox** and choose a local Git project
+   with at least one commit.
+
+Setup recognizes existing configuration and template builds. Once you have a
+sandbox, the desktop opens your inventory directly.
+
 ## Run Claude Code
 
 **Give your agent this prompt**

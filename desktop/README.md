@@ -31,6 +31,21 @@ The installer downloads the platform archive from the latest stable tag,
 checks its SHA-256 against the sidecar from that tag and installs the desktop
 and matching CLI in `~/.asb-desktop/releases/<tag>`. The combined command also installs a separate copy of the CLI on PATH.
 
+### First launch
+
+[Get started](../README.md#first-launch) opens while the host has no connected
+repository or no sandboxes. Choose the example or connect a trusted repository
+on `main`. Pick a compatible profile to build just its guest distribution and
+the Ubuntu gateway. Watch Output for progress. If a build fails, fix the
+reported issue and select **Retry build**. You can return from Host settings
+via **Get started**.
+
+The desktop uses local CLI build records to resume setup. Creating a sandbox
+still checks that its template disks exist and are current. You can also
+go straight to **New sandbox** after connecting a repository and let creation
+build any required templates. Use **Host settings → Maintenance** for other
+distributions, nested tools or forced rebuilds.
+
 ### Updates
 
 Managed installations check for a newer stable release on startup and every
