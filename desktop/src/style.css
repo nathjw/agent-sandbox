@@ -859,3 +859,47 @@ textarea {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.policy-note {
+  padding: 12px 17px 0;
+  overflow-wrap: anywhere;
+}
+.policy-note code {
+  color: var(--foreground);
+  user-select: text;
+}
+.policy-tabs [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--color-brand-logo);
+}
+.allowed-hosts {
+  max-height: 290px;
+  overflow: auto;
+  user-select: text;
+}
+.allowed-hosts table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+.allowed-hosts th,
+.allowed-hosts td {
+  padding: 7px 17px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.allowed-hosts th {
+  position: sticky;
+  top: 0;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.allowed-hosts td:last-child {
+  width: 24%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.allowed-hosts tr:hover {
+  background: var(--accent);
+}

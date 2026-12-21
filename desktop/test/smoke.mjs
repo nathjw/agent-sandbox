@@ -19,7 +19,12 @@ try {
     join(repo, "profiles/development/profile.json"),
     JSON.stringify({ distro: "ubuntu" }),
   );
-  await writeFile(join(repo, "profiles/development/ports.json"), "{}");
+  await writeFile(
+    join(repo, "profiles/development/ports.json"),
+    JSON.stringify({
+      networkAllow: { tools: ["api.example.org", "*.example.test:8080"] },
+    }),
+  );
   const git = (...args) => execFileSync("git", args, { cwd: repo });
   git("init", "-b", "main");
   git("add", ".");
@@ -83,6 +88,9 @@ try {
       .getByRole("heading", { name: "demo" })
       .waitFor({ timeout: 20000 });
     await page.getByText("ProvisioningFailed").waitFor();
+    await page.getByRole("button", { name: "Network", exact: true }).click();
+    await page.getByText("api.example.org", { exact: true }).waitFor();
+    await page.getByText("*.example.test", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByText("Default agent · claude").waitFor();
     // This fixture has no installed harness manifest. Verify the real

@@ -49,6 +49,9 @@ export const detail = z.object({
       agents: names.nullable(),
     }),
   ),
+  allowedHosts: z
+    .object({ applied: names.nullable(), profile: names.nullable() })
+    .optional(),
   hostServices: z.array(z.object({ name: text, port: z.number() })),
   directRules: z.array(z.object({ ip: text, port: z.number() })),
   webSocketGrants: z

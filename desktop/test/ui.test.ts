@@ -55,7 +55,27 @@ const sample: Sandbox = {
       hostPath: "/home/dev/api-server",
     },
   ],
-  hostServices: [],
+  allowedHosts: {
+    applied: [
+      "*.githubusercontent.com",
+      "api.anthropic.com",
+      "api.github.com",
+      "github.com",
+      "host.agent-sbx.internal:3000",
+      "packages.example.org:8443",
+      "registry.npmjs.org",
+    ],
+    profile: [
+      "*.githubusercontent.com",
+      "api.github.com",
+      "github.com",
+      "host.agent-sbx.internal:3000",
+      "packages.example.org:8443",
+      "registry.npmjs.org",
+      "updates.example.org",
+    ],
+  },
+  hostServices: [{ name: "dashboard", port: 3000 }],
   directRules: [],
   webSocketGrants: [],
 };
@@ -490,6 +510,22 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByLabel("Passed").waitFor();
   await click("Done");
   await click("Network");
+  await page.getByText("profiles/development/ports.json").waitFor();
+  await page.getByText("*.githubusercontent.com").waitFor();
+  await page.getByText("host.agent-sbx.internal").waitFor();
+  await page.getByText("api.anthropic.com").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/allowed-hosts.png" });
+  const hosts = page.getByRole("searchbox", { name: "Filter allowed hosts" });
+  await hosts.fill("8443");
+  assert.equal(await page.locator(".allowed-hosts tbody tr").count(), 1);
+  await page.getByText("packages.example.org").waitFor();
+  await hosts.fill("UPDATES");
+  await page.getByText("No matching hosts").waitFor();
+  await click("Profile");
+  await page.getByText("updates.example.org").waitFor();
+  await hosts.fill("");
+  assert.equal(await page.getByText("api.anthropic.com").count(), 0);
   await click("Live logs");
   await page.getByText("allowed.example:443").waitFor();
   if (process.env.SCREENSHOTS)

@@ -66,6 +66,19 @@ Collapse it with the down chevron to keep just the status row, then use the up
 chevron to expand it again. Select a sandbox or **Host settings** to return to
 its latest operation. Select any previous run in the tab strip to revisit its log.
 
+### Allowed hosts
+
+Open **Network → Allowed hosts** to search the gateway rules by host or port.
+The last applied list comes from the last recorded HTTP and DNS refresh.
+If the local profile differs, choose **Profile** to inspect its rules. Older
+sandboxes show the profile alone until the next successful refresh.
+
+To change network settings, edit `profiles/<profile>/ports.json` in the config
+repository. Update `networkAllow` for web destinations or `hostServices` for
+gateway access to host services. Commit and push the change, then use **Host
+settings → Pull** and **Run agent** to refresh the sandbox. The profile is
+shared by every sandbox using it.
+
 ### Harness sessions
 
 Select **Launch harness** beside **Run agent** or go to **Workspaces → Harnesses**.
