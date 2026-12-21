@@ -67,7 +67,7 @@ basename is used. --profile and --agent are required.`,
 	f.String("agent", "", "agent to seed the default workspace with (required)")
 	f.String("name", "", "sandbox id (default: current directory basename)")
 	f.Int64("cpus", 0, "sandbox vCPUs (new sandboxes use host logical CPUs minus one, minimum one)")
-	f.String("memory", "", "sandbox memory, e.g. 4G (new sandboxes use half of host RAM)")
+	f.String("memory", "", "sandbox memory, e.g. 4G (new sandboxes use half of host RAM rounded down to whole GiB)")
 	f.String("disk", "", "sandbox disk override (e.g. 80G)")
 	f.String("workspace-disk", "", "workspace disk override (e.g. 60G)")
 	f.Bool("diag-capture", true, "capture guest diagnostics to /data/logs/diag (survives recreate; --diag-capture=false disables)")

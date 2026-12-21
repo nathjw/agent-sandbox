@@ -64,9 +64,11 @@ func TestSizingForHost(t *testing.T) {
 		wantCPUs, wantMemory int64
 	}{
 		{12, 32 << 30, 11, 16 << 30},
-		{8, 15 << 30, 7, 7680 << 20},
+		{20, 64900 << 20, 19, 31 << 30},
+		{8, 15 << 30, 7, 7 << 30},
 		{2, (8193 << 20) + 4096, 1, 4096 << 20},
 		{1, 4 << 30, 1, 2 << 30},
+		{2, (2 << 30) - 1, 1, 1023 << 20},
 		{6, 0, 5, 4 << 30},
 	} {
 		got := sizingForHost(tc.cpus, tc.ram)
@@ -94,7 +96,7 @@ func TestResolveSizingDefaultsAndFlags(t *testing.T) {
 		t.Fatalf("CPU override changed host memory default: %+v, %v", partial, err)
 	}
 	// persisted wins when flags absent
-	p := &Sizing{CPUs: 4, MemoryBytes: 4 << 30, DiskBytes: 20 << 30, WorkspaceDiskBytes: 30 << 30}
+	p := &Sizing{CPUs: 4, MemoryBytes: 4608 << 20, DiskBytes: 20 << 30, WorkspaceDiskBytes: 30 << 30}
 	s, err = ResolveSizing(0, "", "", p)
 	if err != nil {
 		t.Fatal(err)
@@ -103,11 +105,11 @@ func TestResolveSizingDefaultsAndFlags(t *testing.T) {
 		t.Errorf("persisted reuse: %+v", s)
 	}
 	// explicit flags override persisted
-	s, err = ResolveSizing(12, "8G", "60G", p)
+	s, err = ResolveSizing(12, "7680M", "60G", p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.CPUs != 12 || s.MemoryBytes != 8<<30 || s.DiskBytes != 60<<30 {
+	if s.CPUs != 12 || s.MemoryBytes != 7680<<20 || s.DiskBytes != 60<<30 {
 		t.Errorf("flag override: %+v", s)
 	}
 	// workspace disk default

@@ -112,8 +112,9 @@ applies. Verify with `asb version`.
 
 On all platforms, a new sandbox gets one fewer vCPU than the host's logical
 CPU count (at least one) and half the total physical memory reported by the
-OS, rounded down to whole MiB. If the memory probe fails, the fallback is
-4 GiB. The gateway uses an additional four vCPUs and 2 GiB of memory.
+OS, rounded down to whole GiB. If half the host's memory is below 1 GiB,
+the sandbox uses whole MiB instead. If the memory probe fails, the fallback
+is 4 GiB. The gateway uses an additional four vCPUs and 2 GiB of memory.
 The sandbox and workspace disks each default to 50 GiB.
 
 Choose smaller values in **New sandbox** or pass `--cpus` and `--memory`
