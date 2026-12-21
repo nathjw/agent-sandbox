@@ -128,3 +128,25 @@ func TestGitHubConfiguration(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestPullForApplyChecksSourceAndMergedCommit(t *testing.T) {
+	root, repo, c := editorFixture(t)
+	result, err := Publish(root, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PullForApply(root, "other", result.Commit); err == nil {
+		t.Fatal("switched source")
+	}
+	if _, err := PullForApply(root, repo, c.Base); err == nil {
+		t.Fatal("stale main")
+	}
+	commit, err := PullForApply(root, repo, result.Commit)
+	if err != nil || commit != result.Commit {
+		t.Fatal(commit, err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, profilePath))
+	if err != nil || string(body) != c.Files[profilePath] {
+		t.Fatal(string(body), err)
+	}
+}

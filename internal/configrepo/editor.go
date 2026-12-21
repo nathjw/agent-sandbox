@@ -286,3 +286,40 @@ func (d *Documents) commitLocal(c Change) (Published, error) {
 	}
 	return Published{Merged: true, Commit: head}, nil
 }
+
+// PullForApply binds the follow-up to the selected repository. An explicit
+// pull accepts current main, an automatic pull expects the confirmed merge.
+func PullForApply(root, repository, expected string) (string, error) {
+	cfg, err := Load(root)
+	if err != nil {
+		return "", err
+	}
+	if cfg == nil || repository != sourceLabel(cfg.URL) {
+		return "", errors.New("configuration repository changed. Reopen the editor")
+	}
+	if expected != "" {
+		head, err := HeadSHA(cfg.URL)
+		if err != nil || head != expected {
+			return "", errors.New("main does not match the confirmed commit yet. Check main and retry the pull")
+		}
+	}
+	_, commit, _, err := Sync(root, cfg.URL, "", true)
+	if err != nil {
+		return "", errors.New("could not pull main. Check configuration repository access")
+	}
+	actual, err := gitOut(filepath.Join(root, CacheDir), "rev-parse", "HEAD")
+	if err != nil || actual != commit || expected != "" && expected != commit {
+		return "", errStale
+	}
+	return commit, nil
+}
+
+func sourceLabel(url string) string {
+	if path := localRepo(url); path != "" {
+		return path
+	}
+	if repo := githubRepo(url); repo != "" {
+		return repo
+	}
+	return "External repository"
+}
