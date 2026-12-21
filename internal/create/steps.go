@@ -491,15 +491,15 @@ func stepWorkspace(ctx context.Context, c *Context) error {
 	if err := c.Sandbox.EnsureWorkspaceDir(ctx, inVmPath); err != nil {
 		return fmt.Errorf("workspace dir: %w", err)
 	}
-	var hostPath *string
-	if c.Input.HostPath != nil {
-		hostPath = c.Input.HostPath
-	}
-	if err := c.Sync.ProvisionWorkspaceRepo(ctx, inVmPath, hostPath); err != nil {
-		return fmt.Errorf("repo install: %w", err)
-	}
-	if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath, c.Input.Agent)); err != nil {
-		return fmt.Errorf("agent config seed: %w", err)
+	// A template update reuses the repository and agent home on /data.
+	// Host seed changes still go through the normal warm-refresh hash gate.
+	if !c.Input.PreserveWorkspace {
+		if err := c.Sync.ProvisionWorkspaceRepo(ctx, inVmPath, c.Input.HostPath); err != nil {
+			return fmt.Errorf("repo install: %w", err)
+		}
+		if err := c.Agents.SeedConfig(ctx, c.Input.Agent, state.AgentHomeForWorkspacePath(inVmPath, c.Input.Agent)); err != nil {
+			return fmt.Errorf("agent config seed: %w", err)
+		}
 	}
 	// Global CLI configs (profile-level, harness-independent): seed each
 	// mapped agent's config into its CLI default location. The hash gates the

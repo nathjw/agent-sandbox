@@ -3,6 +3,8 @@ package create
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -475,5 +477,41 @@ func TestPipelineNetplanBodies(t *testing.T) {
 		if !strings.Contains(eg, want) {
 			t.Errorf("egress missing %q:\n%s", want, eg)
 		}
+	}
+}
+
+type fileSeed struct{ host, guest string }
+
+func (s fileSeed) SeedConfig(context.Context, string, string) error {
+	data, err := os.ReadFile(s.host)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.guest, data, 0600)
+}
+
+func TestTemplateReplacementKeepsWorkspaceAgentSettings(t *testing.T) {
+	c, _ := newTestContext(&fakeDeps{})
+	seed := fileSeed{filepath.Join(t.TempDir(), "settings.json"), filepath.Join(t.TempDir(), "settings.json")}
+	if err := os.WriteFile(seed.host, []byte("host seed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.Agents = seed
+	if err := stepWorkspace(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(seed.guest); err != nil || string(data) != "host seed" {
+		t.Fatal("fresh workspace missing initial seed")
+	}
+	if err := os.WriteFile(seed.guest, []byte("guest edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.Input.PreserveWorkspace = true
+	c.Input.HostPath = nil
+	if err := stepWorkspace(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(seed.guest); err != nil || string(data) != "guest edit" {
+		t.Fatalf("unchanged seed overwrote settings: %q, %v", data, err)
 	}
 }

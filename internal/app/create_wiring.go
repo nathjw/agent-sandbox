@@ -126,6 +126,8 @@ func (h *createHyperv) Teardown(ctx context.Context) error {
 
 // cloneCtx carries what the clone step needs.
 type cloneCtx struct {
+	sandboxTemplate, gatewayTemplate string
+
 	o         *CreateOrchestrator
 	names     create.VMNames
 	octet     int
@@ -150,14 +152,6 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		return fmt.Errorf("cloneSandbox: orchestrator wiring incomplete (cx=%v o=%v env=%v factory=%v)",
 			cx == nil, cx != nil && cx.o == nil, cx != nil && cx.o != nil && cx.o.Env == nil, cx != nil && cx.o != nil && cx.o.factory == nil)
 	}
-	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
-	if err != nil {
-		return err
-	}
-	tpl, err := cx.o.factory.TemplatePathFor(bi, vmfactory.SandboxImageKey(cx.input.Profile.Distro.ID))
-	if err != nil {
-		return err
-	}
 	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux,
 	// the sandbox dir itself on Windows (DiskRoot ==
 	// StateRoot there — ResolveEnv declares both).
@@ -168,7 +162,7 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 	_ = os.MkdirAll(filepath.Dir(diskPath), 0o755)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
 		VmName:       cx.names.SandboxVM,
-		TemplateVhdx: tpl,
+		TemplateVhdx: cx.sandboxTemplate,
 		CloneVhdx:    vhdx,
 		SizeBytes:    cx.sizing.DiskBytes,
 		MemoryBytes:  cx.sizing.MemoryBytes,
@@ -188,14 +182,6 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 		return fmt.Errorf("cloneGateway: orchestrator wiring incomplete (cx=%v o=%v env=%v factory=%v)",
 			cx == nil, cx != nil && cx.o == nil, cx != nil && cx.o != nil && cx.o.Env == nil, cx != nil && cx.o != nil && cx.o.factory == nil)
 	}
-	bi, err := vmfactory.LoadBuildInfo(cx.o.Env.StateRoot)
-	if err != nil {
-		return err
-	}
-	tpl, err := cx.o.factory.TemplatePathFor(bi, state.ImageKeyGateway)
-	if err != nil {
-		return err
-	}
 	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "gateway.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	// a prior interrupted create may have left a clone VHDX for a DIFFERENT
@@ -204,7 +190,7 @@ func (cx *cloneCtx) cloneGateway(ctx context.Context) error {
 	sizeBytes, memoryBytes, cpus := int64(vmfactory.TemplateGatewayDiskBytes), int64(vmfactory.TemplateGatewayMemoryBytes), int64(vmfactory.TemplateGatewayCPUs)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
 		VmName:       cx.names.GatewayVM,
-		TemplateVhdx: tpl,
+		TemplateVhdx: cx.gatewayTemplate,
 		CloneVhdx:    vhdx,
 		SizeBytes:    sizeBytes,
 		MemoryBytes:  memoryBytes,
@@ -334,7 +320,12 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			VSwitch:   names.PrivateSw,
 			CIDROctet: octet,
 		}
-		adopted.Refresh.AllowedHosts = nil // The previous gateway no longer exists.
+		// The previous gateway's stamps cannot describe this replacement.
+		// The first warm refresh reconciles any binding changes during creation.
+		adopted.Security.SecretsHash = ""
+		adopted.Refresh.AllowedHosts = nil
+		adopted.HostServices = hostServicesSnapshot(in.Profile.HostServices)
+		adopted.DirectRules = directRulesSnapshot(in.Profile.DirectAllow)
 		adopted.Status = state.StatusProvisioning
 		adopted.CreatedAt = now
 		// The pipeline pushes THIS profile's wss grants, so the audit snapshot

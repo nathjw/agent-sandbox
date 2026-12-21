@@ -422,3 +422,29 @@ func TestHarnessDeploymentPreservesConcurrentState(t *testing.T) {
 		t.Fatal("accepted a deployment for another VM")
 	}
 }
+
+func TestBeginTemplateUpdateRefusesChangedState(t *testing.T) {
+	store := NewStore(t.TempDir())
+	st := sampleState("demo")
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	expected, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Config.Sizing.CPUs++
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BeginTemplateUpdate(expected); err == nil {
+		t.Fatal("started update using a stale snapshot")
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VMS.TemplateUpdatePending || got.Status != StatusReady || got.Config != st.Config {
+		t.Fatal("changed state was overwritten")
+	}
+}

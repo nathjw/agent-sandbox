@@ -29,6 +29,13 @@ type TemplateBuildInfo struct {
 	// It is part of the build-if-changed gate: a newly acquired base rebuilds
 	// the templates even when the rendered cloud-init is unchanged.
 	BaseImageHash string `json:"baseImageHash,omitempty"`
+
+	// Ubuntu shares one disk slot between standard and nested builds.
+	// AlternateContentHash is the other rendering of the same build inputs.
+	Nested               bool   `json:"nested,omitempty"`
+	AlternateContentHash string `json:"alternateContentHash,omitempty"`
+	// A variant-only switch retains the time of the last substantive rebuild.
+	EquivalentSince time.Time `json:"equivalentSince,omitzero"`
 }
 
 // RemoteImageInfo is the last upstream base-image observation for ONE distro:

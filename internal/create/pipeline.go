@@ -33,6 +33,7 @@ var StepOrder = []string{
 
 // Input is the resolved CLI input (immutable).
 type Input struct {
+	PreserveWorkspace bool // template replacement reattaches a populated data disk
 	ID                string
 	Profile           *ProfileManifest
 	Agent             string

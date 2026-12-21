@@ -29,6 +29,9 @@ import (
 // showView is the JSON shape AND the single source the text renderer reads:
 // one struct, so `--json` cannot drift from the human output.
 type showView struct {
+	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
+	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+
 	ID              string                 `json:"id"`
 	Status          string                 `json:"status"`
 	CreatedAt       time.Time              `json:"createdAt"`
@@ -130,7 +133,11 @@ func verbShow(cmd *cobra.Command, args []string) int {
 // buildShowView assembles the view from the record + one VM snapshot (ONE
 // provider spawn covers both VM states and both mgmt IPs).
 func buildShowView(id string, st *state.State) showView {
+	builds, _ := state.NewBuildInfoStore(env.StateRoot).Load()
 	v := showView{
+		TemplatesChanged:      app.TemplatesChanged(st, builds),
+		TemplateUpdatePending: st.VMS != nil && st.VMS.TemplateUpdatePending,
+
 		ID:              id,
 		Status:          st.Status,
 		CreatedAt:       st.CreatedAt,

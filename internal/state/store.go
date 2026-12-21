@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 )
 
@@ -114,6 +115,29 @@ func (s *Store) Save(st *State) error {
 		}
 		return s.saveLocked(st)
 	})
+}
+
+// BeginTemplateUpdate records the original VM names for a retry even if
+// teardown only removes one VM. Check and save under the same state lock.
+func (s *Store) BeginTemplateUpdate(expected *State) (*State, error) {
+	var pending *State
+	err := withLock(s.lockPath(), func() error {
+		current, err := s.Load()
+		if err != nil {
+			return err
+		}
+		if current.VMS == nil || !reflect.DeepEqual(current, expected) {
+			return fmt.Errorf("sandbox changed before update; refresh and retry")
+		}
+		current.Status = StatusProvisioning
+		current.VMS.TemplateUpdatePending = true
+		if err := s.saveLocked(current); err != nil {
+			return err
+		}
+		pending = current
+		return nil
+	})
+	return pending, err
 }
 
 // InvalidateGatewayHashes forces a full policy refresh after an out-of-band

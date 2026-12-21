@@ -63,7 +63,20 @@ of each supported template, including its build time and CLI version. Expand
 a row to see the template VM name, SHA-256 hashes and last upstream check.
 The comparison uses cached data. Opening the page does not contact image
 servers or verify the disks. Rebuilding updates templates for new sandboxes.
-Existing sandboxes keep their original base until you recreate them.
+Existing sandboxes keep their original base until you update them.
+
+A warning triangle marks sandboxes whose local sandbox or gateway template
+has changed. Switching between standard and nested Ubuntu builds alone
+does not require an update. Select the sandbox and choose **Update sandbox** to recreate
+both VMs and start them on the current templates. Save your work first.
+This ends active sessions and discards changes on the system disks. The
+workspace disk, workspace mappings, sizing, nested virtualization, secrets
+and CA are retained. The CLI loads the saved profile and default agent,
+checks the templates and reattaches the disk without pushing a host checkout
+or overwriting workspace agent settings.
+If provisioning fails, fix the error shown in the operation log and choose
+**Retry update**. For older records without template names, the comparison uses the saved
+sandbox hash and local build times.
 
 **New sandbox** always shows **Resources and options**. The suggested values
 come from the host. A new sandbox uses one fewer vCPU than the host's logical

@@ -155,43 +155,6 @@ func sameSet[T any](a, b []T, key func(T) string) bool {
 	return true
 }
 
-// vmfactoryAlias computes template hashes for drift advisories without
-// importing guest deps.
-type vmfactoryAlias struct{ env *Env }
-
-// sandboxBuildInfoHash reads the SANDBOX content hash from build-info (the
-// value `vm build` maintains; the clone-time refresh.templateImageHash stamp
-// comes from the same computation). A re-render of the template body is NOT
-// usable for this gate: without HostPubkey, Render leaves the pubkey token
-// unresolved and errors, and TemplateHashes silently skips the key — read
-// the recorded build hash instead.
-func sandboxBuildInfoHash(env *Env) (string, error) {
-	return sandboxBuildInfoHashFor(env, "")
-}
-
-// sandboxBuildInfoHashFor reads one distro's sandbox template hash ("" = the
-// Ubuntu key, for records written before distro selection existed).
-func sandboxBuildInfoHashFor(env *Env, distroID string) (string, error) {
-	bi, err := state.NewBuildInfoStore(env.StateRoot).Load()
-	if err != nil {
-		return "", err
-	}
-	entry := bi.Get(state.SandboxImageKeyFor(distroID))
-	if entry == nil {
-		return "", nil // unbuilt template → advisory stays silent
-	}
-	return entry.ContentHash, nil
-}
-
-func (v *vmfactoryAlias) sandboxHash() (string, error) {
-	return sandboxBuildInfoHash(v.env)
-}
-
-// sandboxHashFor is the per-distro variant the run advisory uses.
-func (v *vmfactoryAlias) sandboxHashFor(distroID string) (string, error) {
-	return sandboxBuildInfoHashFor(v.env, distroID)
-}
-
 // ProbeGitConfig reads user.name/email from the repo dir's git config.
 func ProbeGitConfig(dir string) (name, email string) {
 	return probeGit(dir)

@@ -142,18 +142,31 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 			return nil, err
 		}
 		hashes[key] = hash
+		var alternate string
+		if key == state.ImageKeySandbox {
+			_, alternate, err = ExpandTemplateFull(b.ArtifactsFS, key, tplFile, b.HostPubkey, b.ProviderID(), d.ID, !nested, b.BuildProxy, b.BuildProxyCA)
+			if err != nil {
+				return nil, err
+			}
+		}
 		// up to date = the rendered hash matches, the pointed-at VHDX actually
 		// exists (self-heal: a build-info entry referencing a deleted file —
 		// sweep bug, manual cleanup, interrupted save — must REBUILD, not
 		// skip; otherwise every clone fails on Get-VHD of a missing parent),
 		// and the template was built from the base this build resolved.
-		if existing := bi.Get(key); existing != nil && existing.ContentHash == hash && !opts.Force &&
+		existing := bi.Get(key)
+		if existing != nil && existing.ContentHash == hash && !opts.Force &&
 			b.templateVhdxExists(existing.TemplateVmName) && b.templateBaseMatches(existing, base) {
+			// Backfill variant information on a cache hit as well.
+			existing.Nested, existing.AlternateContentHash = nested, alternate
 			b.statusf("%s template is current (%s)", key, existing.TemplateVmName)
 			continue // up to date
 		}
 		if err := b.buildOne(ctx, key, rendered, hash, base, bi); err != nil {
 			return nil, err
+		}
+		if key == state.ImageKeySandbox {
+			recordUbuntuVariant(bi.Get(key), existing, nested, alternate, opts.Force)
 		}
 	}
 	// An offline fallback leaves the last successful upstream observation intact.
@@ -191,6 +204,20 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 	}
 	_ = b.SweepBaseImages(ctx, bi, keep...)
 	return hashes, nil
+}
+
+// recordUbuntuVariant carries the previous build time through a run of
+// variant switches. A forced rebuild or a different parent starts a new run.
+func recordUbuntuVariant(current, previous *state.TemplateBuildInfo, nested bool, alternate string, force bool) {
+	current.Nested, current.AlternateContentHash = nested, alternate
+	if force || previous == nil || previous.ContentHash != alternate ||
+		!strings.EqualFold(previous.BaseImageHash, current.BaseImageHash) {
+		return
+	}
+	current.EquivalentSince = previous.EquivalentSince
+	if current.EquivalentSince.IsZero() {
+		current.EquivalentSince = previous.BuiltAt
+	}
 }
 
 // templateBaseMatches reports whether an existing template was built from the

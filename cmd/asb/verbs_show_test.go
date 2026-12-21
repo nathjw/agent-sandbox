@@ -18,6 +18,7 @@ import (
 	"asb/internal/state"
 
 	"charm.land/lipgloss/v2"
+	"github.com/spf13/cobra"
 )
 
 // showState is the fixture: a fully-populated record (both VMs, a nested
@@ -486,5 +487,37 @@ func TestShowAllowedHosts(t *testing.T) {
 	}
 	if got := read(); got.Profile == nil || len(got.Profile) != 0 || got.Applied != nil {
 		t.Fatalf("empty profile with invalidated snapshot: %+v", got)
+	}
+}
+
+func TestTemplateWarningInDesktopViews(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("demo")
+	st.Refresh.TemplateImageHash = "old"
+	if err := state.NewStore(e.SandboxDir("demo")).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	builds := &state.BuildInfo{}
+	builds.Set(state.ImageKeySandbox, &state.TemplateBuildInfo{TemplateVmName: "new-template", ContentHash: "new"})
+	if err := state.NewBuildInfoStore(e.StateRoot).Save(builds); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []*cobra.Command{newShowCmd(), newListCmd()} {
+		var out bytes.Buffer
+		old := env.Console.Out
+		env.Console.Out = &out
+		if err := cmd.ParseFlags([]string{"--json"}); err != nil {
+			t.Fatal(err)
+		}
+		var args []string
+		if cmd.Name() == "show" {
+			args = []string{"demo"}
+		}
+		code := mapExit(runLeaf(t, cmd, args...))
+		env.Console.Out = old
+		if code != cli.ExitOK || !strings.Contains(out.String(), `"templatesChanged": true`) {
+			t.Fatalf("%s: exit %d, got %s", cmd.Name(), code, out.String())
+		}
 	}
 }

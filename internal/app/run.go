@@ -304,11 +304,9 @@ func (r *RunFlow) pushClock(ctx context.Context, st *state.State) {
 }
 
 func (r *RunFlow) driftAdvisories(ctx context.Context, st *state.State) {
-	// template stale: state.refresh.templateImageHash ≠ current
-	factory := &vmfactoryAlias{env: r.Env}
-	if current, err := factory.sandboxHashFor(sandboxDistroID(st)); err == nil && current != "" &&
-		st.Refresh.TemplateImageHash != "" && st.Refresh.TemplateImageHash != current {
-		r.cons().warn("template images have changed since this sandbox was created; it lacks any fixes made since — recreate when convenient ('asb delete %s' + 'asb new %s')", st.ID, st.ID)
+	builds, _ := state.NewBuildInfoStore(r.Env.StateRoot).Load()
+	if TemplatesChanged(st, builds) {
+		r.cons().warn("template images have changed since this sandbox was created; run 'asb update-template %s' to recreate it with the current images", st.ID)
 	}
 	// base image behind upstream: the templates were built from a base the
 	// image server has since superseded (cached observation; no network here)
