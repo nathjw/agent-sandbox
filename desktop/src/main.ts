@@ -273,7 +273,8 @@ function openDesktop(service: SandboxService, install?: Installation) {
     if (updater?.busy) throw Error("The desktop is updating.");
     const request = actionSchema.parse(action);
     // Metadata reads are independent of the foreground command and its log.
-    if (request.kind === "bindings") return service.perform(request, () => {});
+    if (request.kind === "bindings" || request.kind === "authStatus")
+      return service.perform(request, () => {});
     if (busy) throw Error("An operation is already running.");
     if (isReport(request)) report = new AbortController();
     busy = true;

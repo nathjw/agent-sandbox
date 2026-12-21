@@ -243,7 +243,6 @@ export function isReport(action: Action) {
     "hostDiagnostics",
     "ssh",
     "gatewaySSH",
-    "authStatus",
     "version",
     "bindings",
     "checkUpdates",

@@ -951,6 +951,9 @@ textarea {
 .host[aria-current="true"] svg {
   color: var(--color-brand-logo);
 }
+.shared-secrets {
+  margin-top: 24px;
+}
 .secret-hint {
   margin: 14px 0;
 }

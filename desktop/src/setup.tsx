@@ -283,8 +283,8 @@ export function Setup({
                   ))}
               </div>
               <p>
-                You can also sign in later in Host settings and add credentials
-                in Global secrets.
+                You can also sign in and add credentials later in Global
+                secrets.
               </p>
             </>
           )}

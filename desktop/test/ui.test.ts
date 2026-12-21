@@ -586,6 +586,7 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByText("api.github.com").waitFor();
   await page.getByText("Authorization · Bearer").waitFor();
   await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Host sign-in").count(), 0);
   assert.equal(
     await page.getByRole("button", { name: "Remove", exact: true }).count(),
     0,
@@ -893,6 +894,17 @@ test("manage global and sandbox secrets without logging values or removing inher
         chooseDirectory: async () => undefined,
         perform: async (action) => {
           window.calls.push(action);
+          if (action.kind === "authStatus")
+            return [
+              "Claude OAuth: configured",
+              "Access expires: 2027-01-01T10:00:00Z",
+              "Login ends: 2027-02-01T10:00:00Z",
+              "Codex OAuth: not configured (asb auth login codex)",
+              "Gateway renewal: starts with asb start or run",
+              "Renewal: Claude: login expired",
+              "Codex: refresh failed",
+              "OAuth access-token deployment to docs-site failed",
+            ].join("\r\n");
           if (action.kind !== "bindings") return "Done";
           const global = action.scope === "global";
           return {
@@ -941,8 +953,27 @@ test("manage global and sandbox secrets without logging values or removing inher
     "Configuration",
     "Host settings",
   ]);
+  await click("Host settings");
+  await page.getByText("Maintenance").waitFor();
+  assert.equal(await page.getByText("Host sign-in").count(), 0);
   await click("Global secrets");
   await page.getByText("registry.example.org:8443").waitFor();
+  await page.getByText("Host sign-in").waitFor();
+  const row = (name: string) =>
+    page.locator(".row").filter({ has: page.getByText(name, { exact: true }) });
+  await row("Claude")
+    .getByText(/Configured · Access expires .* · Login ends/)
+    .waitFor();
+  await row("Codex").getByText("Not configured").waitFor();
+  await row("Gateway renewal")
+    .getByText("starts with asb start or run")
+    .waitFor();
+  const renewal = await row("Gateway renewal").innerText();
+  assert.match(renewal, /Renewal: Claude: login expired/);
+  assert.match(renewal, /Codex: refresh failed/);
+  assert.match(renewal, /OAuth access-token deployment to docs-site failed/);
+  assert.equal(await page.getByText("Check status").count(), 0);
+  assert.equal(await page.locator("dialog, .output-tabs").count(), 0);
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/global-secrets.png" });
   await click("Add secret");
@@ -961,6 +992,7 @@ test("manage global and sandbox secrets without logging values or removing inher
   await page.locator(".list button").first().click();
   await click("Secrets");
   await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Host sign-in").count(), 0);
   assert.equal(
     await page.getByRole("button", { name: "Remove", exact: true }).count(),
     1,
@@ -1002,6 +1034,96 @@ test("manage global and sandbox secrets without logging values or removing inher
   assert.ok(!JSON.stringify(actions).includes("fixture only"));
   assert.ok(
     !(await page.locator("body").textContent())?.includes("fixture only"),
+  );
+});
+
+test("host sign-in retries inline and refreshes after terminal login and confirmed logout", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 820, height: 600 } });
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(() => {
+    let first = true;
+    let configured = false;
+    window.calls = [];
+    window.sandbox = {
+      platform: "linux",
+      catalog: async () => ({
+        repository: null,
+        profiles: [],
+        agents: [],
+        harnesses: [],
+      }),
+      list: async () => [],
+      inspect: async () => {
+        throw Error("No sandbox");
+      },
+      cancelReport: async () => {},
+      chooseDirectory: async () => undefined,
+      perform: async (action) => {
+        window.calls.push(action);
+        if (action.kind === "bindings")
+          return { scope: action.scope, effective: false, secrets: [] };
+        if (action.kind === "login") {
+          window.addEventListener(
+            "authorized",
+            () => {
+              configured = true;
+            },
+            { once: true },
+          );
+          return "Terminal opened";
+        }
+        if (action.kind === "logout") {
+          configured = false;
+          return "Login removed";
+        }
+        if (first) {
+          first = false;
+          throw Error("Cannot read host login");
+        }
+        return (
+          "Claude OAuth: not configured (asb auth login claude)\nCodex OAuth: " +
+          (configured
+            ? "configured\nAccess expires: 2027-01-01T10:00:00Z\nGateway renewal: running (PID 42)"
+            : "not configured (asb auth login codex)")
+        );
+      },
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.getByText("Global secrets", { exact: true }).click();
+  await page.getByRole("alert").getByText("Cannot read host login").waitFor();
+  await page.getByText("No secrets in this scope.").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Add secret" }).isEnabled());
+  await page.getByRole("button", { name: "Retry" }).click();
+  const codex = page
+    .locator(".row")
+    .filter({ has: page.getByText("Codex", { exact: true }) });
+  await codex.getByText("Not configured").waitFor();
+  await codex.getByText("Sign in ↗").click();
+  await page.getByText("Terminal opened").waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("authorized"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await codex.getByText(/Configured · Access expires/).waitFor();
+  await page.getByText("running (PID 42)").waitFor();
+  await codex.getByText("Sign out").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Sign out" })
+    .click();
+  await codex.getByText("Not configured").waitFor();
+  assert.equal(await page.getByText("Gateway renewal").count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls.filter((a) => a.kind === "login" || a.kind === "logout"),
+    ),
+    [
+      { kind: "login", provider: "codex" },
+      { kind: "logout", provider: "codex" },
+    ],
   );
 });
 

@@ -258,7 +258,7 @@ function Inspector(props: PageProps) {
       {tab === "Workspaces" && <Workspaces {...props} />}
       {tab === "Network" && <Network {...props} />}
       {tab === "Secrets" && (
-        <Secrets key={id} id={id} busy={busy} prompt={prompt} />
+        <Secrets key={id} id={id} busy={busy} prompt={prompt} run={run} />
       )}
       {tab === "Manage" && (
         <>
