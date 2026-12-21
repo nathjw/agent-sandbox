@@ -15,7 +15,13 @@ function parseStatus(text: string) {
   const details: Record<string, string[]> = {};
   const renewal: string[] = [];
   let current: string[] | undefined;
-  for (const line of text.trim().split(/\r?\n/)) {
+  const lines = text.trim().split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
+    // The CLI prints joined worker errors as one final multiline field.
+    if (line.startsWith("Renewal: ")) {
+      renewal.push(...lines.slice(index));
+      break;
+    }
     const header = line.match(/^(Claude|Codex) OAuth: (.+)$/);
     if (header) {
       current = details[header[1]] = [
@@ -33,7 +39,7 @@ function parseStatus(text: string) {
       current.push(
         isNaN(date.getTime()) ? line : expiry[1] + " " + dateTime.format(date),
       );
-    } else if (/^(Gateway renewal|Worker build|Renewal): /.test(line)) {
+    } else if (/^(Gateway renewal|Worker build): /.test(line)) {
       renewal.push(line.replace(/^Gateway renewal: /, ""));
     }
   }

@@ -821,6 +821,9 @@ test("manage global and sandbox secrets without logging values or removing inher
               "Login ends: 2027-02-01T10:00:00Z",
               "Codex OAuth: not configured (asb auth login codex)",
               "Gateway renewal: starts with asb start or run",
+              "Renewal: Claude: login expired",
+              "Codex: refresh failed",
+              "OAuth access-token deployment to docs-site failed",
             ].join("\r\n");
           if (action.kind !== "bindings") return "Done";
           const global = action.scope === "global";
@@ -885,6 +888,10 @@ test("manage global and sandbox secrets without logging values or removing inher
   await row("Gateway renewal")
     .getByText("starts with asb start or run")
     .waitFor();
+  const renewal = await row("Gateway renewal").innerText();
+  assert.match(renewal, /Renewal: Claude: login expired/);
+  assert.match(renewal, /Codex: refresh failed/);
+  assert.match(renewal, /OAuth access-token deployment to docs-site failed/);
   assert.equal(await page.getByText("Check status").count(), 0);
   assert.equal(await page.locator("dialog, .output-tabs").count(), 0);
   if (process.env.SCREENSHOTS)
