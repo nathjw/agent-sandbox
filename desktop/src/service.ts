@@ -212,6 +212,7 @@ export const action = z.discriminatedUnion("kind", [
     plan: text.regex(/^[a-f0-9]{64}$/),
   }),
   z.object({ kind: z.literal("bindings"), scope: sandboxId }),
+  z.object({ kind: z.literal("pushSecrets"), scope: sandboxId }),
   z.object({
     kind: z.literal("removeSecret"),
     scope: sandboxId,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"asb/internal/config"
@@ -181,18 +182,10 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	} else {
 		g.CurrentSecretInclude = enabled.activationInclude(env, st, profile.InjectGitCredentials)
 	}
-	body = enabled.decorate(st.VMS.Sandbox.IP, body)
-	// Standalone start and logout change the live includes outside WarmRefresh.
-	// Invalidate before either swap, so even a partial deployment is retried.
-	if err := state.NewStore(env.SandboxDir(st.ID)).InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
+	if err := invalidateOAuthGatewayHashes(env, st); err != nil {
 		return err
 	}
-	st.Security.SecretsHash = ""
-	st.Refresh.AllowlistHash = ""
-	if err := g.PushAllowlistInclude(ctx, body); err != nil {
-		return err
-	}
-	if err := g.PushSecretInclude(ctx, ""); err != nil {
+	if err := enabled.deployGatewayIncludes(ctx, env, st, g, body); err != nil {
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
@@ -205,6 +198,57 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 		return err
 	}
 	return registerOAuthSandbox(env, st, enabled)
+}
+
+// A later guest step can fail after the live policy has changed. A retry
+// must recheck both includes even if the host login changes back.
+func invalidateOAuthGatewayHashes(env *Env, st *state.State) error {
+	if err := state.NewStore(env.SandboxDir(st.ID)).InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
+		return err
+	}
+	st.Security.SecretsHash = ""
+	st.Refresh.AllowlistHash = ""
+	return nil
+}
+
+// Both standalone activation and warm refresh must use the registration
+// and secret values read under the gateway deployment lock.
+func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g *GatewayAdapter, body string) error {
+	return g.withCurrentSecretInclude("", func(secrets string) error {
+		registered, err := readOAuthTarget(env, st)
+		if err != nil {
+			return err
+		}
+		return enabled.deployIncludes(registered, st.VMS.Sandbox.IP, body,
+			func(policy string) error { return g.PushAllowlistInclude(ctx, policy) },
+			func() error { return g.swapSecretInclude(ctx, secrets) })
+	})
+}
+
+// Install restrictions for new providers before exposing their bearers.
+// A pending registration can already have a live bearer, so retain its
+// restrictions too until the replacement secret include is installed.
+func (enabled oauthProviders) deployIncludes(registered oauthProviders, ip, body string, pushPolicy func(string) error, swapSecrets func() error) error {
+	final := enabled.decorate(ip, body)
+	needsFinal := true
+	if enabled.hasActive() {
+		guard := maps.Clone(enabled)
+		for name := range registered {
+			guard[name] = true
+		}
+		staged := guard.decorate(ip, body)
+		needsFinal = staged != final
+		if err := pushPolicy(staged); err != nil {
+			return err
+		}
+	}
+	if err := swapSecrets(); err != nil {
+		return err
+	}
+	if needsFinal {
+		return pushPolicy(final)
+	}
+	return nil
 }
 
 func renderOAuthGatewaySecrets(env *Env, st *state.State, injectGit bool) (string, error) {

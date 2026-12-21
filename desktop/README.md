@@ -137,7 +137,14 @@ Claude token, or a custom HTTP header for an exact host and optional port.
 passes the masked input to the CLI over stdin. Values stay out of command
 arguments, task history and Output. Review all destinations for a name before
 overriding it. The local value applies to every binding of that name, subject
-to profile restrictions, on the next agent run.
+to profile restrictions.
+
+Choose **Push to all running sandboxes** on **Global secrets** or **Push to
+sandbox** on a sandbox’s **Secrets** tab to apply saved secrets immediately.
+Both actions also refresh local configuration without pulling the repository,
+starting stopped VMs or launching agents. Output shows the result for each
+sandbox. You can push even when nothing has changed or the last secret has
+been removed. Otherwise changes take effect on the next agent run.
 
 ### Configuration
 

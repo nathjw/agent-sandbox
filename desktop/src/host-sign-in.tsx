@@ -59,13 +59,13 @@ function parseStatus(text: string) {
   return { details, renewal, connected };
 }
 
-export function useHostSignIn(busy: boolean) {
+export function useHostSignIn(busy: boolean, deferReads = busy) {
   const pending = useRef(new Map<string, number>());
   const [status, setStatus] = useState<ReturnType<typeof parseStatus>>();
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   useEffect(() => {
-    if (busy) return;
+    if (deferReads) return;
     let stale = false;
     let timer: number | undefined;
     const check = () => refresh((n) => n + 1);
@@ -90,13 +90,18 @@ export function useHostSignIn(busy: boolean) {
         setStatus(undefined);
         setError(errorMessage(e));
       });
-    window.addEventListener("focus", check);
     return () => {
       stale = true;
       window.clearTimeout(timer);
-      window.removeEventListener("focus", check);
     };
-  }, [busy, revision]);
+  }, [deferReads, revision]);
+  // Ignore focus during a local push without triggering a status read when it ends.
+  useEffect(() => {
+    if (busy) return;
+    const onFocus = () => refresh((n) => n + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [busy]);
 
   return {
     status,
@@ -111,10 +116,11 @@ export function useHostSignIn(busy: boolean) {
 
 export function HostSignIn({
   busy,
+  deferReads,
   run,
   prompt,
-}: Pick<Controls, "busy" | "run" | "prompt">) {
-  const { status, error, retry } = useHostSignIn(busy);
+}: Pick<Controls, "busy" | "run" | "prompt"> & { deferReads: boolean }) {
+  const { status, error, retry } = useHostSignIn(busy, deferReads);
 
   return (
     <Section title="Host sign-in">

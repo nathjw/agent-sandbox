@@ -73,7 +73,10 @@ Values are read interactively; never put a real key on the command line or in
 the config repo. Configure the client to send a non-secret placeholder using
 that header. Injection only operates on a matching proxied request; it does
 not configure the client's provider, model or authentication mode for you.
-The profile must allow the destination. New bindings reach the gateway on the
+The profile must allow the destination. To apply changes immediately, run
+`asb config refresh sandbox-demo` for one running sandbox or
+`asb config refresh --all` for all running sandboxes. Both commands also
+apply local configuration. Otherwise, new bindings reach the gateway on the
 next create/start/warm run. [DSH setup](harnesses.md#dsh-browser-interface) gives
 a complete provider example.
 

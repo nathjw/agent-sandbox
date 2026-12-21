@@ -244,15 +244,13 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 	var bindings []state.BindingRecord
 	sources := map[string]string{}
 	if effective {
-		globalList, _ := store.List(secrets.GlobalScope)
-		sandboxList, _ := store.List(scope)
-		bindings, sources = secrets.MergeBindingsSource(sandboxList, globalList)
+		bindings, sources, err = store.EffectiveBindings(scope)
 	} else {
 		bindings, err = store.List(scope)
-		if err != nil {
-			c.WriteError("%v", err)
-			return cli.ExitFailure
-		}
+	}
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
 	}
 	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
 		type jsonBinding struct {

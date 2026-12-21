@@ -25,6 +25,7 @@ test("empty and updated inventory, malformed JSON, nonzero exit", async () => {
 test("no raw verbs, path traversal or injected flags", async () => {
   for (const id of ["--all", "..", "x/y", "a;echo", ""]) {
     assert.throws(() => invocation({ kind: "stop", id }));
+    assert.throws(() => invocation({ kind: "pushSecrets", scope: id }));
     await assert.rejects(new CliService(async () => assert.fail()).inspect(id));
   }
   assert.throws(() => invocation({ kind: "spawn" } as unknown as Action));
@@ -32,6 +33,14 @@ test("no raw verbs, path traversal or injected flags", async () => {
   assert.throws(() =>
     invocation({ kind: "removeSecret", scope: "demo", name: "gh;echo" }),
   );
+});
+test("secret pushes use local configuration with an explicit scope", () => {
+  assert.deepEqual(invocation({ kind: "pushSecrets", scope: "global" }), {
+    args: ["config", "refresh", "--all"],
+  });
+  assert.deepEqual(invocation({ kind: "pushSecrets", scope: "demo" }), {
+    args: ["config", "refresh", "demo"],
+  });
 });
 test("use project cwd, preserve resource defaults, keep delete conservative", () => {
   const directory = resolve("two words");

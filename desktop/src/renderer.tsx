@@ -193,7 +193,7 @@ function Output({
 function pair(a: string, b: string) {
   return a === b ? a : "Mixed";
 }
-function Inspector(props: PageProps) {
+function Inspector(props: PageProps & { pushingSecrets: boolean }) {
   const { box, run, prompt, busy } = props;
   const { id, vms } = box;
   const harnessProps = {
@@ -304,9 +304,7 @@ function Inspector(props: PageProps) {
       {tab === "Workspaces" && <Workspaces {...props} />}
       {tab === "Harnesses" && <Harnesses {...harnessProps} />}
       {tab === "Network" && <Network {...props} />}
-      {tab === "Secrets" && (
-        <Secrets key={id} id={id} busy={busy} prompt={prompt} run={run} />
-      )}
+      {tab === "Secrets" && <Secrets key={id} id={id} {...props} />}
       {tab === "Manage" && (
         <>
           <Section title="Sandbox settings">
@@ -417,8 +415,8 @@ function App() {
   const navigation = usePaneSize("navigation");
   const filter = useRef<HTMLInputElement>(null);
   const { update, updating, installFailed, dismissFailure } = useUpdate();
-  const busy =
-    configBusy || tasks.some((task) => task.state === "Running") || updating;
+  const running = tasks.find((task) => task.state === "Running");
+  const busy = configBusy || !!running || updating;
   const offerUpdate =
     update?.phase === "available" &&
     update.tag &&
@@ -577,7 +575,13 @@ function App() {
     )
       reload();
   };
-  const controls = catalog && { catalog, prompt, run, busy: busy || loading };
+  const controls = catalog && {
+    catalog,
+    prompt,
+    run,
+    busy: busy || loading,
+    pushingSecrets: running?.kind === "pushSecrets",
+  };
   const filtered = items.filter((s) =>
     [s.id, s.profile, s.distro, s.vms.sandbox]
       .join(" ")

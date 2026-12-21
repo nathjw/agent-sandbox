@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -192,5 +194,103 @@ func TestOAuthActivationFailsClosedOnRegistrationError(t *testing.T) {
 	body, err := configuredOAuthProviders(env.StateRoot).activationInclude(env, st, false)()
 	if err == nil || body != "" {
 		t.Fatal("untracked gateway receives an include")
+	}
+}
+
+// The snapshot reports a running gateway without a cached IP. Any attempt
+// to change its live policy requires a lookup before the first SSH write.
+type logoutProvider struct {
+	refreshProvider
+	t *testing.T
+}
+
+func (p logoutProvider) GetVMIP(context.Context, string) (string, error) {
+	p.t.Fatal("logout tries to change the gateway before the secret render succeeds")
+	return "", nil
+}
+
+func TestFailedLogoutRenderKeepsGatewayRestrictions(t *testing.T) {
+	env := refreshFixture(t)
+	env.testProvider = logoutProvider{t: t}
+	st := &state.State{
+		ID: "demo", SchemaVersion: state.SchemaVersion,
+		Config: state.Config{ProfileName: "demo"},
+		VMS:    &state.VMS{Sandbox: state.VMRef{Name: "demo", IP: "10.42.5.10"}, Gateway: state.VMRef{Name: "gateway"}},
+	}
+	if err := state.NewStore(env.SandboxDir(st.ID)).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	// The host login has been removed, but Claude is still live on the gateway.
+	active := oauthProviders{"claude": true}
+	if err := registerOAuthSandbox(env, st, active); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.StateRoot, "secrets", st.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "unrelated.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := ClearOAuthGateways(t.Context(), env); err == nil || !strings.Contains(err.Error(), "invalid binding metadata") {
+			t.Fatalf("logout render error = %v", err)
+		}
+		if got, err := readOAuthTarget(env, st); err != nil || !maps.Equal(got, active) {
+			t.Fatalf("lost cleanup registration: %v, %v", got, err)
+		}
+	}
+}
+
+func TestOAuthProviderSwitchRetainsRestrictionsThroughSwap(t *testing.T) {
+	const ip, allow = "10.42.5.10", "http_access allow all\n"
+	// A failed activation can leave a bearer live before it is renewable.
+	registered := oauthProviders{"claude": false}
+	old := oauthProviders{"claude": true}.decorate(ip, allow)
+	both := oauthProviders{"claude": true, "codex": true}.decorate(ip, allow)
+	for _, next := range []oauthProviders{{}, {"codex": true}} {
+		wantDuringSwap := old
+		if next.hasActive() {
+			wantDuringSwap = both
+		}
+		policy := old
+		push := func(body string) error {
+			policy = body
+			return nil
+		}
+		swapFailed := errors.New("swap failed")
+		swap := func() error {
+			if policy != wantDuringSwap {
+				t.Fatal("gateway lacks the required restrictions during the swap")
+			}
+			return swapFailed
+		}
+		if err := next.deployIncludes(registered, ip, allow, push, swap); !errors.Is(err, swapFailed) || policy != wantDuringSwap {
+			t.Fatal("failed secret swap relaxed the policy")
+		}
+		swapFailed = nil
+		if err := next.deployIncludes(registered, ip, allow, push, swap); err != nil || policy != next.decorate(ip, allow) {
+			t.Fatal("successful retry did not apply the new policy")
+		}
+	}
+}
+
+func TestOAuthPolicyFailureBlocksBearerSwap(t *testing.T) {
+	enabled := oauthProviders{"claude": true}
+	const allow = "http_access allow all\n"
+	const ip = "10.42.5.10"
+	failed := errors.New("policy installation failed")
+	pushPolicy := func(body string) error {
+		if body != oauthPolicy(allow, ip) {
+			t.Fatal("missing Claude restrictions before activation")
+		}
+		return failed
+	}
+	swap := func() error {
+		t.Fatal("attempted bearer swap after policy installation failed")
+		return nil
+	}
+	if err := enabled.deployIncludes(nil, ip, allow, pushPolicy, swap); !errors.Is(err, failed) {
+		t.Fatalf("policy failure not reported: %v", err)
 	}
 }

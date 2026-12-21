@@ -89,6 +89,7 @@ const sample: Sandbox = {
 declare global {
   interface Window {
     calls: Action[];
+    invocations: string[];
     updateCalls: string[];
     publishUpdate: (update: Update) => void;
   }
@@ -1186,6 +1187,73 @@ const githubBindings = [
   headerName: "Authorization",
 }));
 
+for (const scope of ["global", "api-server"]) {
+  test(`pushing secrets to ${scope} makes no follow-up CLI calls`, async (t) => {
+    const { page } = await inventoryPage(t);
+    await page.goto(new URL("../dist/index.html", import.meta.url).href);
+    await page.getByRole("heading", { name: "api-server" }).waitFor();
+    await page.evaluate(() => {
+      window.invocations = [];
+      const api = window.sandbox;
+      const { catalog, list, inspect } = api;
+      api.catalog = () => {
+        window.invocations.push("catalog");
+        return catalog();
+      };
+      api.list = () => {
+        window.invocations.push("list");
+        return list();
+      };
+      api.inspect = (id) => {
+        window.invocations.push("inspect");
+        return inspect(id);
+      };
+      api.perform = async (action) => {
+        window.invocations.push(action.kind);
+        if (action.kind === "bindings")
+          return {
+            scope: action.scope,
+            effective: action.scope !== "global",
+            secrets: [],
+          };
+        if (action.kind === "authStatus")
+          return "Claude OAuth: not configured\nCodex OAuth: not configured";
+        if (action.kind !== "pushSecrets") throw Error("Unexpected action");
+        await new Promise((resolve) =>
+          window.addEventListener("finishPush", resolve, { once: true }),
+        );
+        if (action.scope !== "global") throw Error("Sandbox push failed");
+        return "Global push succeeded";
+      };
+    });
+    const global = scope === "global";
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await button(global ? "Global secrets" : "Secrets").click();
+    await page.getByText("No secrets in this scope.").waitFor();
+    await page.evaluate(() => {
+      window.invocations = [];
+    });
+    const push = button(
+      global ? "Push to all running sandboxes" : "Push to sandbox",
+    );
+    await push.click();
+    await page.getByText("Waiting for output…").waitFor();
+    assert.ok(await push.isDisabled());
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("finishPush"));
+    });
+    await page
+      .getByText(global ? "Global push succeeded" : "Sandbox push failed")
+      .waitFor();
+    await push.click({ trial: true });
+    assert.deepEqual(await page.evaluate(() => window.invocations), [
+      "pushSecrets",
+    ]);
+  });
+}
+
 test("manage global and sandbox secrets without logging values or removing inherited credentials", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -1228,6 +1296,7 @@ test("manage global and sandbox secrets without logging values or removing inher
               "Codex: refresh failed",
               "OAuth access-token deployment to docs-site failed",
             ].join("\r\n");
+          if (action.kind === "pushSecrets") return "Refreshed " + action.scope;
           if (action.kind !== "bindings") return "Done";
           const global = action.scope === "global";
           return {
@@ -1292,6 +1361,8 @@ test("manage global and sandbox secrets without logging values or removing inher
   assert.equal(await page.locator("dialog, .output-tabs").count(), 0);
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/global-secrets.png" });
+  await click("Push to all running sandboxes");
+  await page.getByText("Refreshed global").waitFor();
   await click("Add secret");
   await page.getByLabel("GitHub owner (optional)").fill("Acme-Team");
   const input = page.getByLabel("Secret value");
@@ -1334,6 +1405,8 @@ test("manage global and sandbox secrets without logging values or removing inher
       scheme: "bearer",
     },
   });
+  await click("Push to sandbox");
+  await page.getByText("Refreshed api-server").waitFor();
   await click("Remove");
   await page.getByText("Remove registry-token from api-server?").waitFor();
   await click("Remove secret");
@@ -1346,6 +1419,13 @@ test("manage global and sandbox secrets without logging values or removing inher
         a.scope === "api-server" &&
         a.name === "registry-token",
     ),
+  );
+  assert.deepEqual(
+    actions.filter((a) => a.kind === "pushSecrets"),
+    [
+      { kind: "pushSecrets", scope: "global" },
+      { kind: "pushSecrets", scope: "api-server" },
+    ],
   );
   assert.ok(!JSON.stringify(actions).includes("fixture only"));
   assert.ok(
@@ -1411,6 +1491,11 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
   await page.getByText("Global secrets", { exact: true }).click();
   await page.getByRole("alert").getByText("Cannot read host login").waitFor();
   await page.getByText("No secrets in this scope.").waitFor();
+  assert.ok(
+    await page
+      .getByRole("button", { name: "Push to all running sandboxes" })
+      .isEnabled(),
+  );
   assert.ok(await page.getByRole("button", { name: "Add secret" }).isEnabled());
   await page.getByRole("button", { name: "Retry" }).click();
   const codex = page

@@ -275,6 +275,32 @@ func TestShowEffectiveSecretLabels(t *testing.T) {
 	}
 }
 
+func TestShowUnavailableSecretMetadata(t *testing.T) {
+	withEnv(t, testEnv(t))
+	st := &state.State{ID: "demo"}
+	if v := buildShowView(st.ID, st); v.SecretsUnavailable || v.Secrets == nil || len(v.Secrets) != 0 {
+		t.Fatal("an empty secret store should be available")
+	}
+	for scope, body := range map[string]string{"_global": `[{"logicalName":"api"}]`, st.ID: "{"} {
+		dir := filepath.Join(env.StateRoot, "secrets", scope)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "api.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := buildShowView(st.ID, st)
+	if !v.SecretsUnavailable || v.Secrets == nil || len(v.Secrets) != 0 {
+		t.Fatalf("show reports a partial secret list: %v", v.Secrets)
+	}
+	for _, plain := range []bool{true, false} {
+		if out := renderShow(v, plain); !strings.Contains(out, "unavailable") || strings.Contains(out, "api (global)") {
+			t.Fatalf("misleading secret metadata: %s", out)
+		}
+	}
+}
+
 // sizeText uses the ParseSize grammar so the value round-trips into
 // `asb resize`; an uneven byte count falls back to raw bytes.
 func TestShowSizeText(t *testing.T) {

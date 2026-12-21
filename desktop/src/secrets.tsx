@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyRound, Plus, X } from "lucide-react";
+import { KeyRound, Plus, Upload, X } from "lucide-react";
 import { HostSignIn } from "./host-sign-in.tsx";
 import { api, errorMessage, IconButton, type Controls } from "./ui.tsx";
 import type { BindingReport, SecretBridge, SecretTarget } from "./service.ts";
@@ -162,7 +162,7 @@ function Editor({
           {scope === "global"
             ? "Shared across sandboxes unless overridden."
             : "Only affects " + scope + ". Global secrets stay unchanged."}{" "}
-          Changes take effect on the next agent run.
+          Push after saving or wait for the next agent run.
         </p>
         <label>
           Type
@@ -283,9 +283,13 @@ export async function readBindings(scope: string, effective: boolean) {
 export function Secrets({
   id,
   busy,
+  pushingSecrets,
   prompt,
   run,
-}: { id?: string } & Pick<Controls, "busy" | "prompt" | "run">) {
+}: { id?: string; pushingSecrets: boolean } & Pick<
+  Controls,
+  "busy" | "prompt" | "run"
+>) {
   const scope = id ?? "global";
   const [report, setReport] = useState<BindingReport>();
   const [error, setError] = useState("");
@@ -293,8 +297,11 @@ export function Secrets({
   const [editor, edit] = useState<{ selected?: Secret }>();
   const [notice, setNotice] = useState("");
   const reserved = id === "global";
+  // A push only changes the guests. Re-reading host metadata afterwards
+  // can sync the config repository and overwrite the files just pushed.
+  const deferReads = busy && !pushingSecrets;
   useEffect(() => {
-    if (busy || reserved) return;
+    if (deferReads || reserved) return;
     let stale = false;
     setError("");
     setReport(undefined);
@@ -308,7 +315,7 @@ export function Secrets({
     return () => {
       stale = true;
     };
-  }, [scope, revision, busy, reserved, id]);
+  }, [scope, revision, deferReads, reserved, id]);
   if (reserved) return <p>The CLI reserves global for shared credentials.</p>;
   return (
     <>
@@ -320,7 +327,12 @@ export function Secrets({
             </span>
             <h1>Global secrets</h1>
           </div>
-          <HostSignIn busy={busy} prompt={prompt} run={run} />
+          <HostSignIn
+            deferReads={deferReads}
+            busy={busy}
+            prompt={prompt}
+            run={run}
+          />
         </>
       )}
       <div className={id ? "line" : "line shared-secrets"}>
@@ -341,10 +353,25 @@ export function Secrets({
           Add secret
         </button>
       </div>
-      <p className="secret-hint">
-        Values stay hidden. Changes apply on the next agent run, subject to the
-        sandbox profile.
-      </p>
+      <div className="line secret-hint">
+        <p className="grow">
+          Values stay hidden. Push saved secrets and local configuration now or
+          wait for the next agent run. Profile restrictions apply.
+        </p>
+        <button
+          disabled={busy}
+          onClick={() => {
+            setNotice("");
+            run(id ? "Push secrets" : "Push secrets to all running sandboxes", {
+              kind: "pushSecrets",
+              scope,
+            });
+          }}
+        >
+          <Upload />
+          {id ? "Push to sandbox" : "Push to all running sandboxes"}
+        </button>
+      </div>
       {notice && <p role="status">{notice}</p>}
       {error ? (
         <p role="alert">

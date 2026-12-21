@@ -26,8 +26,7 @@ func RefreshRunning(ctx context.Context, env *Env) ([]ConfigRefresh, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		r := &RunFlow{Env: env, Hyperv: env.VMRuntime()}
-		applied, err := r.refreshRunning(ctx, id)
+		applied, err := RefreshRunningSandbox(ctx, env, id, false)
 		result := ConfigRefresh{ID: id, Status: "Skipped"}
 		if err != nil {
 			result.Status = "Failed"
@@ -40,7 +39,11 @@ func RefreshRunning(ctx context.Context, env *Env) ([]ConfigRefresh, error) {
 	return results, nil
 }
 
-func (r *RunFlow) refreshRunning(ctx context.Context, id string) (bool, error) {
+// RefreshRunningSandbox applies local configuration only if the sandbox is
+// running. An explicit secret push also repairs a stale gateway when the
+// saved hash still matches the host store.
+func RefreshRunningSandbox(ctx context.Context, env *Env, id string, forceSecrets bool) (bool, error) {
+	r := &RunFlow{Env: env, Hyperv: env.VMRuntime()}
 	st, err := r.loadState(id)
 	if err != nil {
 		return false, err
@@ -78,6 +81,13 @@ func (r *RunFlow) refreshRunning(ctx context.Context, id string) (bool, error) {
 	}
 	if err := r.hostServicesPreCheck(ctx, st, p); err != nil {
 		return false, err
+	}
+	if forceSecrets {
+		// The manual command streams warnings. Keep config apply's JSON clean.
+		if env.Console != nil {
+			r.Console = env.Console
+		}
+		st.Security.SecretsHash = ""
 	}
 	if err := r.WarmRefresh(ctx, st, p); err != nil {
 		return false, err

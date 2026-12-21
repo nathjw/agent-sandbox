@@ -159,3 +159,57 @@ func TestResolveEffectiveDropsGitHubTokenWithoutInjection(t *testing.T) {
 		t.Errorf("hash = %q, want the filtered canonical form %q", hash, want)
 	}
 }
+
+func TestResolveEffectiveRejectsUnreadableBindings(t *testing.T) {
+	for _, scope := range []string{GlobalScope, "demo"} {
+		t.Run(scope, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			assertRejected := func(reason string) {
+				t.Helper()
+				got, _, hash, err := ResolveEffective(store, "demo", true)
+				if err == nil || got != nil || hash != "" {
+					t.Errorf("accepted %s", reason)
+				}
+			}
+			if err := os.MkdirAll(store.root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			dir := scopeDir(store.root, scope)
+			if err := os.WriteFile(dir, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			assertRejected("file in place of scope directory")
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			sidecar := filepath.Join(dir, "token.json")
+			if err := os.MkdirAll(sidecar, 0700); err != nil {
+				t.Fatal(err)
+			}
+			assertRejected("directory in place of binding metadata")
+			if err := os.Remove(sidecar); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(sidecar, []byte("invalid"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			assertRejected("malformed binding metadata")
+		})
+	}
+}
+
+func TestResolveEffectiveDistinguishesAbsentAndDanglingScope(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, _, err := ResolveEffective(store, "demo", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(store.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", scopeDir(store.root, "demo")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, _, err := ResolveEffective(store, "demo", true); err == nil {
+		t.Fatal("accepted dangling sandbox scope")
+	}
+}

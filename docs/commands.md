@@ -4,7 +4,8 @@ Start with `asb config set <repo>` to [select your configuration](configuration.
 Help, shell completion, version, upgrade and config management remain available
 before setup.
 
-Sandbox ids are optional positionals — omitted means "infer from the cwd basename".
+Most commands infer the sandbox ID from the current directory when omitted.
+`asb config refresh` requires an explicit ID or `--all`.
 
 | Command | What it does |
 |---|---|
@@ -30,6 +31,7 @@ Sandbox ids are optional positionals — omitted means "infer from the cwd basen
 | `asb host diag` / `asb host natfix` | Host egress-stack dump / repair (vNIC IP, NetNat); `diag` is read-only and works without Hyper-V, `natfix` is elevated. `diag` also dumps the guest mgmt plane (Default Switch, per-VM IPs as reported via KVP, Key-Value Pair Exchange status) |
 | `asb host netreset [--heavy]` | Restart the Default Switch vNIC (guests re-lease DHCP); `--heavy` restarts the hns service (re-creates ALL HNS networks). Elevated. Host-side recovery for the "VMs report no IP after a host reboot" failure mode |
 | `asb config set\|show\|pull\|remove` | Centralize profiles/agents/harnesses in a git repo (automatically synced on most commands) |
+| `asb config refresh <id>` / `asb config refresh --all` | Push saved secrets and local configuration to one running sandbox or all running sandboxes without pulling the repository or starting VMs. |
 | `asb upgrade [--check]` | Install a newer stable host CLI or check availability without installing |
 | `asb version` | Print the version |
 

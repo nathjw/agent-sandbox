@@ -41,6 +41,7 @@ Local files absent from the repo stay in place.
   asb config set owner/repo     (GitHub shorthand; full URLs + local paths work)
   asb config show
   asb config pull               (force re-pull; also repairs local edits)
+  asb config refresh --all      (push local config and secrets to running sandboxes)
   asb config remove             (forget the repo; local files stay)`,
 		RunE: parentRun,
 	}
@@ -63,19 +64,75 @@ Local files absent from the repo stay in place.
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigPull),
 	}
+	refresh := &cobra.Command{
+		Use:   "refresh <id> | --all",
+		Short: "push secrets and local configuration to one running sandbox or all running sandboxes",
+		Args:  cobra.MaximumNArgs(1),
+		RunE:  runVerb(verbConfigRefresh),
+	}
+	refresh.Flags().Bool("all", false, "refresh all running sandboxes")
 	rm := &cobra.Command{
 		Use:   "remove",
 		Short: "forget the configuration repo (local profiles/agents/harnesses stay)",
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigRemove),
 	}
-	c.AddCommand(set, show, pull, rm,
+	c.AddCommand(set, show, pull, refresh, rm,
 		configEditorCommand("documents", "view tracked JSON files and publishing access"),
 		configEditorCommand("publish", "commit JSON changes from stdin and optionally merge the pull request"),
 		configEditorCommand("merge-status", "check whether the published pull request merged into main"),
 		configEditorCommand("apply", "pull main and refresh running sandboxes using a repository request on stdin"),
 	)
 	return gateFree(c)
+}
+
+func verbConfigRefresh(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	all := flagBoolOf(cmd, "all")
+	if (all && len(args) != 0) || (!all && (len(args) != 1 || args[0] == "")) {
+		c.WriteError("specify one sandbox id or --all")
+		return cli.ExitUsage
+	}
+	var ids []string
+	if all {
+		var err error
+		ids, err = env.ListSandboxIDs()
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+	} else {
+		id, err := resolveExistingID(env, args[0])
+		if err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitUsage
+		}
+		ids = []string{id}
+	}
+	if len(ids) == 0 {
+		c.WriteLine("No sandboxes to refresh.")
+	}
+	code := cli.ExitOK
+	for _, id := range ids {
+		if err := ctxOf().Err(); err != nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		applied, err := app.RefreshRunningSandbox(ctxOf(), env, id, true)
+		switch {
+		case err != nil:
+			c.WriteError("Refresh failed for %s: %v", id, err)
+			code = cli.ExitFailure
+		case applied:
+			c.WriteLine("Applied secrets and configuration to %s.", id)
+		default:
+			c.WriteLine("Skipped %s (not running).", id)
+			if !all {
+				code = cli.ExitFailure
+			}
+		}
+	}
+	return code
 }
 
 // verbConfigSet validates access BEFORE persisting: ls-remote (auth +

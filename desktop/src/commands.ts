@@ -139,6 +139,10 @@ export function invocation(request: Action): Invocation {
       };
     case "bindings":
       return { args: ["secret", "list", a.scope, "--json"] };
+    case "pushSecrets":
+      return {
+        args: ["config", "refresh", a.scope === "global" ? "--all" : a.scope],
+      };
     case "removeSecret":
       return { args: ["secret", "remove", "--literal", a.scope, a.name] };
   }
