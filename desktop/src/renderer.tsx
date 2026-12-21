@@ -50,7 +50,12 @@ import {
   useHarnesses,
 } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
-import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
+import {
+  useUpdate,
+  UpdateControls,
+  UpdateDialog,
+  type Update,
+} from "./updates.tsx";
 import { Configuration } from "./config-editor.tsx";
 import { Secrets } from "./secrets.tsx";
 import { Setup, setupProfiles } from "./setup.tsx";
@@ -382,13 +387,18 @@ function App() {
   const navigation = usePaneSize("navigation");
   const filter = useRef<HTMLInputElement>(null);
   const update = useUpdate();
+  const updating = !!(
+    update && ["downloading", "verifying", "restarting"].includes(update.phase)
+  );
   const busy =
-    configBusy ||
-    tasks.some((task) => task.state === "Running") ||
-    !!(
-      update &&
-      ["downloading", "verifying", "restarting"].includes(update.phase)
-    );
+    configBusy || tasks.some((task) => task.state === "Running") || updating;
+  const offerUpdate =
+    update?.phase === "available" &&
+    update.tag &&
+    !busy &&
+    !loading &&
+    !modal &&
+    !report;
   const setup = !!catalog && (!catalog.repository || !items.length);
   const configuring = host === "config" || host === "edit";
   const showingHost = !!host || setup;
@@ -804,6 +814,9 @@ function App() {
           }}
         />
       </main>
+      {update && (offerUpdate || updating) && (
+        <UpdateDialog key={update.tag} state={update} />
+      )}
       {report && <Report {...report} close={() => setReport(undefined)} />}
       {modal && (
         <Modal spec={modal} close={() => prompt(undefined)} run={run} />

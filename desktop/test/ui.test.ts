@@ -1,6 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import type { Update } from "../src/update/controller.ts";
 import type {
   Action,
   BindingReport,
@@ -88,9 +89,11 @@ const sample: Sandbox = {
 declare global {
   interface Window {
     calls: Action[];
+    updateCalls: string[];
+    publishUpdate: (update: Update) => void;
   }
 }
-test("inventory, selection, theme, dialogs and operation output", async (t) => {
+async function inventoryPage(t: TestContext) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -129,6 +132,11 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     },
     { items, sample },
   );
+  return { page, errors };
+}
+
+test("inventory, selection, theme, dialogs and operation output", async (t) => {
+  const { page, errors } = await inventoryPage(t);
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -236,6 +244,120 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByText("Template build history is unavailable.").waitFor();
   assert.deepEqual(errors, []);
 });
+
+async function updatePage(t: TestContext, initial: Update) {
+  const { page, errors } = await inventoryPage(t);
+  await page.addInitScript((initial) => {
+    window.updateCalls = [];
+    const { current } = initial;
+    window.updates = {
+      mounted: async () => initial,
+      subscribe: (notify) => {
+        window.publishUpdate = notify;
+        return () => {};
+      },
+      later: async () => {
+        window.updateCalls.push("later");
+        window.publishUpdate({ current, phase: "idle" });
+      },
+      check: async () => {
+        window.updateCalls.push("check");
+        window.publishUpdate({ current, phase: "available", tag: "v1.1.0" });
+      },
+      apply: async (tag) => {
+        window.updateCalls.push(tag);
+        window.publishUpdate({
+          current,
+          phase: "downloading",
+          tag,
+          percent: 42,
+        });
+      },
+    };
+  }, initial);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const dialog = page.getByRole("dialog", { name: "Desktop update available" });
+  const calls = () => page.evaluate(() => window.updateCalls);
+  t.after(() => assert.deepEqual(errors, []));
+  return { page, dialog, calls };
+}
+
+test("desktop update at startup can be dismissed and offered again by a manual check", async (t) => {
+  const { page, dialog, calls } = await updatePage(t, {
+    current: "v1.0.0",
+    phase: "available",
+    tag: "v1.1.0",
+  });
+  await dialog.getByText(/Agent Sandbox v1.1.0/).waitFor();
+  assert.match(
+    await dialog.innerText(),
+    /Restarting disconnects local sessions/,
+  );
+  assert.deepEqual(await calls(), []);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await calls(), ["later"]);
+
+  await page.getByRole("button", { name: "Host settings" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await dialog.getByRole("button", { name: "Later" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await calls(), ["later", "check", "later"]);
+});
+
+test("periodic desktop updates wait for active work and only install the confirmed version", async (t) => {
+  const { page, dialog, calls } = await updatePage(t, {
+    current: "v1.0.0",
+    phase: "idle",
+  });
+  await page.evaluate(() => {
+    window.sandbox.perform = () =>
+      new Promise<string>((resolve) => {
+        window.addEventListener("finish", () => resolve("Stopped"), {
+          once: true,
+        });
+      });
+  });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.locator("dialog button.primary").click();
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "available",
+      tag: "v1.1.0",
+    }),
+  );
+  await page.getByRole("button", { name: "Update v1.1.0" }).click();
+  assert.equal(await dialog.isVisible(), false);
+  assert.ok(
+    await page.getByRole("button", { name: "Update and restart" }).isDisabled(),
+  );
+  await page.getByRole("button", { name: /api-server development/ }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await dialog.waitFor();
+  await page.mouse.click(5, 5);
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await calls(), ["later"]);
+
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "available",
+      tag: "v1.2.0",
+    }),
+  );
+  await dialog.getByText(/Agent Sandbox v1.2.0/).waitFor();
+  assert.deepEqual(await calls(), ["later"]);
+  await dialog.getByRole("button", { name: "Update and restart" }).click();
+  const progress = page.getByRole("progressbar", {
+    name: "Desktop update progress",
+  });
+  await progress.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await progress.getAttribute("value"), "42");
+  assert.deepEqual(await calls(), ["later", "v1.2.0"]);
+});
+
 test("host shows independent template builds and refreshes them after a build", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

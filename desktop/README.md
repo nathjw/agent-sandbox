@@ -73,12 +73,20 @@ CPU count (minimum one) and half its RAM. Enter a size such as `8G` or
 ### Updates
 
 Managed installations check for a newer stable release on startup and every
-30 minutes. Select the update in the toolbar or open **Host settings → Desktop
-updates**. **Later** hides that offer until a new version appears, the next
-launch or a manual check. **Update and restart** downloads and verifies both
-components. Finish active operations first. The launcher switches versions
-only after the new interface starts. If the trial fails, the previous version
-opens again. Old release directories stay on disk.
+30 minutes. When a new version is available, a dialog shows the version and
+asks whether to update. If an operation is running, the prompt waits until
+it finishes. You can also select the toolbar update or open **Host settings
+→ Desktop updates**.
+
+Choose **Later**, press Escape or click outside the dialog to dismiss that
+version until the next launch or a manual **Check for updates** in Host
+settings. A newer version can still prompt you.
+
+**Update and restart** downloads and verifies the desktop and its private CLI.
+Restarting disconnects local sessions. Services in your sandboxes keep running.
+The launcher switches versions only after the new interface starts. If the
+trial fails, the previous version opens again. Old release directories stay
+on disk.
 
 Development builds and manually unpacked archives run without automatic
 updates. Desktop updates leave guest software and separately installed CLIs

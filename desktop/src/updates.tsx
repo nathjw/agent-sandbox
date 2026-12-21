@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Update } from "./update/controller.ts";
 import { Row, Section } from "./ui.tsx";
 export type { Update };
@@ -26,15 +26,8 @@ export function useUpdate() {
   }, []);
   return state;
 }
-export function UpdateControls({
-  state,
-  busy,
-}: {
-  state: Update;
-  busy: boolean;
-}) {
-  const { phase, tag, current, percent, error } = state;
-  const description = {
+function description({ phase, tag, percent, error }: Update) {
+  const messages = {
     unmanaged: "Automatic updates require a managed installation.",
     idle: "No pending updates. Checks run every 30 minutes.",
     checking: "Checking for a new release…",
@@ -49,23 +42,82 @@ export function UpdateControls({
     restarting: "Restarting into " + tag + "…",
     failed: "Update failed.",
   };
+  return error || messages[phase];
+}
+
+function UpdateActions({ tag, busy }: { tag: string; busy: boolean }) {
+  return (
+    <>
+      <button type="button" onClick={() => window.updates?.later()}>
+        Later
+      </button>
+      <button
+        type="button"
+        className="primary"
+        disabled={busy}
+        onClick={() => window.updates?.apply(tag)}
+      >
+        Update and restart
+      </button>
+    </>
+  );
+}
+
+export function UpdateDialog({ state }: { state: Update }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const available = state.phase === "available";
+  useEffect(() => {
+    dialog.current!.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="update-title"
+      aria-describedby="update-description"
+      closedby={available ? "any" : "none"}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (available) void window.updates?.later();
+      }}
+    >
+      <form>
+        <h2 id="update-title">
+          {available ? "Desktop update available" : "Updating Agent Sandbox"}
+        </h2>
+        <p id="update-description">
+          {available
+            ? `Install Agent Sandbox ${state.tag} and restart the desktop. Restarting disconnects local sessions. Services in your sandboxes keep running.`
+            : description(state)}
+        </p>
+        {available && state.tag ? (
+          <footer>
+            <UpdateActions tag={state.tag} busy={false} />
+          </footer>
+        ) : (
+          <progress
+            aria-label="Desktop update progress"
+            max={100}
+            value={state.percent}
+          />
+        )}
+      </form>
+    </dialog>
+  );
+}
+
+export function UpdateControls({
+  state,
+  busy,
+}: {
+  state: Update;
+  busy: boolean;
+}) {
+  const { phase, tag, current } = state;
   return (
     <Section title="Desktop updates">
-      <Row
-        title={"Agent Sandbox " + current}
-        description={error || description[phase]}
-      >
+      <Row title={"Agent Sandbox " + current} description={description(state)}>
         {phase === "available" && tag ? (
-          <>
-            <button onClick={() => window.updates?.later()}>Later</button>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => window.updates?.apply(tag)}
-            >
-              Update and restart
-            </button>
-          </>
+          <UpdateActions tag={tag} busy={busy} />
         ) : (
           phase !== "unmanaged" && (
             <button
