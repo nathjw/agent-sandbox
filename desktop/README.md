@@ -68,8 +68,8 @@ its latest operation. Select any previous run in the tab strip to revisit its lo
 
 ### Harness sessions
 
-Under **Workspaces → Harnesses**, choose **Launch** beside an available or
-installed harness. The desktop starts a background CLI process for that
+Select **Launch harness** beside **Run agent** or go to **Workspaces → Harnesses**.
+Choose **Launch** beside an available or installed harness. The desktop starts a background CLI process for that
 sandbox and harness. Expand **Setup progress** for the recent steps or choose
 **Cancel setup** to interrupt the launch. Other sessions remain connected.
 

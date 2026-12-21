@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -206,7 +206,7 @@ function SessionRow({
   );
 }
 
-export function Harnesses({
+function HarnessRows({
   id,
   installed,
   available,
@@ -224,7 +224,7 @@ export function Harnesses({
     ...new Set([...sessions.map((s) => s.harness), ...installed, ...available]),
   ];
   return (
-    <Section title="Harnesses">
+    <>
       {all.map((harness) => (
         <SessionRow
           key={harness}
@@ -241,7 +241,70 @@ export function Harnesses({
           tunnel and leaves the guest service running.
         </p>
       )}
+    </>
+  );
+}
+
+type HarnessProps = Parameters<typeof HarnessRows>[0];
+
+function SessionDialog({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current!.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="report wide"
+      aria-label={title}
+      onCancel={close}
+    >
+      <div className="line">
+        <h2>{title}</h2>
+        <IconButton label="Close" onClick={close}>
+          <X />
+        </IconButton>
+      </div>
+      <div className="report-body">{children}</div>
+    </dialog>
+  );
+}
+
+export function Harnesses(props: HarnessProps) {
+  return (
+    <Section title="Harnesses">
+      <HarnessRows {...props} />
     </Section>
+  );
+}
+
+export function LaunchHarness(props: HarnessProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Plug />
+        Launch harness
+      </button>
+      {open && (
+        <SessionDialog
+          title={"Launch harness · " + props.id}
+          close={() => setOpen(false)}
+        >
+          <div className="panel">
+            <HarnessRows {...props} />
+          </div>
+        </SessionDialog>
+      )}
+    </>
   );
 }
 
@@ -252,29 +315,24 @@ export function HarnessList({
   items: HarnessSession[];
   busy: boolean;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  if (!items.length) return null;
+  const [open, setOpen] = useState(false);
   const count = items.filter(
     (s) => !["Disconnected", "Failed"].includes(s.phase),
   ).length;
   return (
     <>
-      <button className="ghost" onClick={() => dialog.current?.showModal()}>
-        <Plug />
-        Harnesses · {count}
-      </button>
-      <dialog
-        ref={dialog}
-        className="report wide"
-        aria-label="Harness sessions"
-      >
-        <div className="line">
-          <h2>Harness sessions</h2>
-          <IconButton label="Close" onClick={() => dialog.current?.close()}>
-            <X />
-          </IconButton>
-        </div>
-        <div className="report-body">
+      {items.length > 0 && (
+        <button
+          className="ghost"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          <Plug />
+          Harnesses · {count}
+        </button>
+      )}
+      {open && (
+        <SessionDialog title="Harness sessions" close={() => setOpen(false)}>
           <p>
             Disconnect closes a local tunnel. The service keeps running in its
             sandbox.
@@ -289,9 +347,10 @@ export function HarnessList({
                 busy={busy}
               />
             ))}
+            {!items.length && <div className="row">No sessions</div>}
           </div>
-        </div>
-      </dialog>
+        </SessionDialog>
+      )}
     </>
   );
 }

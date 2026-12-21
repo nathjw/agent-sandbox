@@ -41,7 +41,7 @@ import {
 import { configure, create, destroy, resize } from "./forms.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
-import { HarnessList, useHarnesses } from "./harnesses.tsx";
+import { HarnessList, LaunchHarness, useHarnesses } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { HostTools, Secrets } from "./settings.tsx";
@@ -208,18 +208,31 @@ function Inspector(props: PageProps) {
             Start
           </button>
         )}
-        {box.workspaces.some((w) => w.name === "default") && (
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() =>
-              run("Run " + box.agent, { kind: "run", id, workspace: "default" })
-            }
-          >
-            <Terminal />
-            Run agent ↗
-          </button>
-        )}
+        <div className="actions">
+          <LaunchHarness
+            id={id}
+            installed={box.harnesses}
+            available={props.catalog.harnesses}
+            items={props.sessions}
+            busy={busy}
+          />
+          {box.workspaces.some((w) => w.name === "default") && (
+            <button
+              disabled={busy}
+              className="primary"
+              onClick={() =>
+                run("Run " + box.agent, {
+                  kind: "run",
+                  id,
+                  workspace: "default",
+                })
+              }
+            >
+              <Terminal />
+              Run agent ↗
+            </button>
+          )}
+        </div>
       </div>
       <nav>
         {tabs.map((t) => (

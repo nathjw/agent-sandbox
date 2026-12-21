@@ -679,12 +679,22 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/launch-header.png" });
+  await click("Launch harness");
+  const picker = page.getByRole("dialog", {
+    name: "Launch harness · api-server",
+  });
+  const row = picker.locator(".harness").filter({ hasText: "dsh" });
+  await row.getByRole("button", { name: "Launch", exact: true }).click();
+  await row.getByText("Starting", { exact: true }).waitFor();
+  await click("Close");
   await click("Workspaces");
   const dsh = page.locator("article .harness").filter({ hasText: "dsh" });
   const ao = page
     .locator("article .harness")
     .filter({ hasText: "orchestrator" });
-  await dsh.getByText("Launch", { exact: true }).click();
   await dsh.getByText("Starting", { exact: true }).waitFor();
   await dsh.locator("summary").click();
   await dsh
@@ -712,6 +722,13 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   );
   await page.getByRole("button", { name: /docs-site/ }).click();
   await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await click("Launch harness");
+  const other = page.getByRole("dialog", {
+    name: "Launch harness · docs-site",
+  });
+  await other.getByText("orchestrator", { exact: true }).waitFor();
+  assert.equal(await other.getByText("Running", { exact: true }).count(), 0);
+  await click("Close");
   await click("Harnesses · 2");
   const dialog = page.getByRole("dialog", { name: "Harness sessions" });
   await dialog.getByText("api-server · dsh").waitFor();
