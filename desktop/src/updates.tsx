@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import type { Update } from "./update/controller.ts";
-import { Row, Section } from "./ui.tsx";
+import { IconButton, Row, Section } from "./ui.tsx";
 export type { Update };
 declare global {
   interface Window {
@@ -70,10 +71,16 @@ function description({ phase, tag, percent, error }: Update) {
   return error || messages[phase];
 }
 
-function UpdateActions({ tag, busy }: { tag: string; busy: boolean }) {
+function UpdateActions({ state, busy }: { state: Update; busy: boolean }) {
+  const { tag } = state;
+  if (!tag) return null;
   return (
     <>
-      <button type="button" onClick={() => window.updates?.later()}>
+      <button
+        type="button"
+        disabled={installing(state)}
+        onClick={() => window.updates?.later()}
+      >
         Later
       </button>
       <button
@@ -98,6 +105,11 @@ export function UpdateDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const available = state.phase === "available";
   const failed = state.phase === "failed";
+  const busy = installing(state);
+  function close() {
+    if (available) void window.updates?.later();
+    if (failed) dismissFailure();
+  }
   useEffect(() => {
     const element = dialog.current!;
     // Child dialogs can close by unmounting without firing a close event.
@@ -119,16 +131,17 @@ export function UpdateDialog({
   return (
     <dialog
       ref={dialog}
+      className="update-dialog"
+      aria-busy={busy}
       aria-labelledby="update-title"
       aria-describedby="update-description"
-      closedby={available || failed ? "any" : "none"}
+      closedby={busy ? "none" : "any"}
       onCancel={(event) => {
         event.preventDefault();
-        if (available) void window.updates?.later();
-        if (failed) dismissFailure();
+        close();
       }}
     >
-      <form>
+      <div className="update-copy">
         <h2 id="update-title">
           {failed
             ? "Desktop update failed"
@@ -141,24 +154,26 @@ export function UpdateDialog({
             ? `Install Agent Sandbox ${state.tag} and restart the desktop. Restarting disconnects local sessions. Services in your sandboxes keep running.`
             : description(state)}
         </p>
-        {available && state.tag ? (
-          <footer>
-            <UpdateActions tag={state.tag} busy={false} />
-          </footer>
-        ) : failed ? (
-          <footer>
-            <button type="button" onClick={dismissFailure}>
-              Dismiss
-            </button>
-          </footer>
+      </div>
+      {busy && (
+        <progress
+          aria-label="Desktop update progress"
+          max={100}
+          value={state.percent}
+        />
+      )}
+      <footer>
+        {failed ? (
+          <button type="button" onClick={close}>
+            Dismiss
+          </button>
         ) : (
-          <progress
-            aria-label="Desktop update progress"
-            max={100}
-            value={state.percent}
-          />
+          <UpdateActions state={state} busy={busy} />
         )}
-      </form>
+      </footer>
+      <IconButton label="Close dialog" disabled={busy} onClick={close}>
+        <X />
+      </IconButton>
     </dialog>
   );
 }
@@ -175,7 +190,7 @@ export function UpdateControls({
     <Section title="Desktop updates">
       <Row title={"Agent Sandbox " + current} description={description(state)}>
         {phase === "available" && tag ? (
-          <UpdateActions tag={tag} busy={busy} />
+          <UpdateActions state={state} busy={busy} />
         ) : (
           phase !== "unmanaged" && (
             <button
