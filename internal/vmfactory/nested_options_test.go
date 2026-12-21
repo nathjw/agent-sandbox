@@ -135,3 +135,30 @@ func (recordingGuestDeps) WaitCloudInit(context.Context, string, time.Duration) 
 	return true, false, "", nil
 }
 func (recordingGuestDeps) FinalizeTemplate(context.Context, string, string) error { return nil }
+
+func TestUbuntuVariantSwitches(t *testing.T) {
+	first := time.Now().UTC()
+	lean := &state.TemplateBuildInfo{ContentHash: "lean", BaseImageHash: "base", BuiltAt: first}
+	nested := &state.TemplateBuildInfo{ContentHash: "nested", BaseImageHash: "base", BuiltAt: first.Add(time.Hour)}
+	recordUbuntuVariant(nested, lean, true, "lean", false)
+	if !nested.Nested || nested.AlternateContentHash != "lean" || !nested.EquivalentSince.Equal(first) {
+		t.Fatalf("switch to nested: %+v", nested)
+	}
+	back := &state.TemplateBuildInfo{ContentHash: "lean", BaseImageHash: "base", BuiltAt: first.Add(2 * time.Hour)}
+	recordUbuntuVariant(back, nested, false, "nested", false)
+	if back.Nested || !back.EquivalentSince.Equal(first) {
+		t.Fatalf("switch to standard: %+v", back)
+	}
+	for _, tc := range []struct {
+		base, alternate string
+		force           bool
+	}{
+		{"new", "nested", false}, {"base", "nested-fix", false}, {"base", "nested", true},
+	} {
+		next := &state.TemplateBuildInfo{ContentHash: "lean", BaseImageHash: tc.base}
+		recordUbuntuVariant(next, nested, false, tc.alternate, tc.force)
+		if !next.EquivalentSince.IsZero() {
+			t.Errorf("missed substantive change: %+v", tc)
+		}
+	}
+}

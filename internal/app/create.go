@@ -278,6 +278,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// Keep retries available through provisioning and the post-create steps.
 	st.VMS.TemplateUpdatePending = in.replace != nil
 	st.VMS.Sandbox.Template = sb.TemplateVmName
+	st.VMS.Sandbox.BaseImageHash = sb.BaseImageHash
 	st.VMS.Gateway.Template = gw.TemplateVmName
 	st.Config.DisableDiagCapture = !in.DiagCapture
 	if in.replace == nil {

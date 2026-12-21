@@ -20,9 +20,10 @@ const SchemaVersion = 2
 
 // VMRef is one VM's name + ip.
 type VMRef struct {
-	Template string `json:"template,omitempty"`
-	Name     string `json:"name"`
-	IP       string `json:"ip"`
+	Template      string `json:"template,omitempty"`
+	BaseImageHash string `json:"baseImageHash,omitempty"`
+	Name          string `json:"name"`
+	IP            string `json:"ip"`
 }
 
 // VMS holds the two VMs and their wiring — replaced wholesale on the

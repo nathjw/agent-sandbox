@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"asb/internal/agents"
@@ -23,8 +24,27 @@ func TemplatesChanged(st *state.State, builds *state.BuildInfo) bool {
 		if b == nil {
 			return false
 		}
-		if hash != "" && b.ContentHash != "" && hash != b.ContentHash {
+		content := b.ContentHash
+		otherVariant := key == state.ImageKeySandbox && b.AlternateContentHash != "" && b.Nested != st.Config.Nested
+		if otherVariant {
+			content = b.AlternateContentHash
+		}
+		if hash != "" && content != "" && hash != content {
 			return true
+		}
+		if ref.BaseImageHash != "" && b.BaseImageHash != "" {
+			if !strings.EqualFold(ref.BaseImageHash, b.BaseImageHash) {
+				return true
+			}
+			// A different variant's disk name does not identify this clone.
+			if otherVariant && hash != "" {
+				return false
+			}
+		}
+		// Switching the shared Ubuntu slot changes its name and build time
+		// even though each variant still renders the same content.
+		if !b.EquivalentSince.IsZero() {
+			return !st.CreatedAt.IsZero() && b.EquivalentSince.Truncate(time.Second).After(st.CreatedAt)
 		}
 		if ref.Template != "" {
 			return b.TemplateVmName != "" && ref.Template != b.TemplateVmName

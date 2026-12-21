@@ -196,3 +196,40 @@ func TestTemplatesChanged(t *testing.T) {
 	st.VMS.Gateway.Template = "old"
 	check(true)
 }
+
+func TestTemplatesChangedUbuntuVariants(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pair := func(nested bool, hash string) *state.State {
+		return &state.State{CreatedAt: now, Config: state.Config{Nested: nested},
+			VMS:     &state.VMS{Sandbox: state.VMRef{Template: hash + "-old", BaseImageHash: "base"}, Gateway: state.VMRef{Template: "gw"}},
+			Refresh: state.Refresh{TemplateImageHash: hash}}
+	}
+	lean, nested := pair(false, "lean"), pair(true, "nested")
+	builds := &state.BuildInfo{}
+	builds.Set(state.ImageKeyGateway, &state.TemplateBuildInfo{TemplateVmName: "gw"})
+	b := &state.TemplateBuildInfo{TemplateVmName: "nested-new", ContentHash: "nested", AlternateContentHash: "lean", Nested: true, BaseImageHash: "base", BuiltAt: now.Add(time.Hour), EquivalentSince: now.Add(-time.Hour)}
+	builds.Set(state.ImageKeySandbox, b)
+	check := func(standard, withNested bool) {
+		t.Helper()
+		if a, n := TemplatesChanged(lean, builds), TemplatesChanged(nested, builds); a != standard || n != withNested {
+			t.Errorf("standard/nested drift = %v/%v, want %v/%v", a, n, standard, withNested)
+		}
+	}
+	check(false, false)
+	b.TemplateVmName = "lean-new"
+	b.Nested = false
+	b.ContentHash, b.AlternateContentHash = "lean", "nested"
+	check(false, false)
+	b.AlternateContentHash = "nested-fix"
+	check(false, true)
+	b.AlternateContentHash = "nested"
+	b.BaseImageHash = "updated"
+	check(true, true)
+	b.BaseImageHash = "base"
+	b.EquivalentSince = time.Time{}
+	check(true, false) // explicit rebuild of only the standard variant
+	lean.VMS.Sandbox.Template = b.TemplateVmName
+	check(false, false)
+	builds.Get(state.ImageKeyGateway).TemplateVmName = "gw2"
+	check(true, true)
+}

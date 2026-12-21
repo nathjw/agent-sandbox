@@ -181,6 +181,10 @@ func TestBuildCachesOnlySuccessfulBaseProbes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			b.Nested = true
+			if entry := saved.Get(key); entry.Nested || entry.AlternateContentHash != b.TemplateHashes(key)[key] || entry.AlternateContentHash == entry.ContentHash {
+				t.Fatalf("cached template is missing the nested rendering: %+v", entry)
+			}
 			got := saved.Remote[distro.UbuntuID]
 			switch {
 			case !tc.offline:
