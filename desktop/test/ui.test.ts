@@ -77,6 +77,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     ({ items, sample }) => {
       window.calls = [];
       const api: Desktop = {
+        cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
           repository: { url: "owner/config", lastCommit: "af25" },
@@ -102,30 +103,34 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByRole("heading", { name: "api-server" }).waitFor();
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/overview.png" });
-  await button("Check health").click();
+  await button("Stop").click();
+  await page.locator("dialog button.primary").click();
   await page.getByText("All checks passed").waitFor();
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Use light theme").click();
   await page.getByRole("searchbox").fill("docs");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "docs-site" }).waitFor();
   await button("Manage").click();
+  await page.getByText(/Stop the sandbox before resizing/).waitFor();
+  assert.ok(await button("Resize").isDisabled());
   await button("Delete").click();
   await page.getByLabel("Type docs-site to confirm").fill("wrong");
   await button("Delete sandbox").click();
   await page.getByRole("alert").waitFor();
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    { kind: "status", id: "api-server" },
+    { kind: "stop", id: "api-server" },
   ]);
   await button("New sandbox").click();
   await page.getByLabel("Sandbox name").fill("demo");
   await button("Choose folder").click();
   await button("Create sandbox").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.equal(await page.evaluate(() => window.calls[1].kind), "create");
   await page.setViewportSize({ width: 820, height: 600 });
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Workspaces").click();
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/workspaces.png" });
@@ -137,6 +142,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByLabel("Agent", { exact: true }).fill("codex");
   await page.getByRole("checkbox").check();
   await button("Continue").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "setAgent",
@@ -144,9 +150,10 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     workspace: "default",
     agent: "codex",
   });
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Push").click();
   await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "push",
@@ -154,10 +161,11 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     workspace: "default",
   });
   await button("Host settings").click();
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Store ↗").click();
   await page.getByLabel("GitHub owner (optional)").fill("dev");
   await button("Continue in terminal ↗").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "addSecret",
@@ -175,6 +183,7 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
     ({ items, sample }) => {
       let first = true;
       const api: Desktop = {
+        cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
           repository: { url: "repo", lastCommit: "abc" },
@@ -214,4 +223,308 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
   await page.getByRole("button", { name: "Check health" }).click();
   await page.getByText("VM runtime not available").waitFor();
   assert.equal(await page.locator("h1").innerText(), "docs-site");
+});
+
+test("resizing panes, streaming logs, collapse, and saved layout", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1160, height: 790 },
+  });
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.sandbox = {
+        cancelReport: async () => {},
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async () => sample,
+        chooseDirectory: async () => undefined,
+        perform: async (_action, progress) => {
+          progress("Starting");
+          await new Promise((resolve) =>
+            window.addEventListener("stream", resolve, { once: true }),
+          );
+          progress("\nline\n".repeat(500));
+          await new Promise((resolve) =>
+            window.addEventListener("finish", resolve, { once: true }),
+          );
+          throw Error("Operation failed");
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const resize = async (name: string, dx: number, dy: number) => {
+    const box = (await page.getByRole("separator", { name }).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  const width = () => page.locator("aside").evaluate((el) => el.clientWidth);
+  const height = () =>
+    page.locator(".output").evaluate((el) => el.clientHeight);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const initial = await width();
+  await resize("Resize navigation", 90, 0);
+  assert.equal(await width(), initial + 90);
+  await button("Stop").click();
+  await page.locator("dialog button.primary").click();
+  await page.getByText("Starting").waitFor();
+  const start = await height();
+  await resize("Resize output", 0, -65);
+  assert.equal(await height(), start + 65);
+  await page.evaluate(() => window.dispatchEvent(new Event("stream")));
+  await page.waitForFunction(() => {
+    const log = document.querySelector("pre")!;
+    return log.scrollHeight > log.clientHeight;
+  });
+  assert.equal(await height(), start + 65);
+  await button("Collapse output").click();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.locator(".output .status").getByText("Failed").waitFor();
+  assert.ok((await height()) < 50);
+  assert.equal(
+    await page
+      .locator(".output")
+      .evaluate((el) => el.getBoundingClientRect().bottom),
+    790,
+  );
+  await button("Expand output").click();
+  await page.getByText("Operation failed").waitFor();
+  assert.equal(await height(), start + 65);
+  await page.reload();
+  await button("Expand output").click();
+  assert.equal(await height(), start + 65);
+  assert.equal(await width(), initial + 90);
+  await page
+    .getByRole("separator", { name: "Resize output" })
+    .press("ArrowDown");
+  await page.waitForFunction(
+    (h) => document.querySelector(".output")!.clientHeight === h,
+    start + 55,
+  );
+  await page.setViewportSize({ width: 820, height: 600 });
+  await page.waitForFunction(
+    () => document.querySelector("aside")!.clientWidth <= 230,
+  );
+  await page.setViewportSize({ width: 1160, height: 790 });
+  await page.waitForFunction(
+    (w) => document.querySelector("aside")!.clientWidth === w,
+    initial + 90,
+  );
+});
+
+test("output follows the selected sandbox and host without losing earlier runs", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      let count = 0;
+      window.sandbox = {
+        cancelReport: async () => {},
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "example", lastCommit: "123" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({
+          ...sample,
+          id,
+          vms: {
+            sandbox: { ...sample.vms.sandbox, state: "Stopped" },
+            gateway: { ...sample.vms.gateway, state: "Stopped" },
+          },
+        }),
+        chooseDirectory: async () => undefined,
+        perform: async (action) =>
+          "Run " + ++count + " for " + ("id" in action ? action.id : "host"),
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string | RegExp) =>
+    page.getByRole("button", { name, exact: typeof name === "string" }).click();
+  const log = (s: string) =>
+    page.locator("#operation-log").filter({ hasText: s }).waitFor();
+  await click("Manage");
+  assert.ok(
+    await page.getByRole("button", { name: "Resize", exact: true }).isEnabled(),
+  );
+  await click("Start");
+  await log("Run 1 for api-server");
+  await click("Start");
+  await log("Run 2 for api-server");
+  await click(/docs-site/);
+  await click("Start");
+  await log("Run 3 for docs-site");
+  await click("Host settings");
+  await click("Pull");
+  await page.locator("dialog button.primary").click();
+  await log("Run 4 for host");
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/output-tabs.png" });
+  await click(/api-server development/);
+  await log("Run 2 for api-server");
+  await click(/#1 api-server/);
+  await log("Run 1 for api-server");
+  await click("Close output tab");
+  await log("Run 2 for api-server");
+  await click(/docs-site development/);
+  await log("Run 3 for docs-site");
+  await click("Host settings");
+  await log("Run 4 for host");
+});
+
+test("gateway traffic, effective bindings and software review stay inside the desktop", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      let stop: () => void;
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "local", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async () => sample,
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {
+          stop();
+          document.body.dataset.cancelled = "true";
+        },
+        perform: async (action, progress) => {
+          window.calls.push(action);
+          if (action.kind === "gatewayLogs") {
+            progress(
+              "1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -\n",
+            );
+            progress(
+              "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -\n",
+            );
+            window.addEventListener(
+              "traffic",
+              () =>
+                progress(
+                  "1697779200.125 10.42.5.10 NONE_NONE/500 0 GET next.example -\n",
+                ),
+              { once: true },
+            );
+            await new Promise<void>((done) => {
+              stop = done;
+            });
+            return "";
+          }
+          if (action.kind === "bindings")
+            return {
+              scope: "api-server",
+              effective: true,
+              secrets: [
+                {
+                  logicalName: "GitHub",
+                  bindings: [
+                    {
+                      targetHostPattern: "api.github.com",
+                      headerName: "Authorization",
+                      scheme: "Bearer",
+                      source: "global",
+                    },
+                  ],
+                },
+              ],
+            };
+          if (action.kind === "checkUpdates" || action.kind === "applyUpdates")
+            return {
+              plan: "a".repeat(64),
+              tools: [
+                {
+                  name: "agent codex",
+                  installed: "1.2",
+                  available: "1.3",
+                  source: "npm:codex",
+                  pin: "none",
+                  busy: "",
+                  restart: "none",
+                  action: "update",
+                  ready: true,
+                  result:
+                    action.kind === "applyUpdates" ? "updated" : undefined,
+                },
+              ],
+            };
+          return "gateway readiness:\n [ok] Connected\n [FAIL] Timeout";
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Check health");
+  await page.getByLabel("Passed").waitFor();
+  await click("Done");
+  await click("Network");
+  await click("Live logs");
+  await page.getByText("allowed.example:443").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/network-logs.png" });
+  await click("Denied only");
+  await page.getByText("allowed.example:443").waitFor({ state: "hidden" });
+  await click("Pause");
+  await page.evaluate(() => window.dispatchEvent(new Event("traffic")));
+  assert.equal(await page.getByText("next.example").count(), 0);
+  await click("Resume");
+  await page.getByText("next.example").waitFor();
+  await page.getByRole("searchbox", { name: "Filter logs" }).fill("blocked");
+  await page.getByText("next.example").waitFor({ state: "hidden" });
+  await page.getByText("blocked.example:443").waitFor();
+  await click("Close");
+  await page.waitForFunction(() => document.body.dataset.cancelled === "true");
+  await click("Manage");
+  await click("View bindings");
+  await page.getByText("api.github.com").waitFor();
+  await page.getByText("Authorization · Bearer").waitFor();
+  await click("Done");
+  await click("Check for updates");
+  await page.getByText("agent codex").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/software-preview.png" });
+  assert.equal(
+    await page.evaluate(() => window.calls.at(-1)?.kind),
+    "checkUpdates",
+  );
+  await click("Apply 1 change");
+  await page.getByText("updated", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "applyUpdates",
+    id: "api-server",
+    plan: "a".repeat(64),
+  });
+  await click("Done");
+  assert.equal(await page.locator(".output-tabs").count(), 0);
 });

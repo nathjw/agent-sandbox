@@ -35,6 +35,9 @@ func EnsureHostKey(stateRoot string) (HostKeyPaths, error) {
 	privPath := filepath.Join(dir, "id_ed25519")
 	pubPath := privPath + ".pub"
 	if _, err := os.Stat(privPath); err == nil {
+		if err := ProtectHostKey(privPath); err != nil {
+			return HostKeyPaths{}, err
+		}
 		if err := migrateToOpenSSHFormat(privPath); err != nil {
 			return HostKeyPaths{}, err
 		}
@@ -69,7 +72,11 @@ func EnsureHostKey(stateRoot string) (HostKeyPaths, error) {
 	if err != nil {
 		return HostKeyPaths{}, err
 	}
-	if err := os.WriteFile(privPath, pemEncode(block), 0o600); err != nil {
+	file, err := os.OpenFile(privPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return HostKeyPaths{}, err
+	}
+	if err := writePrivateKey(file, pemEncode(block)); err != nil {
 		return HostKeyPaths{}, err
 	}
 	pubOpenSSH, err := openSSHPubkey(pub)
@@ -110,7 +117,34 @@ func migrateToOpenSSHFormat(privPath string) error {
 	// atomic rewrite: the host private key is the ONLY copy —
 	// a truncate-then-write crash mid-write would destroy it and make every
 	// existing VM pair unreachable. tmp (0600) + rename instead.
-	return writeFileAtomic(privPath, pemEncode(block), 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(privPath), ".private-key-*")
+	if err != nil {
+		return err
+	}
+	if err := writePrivateKey(tmp, pemEncode(block)); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), privPath); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// Restrict newly created files before writing any key material, including
+// the temporary file used to migrate an existing key.
+func writePrivateKey(file *os.File, data []byte) error {
+	err := ProtectHostKey(file.Name())
+	if err == nil {
+		_, err = file.Write(data)
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+	}
+	return err
 }
 
 // writeFileAtomic rewrites path crash-safely: write to path+".asb-tmp" then

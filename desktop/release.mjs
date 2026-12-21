@@ -61,9 +61,26 @@ await writeFile(join(stage, "BUILD"), tag + " " + target + "\n");
 await copyFile("../LICENSE", join(stage, "LICENSE"));
 const asset = "asb-desktop-" + target + ".tar.gz";
 const archive = join(dest, asset);
+const files = ["app", "asb" + extension, "BUILD", "LICENSE"];
+if (windows) {
+  execFileSync(
+    "go",
+    [
+      "build",
+      "-trimpath",
+      "-ldflags",
+      "-s -w -H=windowsgui",
+      "-o",
+      join(stage, "launch.exe"),
+      "../cmd/asb-desktop-launcher",
+    ],
+    { stdio: "inherit" },
+  );
+  files.push("launch.exe");
+}
 execFileSync(
   windows ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar",
-  ["-czf", archive, "-C", stage, "app", "asb" + extension, "BUILD", "LICENSE"],
+  ["-czf", archive, "-C", stage, ...files],
   { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } },
 );
 const hash = createHash("sha256");

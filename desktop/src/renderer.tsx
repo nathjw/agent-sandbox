@@ -3,10 +3,10 @@ import { createRoot } from "react-dom/client";
 import {
   Box,
   Boxes,
-  CheckCircle2,
+  ChevronUp,
+  X,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   LoaderCircle,
   Monitor,
   Moon,
@@ -23,7 +23,9 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./tokens.css";
 import "./style.css";
-import type { Catalog, Sandbox, Summary } from "./service.ts";
+import { isReport } from "./service.ts";
+import { Report } from "./report.tsx";
+import type { Action, Catalog, Sandbox, Summary } from "./service.ts";
 import {
   api,
   CopyButton,
@@ -42,34 +44,110 @@ import { Network, Overview, type PageProps } from "./overview.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { HostTools, Secrets } from "./settings.tsx";
+import { usePaneSize } from "./panes.tsx";
 const tabs = ["Overview", "Workspaces", "Network", "Manage"] as const;
+function operationScope(action: Action) {
+  if ("id" in action) return action.id;
+  if ("scope" in action && action.scope !== "global") return action.scope;
+  return "";
+}
 type Task = {
+  key: number;
+  scope: string;
   label: string;
   state: "Running" | "Failed" | "Done";
   text: string;
 };
-function Output({ task, hide }: { task: Task; hide: () => void }) {
+function Output({
+  tasks,
+  task,
+  focus,
+  dismiss,
+}: {
+  tasks: Task[];
+  task?: Task;
+  focus: (key: number) => void;
+  dismiss: (key: number) => void;
+}) {
   const log = useRef<HTMLPreElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
   const follow = useRef(true);
+  const { size, handle } = usePaneSize("output");
+  const [open, setOpen] = useState<boolean>();
+  const expanded = open ?? tasks.length > 0;
+  useEffect(() => {
+    follow.current = true;
+  }, [task?.key]);
+  useEffect(() => {
+    if (expanded)
+      selectedTab.current?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+  }, [expanded, task?.key]);
   useEffect(() => {
     const el = log.current!;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-  }, [task.text]);
+    if (expanded && follow.current) el.scrollTop = el.scrollHeight;
+  }, [expanded, task?.text, task?.key, size]);
   return (
-    <div className="output">
+    <div className="output" style={{ height: expanded ? size : undefined }}>
+      {expanded && handle}
       <div className="line">
         <strong>
-          <Status state={task.state} />
-          {task.label}
+          <Terminal /> Output
+          {task && (
+            <>
+              <Status state={task.state} />
+              {!expanded && (
+                <span className="operation">
+                  {task.scope || "Local host"} · {task.label}
+                </span>
+              )}
+            </>
+          )}
         </strong>
         <div className="actions">
-          <CopyButton value={task.text} />
-          <IconButton label="Hide output" onClick={hide}>
-            <ChevronDown />
-          </IconButton>
+          {task && task.state !== "Running" && expanded && (
+            <IconButton
+              label="Close output tab"
+              onClick={() => dismiss(task.key)}
+            >
+              <X />
+            </IconButton>
+          )}
+          {task?.text && <CopyButton value={task.text} />}
+          <button
+            className="icon"
+            title={expanded ? "Collapse output" : "Expand output"}
+            aria-expanded={expanded}
+            aria-controls="operation-log"
+            onClick={() => setOpen(!expanded)}
+          >
+            {expanded ? <ChevronDown /> : <ChevronUp />}
+          </button>
         </div>
       </div>
+      {expanded && tasks.length > 0 && (
+        <div className="output-tabs" role="group" aria-label="Output tabs">
+          {tasks.map((item) => (
+            <button
+              key={item.key}
+              ref={item === task ? selectedTab : undefined}
+              aria-pressed={item === task}
+              onClick={() => focus(item.key)}
+              title={item.label + " · " + item.state}
+            >
+              <i data-state={item.state} />
+              <span>
+                #{item.key} {item.scope || "Local host"} · {item.label}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       <pre
+        id="operation-log"
+        hidden={!expanded}
         ref={log}
         onScroll={(e) => {
           const el = e.currentTarget;
@@ -77,7 +155,7 @@ function Output({ task, hide }: { task: Task; hide: () => void }) {
             el.scrollHeight - el.scrollTop - el.clientHeight < 20;
         }}
       >
-        {task.text || "Waiting for output…"}
+        {task ? task.text || "Waiting for output…" : "No output yet."}
       </pre>
     </div>
   );
@@ -164,31 +242,27 @@ function Inspector(props: PageProps) {
           <Section title="Sandbox settings">
             <Row
               title="Software updates"
-              description="Review installed tools and approve updates in a terminal."
+              description="Review installed versions and approve changes to managed tools."
             >
               <button
                 disabled={busy}
                 onClick={() =>
-                  run("Check updates · " + id, { kind: "checkUpdates", id })
+                  run("Software updates · " + id, { kind: "checkUpdates", id })
                 }
               >
-                Check
-              </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  run("Update · " + id, { kind: "applyUpdates", id })
-                }
-              >
-                Update ↗
+                Check for updates
               </button>
             </Row>
             <Row
               title="Resources"
-              description="Adjust CPUs, memory and disk capacity while stopped."
+              description={
+                state === "Stopped"
+                  ? "Adjust CPUs, memory and disk capacity."
+                  : "Stop the sandbox before resizing. Both virtual machines must be stopped."
+              }
             >
               <button
-                disabled={busy || state === "Running"}
+                disabled={busy || state !== "Stopped"}
                 onClick={() => prompt(resize(id))}
               >
                 Resize
@@ -302,18 +376,24 @@ function App() {
   const [revision, refresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [modal, prompt] = useState<Prompt>();
-  const [task, setTask] = useState<Task>();
-  const [visible, show] = useState(false);
+  const [report, setReport] = useState<{ label: string; action: Action }>();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const sequence = useRef(0);
+  const [active, focus] = useState<number>();
+  const navigation = usePaneSize("navigation");
   const filter = useRef<HTMLInputElement>(null);
   const update = useUpdate();
   const busy =
-    task?.state === "Running" ||
+    tasks.some((task) => task.state === "Running") ||
     !!(
       update &&
       ["downloading", "verifying", "restarting"].includes(update.phase)
     );
   const setup = catalog && !catalog.repository;
   const showingHost = host || setup;
+  const scope = showingHost ? "" : selected;
+  const task =
+    tasks.find((t) => t.key === active) ?? tasks.find((t) => t.scope === scope);
   const reload = () => {
     setLoading(true);
     refresh((n) => n + 1);
@@ -388,15 +468,35 @@ function App() {
   }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
     if (busy) return;
-    show(true);
-    setTask({ label, state: "Running", text: "" });
+    if (isReport(action)) return setReport({ label, action });
+    const key = ++sequence.current;
+    const scope = operationScope(action);
+    const name = label.replace(/\?$/, "");
+    const suffix = scope
+      ? [" · " + scope, " " + scope].find((end) => name.endsWith(end))
+      : undefined;
+    const next: Task = {
+      key,
+      scope,
+      label: suffix ? name.slice(0, -suffix.length) : name,
+      state: "Running",
+      text: "",
+    };
+    setTasks((old) => [next, ...old].slice(0, 24));
+    focus(key);
+    const change = (edit: (t: Task) => Task) =>
+      setTasks((old) => old.map((t) => (t.key === key ? edit(t) : t)));
     try {
       const result = await api.perform(action, (chunk) =>
-        setTask(
-          (old) => old && { ...old, text: (old.text + chunk).slice(-262144) },
-        ),
+        change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
       );
-      setTask({ label, state: "Done", text: result || "Completed." });
+      if (typeof result !== "string")
+        throw Error("Unexpected operation result.");
+      change((t) => ({
+        ...t,
+        state: "Done",
+        text: (result || t.text || "Completed.").slice(-262144),
+      }));
       if (action.kind === "create") {
         select(action.id);
         setHost(false);
@@ -404,8 +504,11 @@ function App() {
       }
       if (action.kind === "configure") setHost(false);
     } catch (e) {
-      setTask({ label, state: "Failed", text: errorMessage(e) });
-      show(true);
+      change((t) => ({
+        ...t,
+        state: "Failed",
+        text: errorMessage(e).slice(-262144),
+      }));
     }
     if (
       [
@@ -435,13 +538,15 @@ function App() {
   );
   const add = () => catalog && prompt(create(catalog));
   const choose = (id: string) => {
+    focus(undefined);
     select(id);
     setHost(false);
     if (id !== selected) setBox(undefined);
   };
   return (
     <>
-      <aside>
+      <aside style={{ width: navigation.size }}>
+        {navigation.handle}
         <div className="brand">
           <Boxes />
           Agent Sandbox
@@ -502,7 +607,10 @@ function App() {
         <button
           className="host"
           aria-current={!!showingHost}
-          onClick={() => setHost(true)}
+          onClick={() => {
+            focus(undefined);
+            setHost(true);
+          }}
         >
           <Settings2 />
           Host settings
@@ -517,18 +625,13 @@ function App() {
             {showingHost ? "Settings" : selected || "Sandboxes"}
           </strong>
           {update && update.phase === "available" && !showingHost && (
-            <button onClick={() => setHost(true)}>Update {update.tag}</button>
-          )}
-          {task && (
-            <button className="ghost" onClick={() => show(!visible)}>
-              {busy ? (
-                <LoaderCircle className="spin" />
-              ) : task.state === "Failed" ? (
-                <CircleAlert />
-              ) : (
-                <CheckCircle2 />
-              )}
-              Output
+            <button
+              onClick={() => {
+                focus(undefined);
+                setHost(true);
+              }}
+            >
+              Update {update.tag}
             </button>
           )}
           <IconButton
@@ -586,10 +689,17 @@ function App() {
             )}
           </article>
         </div>
-        {visible && task && (
-          <Output key={task.label} task={task} hide={() => show(false)} />
-        )}
+        <Output
+          task={task}
+          tasks={tasks}
+          focus={focus}
+          dismiss={(key) => {
+            setTasks((old) => old.filter((t) => t.key !== key));
+            focus(undefined);
+          }}
+        />
       </main>
+      {report && <Report {...report} close={() => setReport(undefined)} />}
       {modal && (
         <Modal spec={modal} close={() => prompt(undefined)} run={run} />
       )}

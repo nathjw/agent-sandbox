@@ -47,16 +47,14 @@ export function invocation(request: Action): Invocation {
     case "gatewayDiagnostics":
       return { args: ["gateway", "diag", a.id] };
     case "gatewayLogs":
+      return { args: ["gateway", "logs", a.id] };
     case "gatewayShell":
-      return {
-        args: ["gateway", a.kind === "gatewayLogs" ? "logs" : "shell", a.id],
-        terminal: true,
-      };
+      return { args: ["gateway", "shell", a.id], terminal: true };
     case "checkUpdates":
+      return { args: ["update", a.id, "--check", "--json"] };
     case "applyUpdates":
       return {
-        args: ["update", a.id, a.kind === "checkUpdates" ? "--check" : "--all"],
-        terminal: a.kind === "applyUpdates",
+        args: ["update", a.id, "--all", "--confirm-plan", a.plan, "--json"],
       };
     case "configure":
       if (/^https?:\/\/[^/\s]+@/i.test(a.repository))
@@ -140,7 +138,7 @@ export function invocation(request: Action): Invocation {
         terminal: a.kind === "login",
       };
     case "bindings":
-      return { args: ["secret", "list", a.scope] };
+      return { args: ["secret", "list", a.scope, "--json"] };
     case "addSecret":
     case "removeSecret":
       return {

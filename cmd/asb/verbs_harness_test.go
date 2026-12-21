@@ -264,3 +264,37 @@ func TestUpdateSelectors(t *testing.T) {
 		}
 	}
 }
+
+func TestSoftwarePlanApproval(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	plans := make([]app.SoftwarePlan, 2)
+	plans[0].Action = "update"
+	plans[0].Available = "2.0.0"
+	plans[1].Action = "pinned"
+	calls := 0
+	apply := func(app.SoftwarePlan) (string, error) { calls++; return "updated", nil }
+	if code := executeJSONPlans("dev", plans, "", apply); code != cli.ExitOK || calls != 0 {
+		t.Fatal(code, calls)
+	}
+	approval := app.SoftwarePlanID("dev", plans)
+	if code := executeJSONPlans("other", plans, approval, apply); code != cli.ExitFailure || calls != 0 {
+		t.Fatal("accepted a different sandbox")
+	}
+	plans[0].Available = "2.0.1"
+	if code := executeJSONPlans("dev", plans, approval, apply); code != cli.ExitFailure || calls != 0 {
+		t.Fatal("accepted a stale plan")
+	}
+	if code := executeJSONPlans("dev", plans, app.SoftwarePlanID("dev", plans), apply); code != cli.ExitOK || calls != 1 {
+		t.Fatal(code, calls)
+	}
+	for _, args := range [][]string{{"--json", "--all"}, {"--confirm-plan", "bogus", "--all"}, {"--check", "--json", "--confirm-plan", "bogus"}} {
+		cmd := newUpdateCmd()
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		if code := verbUpdate(cmd, []string{"dev"}); code != cli.ExitUsage {
+			t.Fatal(args, code)
+		}
+	}
+}

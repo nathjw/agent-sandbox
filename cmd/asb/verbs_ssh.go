@@ -173,6 +173,10 @@ func sshInteractiveOpts() []string {
 }
 
 func runSSHInteractiveTarget(keyPath, target, inner string) int {
+	if err := guest.ProtectHostKey(keyPath); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return cli.ExitFailure
+	}
 	ssh := findSSH()
 	// ServerAlive 30s×6 keeps the mgmt-NIC stateful ACL entry alive (the
 	// 3600 s idle-session timeout) so an idle shell/run session never freezes,

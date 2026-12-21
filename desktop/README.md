@@ -26,7 +26,16 @@ Chrome or Chromium sandbox helper.
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.ps1)))
 ```
 
-Open **Agent Sandbox** from Start.
+Open **Agent Sandbox** from Start. The shortcut runs
+`%USERPROFILE%\.asb-desktop\launch.exe` without arguments or PowerShell.
+This native launcher reads the active tag from `versions` and opens that
+release's `app\agent-sandbox.exe`. You can pin the running window to the
+taskbar. Its launch path stays the same across updates and rollbacks.
+
+If you pinned an older shortcut, unpin it once and pin the new window.
+Rerunning the installer replaces the Start shortcut even for the same release.
+The older v0.2.0 archive has no launcher, so its repaired shortcut opens that
+version directly until the first update that includes the launcher.
 
 The installer downloads the platform archive from the latest stable tag,
 checks its SHA-256 against the sidecar from that tag and installs the desktop
@@ -47,6 +56,15 @@ opens again. Old release directories stay on disk.
 Development builds and manually unpacked archives run without automatic
 updates. Desktop updates leave guest software and separately installed CLIs
 alone. For sandbox software use **Manage → Software updates**.
+
+### Resize the workspace
+
+Drag the right edge of the sandbox list or the top edge of **Output**.
+Use the arrow keys on a focused divider for smaller adjustments, or double-click
+to reset it. Both sizes are saved. Output scrolls within its selected height.
+Collapse it with the down chevron to keep just the status row, then use the up
+chevron to expand it again. Select a sandbox or **Host settings** to return to
+its latest operation. Select any previous run in the tab strip to revisit its log.
 
 ## Run from source
 
@@ -90,13 +108,20 @@ the `code` command and Remote - SSH.
    checks apply.
 5. Use **Check health** for live readiness checks. **Network** shows the
    recorded network, direct egress, host services and WebSocket grants.
-   **Manage** includes software updates, scoped secrets, resizing and deletion.
+   **Live logs** streams gateway traffic. Filter by host or status, show only
+   denied requests, pause the display, or copy the visible rows. Closing the
+   viewer stops streaming.
+6. Under **Manage**, **View bindings** shows hosts, headers and the source of
+   each credential. **Check for updates** previews installed and available
+   software versions. Choose **Apply** to approve the displayed changes. A
+   changed plan requires a new review. Stop both VMs before resizing.
+7. Use **Delete** to remove a sandbox.
    The CLI keeps the sandbox record and workspace disk by default. Reuse the
    same name in **New sandbox** to recreate the VM pair.
 
 Press Ctrl+K (⌘K on macOS) to find a sandbox by name, profile, distribution
 or power state. The app remembers your theme and last selection. It keeps the
-latest operation output in memory, capped at 256 Ki characters. Avoid putting
+last 24 operation logs in memory, capped at 256 Ki characters each. Avoid putting
 credentials in guest commands. Secret values go directly into the terminal.
 
 ## Build and test
@@ -129,7 +154,7 @@ in `asb-desktop-<platform>-<arch>.tar.gz` with a matching `.sha256` sidecar.
 Pull requests and main builds upload workflow artifacts. The existing manual
 stable release step verifies all six assets before publishing them together.
 For a workflow artifact, unpack the outer ZIP and then the desktop tarball.
-Keep the app, CLI and BUILD file together.
+Keep the app, CLI, BUILD file and Windows launcher (when present) together.
 
 ## Service boundary
 

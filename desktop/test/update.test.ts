@@ -110,6 +110,8 @@ test("a verified package also has to match the selected platform and tag", async
   await mkdir(dirname(executable(src)), { recursive: true });
   await writeFile(executable(src), "desktop");
   await writeFile(join(src, cliName), "cli");
+  if (process.platform === "win32")
+    await writeFile(join(src, "launch.exe"), "launcher");
   await writeFile(join(src, "BUILD"), tag + " " + target + "\n");
   const archive = join(root, "test.tar.gz");
   execFileSync("tar", ["-czf", archive, "-C", src, "."]);

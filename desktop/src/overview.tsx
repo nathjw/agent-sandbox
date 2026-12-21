@@ -134,7 +134,7 @@ export function Network({ box, run, busy }: PageProps) {
               disabled={busy}
               onClick={() => run("Gateway logs", { kind: "gatewayLogs", id })}
             >
-              Live logs ↗
+              Live logs
             </button>
             <button
               disabled={busy}

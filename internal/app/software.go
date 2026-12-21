@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -321,3 +322,18 @@ func (r *RunFlow) ApplySoftware(ctx context.Context, id string, p SoftwarePlan) 
 }
 
 func (p SoftwarePlan) Name() string { return strings.Join(p.target.Names, ", ") }
+
+// SoftwarePlanID binds approval to the exact sandbox and actionable changes.
+// A subsequent probe can proceed only while the reviewed tools, installation
+// identities and target definitions still match.
+func SoftwarePlanID(id string, plans []SoftwarePlan) string {
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	_ = encoder.Encode(id)
+	for _, p := range plans {
+		if p.Ready() {
+			_ = encoder.Encode([]any{p.vm, p.selection, p.target.Names, p.target.Spec, p.toolStatus, p.Source, p.Pin, p.Restart})
+		}
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}

@@ -1,9 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import {
+  configureWindowsLaunch,
+  configureStartMenu,
+  windowsAppId,
+} from "./update/windows.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliService } from "./cli.ts";
 import {
   action as actionSchema,
+  isReport,
   sandboxId,
   type SandboxService,
 } from "./service.ts";
@@ -20,6 +26,8 @@ if (folder) {
 const current = "v" + app.getVersion();
 const managed = folder === join(root, "releases", current);
 const monitorId = managed && process.env.ASB_DESKTOP_MONITOR;
+const windowsInstall = managed && process.platform === "win32" && !monitorId;
+if (windowsInstall) app.setAppUserModelId(windowsAppId);
 const trial =
   managed &&
   process.env.ASB_DESKTOP_ATTEMPT &&
@@ -69,6 +77,9 @@ function openDesktop(service: SandboxService, install?: Installation) {
         .filePaths[0],
   );
   let busy = false;
+  let report: AbortController | undefined;
+  handle("cancelReport", () => report?.abort());
+  win.on("closed", () => report?.abort());
   const updater = install
     ? new Updater(
         install,
@@ -84,6 +95,19 @@ function openDesktop(service: SandboxService, install?: Installation) {
     if (!ready) {
       try {
         await updater?.start();
+        if (install && windowsInstall) {
+          const report = () =>
+            dialog.showErrorBox(
+              "Windows shortcut unavailable",
+              "Run the desktop installer again to repair the shortcut.",
+            );
+          try {
+            const source = configureWindowsLaunch(win, install);
+            void configureStartMenu(shell, install.root, source).catch(report);
+          } catch {
+            report();
+          }
+        }
       } catch {
         if (trial) return app.exit(1) as never;
         dialog.showErrorBox(
@@ -111,12 +135,19 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("perform", async (action) => {
     if (updater?.busy) throw Error("The desktop is updating.");
     if (busy) throw Error("An operation is already running.");
+    const request = actionSchema.parse(action);
+    if (isReport(request)) report = new AbortController();
     busy = true;
     try {
-      return await service.perform(actionSchema.parse(action), (text) => {
-        if (!win.isDestroyed()) win.webContents.send("progress", text);
-      });
+      return await service.perform(
+        request,
+        (text) => {
+          if (!win.isDestroyed()) win.webContents.send("progress", text);
+        },
+        report?.signal,
+      );
     } finally {
+      report = undefined;
       busy = false;
     }
   });
@@ -127,6 +158,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     }
     if (
       busy &&
+      !report &&
       dialog.showMessageBoxSync(win, {
         message: "An operation is running",
         detail:
@@ -137,7 +169,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     )
       e.preventDefault();
   });
-  if (!trial) win.once("ready-to-show", () => win.show());
+  if (!trial && !windowsInstall) win.once("ready-to-show", () => win.show());
   app.on("second-instance", () => {
     if (ready) {
       if (win.isMinimized()) win.restore();

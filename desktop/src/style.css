@@ -12,7 +12,7 @@ body {
 }
 #root {
   display: grid;
-  grid-template-columns: clamp(218px, 21vw, 286px) 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100vh;
 }
 button,
@@ -181,6 +181,7 @@ label {
   min-width: 0;
 }
 aside {
+  position: relative;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
   padding: 0 12px 12px;
@@ -443,15 +444,53 @@ dl > div {
   flex-wrap: wrap;
   gap: 6px;
 }
+.splitter {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+}
+.splitter[aria-orientation="vertical"] {
+  inset: 0 -4px 0 auto;
+  width: 8px;
+  cursor: col-resize;
+}
+.splitter[aria-orientation="horizontal"] {
+  inset: -4px 0 auto;
+  height: 8px;
+  cursor: row-resize;
+}
+.splitter:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  background: var(--color-brand-logo);
+}
 .output {
+  position: relative;
   border-top: 1px solid var(--border);
   background: var(--sidebar);
-  max-height: 42vh;
   flex: none;
 }
 .output .line {
-  padding: 6px 18px;
-  border-bottom: 1px solid var(--border);
+  padding: 5px 18px;
+  flex: none;
+}
+.output strong {
+  min-width: 0;
+}
+.output .operation {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.output .actions {
+  flex: none;
+}
+.output pre {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border);
 }
 .output pre,
 .error {
@@ -589,4 +628,140 @@ textarea {
 }
 .panel button.primary:hover:enabled {
   background: var(--foreground);
+}
+.output-tabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+}
+.output-tabs button {
+  max-width: 250px;
+  flex: none;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--muted-foreground);
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.output-tabs button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.output-tabs button[aria-pressed="true"] {
+  background: var(--sidebar-accent);
+  box-shadow: inset 0 2px var(--color-brand-logo);
+  color: var(--foreground);
+}
+.report[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 92vw);
+  max-height: 88vh;
+  overflow-wrap: anywhere;
+}
+.report.wide {
+  width: min(1180px, 94vw);
+}
+.report > .line,
+.report footer {
+  padding: 13px 20px;
+  flex: none;
+}
+.report > .line {
+  border-bottom: 1px solid var(--border);
+}
+.report > .line h2 {
+  font-size: 16px;
+}
+.report-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px;
+}
+.report-body > * + * {
+  margin-top: 14px;
+}
+.report-body section h2 {
+  margin-bottom: 6px;
+}
+.report pre {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--sidebar);
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.report .log-stream {
+  height: 55vh;
+  overflow: auto;
+}
+.report [aria-pressed="true"] {
+  color: var(--color-brand-logo);
+  border-color: currentColor;
+}
+.tool {
+  padding: 13px 16px;
+}
+.tool + .tool {
+  border-top: 1px solid var(--border);
+}
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  color: var(--muted-foreground);
+  margin: 6px 0;
+}
+.versions code {
+  color: var(--foreground);
+}
+.badge {
+  font-size: 12px;
+  background: var(--accent);
+  padding: 3px 9px;
+  border-radius: 5px;
+}
+.log-stream {
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font: 12px/1.5 var(--font-family-mono);
+  color: var(--muted-foreground);
+  padding: 9px;
+  user-select: text;
+}
+.traffic {
+  display: grid;
+  grid-template-columns: 94px 136px 70px minmax(120px, 1fr) 72px 110px;
+  gap: 8px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.traffic.traffic-head {
+  position: sticky;
+  top: -9px;
+  background: var(--sidebar);
+  font: 500 12px/1.5 var(--font-family-base);
+}
+.traffic strong {
+  color: var(--foreground);
+}
+.traffic:hover {
+  background: var(--card);
+}
+.log-note {
+  padding: 8px;
+}
+@media (max-width: 940px) {
+  .traffic {
+    grid-template-columns: 88px 124px 70px minmax(100px, 1fr) 70px;
+  }
+  .traffic span:last-child {
+    display: none;
+  }
 }

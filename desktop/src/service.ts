@@ -90,7 +90,6 @@ export const action = z.discriminatedUnion("kind", [
       "mount",
       "unmount",
       "checkUpdates",
-      "applyUpdates",
     ]),
     id,
   }),
@@ -156,6 +155,11 @@ export const action = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("harness"), id, harness: name }),
   z.object({ kind: z.enum(["login", "logout"]), provider }),
+  z.object({
+    kind: z.literal("applyUpdates"),
+    id,
+    plan: text.regex(/^[a-f0-9]{64}$/),
+  }),
   z.object({ kind: z.literal("bindings"), scope: name }),
   z.object({
     kind: z.enum(["addSecret", "removeSecret"]),
@@ -164,13 +168,73 @@ export const action = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Action = z.infer<typeof action>;
+export const bindingReport = z.object({
+  scope: text,
+  effective: z.boolean(),
+  secrets: z.array(
+    z.object({
+      logicalName: text,
+      bindings: z.array(
+        z.object({
+          targetHostPattern: text,
+          headerName: text,
+          scheme: text,
+          basicUsername: text.optional(),
+          githubOwner: text.optional(),
+          source: text.optional(),
+        }),
+      ),
+    }),
+  ),
+});
+export const softwareReport = z.object({
+  plan: text.regex(/^[a-f0-9]{64}$/),
+  tools: z.array(
+    z.object({
+      name: text,
+      installed: text,
+      available: text,
+      source: text,
+      pin: text,
+      busy: text,
+      restart: text,
+      action: text,
+      ready: z.boolean(),
+      error: text.optional(),
+      result: text.optional(),
+    }),
+  ),
+});
+export type BindingReport = z.infer<typeof bindingReport>;
+export type SoftwareReport = z.infer<typeof softwareReport>;
+export type Result = string | BindingReport | SoftwareReport;
+export function isReport(action: Action) {
+  return [
+    "status",
+    "gatewayLogs",
+    "gatewayDiagnostics",
+    "hostDiagnostics",
+    "ssh",
+    "gatewaySSH",
+    "authStatus",
+    "version",
+    "bindings",
+    "checkUpdates",
+  ].includes(action.kind);
+}
 export interface SandboxService {
   catalog(): Promise<Catalog>;
   list(): Promise<Summary[]>;
   inspect(id: string): Promise<Sandbox>;
-  perform(action: Action, progress: (text: string) => void): Promise<string>;
+  perform(
+    action: Action,
+    progress: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Result>;
 }
-export interface Desktop extends SandboxService {
+export interface Desktop extends Omit<SandboxService, "perform"> {
+  perform(action: Action, progress: (text: string) => void): Promise<Result>;
+  cancelReport(): Promise<void>;
   platform: string;
   chooseDirectory(): Promise<string | undefined>;
 }

@@ -170,6 +170,8 @@ func newUpdateCmd() *cobra.Command {
   asb update dev --agent codex
   asb update dev --harness dsh
   asb update dev --all`, Args: cobra.MaximumNArgs(1), RunE: runVerb(verbUpdate)}
+	cmd.Flags().Bool("json", false, "return software plans and per-tool results as JSON")
+	cmd.Flags().String("confirm-plan", "", "apply the exact plan reviewed with --check --json (requires --all --json)")
 	cmd.Flags().Bool("check", false, "preview versions and activity without switching software (start the sandbox first for CLI probes)")
 	cmd.Flags().String("harness", "", "managed harness to check or update")
 	cmd.Flags().String("agent", "", "agent definition or global CLI name to check or update")
@@ -188,6 +190,16 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 	check := flagBoolOf(cmd, "check")
 	agent, _ := cmd.Flags().GetString("agent")
 	all := flagBoolOf(cmd, "all")
+	asJSON := flagBoolOf(cmd, "json")
+	approval, _ := cmd.Flags().GetString("confirm-plan")
+	if asJSON || cmd.Flags().Changed("confirm-plan") {
+		preview := check && !all && !cmd.Flags().Changed("confirm-plan")
+		apply := all && !check && approval != ""
+		if !asJSON || (!preview && !apply) || flagBoolOf(cmd, "resume") {
+			c.WriteError("use --check --json to review or --all --json --confirm-plan PLAN to apply")
+			return cli.ExitUsage
+		}
+	}
 	adopt := flagBoolOf(cmd, "adopt")
 	if cmd.Flags().Changed("agent") && agent == "" || cmd.Flags().Changed("harness") && name == "" {
 		c.WriteError("a selector requires a non-empty name")
@@ -217,7 +229,11 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		return executePlans(cmd, plans, check, all, func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) })
+		apply := func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) }
+		if asJSON {
+			return executeJSONPlans(id, plans, approval, apply)
+		}
+		return executePlans(cmd, plans, check, all, apply)
 	}
 	flow.Hyperv = env.VMRuntime()
 	err = flow.ResumeHarness(ctxOf(), id)
@@ -275,5 +291,43 @@ func executePlans(cmd *cobra.Command, plans []app.SoftwarePlan, check, all bool,
 		}
 		c.WriteLine("%s — %s", p.Name(), result)
 	}
+	return code
+}
+
+type softwareRow struct {
+	Name      string `json:"name"`
+	Installed string `json:"installed"`
+	Available string `json:"available"`
+	Source    string `json:"source"`
+	Pin       string `json:"pin"`
+	Busy      string `json:"busy"`
+	Restart   string `json:"restart"`
+	Action    string `json:"action"`
+	Ready     bool   `json:"ready"`
+	Error     string `json:"error,omitempty"`
+	Result    string `json:"result,omitempty"`
+}
+
+func executeJSONPlans(id string, plans []app.SoftwarePlan, approval string, apply func(app.SoftwarePlan) (string, error)) int {
+	plan := app.SoftwarePlanID(id, plans)
+	if approval != "" && approval != plan {
+		env.Console.WriteError("Software plan changed. Check for updates again before applying.")
+		return cli.ExitFailure
+	}
+	rows := make([]softwareRow, 0, len(plans))
+	code := cli.ExitOK
+	for _, p := range plans {
+		row := softwareRow{Name: p.Name(), Installed: p.Installed, Available: p.Available, Source: p.Source, Pin: p.Pin, Busy: p.Busy, Restart: p.Restart, Action: p.Action, Ready: p.Ready()}
+		err := p.Err
+		if approval != "" && p.Ready() {
+			row.Result, err = apply(p)
+		}
+		if err != nil {
+			row.Error = err.Error()
+			code = cli.ExitFailure
+		}
+		rows = append(rows, row)
+	}
+	fmt.Fprintln(env.Console.Out, jsonOut(map[string]any{"plan": plan, "tools": rows}))
 	return code
 }

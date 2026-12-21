@@ -7,6 +7,7 @@ const api: Desktop = {
   catalog: () => ipcRenderer.invoke("catalog"),
   list: () => ipcRenderer.invoke("list"),
   inspect: (id) => ipcRenderer.invoke("inspect", id),
+  cancelReport: () => ipcRenderer.invoke("cancelReport"),
   async perform(action, progress) {
     const listener = (_: unknown, text: string) => progress(text);
     ipcRenderer.on("progress", listener);
