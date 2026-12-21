@@ -1,4 +1,4 @@
-﻿# -All installs the stable desktop and CLI. -Release installs just the CLI.
+# -All installs the stable desktop and CLI. -Release installs just the CLI.
 # Without arguments, install this checkout, rebuilding a missing or stale CLI.
 param([switch]$Release, [switch]$All, [switch]$DesktopOnly)
 $ErrorActionPreference = 'Stop'
@@ -175,7 +175,7 @@ try {
 }
 Write-Host "installed $dstExe"
 
-# user PATH (registry) — exact, normalized compare so a sibling path such as
+# user PATH (registry) - exact, normalized compare so a sibling path such as
 # ...\asb\bin2 does not read as "already installed"; empty entries are dropped
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $entries = @($userPath -split ';' | Where-Object { $_ })

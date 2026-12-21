@@ -51,10 +51,19 @@ func main() {
     $oldLink.Save()
     # Keep the user registry out of the fixture. The process PATH still
     # exercises immediate CLI discovery as in a pasted README command.
-    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\install.ps1'))
+    # ReadAllText strips a leading BOM. Decoding the raw HTTP bytes as
+    # UTF-8 preserves it, matching Invoke-RestMethod on the README path.
+    $source = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '..\..\install.ps1')))
+    if ($source.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { throw 'Unexpected installer BOM.' }
     $source = $source.Replace("[Environment]::GetEnvironmentVariable('Path', 'User')", '$script:testPath')
     $source = $source.Replace("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'User')", '$script:testPath = $newPath')
     if ($source.Contains('::SetEnvironmentVariable')) { throw 'Unexpected registry access.' }
+    function Invoke-RestMethod($Uri) {
+        if ($Uri -ne 'https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1') {
+            throw 'Unexpected installer URL.'
+        }
+        return $source
+    }
     $script = [scriptblock]::Create($source)
     $cli = "$dir\local\asb\bin\asb.exe"
     $pin = Join-Path $dir 'Pinned.lnk'
@@ -74,7 +83,7 @@ func main() {
             & $script -DesktopOnly
             if (Test-Path $cli) { throw 'Unexpected standalone CLI.' }
         } else {
-            & $script -All
+            & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All
             if ((Get-Command asb.exe).Source -ne $cli -or $script:testPath -ne (Split-Path $cli)) {
                 throw 'CLI is missing from PATH.'
             }
