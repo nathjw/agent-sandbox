@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Update } from "./update/controller.ts";
 import { Row, Section } from "./ui.tsx";
 export type { Update };
@@ -13,28 +13,46 @@ declare global {
     };
   }
 }
+function installing(update?: Update) {
+  return (
+    !!update &&
+    ["downloading", "verifying", "restarting"].includes(update.phase)
+  );
+}
+
 export function useUpdate() {
-  const [state, setState] = useState<Update>();
+  const [{ update, installFailed }, setState] = useState<{
+    update?: Update;
+    installFailed?: boolean;
+  }>({});
   useEffect(() => {
     const bridge = window.updates;
     if (!bridge) return;
-    const unsubscribe = bridge.subscribe(setState);
+    const unsubscribe = bridge.subscribe((next) => {
+      setState((previous) => ({
+        update: next,
+        installFailed: next.phase === "failed" && installing(previous.update),
+      }));
+    });
     void bridge
       .mounted()
-      .then((initial) => setState((previous) => previous ?? initial));
+      .then((initial) =>
+        setState((previous) =>
+          previous.update ? previous : { update: initial },
+        ),
+      );
     return unsubscribe;
   }, []);
-  return state;
+  return {
+    update,
+    updating: installing(update),
+    installFailed,
+    dismissFailure: () => setState(({ update }) => ({ update })),
+  };
 }
-export function UpdateControls({
-  state,
-  busy,
-}: {
-  state: Update;
-  busy: boolean;
-}) {
-  const { phase, tag, current, percent, error } = state;
-  const description = {
+
+function description({ phase, tag, percent, error }: Update) {
+  const messages = {
     unmanaged: "Automatic updates require a managed installation.",
     idle: "No pending updates. Checks run every 30 minutes.",
     checking: "Checking for a new release…",
@@ -49,23 +67,115 @@ export function UpdateControls({
     restarting: "Restarting into " + tag + "…",
     failed: "Update failed.",
   };
+  return error || messages[phase];
+}
+
+function UpdateActions({ tag, busy }: { tag: string; busy: boolean }) {
+  return (
+    <>
+      <button type="button" onClick={() => window.updates?.later()}>
+        Later
+      </button>
+      <button
+        type="button"
+        className="primary"
+        disabled={busy}
+        onClick={() => window.updates?.apply(tag)}
+      >
+        Update and restart
+      </button>
+    </>
+  );
+}
+
+export function UpdateDialog({
+  state,
+  dismissFailure,
+}: {
+  state: Update;
+  dismissFailure: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const available = state.phase === "available";
+  const failed = state.phase === "failed";
+  useEffect(() => {
+    const element = dialog.current!;
+    // Child dialogs can close by unmounting without firing a close event.
+    const observer = new MutationObserver(showWhenReady);
+    function showWhenReady() {
+      if (!element.isConnected || document.querySelector("dialog[open]"))
+        return;
+      observer.disconnect();
+      element.showModal();
+    }
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["open"],
+    });
+    showWhenReady();
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="update-title"
+      aria-describedby="update-description"
+      closedby={available || failed ? "any" : "none"}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (available) void window.updates?.later();
+        if (failed) dismissFailure();
+      }}
+    >
+      <form>
+        <h2 id="update-title">
+          {failed
+            ? "Desktop update failed"
+            : available
+              ? "Desktop update available"
+              : "Updating Agent Sandbox"}
+        </h2>
+        <p id="update-description">
+          {available
+            ? `Install Agent Sandbox ${state.tag} and restart the desktop. Restarting disconnects local sessions. Services in your sandboxes keep running.`
+            : description(state)}
+        </p>
+        {available && state.tag ? (
+          <footer>
+            <UpdateActions tag={state.tag} busy={false} />
+          </footer>
+        ) : failed ? (
+          <footer>
+            <button type="button" onClick={dismissFailure}>
+              Dismiss
+            </button>
+          </footer>
+        ) : (
+          <progress
+            aria-label="Desktop update progress"
+            max={100}
+            value={state.percent}
+          />
+        )}
+      </form>
+    </dialog>
+  );
+}
+
+export function UpdateControls({
+  state,
+  busy,
+}: {
+  state: Update;
+  busy: boolean;
+}) {
+  const { phase, tag, current } = state;
   return (
     <Section title="Desktop updates">
-      <Row
-        title={"Agent Sandbox " + current}
-        description={error || description[phase]}
-      >
+      <Row title={"Agent Sandbox " + current} description={description(state)}>
         {phase === "available" && tag ? (
-          <>
-            <button onClick={() => window.updates?.later()}>Later</button>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => window.updates?.apply(tag)}
-            >
-              Update and restart
-            </button>
-          </>
+          <UpdateActions tag={tag} busy={busy} />
         ) : (
           phase !== "unmanaged" && (
             <button
