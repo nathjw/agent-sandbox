@@ -56,6 +56,8 @@ Open **Agent Sandbox** from Start, the Ubuntu application menu or Apps on macOS.
 3. **Skip** the GitHub token. Local sync needs no token or remote.
 4. **Sign in to Claude** in your browser. Select **New sandbox**, name it
    `demo`, choose your project folder and select **claude**.
+5. Under **Resources and options**, enter `2` for **vCPUs** and `4G` for
+   **Memory**. Leaving **Memory** blank gives a new sandbox half your computer's RAM.
 
 <img src="docs/screenshots/new-sandbox.png" width="556" alt="New sandbox dialog with the development profile, Claude, 2 vCPUs and 4 GiB of memory">
 
