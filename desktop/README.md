@@ -15,8 +15,8 @@ with desktop archives. Before the first such release, use the source instruction
 installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.sh) && bash -c "$installer"
 ```
 
-Open Agent Sandbox from the Linux application menu, double-click
-`~/Applications/Agent Sandbox.command` on macOS, or run `~/.local/bin/asb-desktop`.
+Open Agent Sandbox from the Linux application menu, open **Agent Sandbox**
+in `~/Applications` on macOS, or run `~/.local/bin/asb-desktop`.
 Linux needs a working Chromium sandbox, either user namespaces or a system
 Chrome or Chromium sandbox helper.
 

@@ -1,7 +1,7 @@
 import { packager } from "@electron/packager";
 const [, , platform = process.platform, arch = process.arch] = process.argv;
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 const version = process.env.ASB_PACKAGE_VERSION;
 const paths = await packager({
   dir: ".",
@@ -22,6 +22,7 @@ const paths = await packager({
   asar: true,
   prune: false,
   ignore: /^\/(?!dist(?:\/|$)|package\.json$|LICENSE-AO$)/,
+  icon: platform === "linux" ? undefined : resolve("out/icons/agent-sandbox"),
   appBundleId: "io.nathjw.agent-sandbox",
   executableName: "agent-sandbox",
 });

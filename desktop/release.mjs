@@ -1,4 +1,5 @@
 // Create a self-contained desktop asset beside the corresponding CLI.
+import { embedLauncherIcon, verifyIcon } from "./icons/build.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -62,6 +63,8 @@ await copyFile("../LICENSE", join(stage, "LICENSE"));
 const asset = "asb-desktop-" + target + ".tar.gz";
 const archive = join(dest, asset);
 const files = ["app", "asb" + extension, "BUILD", "LICENSE"];
+if (process.platform === "linux")
+  await copyFile("dist/icon.png", join(app, "agent-sandbox.png"));
 if (windows) {
   execFileSync(
     "go",
@@ -76,6 +79,9 @@ if (windows) {
     ],
     { stdio: "inherit" },
   );
+  await embedLauncherIcon(join(stage, "launch.exe"));
+  await verifyIcon(join(stage, "launch.exe"));
+  await verifyIcon(join(app, "agent-sandbox.exe"));
   files.push("launch.exe");
 }
 execFileSync(

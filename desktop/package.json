@@ -19,6 +19,7 @@
     "@electron/packager": "^19.0.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -31,6 +32,7 @@
     "prettier": "^3",
     "react": "^19",
     "react-dom": "^19",
+    "resedit": "^2.0.3",
     "typescript": "^5.9.3",
     "zod": "^4"
   }

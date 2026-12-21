@@ -573,7 +573,7 @@ function App() {
       <aside style={{ width: navigation.size }}>
         {navigation.handle}
         <div className="brand">
-          <Boxes />
+          <img src="icon.png" width="26" height="26" alt="" />
           Agent Sandbox
         </div>
         <button

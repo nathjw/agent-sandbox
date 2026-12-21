@@ -39,3 +39,5 @@ notices.push(
     (await readFile("node_modules/jsonc-parser/LICENSE.md", "utf8")),
 );
 await writeFile("dist/NOTICES.txt", notices.join("\n\n"));
+import { buildIcons } from "./icons/build.mjs";
+await buildIcons();

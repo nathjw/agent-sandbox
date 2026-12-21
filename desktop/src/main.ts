@@ -41,6 +41,7 @@ const managed = folder === join(root, "releases", current);
 const monitorId = managed && process.env.ASB_DESKTOP_MONITOR;
 const windowsInstall = managed && process.platform === "win32" && !monitorId;
 if (windowsInstall) app.setAppUserModelId(windowsAppId);
+if (process.platform === "linux") app.setDesktopName("agent-sandbox.desktop");
 const trial =
   managed &&
   process.env.ASB_DESKTOP_ATTEMPT &&
@@ -57,6 +58,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     minWidth: 820,
     minHeight: 600,
     backgroundColor: "#18191a",
+    icon: join(__dirname, "icon.png"),
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
