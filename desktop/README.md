@@ -52,6 +52,11 @@ for the repositories you need, or select **Skip**. **Save token** adds it to
 global GitHub token. For a token limited to one sandbox, skip this step and
 use that sandbox’s **Secrets** tab.
 
+If your configuration includes Claude or Codex, sign in to either or both.
+Follow the prompts in the terminal and browser. Each provider’s button shows
+**connected** once the host saves the login. Select **Continue** to create
+your sandbox, or **Skip** to sign in later under **Global secrets**.
+
 The desktop uses local CLI build records to resume setup. Creating a sandbox
 still checks that its template disks exist and are current. You can also
 go straight to **New sandbox** after connecting a repository and let creation

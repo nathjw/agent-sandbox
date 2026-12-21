@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage, Row, Section, type Controls } from "./ui.tsx";
 
-const providers = [
+export const providers = [
   ["claude", "Claude"],
   ["codex", "Codex"],
 ] as const;
@@ -13,6 +13,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
 // Expiry lines belong to the preceding provider. Renewal is shared.
 function parseStatus(text: string) {
   const details: Record<string, string[]> = {};
+  const connected = new Set<string>();
   const renewal: string[] = [];
   let current: string[] | undefined;
   const lines = text.trim().split(/\r?\n/);
@@ -24,6 +25,7 @@ function parseStatus(text: string) {
     }
     const header = line.match(/^(Claude|Codex) OAuth: (.+)$/);
     if (header) {
+      if (header[2] === "configured") connected.add(header[1]);
       current = details[header[1]] = [
         header[2] === "configured"
           ? "Configured"
@@ -45,20 +47,19 @@ function parseStatus(text: string) {
   }
   if (!details.Claude || !details.Codex)
     throw Error("Unexpected sign-in status from asb.");
-  return { details, renewal };
+  return { details, renewal, connected };
 }
 
-export function HostSignIn({
-  busy,
-  run,
-  prompt,
-}: Pick<Controls, "busy" | "run" | "prompt">) {
+export function useHostSignIn(busy: boolean) {
+  const [pending, setPending] = useState<{ name: string; until: number }>();
   const [status, setStatus] = useState<ReturnType<typeof parseStatus>>();
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   useEffect(() => {
     if (busy) return;
     let stale = false;
+    let timer: number | undefined;
+    const check = () => refresh((n) => n + 1);
     setError("");
     api
       .perform({ kind: "authStatus" }, () => {})
@@ -66,21 +67,44 @@ export function HostSignIn({
         if (stale) return;
         if (typeof result !== "string")
           throw Error("Unexpected sign-in status from asb.");
-        setStatus(parseStatus(result));
+        const next = parseStatus(result);
+        setStatus(next);
+        // The terminal can return before browser authorization finishes.
+        if (
+          pending &&
+          !next.connected.has(pending.name) &&
+          Date.now() < pending.until
+        )
+          timer = window.setTimeout(check, 2000);
       })
       .catch((e) => {
         if (stale) return;
         setStatus(undefined);
         setError(errorMessage(e));
       });
-    // The terminal can return before browser authorization finishes.
-    const onFocus = () => refresh((n) => n + 1);
-    window.addEventListener("focus", onFocus);
+    window.addEventListener("focus", check);
     return () => {
       stale = true;
-      window.removeEventListener("focus", onFocus);
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
     };
-  }, [busy, revision]);
+  }, [busy, revision, pending]);
+
+  return {
+    status,
+    error,
+    retry: () => refresh((n) => n + 1),
+    watchLogin: (name: string) =>
+      setPending({ name, until: Date.now() + 120_000 }),
+  };
+}
+
+export function HostSignIn({
+  busy,
+  run,
+  prompt,
+}: Pick<Controls, "busy" | "run" | "prompt">) {
+  const { status, error, retry } = useHostSignIn(busy);
 
   return (
     <Section title="Host sign-in">
@@ -124,7 +148,7 @@ export function HostSignIn({
       {error && (
         <div className="row" role="alert">
           <span className="grow">{error}</span>
-          <button disabled={busy} onClick={() => refresh((n) => n + 1)}>
+          <button disabled={busy} onClick={retry}>
             Retry
           </button>
         </div>

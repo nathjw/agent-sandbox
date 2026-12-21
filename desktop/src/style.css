@@ -1297,6 +1297,9 @@ textarea {
   gap: 10px;
   margin: 12px 0;
 }
+.setup-options button[data-state="Done"] {
+  opacity: 1;
+}
 form.setup-options {
   flex-direction: row;
   padding: 0;
