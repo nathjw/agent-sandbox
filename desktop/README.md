@@ -11,8 +11,14 @@ configuration. To install only the desktop on an already configured host, use
 the same command with `--desktop-only` or `-DesktopOnly` in place of `--all` or
 `-All`. That option leaves any standalone CLI on PATH alone.
 
-Open Agent Sandbox from the Linux application menu, open **Agent Sandbox**
-in `~/Applications` on macOS, or run `~/.local/bin/asb-desktop`.
+On macOS, open **Apps** and search for **Agent Sandbox**. The installer
+registers `~/Applications/Agent Sandbox.app` for your account. If an older
+installation is missing from Apps, rerun the install command to replace the
+old shortcut, even on the same version. The launcher follows desktop updates
+and rollbacks automatically.
+
+On Linux, open Agent Sandbox from the application menu. On either platform
+you can also run `~/.local/bin/asb-desktop`.
 Linux needs a working Chromium sandbox, either user namespaces or a system
 Chrome or Chromium sandbox helper.
 

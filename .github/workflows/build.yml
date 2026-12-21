@@ -101,6 +101,9 @@ jobs:
           npm run check
           export ASB_PACKAGE_VERSION="${VERSION%+*}"
           npm run release
+      - name: Verify the macOS launcher and Apps registration
+        if: runner.os == 'macOS'
+        run: bash desktop/test/install.sh
       - name: Verify the Windows desktop installer
         if: runner.os == 'Windows'
         shell: pwsh
