@@ -1,8 +1,15 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ArrowRight, Check, LoaderCircle, Plus } from "lucide-react";
 import { configure, create } from "./forms.tsx";
+import { readBindings } from "./secrets.tsx";
 import { api, type Controls } from "./ui.tsx";
-import type { Action, Catalog } from "./service.ts";
+import type { Action, BindingReport, Catalog } from "./service.ts";
 
 type Operation = {
   kind: Action["kind"];
@@ -45,6 +52,145 @@ function Step({
         {children}
       </div>
     </li>
+  );
+}
+
+type TokenChoice = "configured" | "skipped";
+
+// Match the CLI's PresetGH independently of the order in secret list.
+function isDefaultGitHubToken(secret: BindingReport["secrets"][number]) {
+  const preset = [
+    ["api.github.com", "token"],
+    ["uploads.github.com", "token"],
+    ["github.com", "basic", "x-access-token"],
+    ["codeload.github.com", "basic", "x-access-token"],
+  ];
+  return (
+    secret.logicalName === "github-token" &&
+    secret.bindings.length === preset.length &&
+    preset.every(([host, scheme, username]) =>
+      secret.bindings.some(
+        (binding) =>
+          binding.targetHostPattern === host &&
+          !binding.targetPort &&
+          !binding.githubOwner &&
+          binding.headerName === "Authorization" &&
+          binding.scheme === scheme &&
+          binding.basicUsername === username,
+      ),
+    )
+  );
+}
+
+function GitHubToken({
+  busy,
+  complete,
+}: {
+  busy: boolean;
+  complete: (choice: TokenChoice) => void;
+}) {
+  const [state, setState] = useState<
+    "checking" | "unavailable" | "conflict" | "ready" | "saving"
+  >("checking");
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (state !== "checking") return;
+    let stale = false;
+    readBindings("global", false)
+      .then(({ secrets }) => {
+        if (stale) return;
+        const existing = secrets.find(
+          (s) => s.logicalName.toLowerCase() === "github-token",
+        );
+        if (!existing) setState("ready");
+        else if (isDefaultGitHubToken(existing)) complete("configured");
+        else setState("conflict");
+      })
+      .catch(() => {
+        if (!stale) setState("unavailable");
+      });
+    return () => {
+      stale = true;
+    };
+  }, [state, complete]);
+
+  const disabled = busy || state === "saving";
+  return (
+    <>
+      <form
+        className="setup-options"
+        autoComplete="off"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (disabled || state !== "ready" || !input.current) return;
+          const value = input.current.value.trim();
+          input.current.value = "";
+          if (!value) return setError("Enter a token or skip this step.");
+          setState("saving");
+          setError("");
+          try {
+            await window.secrets.store(
+              { scope: "global", binding: { preset: "gh" } },
+              value,
+            );
+            complete("configured");
+          } catch {
+            setError(
+              "Could not save the token. Check Global secrets or enter it again.",
+            );
+            setState("ready");
+          }
+        }}
+      >
+        {state === "checking" ? (
+          <span role="status">Checking Global secrets…</span>
+        ) : state === "conflict" ? (
+          <span role="alert">
+            Another secret uses the name github-token. Review it in Global
+            secrets or skip this step.
+          </span>
+        ) : state === "unavailable" ? (
+          <>
+            <span role="alert">Could not check Global secrets.</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setState("checking")}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          <>
+            <label>
+              GitHub personal access token
+              <input
+                ref={input}
+                type="password"
+                required
+                autoComplete="new-password"
+                disabled={disabled}
+              />
+            </label>
+            <button className="primary" disabled={disabled}>
+              {state === "saving" ? "Saving…" : "Save token"}
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            sessionStorage.skipGitHubToken = "1";
+            complete("skipped");
+          }}
+        >
+          Skip
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 
@@ -91,7 +237,16 @@ export function Setup({
     (operation?.kind === "build" &&
       operation.state === "Done" &&
       operation.distro === distro);
-  const current = !repository ? 1 : ready && profile ? 3 : 2;
+  const [tokenChoice, setTokenChoice] = useState<TokenChoice | undefined>(() =>
+    sessionStorage.skipGitHubToken ? "skipped" : undefined,
+  );
+  const current = !repository
+    ? 1
+    : !ready || !profile
+      ? 2
+      : tokenChoice
+        ? 4
+        : 3;
   const task =
     operation?.kind === (current === 1 ? "configure" : "build") &&
     (!operation.distro || operation.distro === distro)
@@ -127,11 +282,12 @@ export function Setup({
         <div className="grow">
           <h1>Set up Agent Sandbox</h1>
           <p>
-            Step {current} of 3 ·{" "}
+            Step {current} of 4 ·{" "}
             {
               [
                 "Connect your configuration",
                 "Prepare this host",
+                "Set up GitHub access",
                 "Choose a project",
               ][current - 1]
             }
@@ -263,10 +419,26 @@ export function Setup({
         <Step
           index={3}
           current={current}
+          title="Add a GitHub token (optional)"
+          detail={
+            tokenChoice === "configured"
+              ? "GitHub token configured in Global secrets."
+              : tokenChoice === "skipped"
+                ? "Skipped. You can add a token later in Global secrets."
+                : "Use a fine-grained token limited to the repositories you need. Saving it in Global secrets shares it across sandboxes."
+          }
+        >
+          {current === 3 && (
+            <GitHubToken busy={busy} complete={setTokenChoice} />
+          )}
+        </Step>
+        <Step
+          index={4}
+          current={current}
           title="Create your first sandbox"
           detail="Choose a local Git project with at least one commit and select an agent."
         >
-          {current === 3 && (
+          {current === 4 && (
             <>
               <div className="setup-options">
                 <button

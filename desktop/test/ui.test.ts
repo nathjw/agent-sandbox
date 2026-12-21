@@ -866,6 +866,18 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   assert.equal(await page.locator(".output-tabs").count(), 0);
 });
 
+const githubBindings = [
+  "api.github.com",
+  "uploads.github.com",
+  "github.com",
+  "codeload.github.com",
+].map((targetHostPattern, i) => ({
+  targetHostPattern,
+  scheme: i < 2 ? "token" : "basic",
+  basicUsername: i < 2 ? undefined : "x-access-token",
+  headerName: "Authorization",
+}));
+
 test("manage global and sandbox secrets without logging values or removing inherited credentials", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -874,7 +886,7 @@ test("manage global and sandbox secrets without logging values or removing inher
   });
   page.setDefaultTimeout(4000);
   await page.addInitScript(
-    ({ items, sample }) => {
+    ({ items, sample, githubBindings }) => {
       window.calls = [];
       window.secrets = {
         store: async (target, value) => {
@@ -916,15 +928,8 @@ test("manage global and sandbox secrets without logging values or removing inher
             secrets: [
               {
                 logicalName: "github-token",
-                bindings: [
-                  "api.github.com",
-                  "uploads.github.com",
-                  "github.com",
-                  "codeload.github.com",
-                ].map((targetHostPattern, i) => ({
-                  targetHostPattern,
-                  scheme: i < 2 ? "token" : "basic",
-                  headerName: "Authorization",
+                bindings: githubBindings.map((binding) => ({
+                  ...binding,
                   source: "global",
                 })),
               },
@@ -945,7 +950,7 @@ test("manage global and sandbox secrets without logging values or removing inher
         },
       };
     },
-    { items, sample },
+    { items, sample, githubBindings },
   );
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const click = (name: string) =>
@@ -1427,6 +1432,11 @@ test("first run connects, retries the selected image pair, and resumes at projec
   });
   page.setDefaultTimeout(4200);
   await page.addInitScript(() => {
+    window.secrets = {
+      store: async () => {
+        document.body.dataset.stored = "yes";
+      },
+    };
     window.calls = [];
     window.sandbox = {
       cancelReport: async () => {},
@@ -1448,6 +1458,8 @@ test("first run connects, retries the selected image pair, and resumes at projec
       chooseDirectory: async () => "/repo",
       perform: async (action, progress) => {
         window.calls.push(action);
+        if (action.kind === "bindings")
+          return { scope: action.scope, effective: false, secrets: [] };
         if (action.kind === "configure") {
           if (action.repository === "/repo")
             throw Error("Cannot read this repository");
@@ -1469,7 +1481,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await page.getByText("Step 1 of 3", { exact: false }).waitFor();
+  await page.getByText("Step 1 of 4", { exact: false }).waitFor();
   assert.ok(await button("New sandbox").isDisabled());
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/first-run.png" });
@@ -1493,7 +1505,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
     { kind: "configure", repository: "nathjw/agent-sandbox-config-example" },
   ]);
   await page.reload();
-  await page.getByText(/Step 2 of 3/).waitFor();
+  await page.getByText(/Step 2 of 4/).waitFor();
   await page.getByLabel("Profile").selectOption("research");
   await page.getByText(/Kali sandbox and Ubuntu gateway/).waitFor();
   if (process.env.SCREENSHOTS)
@@ -1507,8 +1519,19 @@ test("first run connects, retries the selected image pair, and resumes at projec
   await page.getByText("Preparing the gateway").waitFor();
   assert.ok(await page.getByLabel("Profile").isDisabled());
   await page.evaluate(() => window.dispatchEvent(new Event("finish")));
-  await page.getByText(/Step 3 of 3/).waitFor();
+  await page.getByText(/Step 3 of 4/).waitFor();
+  await page.getByLabel("GitHub personal access token").fill("discard-me");
+  await button("Skip").click();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.stored),
+    undefined,
+  );
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "bindings",
+    scope: "global",
+  });
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-2)), {
     kind: "build",
     distro: "kali",
     force: false,
@@ -1527,7 +1550,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
   );
   await page.keyboard.press("Escape");
   await page.reload();
-  await page.getByText(/Step 3 of 3/).waitFor();
+  await page.getByText(/Step 4 of 4/).waitFor();
   assert.equal(await page.getByLabel("Profile").inputValue(), "research");
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   if (process.env.SCREENSHOTS)
@@ -1547,5 +1570,122 @@ test("first run connects, retries the selected image pair, and resumes at projec
       .getByLabel("Profile", { exact: true })
       .inputValue(),
     "research",
+  );
+});
+
+test("first run saves a masked global GitHub token and recognizes it on reload", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4200);
+  await page.addInitScript((githubBindings) => {
+    let failRead = !localStorage.bindings;
+    window.calls = [];
+    window.sandbox = {
+      platform: "linux",
+      catalog: async () => ({
+        repository: { url: "/config", lastCommit: "abc" },
+        profiles: ["development"],
+        builtDistros: ["ubuntu"],
+        agents: [],
+        harnesses: [],
+      }),
+      list: async () => [],
+      cancelReport: async () => {},
+      chooseDirectory: async () => "/repo",
+      inspect: async () => {
+        throw Error("unexpected inspection");
+      },
+      perform: async (action) => {
+        window.calls.push(action);
+        if (failRead) {
+          failRead = false;
+          throw Error("Unavailable");
+        }
+        return {
+          scope: "global",
+          effective: false,
+          secrets: localStorage.bindings
+            ? [
+                {
+                  logicalName: "github-token",
+                  bindings: JSON.parse(localStorage.bindings),
+                },
+              ]
+            : [],
+        };
+      },
+    };
+    window.secrets = {
+      store: async (target, value) => {
+        if (value !== "synthetic-token") throw Error(value);
+        document.body.dataset.target = JSON.stringify(target);
+        localStorage.bindings = JSON.stringify(githubBindings);
+      },
+    };
+  }, githubBindings);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByText("Could not check Global secrets.").waitFor();
+  assert.ok(await button("Skip").isEnabled());
+  assert.equal(await button("Save token").count(), 0);
+  await button("Retry").click();
+  const token = page.getByLabel("GitHub personal access token");
+  assert.equal(await token.getAttribute("type"), "password");
+  await token.fill("synthetic-failure");
+  await button("Save token").click();
+  await page.getByRole("alert").filter({ hasText: "Could not save" }).waitFor();
+  assert.equal(await token.inputValue(), "");
+  assert.ok(!(await page.locator("body").innerText()).includes("synthetic-"));
+  await token.fill(" synthetic-token ");
+  await button("Save token").click();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(document.body.dataset.target!)),
+    {
+      scope: "global",
+      binding: { preset: "gh" },
+    },
+  );
+  const exposed = await page.evaluate(() =>
+    JSON.stringify([
+      window.calls,
+      localStorage,
+      sessionStorage,
+      document.body.textContent,
+    ]),
+  );
+  assert.doesNotMatch(exposed, /synthetic-/);
+  await page.reload();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.equal(await token.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "bindings", scope: "global" },
+  ]);
+
+  await page.evaluate(() => {
+    localStorage.bindings = JSON.stringify([
+      {
+        targetHostPattern: "git.example.org",
+        headerName: "Authorization",
+        scheme: "bearer",
+      },
+    ]);
+  });
+  await page.reload();
+  await page.getByRole("alert").waitFor();
+  assert.match(await page.locator(".setup .hero").innerText(), /Step 3 of 4/);
+  assert.match(
+    await page.getByRole("alert").innerText(),
+    /github-token.*Global secrets/,
+  );
+  assert.equal(await token.count(), 0);
+  assert.equal(await button("Save token").count(), 0);
+  await button("Skip").click();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.target),
+    undefined,
   );
 });

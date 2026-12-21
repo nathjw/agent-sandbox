@@ -268,6 +268,18 @@ function Editor({
   );
 }
 
+export async function readBindings(scope: string, effective: boolean) {
+  const result = await api.perform({ kind: "bindings", scope }, () => {});
+  if (
+    typeof result !== "object" ||
+    !("secrets" in result) ||
+    result.scope !== scope ||
+    result.effective !== effective
+  )
+    throw Error("Unexpected binding scope.");
+  return result;
+}
+
 export function Secrets({
   id,
   busy,
@@ -286,16 +298,8 @@ export function Secrets({
     let stale = false;
     setError("");
     setReport(undefined);
-    api
-      .perform({ kind: "bindings", scope }, () => {})
+    readBindings(scope, !!id)
       .then((result) => {
-        if (
-          typeof result !== "object" ||
-          !("secrets" in result) ||
-          result.scope !== scope ||
-          result.effective !== !!id
-        )
-          throw Error("Unexpected binding scope.");
         if (!stale) setReport(result);
       })
       .catch((e) => {

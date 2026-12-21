@@ -1225,6 +1225,10 @@ textarea {
   gap: 10px;
   margin: 12px 0;
 }
+form.setup-options {
+  flex-direction: row;
+  padding: 0;
+}
 .setup-options label {
   flex: 1;
   min-width: 140px;
