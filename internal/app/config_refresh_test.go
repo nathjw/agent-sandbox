@@ -3,13 +3,17 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"asb/internal/cli"
 	"asb/internal/gateway"
+	"asb/internal/oauth"
 	"asb/internal/secrets"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -166,5 +170,68 @@ func TestManualPushReportsProfileWarnings(t *testing.T) {
 	// The profile filters this binding before the missing IP stops deployment.
 	if _, err := RefreshRunningSandbox(t.Context(), env, st.ID, true); err == nil || !strings.Contains(warnings.String(), "injectGitCredentials=false") {
 		t.Fatalf("missing profile warning: %q, %v", warnings.String(), err)
+	}
+}
+
+// Verify the synthetic host login without contacting the provider.
+type refreshProfileTransport struct{}
+
+func (refreshProfileTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() != oauth.Claude().ProfileURL {
+		return nil, errors.New("unexpected OAuth request")
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+}
+
+type offlineRefreshGateway struct {
+	refreshProvider
+	cancel context.CancelFunc
+}
+
+func (p offlineRefreshGateway) GetVMIP(context.Context, string) (string, error) {
+	// Stop at the first attempted guest write, before SSH can dial.
+	p.cancel()
+	return "192.0.2.1", nil
+}
+
+func TestManualPushRequiresPolicyBeforeOAuthBearer(t *testing.T) {
+	env := refreshFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	env.testProvider = offlineRefreshGateway{cancel: cancel}
+	old := http.DefaultTransport
+	http.DefaultTransport = refreshProfileTransport{}
+	defer func() { http.DefaultTransport = old }()
+	if _, err := secrets.EnsureAgeKey(env.StateRoot); err != nil {
+		t.Fatal(err)
+	}
+	m := oauth.Manager{Root: env.StateRoot, Provider: oauth.Claude()}
+	if err := m.Save(oauth.Token{AccessToken: "fixture", RefreshToken: "refresh", Scopes: m.Provider.Scopes, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.StateRoot, "profiles", "demo")
+	if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(`{"networkAllow":{"api":["api.anthropic.com"]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st := &state.State{
+		ID: "demo", SchemaVersion: state.SchemaVersion,
+		Config: state.Config{ProfileName: "demo"},
+		VMS:    &state.VMS{Sandbox: state.VMRef{Name: "demo", IP: "10.42.5.10"}, Gateway: state.VMRef{Name: "gateway"}},
+	}
+	st.Security.SecretsHash = "before-login"
+	st.Refresh.AllowlistHash = "before-login"
+	store := state.NewStore(env.SandboxDir(st.ID))
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := RefreshRunningSandbox(ctx, env, st.ID, true)
+	if ok || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), squidAllowlistPath+".candidate") {
+		t.Fatalf("first gateway write must install the OAuth restrictions: %v", err)
+	}
+	if saved, err := store.Load(); err != nil || saved.Security.SecretsHash != "" || saved.Refresh.AllowlistHash != "" {
+		t.Fatalf("failed activation left stale hashes: %v", err)
+	}
+	if registered, err := readOAuthTarget(env, st); err != nil || registered.hasActive() {
+		t.Fatalf("failed activation enabled renewal: %v, %v", registered, err)
 	}
 }

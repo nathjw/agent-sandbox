@@ -401,9 +401,8 @@ func networkPlanForState(st *state.State) virt.NetworkPlan {
 	}
 }
 
-// WarmRefresh applies the hash-gated re-pushes: CA material,
-// git identity, secrets; allowlist re-rendered + pushed EVERY run; hash
-// persisted ONLY after success.
+// WarmRefresh applies changed host configuration and records the new hashes
+// only after all guest updates succeed.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
 	if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
 		return err
@@ -416,8 +415,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// Reconcile legacy registrations and stopped logouts even if the
 	// persisted hashes predate the last standalone activation.
 	if !maps.Equal(enabled, registered) {
-		st.Security.SecretsHash = ""
-		st.Refresh.AllowlistHash = ""
+		if err := invalidateOAuthGatewayHashes(r.Env, st); err != nil {
+			return err
+		}
 	}
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
@@ -469,12 +469,30 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			Logf("gate=git-identity unchanged (skipped)")
 		}
 	}
+	// Render the HTTP and DNS policy before any bearer can go live. A
+	// provider change invalidates both gates and uses the guarded swap.
+	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
+	if err != nil {
+		return err
+	}
+	policy, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+	if err != nil {
+		return err
+	}
+	httpPolicy := enabled.decorate(st.VMS.Sandbox.IP, policy)
+	dnsBody, err := gateway.RenderDNSAllowlist(entries)
+	if err != nil {
+		return fmt.Errorf("dns allowlist render: %w", err)
+	}
+	allowHash := state.AllowlistHash(httpPolicy, dnsBody)
+	pushPolicy := st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash
 	// secrets gate: canonical hash vs security.secretsHash → re-push merged include
 	src, hash, err := r.mergedSecrets(st, profile)
 	if err != nil {
 		return err
 	}
-	if st.Security.SecretsHash == "" || st.Security.SecretsHash != hash {
+	pushSecrets := st.Security.SecretsHash == "" || st.Security.SecretsHash != hash
+	if pushSecrets {
 		Logf("gate=secrets changed stamped=%s now=%s", state.Fingerprint8(st.Security.SecretsHash), state.Fingerprint8(hash))
 		if err := r.SubStep("refresh", "secrets", "secret include re-render + push (staged swap)", func() error {
 			body, warnings, err := gateway.RenderSecretInclude(src, st.VMS.Sandbox.IP)
@@ -483,6 +501,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			}
 			for _, w := range warnings {
 				r.cons().warn("%s", w)
+			}
+			if pushPolicy {
+				return enabled.deployGatewayIncludes(ctx, r.Env, st, ga, policy)
 			}
 			return ga.PushSecretInclude(ctx, body)
 		}); err != nil {
@@ -493,46 +514,15 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=secrets unchanged (skipped)")
 	}
-	// Owner-scoped GitHub tokens need the sandbox-side gh shim: it emits the
-	// public owner placeholder that selects the token for GraphQL calls.
-	// Pushed on every run that has owner tokens (the shim is small, carries no
-	// secrets, and re-pushing converges sandboxes created before the feature).
-	if hasOwnerGitHubSecrets(src) {
-		sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, StateRoot: r.Env.StateRoot}
-		if err := r.SubStep("refresh", "github-helper", "GitHub owner helper install (gh shim)", func() error {
-			return sa.PushGitHubHelper(ctx)
-		}); err != nil {
-			return fmt.Errorf("github helper refresh: %w", err)
-		}
-	}
-	// allowlist gate: re-rendered every run, but PUSHED only when the
-	// rendered body changed (hash of BOTH rendered includes — they derive
-	// from the same entry set, so one hash gates the lockstep pair). An
-	// every-run push would cost ~2s (two staged swaps + HUPs) for work a
-	// healthy gateway doesn't need; a profile edit (including a webSocketAllow
-	// grant change) or a changed host-services hostname lands on the NEXT run
-	// via the hash miss. Empty stamped hash = push once, then converge.
-	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
-	if err != nil {
-		return err
-	}
-	body, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
-	if err != nil {
-		return err
-	}
-	body = enabled.decorate(st.VMS.Sandbox.IP, body)
-	dnsBody, err2 := gateway.RenderDNSAllowlist(entries)
-	if err2 != nil {
-		return fmt.Errorf("dns allowlist render: %w", err2)
-	}
-	allowHash := state.AllowlistHash(body, dnsBody)
-	if st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash {
+	if pushPolicy {
 		Logf("gate=allowlist changed stamped=%s now=%s (%d entries)",
 			state.Fingerprint8(st.Refresh.AllowlistHash), state.Fingerprint8(allowHash), len(entries))
 		if err := r.SubStep("refresh", "allowlist", "allowlist push (HTTP + DNS includes, staged swaps)", func() error {
-			if err := ga.PushAllowlistInclude(ctx, body); err != nil {
-				Logf("allowlist push FAILED: %v", err)
-				return fmt.Errorf("allowlist push: %w", err)
+			// A joint deployment already installed the HTTP policy.
+			if !pushSecrets {
+				if err := ga.PushAllowlistInclude(ctx, httpPolicy); err != nil {
+					return fmt.Errorf("allowlist push: %w", err)
+				}
 			}
 			if err := ga.PushDNSAllowlist(ctx, dnsBody); err != nil {
 				Logf("dns allowlist push FAILED: %v", err)
@@ -555,6 +545,18 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// A hash match also lets older records acquire the applied host list
 	// without a redundant gateway push.
 	st.Refresh.AllowedHosts = entries
+	// Owner-scoped GitHub tokens need the sandbox-side gh shim: it emits the
+	// public owner placeholder that selects the token for GraphQL calls.
+	// Pushed on every run that has owner tokens (the shim is small, carries no
+	// secrets, and re-pushing converges sandboxes created before the feature).
+	if hasOwnerGitHubSecrets(src) {
+		sa := &SandboxAdapter{Guest: sb, GatewayIP: st.VMS.Gateway.IP, StateRoot: r.Env.StateRoot}
+		if err := r.SubStep("refresh", "github-helper", "GitHub owner helper install (gh shim)", func() error {
+			return sa.PushGitHubHelper(ctx)
+		}); err != nil {
+			return fmt.Errorf("github helper refresh: %w", err)
+		}
+	}
 	// Restore removed logins before a changed or missing agent definition
 	// can interrupt config refresh. Never mark a new provider active here.
 	if _, tracked := registered["codex"]; tracked && !enabled["codex"] || len(registered) > 0 && len(enabled) == 0 {

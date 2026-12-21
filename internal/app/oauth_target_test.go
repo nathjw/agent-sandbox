@@ -274,3 +274,23 @@ func TestOAuthProviderSwitchRetainsRestrictionsThroughSwap(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthPolicyFailureBlocksBearerSwap(t *testing.T) {
+	enabled := oauthProviders{"claude": true}
+	const allow = "http_access allow all\n"
+	const ip = "10.42.5.10"
+	failed := errors.New("policy installation failed")
+	pushPolicy := func(body string) error {
+		if body != oauthPolicy(allow, ip) {
+			t.Fatal("missing Claude restrictions before activation")
+		}
+		return failed
+	}
+	swap := func() error {
+		t.Fatal("attempted bearer swap after policy installation failed")
+		return nil
+	}
+	if err := enabled.deployIncludes(nil, ip, allow, pushPolicy, swap); !errors.Is(err, failed) {
+		t.Fatalf("policy failure not reported: %v", err)
+	}
+}

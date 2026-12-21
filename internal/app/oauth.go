@@ -182,22 +182,10 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	} else {
 		g.CurrentSecretInclude = enabled.activationInclude(env, st, profile.InjectGitCredentials)
 	}
-	// Standalone start and logout change the live includes outside WarmRefresh.
-	// Invalidate before either swap, so even a partial deployment is retried.
-	if err := state.NewStore(env.SandboxDir(st.ID)).InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
+	if err := invalidateOAuthGatewayHashes(env, st); err != nil {
 		return err
 	}
-	st.Security.SecretsHash = ""
-	st.Refresh.AllowlistHash = ""
-	if err := g.withCurrentSecretInclude("", func(secrets string) error {
-		registered, err := readOAuthTarget(env, st)
-		if err != nil {
-			return err
-		}
-		return enabled.deployIncludes(registered, st.VMS.Sandbox.IP, body,
-			func(policy string) error { return g.PushAllowlistInclude(ctx, policy) },
-			func() error { return g.swapSecretInclude(ctx, secrets) })
-	}); err != nil {
+	if err := enabled.deployGatewayIncludes(ctx, env, st, g, body); err != nil {
 		return err
 	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: key, ResolveIP: snap.ResolveIP()}
@@ -210,6 +198,31 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 		return err
 	}
 	return registerOAuthSandbox(env, st, enabled)
+}
+
+// A later guest step can fail after the live policy has changed. A retry
+// must recheck both includes even if the host login changes back.
+func invalidateOAuthGatewayHashes(env *Env, st *state.State) error {
+	if err := state.NewStore(env.SandboxDir(st.ID)).InvalidateGatewayHashes(st.VMS.Gateway.Name); err != nil {
+		return err
+	}
+	st.Security.SecretsHash = ""
+	st.Refresh.AllowlistHash = ""
+	return nil
+}
+
+// Both standalone activation and warm refresh must use the registration
+// and secret values read under the gateway deployment lock.
+func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g *GatewayAdapter, body string) error {
+	return g.withCurrentSecretInclude("", func(secrets string) error {
+		registered, err := readOAuthTarget(env, st)
+		if err != nil {
+			return err
+		}
+		return enabled.deployIncludes(registered, st.VMS.Sandbox.IP, body,
+			func(policy string) error { return g.PushAllowlistInclude(ctx, policy) },
+			func() error { return g.swapSecretInclude(ctx, secrets) })
+	})
 }
 
 // Install restrictions for new providers before exposing their bearers.
