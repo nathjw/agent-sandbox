@@ -5,6 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +19,10 @@ var globalAgentHomeScript string
 
 //go:embed global_agent_dirs.py
 var globalAgentDirsScript string
+
+func globalAgentDirsCommand(home string, dirs []string) string {
+	return guest.PythonStdin(globalAgentDirsScript, append([]string{home}, dirs...)...)
+}
 
 // prepareGlobalAgentDirs batches ordinary CLI homes in one guest call.
 // File transfers create missing directories as root even for agent-owned files.
@@ -29,7 +36,7 @@ func prepareGlobalAgentDirs(ctx context.Context, sb *GuestAdapter, targets []glo
 	if len(dirs) == 0 {
 		return nil
 	}
-	argv := guest.RootBashScriptInvocation("global-agent-dirs", guest.PythonStdin(globalAgentDirsScript, dirs...))
+	argv := guest.RootBashScriptInvocation("global-agent-dirs", globalAgentDirsCommand("/home/agent", dirs))
 	code, _, stderr, err := sb.execRoot(ctx, argv, 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("prepare global agent directories: %w", err)
@@ -38,6 +45,19 @@ func prepareGlobalAgentDirs(ctx context.Context, sb *GuestAdapter, targets []glo
 		return fmt.Errorf("prepare global agent directories: %s", stderr)
 	}
 	return nil
+}
+
+// persistentSeedDirs includes each ancestor below the harness home. A staged
+// push can leave both profiles and profiles/web root-owned even when all the
+// files belong to agent. Runtime directories outside the seed stay untouched.
+func persistentSeedDirs(target globalAgentTarget) []string {
+	dirs := make(map[string]struct{})
+	for rel := range target.Files {
+		for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			dirs[path.Join(target.PersistentHome, dir)] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(dirs))
 }
 
 // bindGlobalAgentHome preserves the default home before replacing it with a
@@ -49,6 +69,9 @@ func bindGlobalAgentHome(ctx context.Context, sb *GuestAdapter, target globalAge
 	home := guest.POSIXSingleQuote(target.PersistentHome)
 	setup := "set -eu\nif [ -L " + home + " ] || { [ -e " + home + " ] && [ ! -d " + home + " ]; }; then echo 'persistent home is not a directory' >&2; exit 1; fi\n" +
 		"if [ ! -d " + home + " ]; then install -d -m 700 -o agent -g agent -- " + home + "; echo created; else chown agent:agent -- " + home + "; chmod 700 -- " + home + "; fi"
+	if dirs := persistentSeedDirs(target); len(dirs) != 0 {
+		setup += "\n" + globalAgentDirsCommand(target.PersistentHome, dirs)
+	}
 	code, stdout, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("global-agent-home", setup), 30*time.Second)
 	if err != nil {
 		return false, fmt.Errorf("prepare %s persistent home: %w", target.CLI, err)
