@@ -145,6 +145,15 @@ your browser, or copy the full link. For a paired client, copy the address
 and pairing code separately. Treat copied links and codes as credentials.
 The desktop keeps these in the main process and out of the Output tabs.
 
+For **orchestrator**, choose **Install Agent Orchestrator Desktop** and
+confirm the official per-user installer. It requires PowerShell 7.4+ on
+Windows or Bash, curl and an up-to-date Python 3.9+ on Linux and macOS
+(Linux requires tarfile extraction filters). Choose **Launch**
+to start the daemon inside the sandbox, then **Open in Agent Orchestrator
+Desktop**. The client adds and pairs a new remote host or selects the
+existing host. Keep the tunnel open while you work. If you disconnect,
+choose **Reconnect** and open the host again.
+
 Use **Harnesses** in the toolbar to manage sessions across sandboxes. Choose
 **Disconnect** to close one tunnel and leave the service running inside the
 sandbox. **Reconnect** starts a fresh tunnel. Closing the app or restarting

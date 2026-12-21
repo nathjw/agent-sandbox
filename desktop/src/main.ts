@@ -14,6 +14,11 @@ import {
 } from "./update/windows.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  installOrchestrator,
+  openOrchestrator,
+  orchestratorLauncher,
+} from "./orchestrator.ts";
 import { CliService } from "./cli.ts";
 import {
   action as actionSchema,
@@ -119,6 +124,8 @@ function openDesktop(service: SandboxService, install?: Installation) {
     sessions.subscribe(() => {});
     sessions.stopAll();
   });
+  let installing = false;
+  handle("orchestratorInstalled", async () => !!(await orchestratorLauncher()));
   handle("harnessList", () => sessions.list());
   handle("harnessCommand", async (value) => {
     const { kind, ...target } = harnessCommand.parse(value);
@@ -131,6 +138,29 @@ function openDesktop(service: SandboxService, install?: Installation) {
         return sessions.stop(target);
       case "dismiss":
         return sessions.dismiss(target);
+      case "openOrchestrator":
+        return openOrchestrator(target, sessions);
+      case "installOrchestrator":
+        if (target.harness !== "orchestrator")
+          throw Error("Choose the Orchestrator harness.");
+        if (installing) throw Error("Installation is already in progress.");
+        installing = true;
+        try {
+          if (await orchestratorLauncher()) return;
+          const { response } = await dialog.showMessageBox(win, {
+            type: "question",
+            message: "Install Agent Orchestrator Desktop?",
+            detail:
+              "Download and run the official public desktop installer from github.com/nathjw/agent-orchestrator for your account. The daemon stays in your sandbox.",
+            buttons: ["Install", "Cancel"],
+            cancelId: 1,
+            defaultId: 1,
+          });
+          if (response === 0) await installOrchestrator();
+        } finally {
+          installing = false;
+        }
+        return;
       case "open":
         return shell.openExternal(sessions.details(target).url).catch(() => {
           throw Error("Could not open the harness in your browser.");

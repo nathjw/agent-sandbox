@@ -87,7 +87,7 @@ func guestServiceError(step string, code int, stderr string, err error) error {
 	return fmt.Errorf("%s (exit %d): %s", step, code, strings.TrimSpace(stderr))
 }
 
-func (r *RunFlow) openGuestService(ctx context.Context, sb *GuestAdapter, st *state.State, m *harnesses.Manifest, urlRe, credRe *regexp.Regexp) (LoadResult, error) {
+func (r *RunFlow) openGuestService(ctx context.Context, sb *GuestAdapter, st *state.State, m *harnesses.Manifest, urlRe, credRe *regexp.Regexp, preferred int) (LoadResult, error) {
 	r.stepTimed("harness", "opening guest-managed Orchestrator")
 	setup := `set -e
 loginctl enable-linger agent
@@ -130,5 +130,5 @@ fi`
 	if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st); err != nil {
 		return LoadResult{}, err
 	}
-	return r.harnessConnection(m, out, "guest service", urlRe, credRe)
+	return r.harnessConnection(m, out, "guest service", urlRe, credRe, preferred)
 }

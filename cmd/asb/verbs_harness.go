@@ -52,6 +52,7 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
+	opts.Desktop = desktop
 	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
 	opts.Rollback = flagBoolOf(cmd, "rollback")
 	// The managed daemon release and its bundle verifier require Linux x64.
