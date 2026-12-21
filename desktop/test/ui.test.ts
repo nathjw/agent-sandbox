@@ -1802,3 +1802,73 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
     undefined,
   );
 });
+
+test("a changed template offers a one-click update and refreshes the pair", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      const warning = (id: string) =>
+        id !== items[1].id || window.calls.length > 1
+          ? {}
+          : window.calls.length === 1
+            ? { templateUpdatePending: true, status: "ProvisioningFailed" }
+            : { templatesChanged: true };
+      const api: Desktop = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items.map((s) => ({ ...s, ...warning(s.id) })),
+        inspect: async (id) => ({
+          ...sample,
+          id,
+          ...warning(id),
+        }),
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {},
+        perform: async (action) => {
+          window.calls.push(action);
+          if (window.calls.length === 1) throw Error("Provisioning failed");
+          await new Promise((resolve) =>
+            window.addEventListener("finish", resolve, { once: true }),
+          );
+          return "Sandbox updated";
+        },
+      };
+      window.sandbox = api;
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  const update = page.getByRole("button", {
+    name: "Update sandbox",
+    exact: true,
+  });
+  assert.equal(await update.count(), 0);
+  const marker = page.locator("aside .template-warning");
+  await marker.click();
+  await page.getByText(/Changes on the system disks are lost/).waitFor();
+  await update.click();
+  await page.getByText("Provisioning failed").waitFor();
+  const retry = page.getByRole("button", { name: "Retry update", exact: true });
+  await retry.click();
+  await page.waitForFunction(() => window.calls.length === 2);
+  assert.ok(await retry.isDisabled());
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByText("Sandbox updated").waitFor();
+  await marker.waitFor({ state: "detached" });
+  await retry.waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => window.calls),
+    Array(2).fill({ kind: "updateTemplate", id: "docs-site" }),
+  );
+});

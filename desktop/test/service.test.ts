@@ -315,3 +315,15 @@ test("configuration transport keeps document contents out of argv and progress",
     ).publish(change),
   );
 });
+
+test("template updates target one validated sandbox in a single operation", async () => {
+  const cli = new CliService(async ({ args }) => {
+    assert.deepEqual(args, ["update-template", "api-server"]);
+    return "Updated";
+  });
+  assert.equal(
+    await cli.perform({ kind: "updateTemplate", id: "api-server" }, () => {}),
+    "Updated",
+  );
+  assert.throws(() => invocation({ kind: "updateTemplate", id: "--all" }));
+});

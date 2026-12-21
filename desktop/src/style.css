@@ -389,6 +389,26 @@ section > .line {
   overflow: hidden;
   background: var(--card);
 }
+.panel.template-update {
+  margin-top: 18px;
+  border-color: color-mix(
+    in oklch,
+    var(--color-status-in-review) 45%,
+    var(--border)
+  );
+  background: color-mix(
+    in oklch,
+    var(--color-status-in-review) 6%,
+    var(--card)
+  );
+}
+.template-update > svg,
+.list button svg.template-warning {
+  color: var(--color-status-in-review);
+}
+.template-update > .grow {
+  flex-basis: 300px;
+}
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

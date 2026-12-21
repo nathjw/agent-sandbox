@@ -10,7 +10,14 @@ export const sandboxId = name.refine((value) => value !== "_global");
 const id = sandboxId;
 const text = z.string();
 const names = text.array();
-const identity = { id: text, status: text, profile: text, distro: text };
+const identity = {
+  templatesChanged: z.boolean().optional(),
+  templateUpdatePending: z.boolean().optional(),
+  id: text,
+  status: text,
+  profile: text,
+  distro: text,
+};
 export const inventory = z.object({
   sandboxes: z.array(
     z.object({ ...identity, vms: z.object({ sandbox: text, gateway: text }) }),
@@ -123,6 +130,7 @@ const provider = z.enum(["claude", "codex"]);
 export const action = z.discriminatedUnion("kind", [
   z.object({
     kind: z.enum([
+      "updateTemplate",
       "start",
       "stop",
       "status",

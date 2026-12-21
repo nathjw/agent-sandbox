@@ -20,6 +20,7 @@ import {
   Square,
   Sun,
   Terminal,
+  TriangleAlert,
 } from "lucide-react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -258,6 +259,35 @@ function Inspector(props: PageProps) {
           )}
         </div>
       </div>
+      {(box.templatesChanged || box.templateUpdatePending) && (
+        <div className="panel row template-update" role="status">
+          <TriangleAlert aria-hidden="true" />
+          <div className="grow">
+            <strong>
+              {box.templateUpdatePending
+                ? "Template update incomplete"
+                : "Template images have changed"}
+            </strong>
+            <p>
+              Updating ends active sessions and recreates both VMs. Your
+              workspace disk and settings stay in place. Changes on the system
+              disks are lost.
+            </p>
+          </div>
+          <button
+            className="primary"
+            disabled={
+              busy || (!box.templateUpdatePending && box.status !== "Ready")
+            }
+            onClick={() =>
+              run("Update sandbox · " + id, { kind: "updateTemplate", id })
+            }
+          >
+            <RefreshCw />
+            {box.templateUpdatePending ? "Retry update" : "Update sandbox"}
+          </button>
+        </div>
+      )}
       <nav>
         {tabs.map((t) => (
           <button key={t} aria-current={tab === t} onClick={() => setTab(t)}>
@@ -526,6 +556,7 @@ function App() {
         "stop",
         "stopAll",
         "delete",
+        "updateTemplate",
         "resize",
         "addWorkspace",
         "removeWorkspace",
@@ -602,7 +633,18 @@ function App() {
               aria-current={!showingHost && s.id === selected}
               onClick={() => choose(s.id)}
             >
-              <Box />
+              {s.templatesChanged || s.templateUpdatePending ? (
+                <TriangleAlert
+                  className="template-warning"
+                  aria-label={
+                    s.templateUpdatePending
+                      ? "Template update incomplete"
+                      : "Template images have changed"
+                  }
+                />
+              ) : (
+                <Box />
+              )}
               <div className="grow">
                 <strong>{s.id}</strong>
                 <p>

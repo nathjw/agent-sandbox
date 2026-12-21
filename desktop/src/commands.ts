@@ -29,6 +29,8 @@ export function invocation(request: Action): Invocation {
     throw Error("Choose an absolute project path.");
   const ws = "workspace" in a ? [a.id, "--workspace", a.workspace] : [];
   switch (a.kind) {
+    case "updateTemplate":
+      return { args: ["update-template", a.id] };
     case "start":
     case "stop":
     case "status":
