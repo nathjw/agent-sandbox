@@ -46,6 +46,11 @@ go straight to **New sandbox** after connecting a repository and let creation
 build any required templates. Use **Host settings → Maintenance** for other
 distributions, nested tools or forced rebuilds.
 
+**New sandbox** always shows **Resources and options**. The suggested values
+come from the host. A new sandbox uses one fewer vCPU than the host's logical
+CPU count (minimum one) and half its RAM. Enter a size such as `8G` or
+`7680M` to override it. When recreating a sandbox, blank fields keep saved sizes.
+
 ### Updates
 
 Managed installations check for a newer stable release on startup and every
