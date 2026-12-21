@@ -33,6 +33,17 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		return cli.ExitUsage
 	}
 	harness := args[0]
+	ctx := ctxOf()
+	desktop := flagBoolOf(cmd, "desktop")
+	if desktop {
+		session, cancel := harnessContext(ctx, cmd.InOrStdin())
+		defer cancel()
+		ctx = session
+		// Only connection details go to stdout, never the mirrored console log.
+		output := c.Out
+		c.Out = c.Err
+		defer func() { c.Out = output }()
+	}
 	// Early validation: an unknown/invalid harness fails BEFORE any VM
 	// work — the error already names the available set.
 	manifest, _, err := harnesses.Load(env.StateRoot, harness)
@@ -79,7 +90,7 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	var res app.LoadResult
 	err = env.Console.Task(fmt.Sprintf("Preparing harness '%s'", harness), func(t *cli.TaskHandle) error {
 		var taskErr error
-		res, taskErr = flow.LoadHarness(ctxOf(), id, harness, opts)
+		res, taskErr = flow.LoadHarness(ctx, id, harness, opts)
 		return taskErr
 	})
 	if err != nil {
@@ -99,6 +110,13 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	}
 	// The tokenized URL rides RAW stdout only — console writes mirror into
 	// the per-invocation log, and the token must never land there.
+	if desktop {
+		if err := desktopHarness(ctx, res, target, keyPathOf(env), os.Stdout); err != nil && ctx.Err() == nil {
+			c.WriteError("%v", err)
+			return cli.ExitFailure
+		}
+		return cli.ExitOK
+	}
 	fmt.Fprint(os.Stdout, harnessResultText(res, id))
 	if flagBoolOf(cmd, "no-tunnel") {
 		fmt.Fprintf(os.Stdout, "\nTunnel yourself:\n\n  %s\n",
