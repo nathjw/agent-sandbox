@@ -337,6 +337,7 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
   await button("Stop").click();
   await page.locator("dialog button.primary").click();
   await page.getByText("Starting").waitFor();
+  assert.equal(await button("Close output tab #1").count(), 0);
   const start = await height();
   await resize("Resize output", 0, -65);
   assert.equal(await height(), start + 65);
@@ -359,6 +360,8 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
   await button("Expand output").click();
   await page.getByText("Operation failed").waitFor();
   assert.equal(await height(), start + 65);
+  await button("Close output tab #1").click();
+  assert.equal(await page.locator(".output-tabs").count(), 0);
   await page.reload();
   await button("Expand output").click();
   assert.equal(await height(), start + 65);
@@ -436,14 +439,22 @@ test("output follows the selected sandbox and host without losing earlier runs",
   await log("Run 4 for host");
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/output-tabs.png" });
+  const tabs = page.getByRole("group", { name: "Output tabs" });
+  assert.equal(
+    await tabs.getByRole("button", { name: /^Close output tab #/ }).count(),
+    4,
+  );
+  await click(/docs-site development/);
+  await log("Run 3 for docs-site");
   await click(/api-server development/);
   await log("Run 2 for api-server");
   await click(/#1 api-server/);
   await log("Run 1 for api-server");
-  await click("Close output tab");
+  await click("Close output tab #3");
+  assert.equal(await tabs.getByText(/#3 docs-site/).count(), 0);
+  await log("Run 1 for api-server");
+  await click("Close output tab #1");
   await log("Run 2 for api-server");
-  await click(/docs-site development/);
-  await log("Run 3 for docs-site");
   await click("Host settings");
   await log("Run 4 for host");
 });
