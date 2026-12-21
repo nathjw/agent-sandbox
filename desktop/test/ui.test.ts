@@ -1179,6 +1179,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         "agents/claude/agent.json": "{}",
         "agents/codex/agent.json": "{}",
         "harnesses/dsh/harness.json": "{}",
+        "harnesses/dsh/config/profiles/web/package.json": "{}",
       };
       window.configuration = {
         documents: async () => ({

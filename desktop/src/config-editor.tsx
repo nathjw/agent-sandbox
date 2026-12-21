@@ -35,6 +35,7 @@ function FilePath({ path }: { path: string }) {
   return (
     <>
       <span className="config-folder">{path.slice(0, split)}</span>
+      <wbr />
       {path.slice(split)}
     </>
   );
