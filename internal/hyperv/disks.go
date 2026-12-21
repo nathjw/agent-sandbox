@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"asb/internal/hostexec"
 	"asb/internal/virt"
 )
 
@@ -44,11 +45,11 @@ func (s *Service) statusSink() func(string) {
 // AUTO-DETECTED by qemu-img: pinning -f qcow2 would refuse a raw source. The -p progress output ((NN.NN/100%) \r-frames) is forwarded through
 // status as throttled percent lines; stderr errors keep the last frame.
 func convertToVhdx(ctx context.Context, src, dst string, status func(string)) error {
-	exe, err := exec.LookPath("qemu-img")
+	exe, err := hostexec.QEMUImg()
 	if err != nil {
-		return fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
+		return err
 	}
-	cmd := exec.CommandContext(ctx, exe,
+	cmd := hostexec.CommandContext(ctx, exe,
 		"convert", "-p", "-O", "vhdx", "-o", "subformat=dynamic", src, dst)
 	// -p progress and errors both land on stderr; forward \r-frames as
 	// throttled status lines ((42.00/100%) → "converting 42%").

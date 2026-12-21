@@ -10,7 +10,8 @@ and the matching `asb` CLI on PATH from the same verified release.
 Enable hardware virtualization first. [Host requirements and CLI-only install](docs/installation.md)
 
 **Windows x64 · PowerShell** — enable Hyper-V and install Git, OpenSSH Client,
-PowerShell 7 and QEMU. Check that `pwsh` and `qemu-img` are on PATH.
+PowerShell 7 and QEMU. Put `pwsh` on PATH. Sandbox finds `qemu-img.exe` on
+PATH or in the default QEMU folder under Program Files.
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All

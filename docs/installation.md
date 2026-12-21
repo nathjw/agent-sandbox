@@ -21,15 +21,18 @@ through Windows Features and reboot if requested. Install Git, the OpenSSH
 client optional feature, PowerShell 7 and QEMU. Hyper-V commands use `pwsh`,
 and the first VM build uses `qemu-img` to convert the base image to VHDX.
 
-Open a new elevated PowerShell session for initial network setup. Before
-`asb new`, check that both commands resolve to applications.
+The desktop and CLI check PATH first, then the QEMU folder under Program
+Files. The default Windows installation works without editing PATH.
+To install QEMU if it is missing, run the following in PowerShell.
 
 ```powershell
-Get-Command pwsh, qemu-img -CommandType Application -ErrorAction Stop
+winget install SoftwareFreedomConservancy.QEMU
 ```
 
-If either is missing, add its installation directory to PATH and reopen
-PowerShell. Later VM operations accept membership
+For a custom location, add the folder containing `qemu-img.exe` to PATH
+and restart the desktop or terminal. Check that `Get-Command pwsh` resolves
+to PowerShell 7. Use an elevated session for initial network setup.
+Later VM operations accept membership
 in Hyper-V Administrators, but host-network repair still needs elevation.
 Use the same user account so the state and encrypted credentials match.
 
