@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { structuredPatch } from "diff";
 import {
   ArrowUpRight,
+  Braces,
+  CircleAlert,
+  FileDiff,
   FileJson,
   GitBranch,
+  ListTree,
   LoaderCircle,
+  RefreshCw,
   Search,
+  Undo2,
   X,
 } from "lucide-react";
-import { errorMessage, IconButton } from "./ui.tsx";
+import { ConfigOverview, groups } from "./config-overview.tsx";
+import { errorMessage, IconButton, type Controls } from "./ui.tsx";
 import { readJSON } from "./config-json.ts";
 import { Fields } from "./config-fields.tsx";
 import type {
@@ -23,14 +30,25 @@ declare global {
   }
 }
 
+function FilePath({ path }: { path: string }) {
+  const split = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      <span className="config-folder">{path.slice(0, split)}</span>
+      <wbr />
+      {path.slice(split)}
+    </>
+  );
+}
+
 type Drafts = Record<string, string>;
-type Props = {
+type Props = Controls & {
   active: boolean;
-  repository?: string;
-  base?: string;
-  busy: boolean;
+  editing: boolean;
+  edit: () => void;
   reload: () => void;
   lock: (value: boolean) => void;
+  setRepositoryGuard: (message?: string) => void;
 };
 type Review = "pull" | "publish" | "discard";
 function ReviewDialog({
@@ -150,15 +168,20 @@ function ReviewDialog({
   );
 }
 
-export function ConfigEditor({
+export function Configuration({
   active,
-  repository,
-  base,
+  editing,
+  edit,
+  catalog,
+  prompt,
   busy,
   reload,
   lock,
+  setRepositoryGuard,
 }: Props) {
   const api = window.configuration;
+  const base = catalog.repository?.lastCommit;
+  const inEditor = active && editing && !!catalog.repository;
   const [docs, setDocs] = useState<Documents>();
   const [drafts, setDrafts] = useState<Drafts>({});
   const [file, select] = useState("");
@@ -174,8 +197,15 @@ export function ConfigEditor({
   const [revision, refresh] = useState(0);
   const changed = Object.keys(drafts);
   const dirty = changed.length > 0;
+  // Only the editor and apply confirmation need the CLI's repository
+  // identity. Plain Pull stays available even with a missing snapshot.
+  const needsDocuments = inEditor || (active && review === "pull");
   useEffect(() => {
-    if (!active || !repository || dirty || phase) return;
+    if (!needsDocuments) {
+      setReview(undefined);
+      return;
+    }
+    if (dirty || phase) return;
     let stale = false;
     api
       .documents()
@@ -194,6 +224,7 @@ export function ConfigEditor({
       })
       .catch((err) => {
         if (!stale) {
+          setReview(undefined);
           setDocs(undefined);
           setError(errorMessage(err));
         }
@@ -201,23 +232,31 @@ export function ConfigEditor({
     return () => {
       stale = true;
     };
-  }, [active, api, repository, base, revision, dirty, phase]);
+  }, [needsDocuments, api, base, revision, dirty, phase]);
   const pending =
     published && !published.merged && published.url?.includes("/pull/")
       ? published
       : undefined;
+  const repositoryGuard = dirty
+    ? "Review or discard edits in Configuration before changing the repository."
+    : pending
+      ? "A merge is pending. Check the merge or stop checking in Configuration."
+      : undefined;
+  useLayoutEffect(() => {
+    setRepositoryGuard(repositoryGuard);
+    return () => setRepositoryGuard(undefined);
+  }, [repositoryGuard, setRepositoryGuard]);
   // Only apply the verified merge while this editor is open and idle.
   useEffect(() => {
     if (
       !pending ||
       !docs ||
-      !active ||
+      !inEditor ||
       busy ||
       dirty ||
       review ||
       phase ||
-      error ||
-      !repository
+      error
     )
       return;
     let stale = false;
@@ -263,22 +302,7 @@ export function ConfigEditor({
       clearTimeout(timer);
       setChecking(false);
     };
-  }, [
-    active,
-    api,
-    repository,
-    docs,
-    pending,
-    check,
-    busy,
-    dirty,
-    review,
-    phase,
-    error,
-  ]);
-  const value = drafts[file] ?? docs?.files[file] ?? "";
-  const parsed = readJSON(value);
-  const invalid = changed.find((path) => readJSON(drafts[path]).error);
+  }, [inEditor, api, docs, pending, check, busy, dirty, review, phase, error]);
   const readonly = docs?.mode === "readonly" || !!phase || busy;
   function update(text: string) {
     if (readonly || !docs) return;
@@ -335,15 +359,97 @@ export function ConfigEditor({
     }
   }
   if (!active) return null;
-  if (!repository)
-    return (
-      <div className="empty">
-        <FileJson />
-        <h1>Configuration</h1>
-        <p>
-          Connect a configuration repository in Host settings to view its files.
+  const stopChecking = pending && (
+    <button
+      className="ghost"
+      onClick={() => {
+        setError("");
+        setPublished(undefined);
+      }}
+    >
+      Stop checking
+    </button>
+  );
+  const dialog = review && docs && (
+    <ReviewDialog
+      close={() => setReview(undefined)}
+      docs={docs}
+      changes={drafts}
+      kind={review}
+      submit={submit}
+    />
+  );
+  const feedback = (
+    <>
+      {phase && (
+        <p role="status" className="config-note">
+          <LoaderCircle className="spin" /> {phase}
         </p>
-      </div>
+      )}
+      {error && (
+        <div className="error config-note" role="alert">
+          {error}
+        </div>
+      )}
+    </>
+  );
+  const report = applied && (
+    <div className="config-note panel row" role="status">
+      <strong>Pulled main · {applied.commit.slice(0, 8)}</strong>
+      {!applied.sandboxes.length && "No sandboxes to refresh."}
+      {applied.sandboxes.map((s) => (
+        <span
+          key={s.id}
+          data-state={s.status}
+          className="badge"
+          role={s.error ? "alert" : undefined}
+        >
+          {s.id} · {s.status}
+          {s.error ? " · " + s.error : ""}
+        </span>
+      ))}
+      <IconButton
+        label="Dismiss refresh results"
+        onClick={() => setApplied(undefined)}
+      >
+        <X />
+      </IconButton>
+    </div>
+  );
+  if (!inEditor)
+    return (
+      <>
+        <ConfigOverview
+          catalog={catalog}
+          prompt={prompt}
+          busy={busy || !!review}
+          repositoryGuard={repositoryGuard}
+          stopChecking={stopChecking}
+          edit={() => {
+            if (!dirty) setDocs(undefined);
+            setError("");
+            edit();
+          }}
+          onPull={() => {
+            setApplied(undefined);
+            setError("");
+          }}
+          pullAndApply={() => {
+            setError("");
+            setDocs(undefined);
+            setReview("pull");
+          }}
+        >
+          {review && !docs && (
+            <p role="status">
+              <LoaderCircle className="spin" /> Reading configuration…
+            </p>
+          )}
+          {feedback}
+          {report}
+        </ConfigOverview>
+        {dialog}
+      </>
     );
   if (!docs)
     return error ? (
@@ -364,6 +470,9 @@ export function ConfigEditor({
         Reading configuration and checking permissions…
       </div>
     );
+  const value = drafts[file] ?? docs.files[file] ?? "";
+  const parsed = readJSON(value);
+  const invalid = changed.find((path) => readJSON(drafts[path]).error);
   const matching = Object.keys(docs.files).filter((path) =>
     path.toLowerCase().includes(query.toLowerCase().trim()),
   );
@@ -374,7 +483,7 @@ export function ConfigEditor({
           <FileJson />
         </span>
         <div className="grow">
-          <h1>Configuration</h1>
+          <h1>Edit configuration</h1>
           <p>
             <GitBranch />
             {docs.repository} · main @ {docs.base.slice(0, 8)}
@@ -383,14 +492,14 @@ export function ConfigEditor({
         <div className="actions">
           {dirty ? (
             <button disabled={busy} onClick={() => setReview("discard")}>
-              Discard all
+              <Undo2 /> Discard all
             </button>
           ) : (
             <button
               disabled={busy || !!pending}
               onClick={() => setReview("pull")}
             >
-              Pull &amp; apply
+              <RefreshCw /> Pull &amp; apply
             </button>
           )}
           {docs.mode !== "readonly" && (
@@ -399,7 +508,7 @@ export function ConfigEditor({
               disabled={!dirty || !!invalid || readonly}
               onClick={() => setReview("publish")}
             >
-              Review changes{dirty ? " · " + changed.length : ""}
+              <FileDiff /> Review changes{dirty ? " · " + changed.length : ""}
             </button>
           )}
         </div>
@@ -411,16 +520,7 @@ export function ConfigEditor({
             "A writable repository is required to edit configuration."}
         </div>
       )}
-      {phase && (
-        <p role="status" className="config-note">
-          <LoaderCircle className="spin" /> {phase}
-        </p>
-      )}
-      {error && (
-        <div className="error config-note" role="alert">
-          {error}
-        </div>
-      )}
+      {feedback}
       {published && !phase && (
         <div className="config-note panel row">
           <strong>
@@ -445,15 +545,7 @@ export function ConfigEditor({
               >
                 {checking ? "Checking…" : "Check merge now"}
               </button>
-              <button
-                className="ghost"
-                onClick={() => {
-                  setError("");
-                  setPublished(undefined);
-                }}
-              >
-                Stop checking
-              </button>
+              {stopChecking}
             </>
           ) : (
             published.note
@@ -471,26 +563,21 @@ export function ConfigEditor({
           )}
         </div>
       )}
-      {applied && (
-        <div className="config-note panel row">
-          <strong>Pulled main · {applied.commit.slice(0, 8)}</strong>
-          {!applied.sandboxes.length && "No sandboxes to refresh."}
-          {applied.sandboxes.map((s) => (
-            <span
-              key={s.id}
-              className="badge"
-              role={s.error ? "alert" : undefined}
-            >
-              {s.id} · {s.status}
-              {s.error ? " · " + s.error : ""}
-            </span>
-          ))}
-        </div>
-      )}
+      {report}
       {invalid && (
-        <p role="alert" className="config-note">
-          Fix {invalid} before committing. {readJSON(drafts[invalid]).error}
-        </p>
+        <div role="alert" className="config-note actions">
+          <CircleAlert /> {readJSON(drafts[invalid]).error}
+          <button
+            className="link config-fix"
+            onClick={() => {
+              filter("");
+              select(invalid);
+              setRaw(true);
+            }}
+          >
+            Fix {invalid}
+          </button>
+        </div>
       )}
       <div className="config-layout">
         <div className="config-files">
@@ -499,18 +586,19 @@ export function ConfigEditor({
             <input
               type="search"
               aria-label="Filter configuration files"
-              placeholder="Find file"
+              placeholder="Find a file…"
               value={query}
               onChange={(e) => filter(e.target.value)}
             />
           </div>
-          {["profiles", "agents", "harnesses"].map((group) => {
+          {groups.map(([group, title, Icon]) => {
             const paths = matching.filter((p) => p.startsWith(group + "/"));
             return (
               paths.length > 0 && (
                 <div key={group}>
                   <div className="caption">
-                    {group}
+                    <Icon />
+                    <strong className="grow">{title}</strong>
                     <span>{paths.length}</span>
                   </div>
                   {paths.map((path) => (
@@ -520,9 +608,12 @@ export function ConfigEditor({
                       aria-current={file === path}
                       onClick={() => select(path)}
                     >
-                      {path.slice(group.length + 1)}
+                      <FileJson />
+                      <span className="grow">
+                        <FilePath path={path.slice(group.length + 1)} />
+                      </span>
                       {Object.hasOwn(drafts, path) && (
-                        <span aria-label="Edited">●</span>
+                        <i aria-label="Edited" title="Edited" />
                       )}
                     </button>
                   ))}
@@ -535,20 +626,22 @@ export function ConfigEditor({
         {file ? (
           <div className="panel config-document" key={file}>
             <div className="line config-toolbar">
-              <strong>{file}</strong>
+              <strong className="grow">
+                <FilePath path={file} />
+              </strong>
               <div className="actions policy-tabs">
                 <button
                   disabled={!parsed.node}
                   aria-pressed={!raw && !!parsed.node}
                   onClick={() => setRaw(false)}
                 >
-                  Fields
+                  <ListTree /> Fields
                 </button>
                 <button
                   aria-pressed={raw || !parsed.node}
                   onClick={() => setRaw(true)}
                 >
-                  Raw JSON
+                  <Braces /> Raw JSON
                 </button>
               </div>
             </div>
@@ -575,15 +668,7 @@ export function ConfigEditor({
           <p>No JSON files on main.</p>
         )}
       </div>
-      {review && (
-        <ReviewDialog
-          close={() => setReview(undefined)}
-          docs={docs}
-          changes={drafts}
-          kind={review}
-          submit={submit}
-        />
-      )}
+      {dialog}
     </>
   );
 }

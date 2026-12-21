@@ -46,7 +46,7 @@ import { Network, Overview, type PageProps } from "./overview.tsx";
 import { HarnessList, LaunchHarness, useHarnesses } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
-import { ConfigEditor } from "./config-editor.tsx";
+import { Configuration } from "./config-editor.tsx";
 import { Secrets } from "./secrets.tsx";
 import { Setup, setupProfiles } from "./setup.tsx";
 import { HostTools } from "./settings.tsx";
@@ -316,7 +316,6 @@ function Host({
   busy,
   update,
 }: Controls & { update?: Update }) {
-  const repo = catalog.repository;
   return (
     <>
       <div className="hero">
@@ -341,49 +340,9 @@ function Host({
         </button>
       </div>
       {update && <UpdateControls state={update} busy={busy} />}
-      <Section title="Configuration">
-        <Row
-          title={repo?.url || "Connect a configuration repository"}
-          description={
-            repo
-              ? "main · " + repo.lastCommit.slice(0, 12)
-              : "Choose a trusted repository to load your profiles, agents and harnesses."
-          }
-        >
-          {repo && (
-            <button
-              disabled={busy}
-              onClick={() =>
-                prompt({
-                  title: "Pull configuration?",
-                  description:
-                    "Reapply main from the repository, overwriting local edits to managed files.",
-                  submit: "Pull",
-                  action: () => ({ kind: "pullConfig" }),
-                })
-              }
-            >
-              Pull
-            </button>
-          )}
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() => prompt(configure)}
-          >
-            {repo ? "Change" : "Connect"}
-          </button>
-        </Row>
-        {repo &&
-          (["profiles", "agents", "harnesses"] as const).map((key) => (
-            <Row
-              key={key}
-              title={key[0].toUpperCase() + key.slice(1)}
-              description={catalog[key].join(", ") || "—"}
-            />
-          ))}
-      </Section>
-      {repo && <HostTools run={run} prompt={prompt} busy={busy} />}
+      {catalog.repository && (
+        <HostTools run={run} prompt={prompt} busy={busy} />
+      )}
     </>
   );
 }
@@ -393,10 +352,11 @@ function App() {
   const [items, setItems] = useState<Summary[]>([]);
   const [selected, select] = useState<string>(localStorage.selected || "");
   const [host, setHost] = useState<
-    "settings" | "secrets" | "config" | undefined
+    "settings" | "secrets" | "config" | "edit" | undefined
   >();
   const [setupProfile, selectProfile] = useState("");
   const [configBusy, lockConfig] = useState(false);
+  const [repositoryGuard, setRepositoryGuard] = useState<string>();
   const [box, setBox] = useState<Sandbox>();
   const [query, search] = useState("");
   const [error, setError] = useState("");
@@ -418,6 +378,7 @@ function App() {
       ["downloading", "verifying", "restarting"].includes(update.phase)
     );
   const setup = !!catalog && (!catalog.repository || !items.length);
+  const configuring = host === "config" || host === "edit";
   const showingHost = !!host || setup;
   const scope = showingHost ? "" : selected;
   const task =
@@ -501,7 +462,7 @@ function App() {
     };
   }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
-    if (busy) return;
+    if (busy || (action.kind === "configure" && repositoryGuard)) return;
     if (isReport(action)) return setReport({ label, action });
     const key = ++sequence.current;
     const scope = operationScope(action);
@@ -538,7 +499,7 @@ function App() {
         setHost(undefined);
         search("");
       }
-      if (action.kind === "configure") setHost(undefined);
+      if (action.kind === "configure" && !configuring) setHost(undefined);
     } catch (e) {
       change((t) => ({
         ...t,
@@ -674,7 +635,7 @@ function App() {
         </button>
         <button
           className="host"
-          aria-current={host === "config"}
+          aria-current={configuring}
           onClick={() => {
             focus(undefined);
             setHost("config");
@@ -700,16 +661,30 @@ function App() {
           <Monitor />
           Local host
           <ChevronRight />
+          {host === "edit" && (
+            <>
+              <button
+                className="link"
+                aria-label="Back to configuration"
+                onClick={() => setHost("config")}
+              >
+                Configuration
+              </button>
+              <ChevronRight />
+            </>
+          )}
           <strong className="grow">
-            {host === "config"
-              ? "Configuration"
-              : host === "secrets"
-                ? "Global secrets"
-                : host === "settings"
-                  ? "Settings"
-                  : setup
-                    ? "Get started"
-                    : selected || "Sandboxes"}
+            {host === "edit"
+              ? "Edit"
+              : host === "config"
+                ? "Configuration"
+                : host === "secrets"
+                  ? "Global secrets"
+                  : host === "settings"
+                    ? "Settings"
+                    : setup
+                      ? "Get started"
+                      : selected || "Sandboxes"}
           </strong>
           {update && update.phase === "available" && !showingHost && (
             <button
@@ -736,19 +711,31 @@ function App() {
             {theme === "dark" ? <Sun /> : <Moon />}
           </IconButton>
         </header>
-        <div className="scroll" hidden={host !== "config"}>
-          <article className="config-page">
-            <ConfigEditor
-              active={host === "config"}
-              repository={catalog?.repository?.url}
-              base={catalog?.repository?.lastCommit}
-              busy={busy || loading}
-              lock={lockConfig}
-              reload={reload}
-            />
+        <div className="scroll" hidden={!configuring}>
+          <article className={host === "edit" ? "config-page" : undefined}>
+            {error && configuring && (
+              <div className="error" role="alert">
+                {error}
+                <button disabled={loading} onClick={reload}>
+                  Retry
+                </button>
+              </div>
+            )}
+            {controls && (
+              <Configuration
+                key={controls.catalog.repository?.url}
+                {...controls}
+                active={configuring}
+                editing={host === "edit"}
+                edit={() => setHost("edit")}
+                lock={lockConfig}
+                setRepositoryGuard={setRepositoryGuard}
+                reload={reload}
+              />
+            )}
           </article>
         </div>
-        {host !== "config" && (
+        {!configuring && (
           <div className="scroll" key={showingHost ? "host:" + host : selected}>
             <article>
               {error && (
@@ -758,7 +745,11 @@ function App() {
                     <button disabled={loading} onClick={reload}>
                       Retry
                     </button>
-                    <button onClick={() => prompt(configure)}>
+                    <button
+                      disabled={busy || loading || !!repositoryGuard}
+                      title={repositoryGuard}
+                      onClick={() => prompt(configure)}
+                    >
                       Connect configuration
                     </button>
                   </div>
@@ -780,6 +771,7 @@ function App() {
               ) : controls ? (
                 <Setup
                   {...controls}
+                  repositoryGuard={repositoryGuard}
                   choice={setupProfile}
                   selectProfile={selectProfile}
                   operation={tasks.find(

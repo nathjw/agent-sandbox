@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import type { Action, Desktop, Sandbox, Summary } from "../src/service.ts";
@@ -430,7 +430,7 @@ test("output follows the selected sandbox and host without losing earlier runs",
   await click(/docs-site/);
   await click("Start");
   await log("Run 3 for docs-site");
-  await click("Host settings");
+  await click("Configuration");
   await click("Pull");
   await page.locator("dialog button.primary").click();
   await log("Run 4 for host");
@@ -1127,7 +1127,7 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
   );
 });
 
-test("configuration fields, raw edits, access checks, manual merge and rollout", async (t) => {
+async function configurationPage(t: TestContext, sandboxes = items) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -1140,17 +1140,21 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         url: "https://github.com/acme/sandbox-config",
         lastCommit: "a".repeat(40),
       };
+      window.calls = [];
       window.sandbox = {
         platform: "linux",
         catalog: async () => ({
           repository,
-          profiles: [],
-          agents: [],
-          harnesses: [],
+          profiles: ["development", "research"],
+          agents: ["claude", "codex"],
+          harnesses: ["dsh"],
         }),
         list: async () => items,
         inspect: async (id) => ({ ...sample, id }),
-        perform: async () => "",
+        perform: async (action) => {
+          window.calls.push(action);
+          return "";
+        },
         chooseDirectory: async () => undefined,
         cancelReport: async () => {},
       };
@@ -1179,6 +1183,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         "agents/claude/agent.json": "{}",
         "agents/codex/agent.json": "{}",
         "harnesses/dsh/harness.json": "{}",
+        "harnesses/dsh/config/profiles/web/package.json": "{}",
       };
       window.configuration = {
         documents: async () => ({
@@ -1208,6 +1213,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
           };
         },
         apply: async (request) => {
+          document.body.dataset.request = JSON.stringify(request);
           document.body.dataset.applied = request.base;
           return {
             commit: "b".repeat(40),
@@ -1221,17 +1227,124 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         open: async () => {},
       };
     },
-    { items, sample },
+    { items: sandboxes, sample },
   );
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
-  const click = (name: string) =>
-    page.getByRole("button", { name, exact: true }).click();
-  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  return { page, click: (name: string) => button(name).click(), button };
+}
+
+test("a configuration draft blocks repository changes in setup and error recovery", async (t) => {
+  const { page, click, button } = await configurationPage(t, []);
   await click("Configuration");
-  await page.getByRole("checkbox", { name: "injectGitCredentials" }).uncheck();
+  await click("Edit configuration");
+  const codex = page.getByLabel("codex", { exact: true });
+  await codex.fill("local-codex");
+  await click("Get started");
+  assert.ok(await button("Change").isDisabled());
+  await page.evaluate(() => {
+    window.sandbox.list = async () => {
+      throw Error("Cannot read inventory");
+    };
+  });
+  await click("Refresh");
+  await page.getByText("Cannot read inventory").waitFor();
+  assert.ok(await button("Connect configuration").isDisabled());
+  await click("Configuration");
+  await click("Edit configuration");
+  assert.equal(await codex.inputValue(), "local-codex");
+  await click("Discard all");
+  await click("Discard edits");
+  await click("Get started");
+  assert.ok(await button("Connect configuration").isEnabled());
+});
+
+test("a pending merge can be stopped after the configuration snapshot fails to load", async (t) => {
+  const { page, click, button } = await configurationPage(t, []);
+  await click("Configuration");
+  await click("Edit configuration");
   await page.getByLabel("codex", { exact: true }).fill("local-codex");
+  await click("Review changes · 1");
+  await click("Open PR");
+  await page.getByText(/Merge manually/).waitFor();
+  await click("Get started");
+  assert.ok(await button("Change").isDisabled());
+  await click("Configuration");
+  await page.evaluate(() => {
+    window.configuration.documents = async () => {
+      throw Error("Snapshot unavailable");
+    };
+  });
+  await click("Edit configuration");
+  await page.getByText(/Snapshot unavailable/).waitFor();
+  await click("Back to configuration");
+  assert.ok(await button("Pull").isDisabled());
+  await click("Stop checking");
+  assert.ok(await button("Pull").isEnabled());
+  await click("Pull");
+  await page.locator("dialog button.primary").click();
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "pullConfig" },
+  ]);
+  await click("Get started");
+  await button("Change").click();
+  await page.getByLabel("Configuration repository").waitFor();
+});
+
+test("configuration fields, raw edits, access checks, manual merge and rollout", async (t) => {
+  const { page, click } = await configurationPage(t);
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  await click("Host settings");
+  assert.equal(await page.getByText(/acme\/sandbox-config/).count(), 0);
+  await click("Configuration");
+  await page.getByText("development, research").waitFor();
+  await page.getByText("claude, codex").waitFor();
+  await page.getByText("dsh", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Filter configuration files").count(), 0);
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/config-overview.png" });
+  const fitsWindow = () =>
+    page
+      .locator("article:visible")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth);
+  await page.setViewportSize({ width: 820, height: 600 });
+  assert.ok(await fitsWindow());
+  await click("Change repository");
+  await page.getByLabel("Configuration repository").waitFor();
+  await click("Cancel");
+  await click("Pull & apply");
+  await click("Cancel");
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.applied),
+    undefined,
+  );
+  await click("Pull & apply");
+  await click("Pull and apply");
+  await page.getByText(/Gateway offline/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(document.body.dataset.request!)),
+    { repository: "acme/sandbox-config", base: "" },
+  );
+  await click("Dismiss refresh results");
+  await click("Edit configuration");
+  await page.getByRole("checkbox", { name: "injectGitCredentials" }).uncheck();
+  assert.ok(await fitsWindow());
+  await page.setViewportSize({ width: 1260, height: 820 });
+  await page.getByLabel("codex", { exact: true }).fill("local-codex");
+  await click("Back to configuration");
+  for (const name of [
+    "Pull",
+    "Pull & apply",
+    "Change repository",
+    "Disconnect",
+  ])
+    assert.ok(
+      await page.getByRole("button", { name, exact: true }).isDisabled(),
+    );
   await click("Host settings");
   await click("Configuration");
+  await click("Edit configuration");
   assert.equal(
     await page.getByLabel("codex", { exact: true }).inputValue(),
     "local-codex",
@@ -1246,6 +1359,12 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   assert.ok(
     await page.getByRole("button", { name: /Review changes/ }).isDisabled(),
   );
+  const search = page.getByLabel("Filter configuration files");
+  await search.fill("codex");
+  await page.getByTitle("agents/codex/agent.json").click();
+  await click("Fix profiles/development/ports.json");
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await raw.inputValue(), "{");
   await raw.fill(value.replace("example.org", "api.example.org"));
   await click("Review changes · 2");
   await page.getByText(/local-codex/).waitFor();
@@ -1253,8 +1372,15 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
     await page.screenshot({ path: "../bin/config-review.png" });
   await click("Commit and merge");
   await page.getByText(/Merge manually/).waitFor();
+  await click("Back to configuration");
+  assert.ok(
+    await page
+      .getByRole("button", { name: "Pull & apply", exact: true })
+      .isDisabled(),
+  );
+  await click("Edit configuration");
   const state = await page.evaluate(() => ({ ...document.body.dataset }));
-  assert.equal(state.applied, undefined);
+  assert.equal(state.applied, "");
   const sent = JSON.parse(state.published!);
   assert.equal(sent.merge, true);
   const profile = JSON.parse(sent.files["profiles/development/profile.json"]);
@@ -1276,6 +1402,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   await click("Host settings");
   await page.evaluate(() => (document.body.dataset.readonly = "1"));
   await click("Configuration");
+  await click("Edit configuration");
   await page.getByText(/writable repository/).waitFor();
   assert.ok(await raw.evaluate((el) => (el as HTMLTextAreaElement).readOnly));
   await click("Fields");
@@ -1343,6 +1470,12 @@ test("first run connects, retries the selected image pair, and resumes at projec
   assert.ok(await button("New sandbox").isDisabled());
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/first-run.png" });
+  await button("Configuration").click();
+  assert.equal(await button("Edit configuration").count(), 0);
+  await button("Connect").click();
+  await page.getByLabel("Configuration repository").waitFor();
+  await button("Cancel").click();
+  await button("Get started").click();
   await button("Use my repository…").click();
   await button("Choose folder").click();
   await button("Connect").click();

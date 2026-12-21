@@ -102,11 +102,19 @@ to profile restrictions, on the next agent run.
 
 ### Configuration
 
-Open **Configuration** above **Host settings**. Search the committed JSON
-files under `profiles/`, `agents/` and `harnesses/`. **Fields** edits individual
+Open **Configuration** to connect, change or disconnect a repository and
+see the profiles, agents and harnesses on this host. **Pull** replaces managed
+local files from `main`. **Pull & apply** also refreshes running sandboxes
+and reports the result for each one. Both actions overwrite local changes
+to managed files.
+
+Choose **Edit configuration** to search the committed JSON files under
+`profiles/`, `agents/` and `harnesses/`. **Fields** edits individual
 values, objects and lists while preserving unedited properties and numbers.
 Use **Raw JSON** for direct edits. Drafts stay in memory while switching files
-and pages. **Review changes** shows the diff and commit message for every
+and pages. Select **Configuration** in the breadcrumb to return to the overview.
+Review or discard edits before pulling or switching repositories.
+**Review changes** shows the diff and commit message for every
 edited file. Only commit settings you intend to share with the repository.
 Use **Secrets** for credentials.
 
@@ -134,9 +142,11 @@ The last applied list comes from the last recorded HTTP and DNS refresh.
 If the local profile differs, choose **Profile** to inspect its rules. Older
 sandboxes show the profile alone until the next successful refresh.
 
-To change network settings, edit `profiles/<profile>/ports.json` in **Configuration**. Update `networkAllow` for web destinations or `hostServices` for
-gateway access to host services. Review, commit and merge to refresh running sandboxes. The profile is
-shared by every sandbox using it.
+To change network settings, open **Configuration → Edit configuration** and
+select `profiles/<profile>/ports.json`. Update `networkAllow` for web
+destinations or `hostServices` for gateway access to host services. Review,
+commit and merge to refresh running sandboxes. The profile is shared by
+every sandbox using it.
 
 ### Harness sessions
 
@@ -194,7 +204,7 @@ the `code` command and Remote - SSH.
 
 ## First session
 
-1. Open **Host settings** and connect a trusted configuration repository. The
+1. Open **Configuration** and connect a trusted configuration repository. The
    example button fills in the example repository. Check its contents before
    connecting. Use a Git credential helper or SSH for private repositories.
 2. Sign in to your provider under **Global secrets**. For a private project,

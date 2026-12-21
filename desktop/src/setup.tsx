@@ -74,10 +74,12 @@ export function Setup({
   prompt,
   busy,
   operation,
+  repositoryGuard,
   selectProfile,
   choice,
 }: Controls & {
   operation?: Operation;
+  repositoryGuard?: string;
   choice: string;
   selectProfile: (name: string) => void;
 }) {
@@ -148,7 +150,11 @@ export function Setup({
           }
           action={
             repository && (
-              <button disabled={busy} onClick={() => prompt(configure)}>
+              <button
+                disabled={busy || !!repositoryGuard}
+                title={repositoryGuard}
+                onClick={() => prompt(configure)}
+              >
                 Change
               </button>
             )
@@ -158,7 +164,8 @@ export function Setup({
             <>
               <div className="setup-options">
                 <button
-                  disabled={busy}
+                  disabled={busy || !!repositoryGuard}
+                  title={repositoryGuard}
                   className="primary"
                   onClick={() =>
                     run("Connect configuration", {
@@ -169,7 +176,11 @@ export function Setup({
                 >
                   Use example repository <ArrowRight />
                 </button>
-                <button disabled={busy} onClick={() => prompt(configure)}>
+                <button
+                  disabled={busy || !!repositoryGuard}
+                  title={repositoryGuard}
+                  onClick={() => prompt(configure)}
+                >
                   Use my repository…
                 </button>
               </div>
