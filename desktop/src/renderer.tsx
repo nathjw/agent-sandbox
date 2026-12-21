@@ -43,7 +43,12 @@ import {
 import { configure, create, destroy, resize } from "./forms.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
-import { HarnessList, LaunchHarness, useHarnesses } from "./harnesses.tsx";
+import {
+  Harnesses,
+  HarnessList,
+  LaunchHarness,
+  useHarnesses,
+} from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { Configuration } from "./config-editor.tsx";
@@ -54,6 +59,7 @@ import { usePaneSize } from "./panes.tsx";
 const tabs = [
   "Overview",
   "Workspaces",
+  "Harnesses",
   "Network",
   "Secrets",
   "Manage",
@@ -180,6 +186,13 @@ function pair(a: string, b: string) {
 function Inspector(props: PageProps) {
   const { box, run, prompt, busy } = props;
   const { id, vms } = box;
+  const harnessProps = {
+    id,
+    installed: box.harnesses,
+    available: props.catalog.harnesses,
+    items: props.sessions,
+    busy,
+  };
   const [tab, setTab] = useState<(typeof tabs)[number]>("Overview");
   const state = pair(vms.sandbox.state, vms.gateway.state);
   return (
@@ -222,13 +235,7 @@ function Inspector(props: PageProps) {
           </button>
         )}
         <div className="actions">
-          <LaunchHarness
-            id={id}
-            installed={box.harnesses}
-            available={props.catalog.harnesses}
-            items={props.sessions}
-            busy={busy}
-          />
+          <LaunchHarness {...harnessProps} />
           {box.workspaces.some((w) => w.name === "default") && (
             <button
               disabled={busy}
@@ -256,6 +263,7 @@ function Inspector(props: PageProps) {
       </nav>
       {tab === "Overview" && <Overview {...props} />}
       {tab === "Workspaces" && <Workspaces {...props} />}
+      {tab === "Harnesses" && <Harnesses {...harnessProps} />}
       {tab === "Network" && <Network {...props} />}
       {tab === "Secrets" && (
         <Secrets key={id} id={id} busy={busy} prompt={prompt} run={run} />

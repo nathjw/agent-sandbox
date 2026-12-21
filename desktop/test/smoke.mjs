@@ -134,6 +134,7 @@ try {
     await page.getByText("*.example.test", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByText("Default agent · claude").waitFor();
+    await page.getByRole("button", { name: "Harnesses", exact: true }).click();
     // This fixture has no installed harness manifest. Verify the real
     // background CLI exits cleanly and the failed launch can be dismissed.
     const harness = page.locator("article .harness").filter({ hasText: "dsh" });

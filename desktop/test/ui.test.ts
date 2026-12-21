@@ -796,6 +796,9 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   await row.getByText("Starting", { exact: true }).waitFor();
   await click("Close");
   await click("Workspaces");
+  await page.getByRole("button", { name: "New workspace" }).waitFor();
+  assert.equal(await page.locator("article .harness").count(), 0);
+  await click("Harnesses");
   const dsh = page.locator("article .harness").filter({ hasText: "dsh" });
   const ao = page
     .locator("article .harness")
