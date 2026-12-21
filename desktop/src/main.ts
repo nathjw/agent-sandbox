@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { CliService } from "./cli.ts";
 import {
   action as actionSchema,
+  isReport,
   sandboxId,
   type SandboxService,
 } from "./service.ts";
@@ -76,6 +77,9 @@ function openDesktop(service: SandboxService, install?: Installation) {
         .filePaths[0],
   );
   let busy = false;
+  let report: AbortController | undefined;
+  handle("cancelReport", () => report?.abort());
+  win.on("closed", () => report?.abort());
   const updater = install
     ? new Updater(
         install,
@@ -131,12 +135,19 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("perform", async (action) => {
     if (updater?.busy) throw Error("The desktop is updating.");
     if (busy) throw Error("An operation is already running.");
+    const request = actionSchema.parse(action);
+    if (isReport(request)) report = new AbortController();
     busy = true;
     try {
-      return await service.perform(actionSchema.parse(action), (text) => {
-        if (!win.isDestroyed()) win.webContents.send("progress", text);
-      });
+      return await service.perform(
+        request,
+        (text) => {
+          if (!win.isDestroyed()) win.webContents.send("progress", text);
+        },
+        report?.signal,
+      );
     } finally {
+      report = undefined;
       busy = false;
     }
   });
@@ -147,6 +158,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     }
     if (
       busy &&
+      !report &&
       dialog.showMessageBoxSync(win, {
         message: "An operation is running",
         detail:

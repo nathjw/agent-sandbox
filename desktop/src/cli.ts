@@ -6,6 +6,8 @@ import { stripVTControlCharacters as plain } from "node:util";
 import {
   sandboxId,
   catalog,
+  bindingReport,
+  softwareReport,
   inventory,
   detail,
   type Action,
@@ -62,9 +64,10 @@ export function terminalCommand(
 export type Run = (
   command: Invocation,
   progress?: (chunk: string) => void,
+  signal?: AbortSignal,
 ) => Promise<string>;
 const limit = 256 * 1024;
-export const run: Run = async ({ args, cwd, terminal }, progress) => {
+export const run: Run = async ({ args, cwd, terminal }, progress, signal) => {
   if (cwd && !existsSync(join(cwd, ".git")))
     throw Error(
       "Choose the root of a Git repository. This folder has no .git entry.",
@@ -75,6 +78,7 @@ export const run: Run = async ({ args, cwd, terminal }, progress) => {
     : [binary, args];
   return new Promise((resolve, reject) => {
     const child = spawn(file, argv, {
+      signal,
       cwd: cwd || homedir(),
       windowsHide: !terminal,
       stdio:
@@ -118,6 +122,15 @@ export const run: Run = async ({ args, cwd, terminal }, progress) => {
     child.once("close", (code, signal) => {
       if (truncated)
         output = "[Showing the end of a long command log]\n" + output;
+      // An update can succeed for some tools and fail for others. Its
+      // structured result contains all per-tool errors even on exit 1.
+      if (
+        code === 1 &&
+        json &&
+        args[0] === "update" &&
+        stdout.trim().endsWith("}")
+      )
+        return resolve(stdout.trim());
       if (code !== 0)
         reject(
           Error(
@@ -190,8 +203,25 @@ export class CliService implements SandboxService {
       throw Error("Sandbox identity changed. Refresh the inventory.");
     return record;
   }
-  async perform(action: Action, progress: (text: string) => void) {
+  async perform(
+    action: Action,
+    progress: (text: string) => void,
+    signal?: AbortSignal,
+  ) {
     const command = invocation(action);
-    return this.run(command, progress);
+    if (action.kind === "bindings") {
+      const report = bindingReport.parse(
+        parse(await this.run(command, undefined, signal)),
+      );
+      if (report.scope !== action.scope)
+        throw Error("Binding scope changed. Check again.");
+      return report;
+    }
+    if (action.kind === "checkUpdates" || action.kind === "applyUpdates") {
+      return softwareReport.parse(
+        parse(await this.run(command, undefined, signal)),
+      );
+    }
+    return this.run(command, progress, signal);
   }
 }

@@ -77,6 +77,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     ({ items, sample }) => {
       window.calls = [];
       const api: Desktop = {
+        cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
           repository: { url: "owner/config", lastCommit: "af25" },
@@ -102,7 +103,8 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByRole("heading", { name: "api-server" }).waitFor();
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/overview.png" });
-  await button("Check health").click();
+  await button("Stop").click();
+  await page.locator("dialog button.primary").click();
   await page.getByText("All checks passed").waitFor();
   await button("Collapse output").click();
   await button("Use light theme").click();
@@ -118,7 +120,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByRole("alert").waitFor();
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    { kind: "status", id: "api-server" },
+    { kind: "stop", id: "api-server" },
   ]);
   await button("New sandbox").click();
   await page.getByLabel("Sandbox name").fill("demo");
@@ -181,6 +183,7 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
     ({ items, sample }) => {
       let first = true;
       const api: Desktop = {
+        cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
           repository: { url: "repo", lastCommit: "abc" },
@@ -232,6 +235,7 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
   await page.addInitScript(
     ({ items, sample }) => {
       window.sandbox = {
+        cancelReport: async () => {},
         platform: "win32",
         catalog: async () => ({
           repository: { url: "repo", lastCommit: "abc" },
@@ -275,7 +279,8 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
   const initial = await width();
   await resize("Resize navigation", 90, 0);
   assert.equal(await width(), initial + 90);
-  await button("Check health").click();
+  await button("Stop").click();
+  await page.locator("dialog button.primary").click();
   await page.getByText("Starting").waitFor();
   const start = await height();
   await resize("Resize output", 0, -65);
@@ -330,6 +335,7 @@ test("output follows the selected sandbox and host without losing earlier runs",
     ({ items, sample }) => {
       let count = 0;
       window.sandbox = {
+        cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
           repository: { url: "example", lastCommit: "123" },
@@ -373,6 +379,8 @@ test("output follows the selected sandbox and host without losing earlier runs",
   await click("Pull");
   await page.locator("dialog button.primary").click();
   await log("Run 4 for host");
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/output-tabs.png" });
   await click(/api-server development/);
   await log("Run 2 for api-server");
   await click(/#1 api-server/);
@@ -383,4 +391,140 @@ test("output follows the selected sandbox and host without losing earlier runs",
   await log("Run 3 for docs-site");
   await click("Host settings");
   await log("Run 4 for host");
+});
+
+test("gateway traffic, effective bindings and software review stay inside the desktop", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      let stop: () => void;
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "local", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async () => sample,
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {
+          stop();
+          document.body.dataset.cancelled = "true";
+        },
+        perform: async (action, progress) => {
+          window.calls.push(action);
+          if (action.kind === "gatewayLogs") {
+            progress(
+              "1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -\n",
+            );
+            progress(
+              "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -\n",
+            );
+            window.addEventListener(
+              "traffic",
+              () =>
+                progress(
+                  "1697779200.125 10.42.5.10 NONE_NONE/500 0 GET next.example -\n",
+                ),
+              { once: true },
+            );
+            await new Promise<void>((done) => {
+              stop = done;
+            });
+            return "";
+          }
+          if (action.kind === "bindings")
+            return {
+              scope: "api-server",
+              effective: true,
+              secrets: [
+                {
+                  logicalName: "GitHub",
+                  bindings: [
+                    {
+                      targetHostPattern: "api.github.com",
+                      headerName: "Authorization",
+                      scheme: "Bearer",
+                      source: "global",
+                    },
+                  ],
+                },
+              ],
+            };
+          if (action.kind === "checkUpdates" || action.kind === "applyUpdates")
+            return {
+              plan: "a".repeat(64),
+              tools: [
+                {
+                  name: "agent codex",
+                  installed: "1.2",
+                  available: "1.3",
+                  source: "npm:codex",
+                  pin: "none",
+                  busy: "",
+                  restart: "none",
+                  action: "update",
+                  ready: true,
+                  result:
+                    action.kind === "applyUpdates" ? "updated" : undefined,
+                },
+              ],
+            };
+          return "gateway readiness:\n [ok] Connected\n [FAIL] Timeout";
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Check health");
+  await page.getByLabel("Passed").waitFor();
+  await click("Done");
+  await click("Network");
+  await click("Live logs");
+  await page.getByText("allowed.example:443").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/network-logs.png" });
+  await click("Denied only");
+  await page.getByText("allowed.example:443").waitFor({ state: "hidden" });
+  await click("Pause");
+  await page.evaluate(() => window.dispatchEvent(new Event("traffic")));
+  assert.equal(await page.getByText("next.example").count(), 0);
+  await click("Resume");
+  await page.getByText("next.example").waitFor();
+  await page.getByRole("searchbox", { name: "Filter logs" }).fill("blocked");
+  await page.getByText("next.example").waitFor({ state: "hidden" });
+  await page.getByText("blocked.example:443").waitFor();
+  await click("Close");
+  await page.waitForFunction(() => document.body.dataset.cancelled === "true");
+  await click("Manage");
+  await click("View bindings");
+  await page.getByText("api.github.com").waitFor();
+  await page.getByText("Authorization · Bearer").waitFor();
+  await click("Done");
+  await click("Check for updates");
+  await page.getByText("agent codex").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/software-preview.png" });
+  assert.equal(
+    await page.evaluate(() => window.calls.at(-1)?.kind),
+    "checkUpdates",
+  );
+  await click("Apply 1 change");
+  await page.getByText("updated", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "applyUpdates",
+    id: "api-server",
+    plan: "a".repeat(64),
+  });
+  await click("Done");
+  assert.equal(await page.locator(".output-tabs").count(), 0);
 });

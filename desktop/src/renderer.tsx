@@ -23,6 +23,8 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./tokens.css";
 import "./style.css";
+import { isReport } from "./service.ts";
+import { Report } from "./report.tsx";
 import type { Action, Catalog, Sandbox, Summary } from "./service.ts";
 import {
   api,
@@ -96,9 +98,11 @@ function Output({
           {task && (
             <>
               <Status state={task.state} />
-              <span className="operation">
-                {task.scope || "Local host"} · {task.label}
-              </span>
+              {!expanded && (
+                <span className="operation">
+                  {task.scope || "Local host"} · {task.label}
+                </span>
+              )}
             </>
           )}
         </strong>
@@ -238,23 +242,15 @@ function Inspector(props: PageProps) {
           <Section title="Sandbox settings">
             <Row
               title="Software updates"
-              description="Review installed tools and approve updates in a terminal."
+              description="Review installed versions and approve changes to managed tools."
             >
               <button
                 disabled={busy}
                 onClick={() =>
-                  run("Check updates · " + id, { kind: "checkUpdates", id })
+                  run("Software updates · " + id, { kind: "checkUpdates", id })
                 }
               >
-                Check
-              </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  run("Update · " + id, { kind: "applyUpdates", id })
-                }
-              >
-                Update ↗
+                Check for updates
               </button>
             </Row>
             <Row
@@ -380,6 +376,7 @@ function App() {
   const [revision, refresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [modal, prompt] = useState<Prompt>();
+  const [report, setReport] = useState<{ label: string; action: Action }>();
   const [tasks, setTasks] = useState<Task[]>([]);
   const sequence = useRef(0);
   const [active, focus] = useState<number>();
@@ -471,12 +468,17 @@ function App() {
   }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
     if (busy) return;
+    if (isReport(action)) return setReport({ label, action });
     const key = ++sequence.current;
     const scope = operationScope(action);
+    const name = label.replace(/\?$/, "");
+    const suffix = scope
+      ? [" · " + scope, " " + scope].find((end) => name.endsWith(end))
+      : undefined;
     const next: Task = {
       key,
       scope,
-      label: label.replace(" · " + scope, ""),
+      label: suffix ? name.slice(0, -suffix.length) : name,
       state: "Running",
       text: "",
     };
@@ -488,6 +490,8 @@ function App() {
       const result = await api.perform(action, (chunk) =>
         change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
       );
+      if (typeof result !== "string")
+        throw Error("Unexpected operation result.");
       change((t) => ({
         ...t,
         state: "Done",
@@ -695,6 +699,7 @@ function App() {
           }}
         />
       </main>
+      {report && <Report {...report} close={() => setReport(undefined)} />}
       {modal && (
         <Modal spec={modal} close={() => prompt(undefined)} run={run} />
       )}

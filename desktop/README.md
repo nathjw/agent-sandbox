@@ -108,7 +108,14 @@ the `code` command and Remote - SSH.
    checks apply.
 5. Use **Check health** for live readiness checks. **Network** shows the
    recorded network, direct egress, host services and WebSocket grants.
-   **Manage** includes software updates, scoped secrets, resizing and deletion.
+   **Live logs** streams gateway traffic. Filter by host or status, show only
+   denied requests, pause the display, or copy the visible rows. Closing the
+   viewer stops streaming.
+6. Under **Manage**, **View bindings** shows hosts, headers and the source of
+   each credential. **Check for updates** previews installed and available
+   software versions. Choose **Apply** to approve the displayed changes. A
+   changed plan requires a new review. Stop both VMs before resizing.
+7. Use **Delete** to remove a sandbox.
    The CLI keeps the sandbox record and workspace disk by default. Reuse the
    same name in **New sandbox** to recreate the VM pair.
 

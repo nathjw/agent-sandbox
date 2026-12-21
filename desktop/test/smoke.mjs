@@ -15,6 +15,11 @@ try {
     await mkdir(join(repo, path), { recursive: true });
     await writeFile(join(repo, path, ".gitkeep"), "");
   }
+  await writeFile(
+    join(repo, "profiles/development/profile.json"),
+    JSON.stringify({ distro: "ubuntu" }),
+  );
+  await writeFile(join(repo, "profiles/development/ports.json"), "{}");
   const git = (...args) => execFileSync("git", args, { cwd: repo });
   git("init", "-b", "main");
   git("add", ".");
@@ -61,9 +66,13 @@ try {
     await page.getByRole("button", { name: "Connect", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => typeof window.require), "undefined");
     await page.getByRole("button", { name: "CLI version" }).click();
-    await page.locator("pre").waitFor();
+    await page.locator("dialog pre").waitFor();
     await page.getByText("Done", { exact: true }).waitFor();
-    console.log("Real CLI version", await page.locator("pre").textContent());
+    console.log(
+      "Real CLI version",
+      await page.locator("dialog pre").textContent(),
+    );
+    await page.getByRole("button", { name: "Done" }).click();
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await page.getByLabel("Configuration repository").fill(repo);
     await page
@@ -76,7 +85,22 @@ try {
     await page.getByText("ProvisioningFailed").waitFor();
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByText("Default agent · claude").waitFor();
-    console.log("Config, inventory and workspace read through Electron IPC");
+    await page.getByRole("button", { name: "Manage", exact: true }).click();
+    await page.getByRole("button", { name: "View bindings" }).click();
+    await page.getByText("No bindings in this scope.").waitFor();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    // This fixture lacks a software manifest. A failed probe still returns a
+    // structured per-tool report and cannot offer to apply a change.
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await page.locator("dialog footer").waitFor();
+    await page
+      .locator("dialog .tool")
+      .getByText("agent claude", { exact: true })
+      .waitFor();
+    assert.equal(await page.locator("dialog button.primary").count(), 0);
+    console.log(
+      "Config, inventory, workspace, bindings and software review read through Electron IPC",
+    );
   } finally {
     await app.close();
   }

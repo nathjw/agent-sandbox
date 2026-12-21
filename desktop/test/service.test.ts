@@ -141,14 +141,24 @@ test("credentials stay out of config URLs and secret prompts run externally", as
     { args: ["secret", "add", "demo", "gh:org"], terminal: true },
   );
 });
-test("interactive commands and updates keep their CLI confirmation prompts", () => {
-  for (const kind of ["applyUpdates", "gatewayShell", "gatewayLogs"] as const)
-    assert.ok(invocation({ kind, id: "demo" }).terminal);
+test("interactive shells use terminals and updates require a reviewed plan", () => {
+  assert.ok(invocation({ kind: "gatewayShell", id: "demo" }).terminal);
+  assert.deepEqual(invocation({ kind: "gatewayLogs", id: "demo" }), {
+    args: ["gateway", "logs", "demo"],
+  });
   assert.deepEqual(invocation({ kind: "checkUpdates", id: "demo" }).args, [
     "update",
     "demo",
     "--check",
+    "--json",
   ]);
+  const plan = "b".repeat(64);
+  assert.throws(() =>
+    invocation({ kind: "applyUpdates", id: "demo", plan: "" }),
+  );
+  assert.deepEqual(invocation({ kind: "applyUpdates", id: "demo", plan }), {
+    args: ["update", "demo", "--all", "--confirm-plan", plan, "--json"],
+  });
   assert.deepEqual(
     invocation({ kind: "build", distro: "ubuntu", nested: true, force: false })
       .args,
@@ -157,5 +167,40 @@ test("interactive commands and updates keep their CLI confirmation prompts", () 
   assert.deepEqual(
     invocation({ kind: "resize", id: "demo", workspaceDisk: "80G" }).args,
     ["resize", "demo", "--workspace-disk", "80G"],
+  );
+});
+
+test("bindings validate scope and return metadata without values or raw progress", async () => {
+  const cli = new CliService(async ({ args }, progress) => {
+    assert.deepEqual(args, ["secret", "list", "demo", "--json"]);
+    assert.equal(progress, undefined);
+    return JSON.stringify({
+      scope: "demo",
+      effective: true,
+      secrets: [
+        {
+          logicalName: "gh",
+          value: "private",
+          bindings: [
+            {
+              targetHostPattern: "github.com",
+              headerName: "Authorization",
+              scheme: "Bearer",
+              source: "global",
+            },
+          ],
+        },
+      ],
+    });
+  });
+  const data = await cli.perform({ kind: "bindings", scope: "demo" }, () =>
+    assert.fail(),
+  );
+  assert.ok(!JSON.stringify(data).includes("private"));
+  await assert.rejects(
+    new CliService(async () =>
+      JSON.stringify({ scope: "another", effective: true, secrets: [] }),
+    ).perform({ kind: "bindings", scope: "demo" }, () => {}),
+    /scope/,
   );
 });
