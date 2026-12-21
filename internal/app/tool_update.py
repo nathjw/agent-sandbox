@@ -1,10 +1,12 @@
 """Guest-side software transaction. Run as agent, through the configured gateway."""
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,7 +43,7 @@ def activity(cli, package):
                         any(Path(a).name == cli or f"/{package}/" in a for a in args[:3])):
                     return "busy"
                 # A direct invocation can have a version number as its name.
-                if (cli == "claude" and
+                if (cli == "claude" and (VERSION.fullmatch(comm) or VERSION.fullmatch(Path(args[0]).name)) and
                         (proc / "exe").readlink().parent == Path.home() / ".local/share/claude/versions"):
                     return "busy"
             except (FileNotFoundError, ProcessLookupError):
@@ -51,14 +53,18 @@ def activity(cli, package):
         return "unknown"
 
 
-def run(argv, work, timeout=30):
+def run(argv, work, timeout=30, *, verified_fd=None):
     # A probe, installer or help command must never migrate the real home.
     env = {k: os.environ[k] for k in ("PATH", "http_proxy", "https_proxy", "HTTP_PROXY",
            "HTTPS_PROXY", "no_proxy", "NO_PROXY", "NODE_EXTRA_CA_CERTS") if k in os.environ}
     env.update(HOME=work, DSH_TELEMETRY_DISABLED="1", OPENCODE_DISABLE_AUTOUPDATE="1",
                DISABLE_AUTOUPDATER="1", npm_config_registry=REGISTRY,
                npm_config_fetch_retries="1")
-    return subprocess.check_output(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
+    # Preserve argv[0] but execute the approved inode even if a concurrent
+    # installer replaces the version path between the two probes.
+    options = {} if verified_fd is None else {
+        "executable": f"/proc/self/fd/{verified_fd}", "pass_fds": (verified_fd,)}
+    return subprocess.check_output(argv, cwd=work, env=env, stdin=subprocess.DEVNULL, **options,
                                    stderr=subprocess.DEVNULL, timeout=timeout, text=True).strip()
 
 
@@ -76,13 +82,13 @@ def package_version(prefix, binary, spec):
     return meta["version"]
 
 
-def verify(binary, version, spec, work, health=False):
+def verify(binary, version, spec, work, health=False, *, verified_fd=None):
     try:
-        output = run([binary, spec["probe"]], work)
+        output = run([binary, spec["probe"]], work, verified_fd=verified_fd)
         if VERSION.findall(output) != [version]:
             raise Failure("executable version disagrees with expected version")
         if health:
-            run([binary, spec["health"]], work)
+            run([binary, spec["health"]], work, verified_fd=verified_fd)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Failure("executable probe or health check failed") from exc
 
@@ -204,8 +210,31 @@ def install_npm(spec, version, stage, work):
     return candidate
 
 
+def file_identity(info):
+    if not stat.S_ISREG(info.st_mode):
+        raise Failure("expected a regular native Claude executable")
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size
+
+
+@contextmanager
+def verified_claude(stage, candidate, checksum):
+    # A previous attempt may already have published this version.
+    try:
+        candidate.hardlink_to(stage / "claude")
+    except FileExistsError:
+        pass
+    try:
+        fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise Failure("conflicting native Claude version") from exc
+    with os.fdopen(fd, "rb") as stream:
+        identity = file_identity(os.fstat(fd))
+        if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
+            raise Failure("conflicting native Claude version")
+        yield fd, identity
+
+
 def activate(spec, live, root, result, work, stage, candidate):
-    version = result["available"]
     old = result.get("identity")
     if old:
         previous = live.readlink()
@@ -220,40 +249,39 @@ def activate(spec, live, root, result, work, stage, candidate):
     if result["busy"] != "idle":
         result["action"] = "deferred (restart pending)"
         return
-    if result.get("native"):
-        # Publish a complete version without overwriting a concurrent native
-        # install. A retained copy from a previous attempt must match exactly.
-        try:
-            candidate.hardlink_to(stage / "claude")
-        except FileExistsError:
-            pass
-        if (candidate.is_symlink() or not candidate.is_file() or
-                fingerprint(candidate) != result["checksum"]):
-            raise Failure("conflicting native Claude version")
-    live.parent.mkdir(parents=True, exist_ok=True)
-    if old:
-        pending = stage / "activate"
-        pending.symlink_to(candidate)
-        if str(live.resolve()) + ":" + fingerprint(live) != old or live.readlink() != previous:
-            raise Failure("installation changed before activation")
-        pending.replace(live)
-    else:
-        live.symlink_to(candidate)  # exclusive creation, including dangling links
-    try:
-        # A fresh Ubuntu login adds ~/.local/bin only after its creation.
-        if (old and shutil.which(live.name) != str(live)) or live.resolve() != candidate.resolve():
-            raise Failure("PATH changed")
-        verify(live, version, spec, work, True)
-    except Exception as exc:
-        if not live.is_symlink() or live.readlink() != candidate:
-            raise Failure("activation changed externally, inspect retained versions") from exc
+    check = (verified_claude(stage, candidate, result["checksum"]) if result.get("native")
+             else nullcontext((None, None)))
+    with check as (fd, identity):
+        live.parent.mkdir(parents=True, exist_ok=True)
         if old:
-            restore = stage / "restore"
-            restore.symlink_to(previous)
-            restore.replace(live)
+            pending = stage / "activate"
+            pending.symlink_to(candidate)
+            if str(live.resolve()) + ":" + fingerprint(live) != old or live.readlink() != previous:
+                raise Failure("installation changed before activation")
+            if fd is not None and file_identity(candidate.lstat()) != identity:
+                raise Failure("native Claude version changed before activation")
+            pending.replace(live)
         else:
-            live.unlink()
-        raise Failure("activation failed, rolled back") from exc
+            live.symlink_to(candidate)  # exclusive creation, including dangling links
+        try:
+            # A fresh Ubuntu login adds ~/.local/bin only after its creation.
+            if (old and shutil.which(live.name) != str(live)) or live.resolve() != candidate.resolve():
+                raise Failure("PATH changed")
+            if fd is not None and (live.readlink() != candidate or file_identity(live.stat()) != identity):
+                raise Failure("native Claude version changed at activation")
+            verify(live, result["available"], spec, work, True, verified_fd=fd)
+            if fd is not None and (live.readlink() != candidate or file_identity(live.stat()) != identity):
+                raise Failure("native Claude version changed during verification")
+        except Exception as exc:
+            if not live.is_symlink() or live.readlink() != candidate:
+                raise Failure("activation changed externally, inspect retained versions") from exc
+            if old:
+                restore = stage / "restore"
+                restore.symlink_to(previous)
+                restore.replace(live)
+            else:
+                live.unlink()
+            raise Failure("activation failed, rolled back") from exc
     result["action"] = "updated" if old else "installed"
 
 

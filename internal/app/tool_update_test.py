@@ -124,9 +124,8 @@ esac
         self.download.write_text(r"""#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.353 (Claude Code)'; exit; fi
 test "$1" = --help || exit 1
-case "$0" in
-    */.local/bin/claude) test "$(cat "$(dirname "$0")/mode")" != rollback ;;
-esac
+live=$(command -v claude)
+if [ "$0" -ef "$live" ]; then test "$(cat "$(dirname "$live")/mode")" != rollback; fi
 """)
         self.manifest = self.bin / "manifest"
         entry = dict(binary="claude", checksum=update.fingerprint(self.download))
@@ -193,6 +192,57 @@ esac
             self.check(self.check())
         self.assertEqual(self.live.readlink(), old)
         self.assertEqual(other.read_text(), "different")
+
+    def test_native_claude_replacement_before_switch(self):
+        self.check_replacement("before")
+
+    def test_native_claude_replacement_after_switch(self):
+        self.check_replacement("after")
+
+    def test_native_claude_replacement_between_probes(self):
+        self.check_replacement("between probes")
+
+    def check_replacement(self, phase):
+        old = self.native_claude()
+        plan = self.check()
+        candidate = old.with_name(plan["available"])
+        marker = self.home / "replacement-ran"
+        replacement = self.home / "replacement"
+        fingerprint = update.fingerprint
+        replace = Path.replace
+
+        def swap_during_hash(path):
+            digest = fingerprint(path)
+            if path == self.live and candidate.exists():
+                replacement.replace(candidate)
+            return digest
+
+        def swap_at_switch(path, target):
+            replace(path, target)
+            if path.name == "activate":
+                replace(replacement, candidate)
+
+        run = update.run
+
+        def swap_before_help(argv, *args, **kwargs):
+            if argv == [self.live, "--help"]:
+                replacement.replace(candidate)
+            return run(argv, *args, **kwargs)
+
+        replacement.write_text(f"#!/bin/sh\ntouch '{marker}'\necho 2.1.353\n")
+        replacement.chmod(0o700)
+        hook = {
+            "before": patch.object(update, "fingerprint", swap_during_hash),
+            "after": patch.object(Path, "replace", swap_at_switch),
+            "between probes": patch.object(update, "run", swap_before_help),
+        }[phase]
+        error = "before activation" if phase == "before" else "rolled back"
+        with hook, self.assertRaisesRegex(update.Failure, error):
+            self.check(plan)
+        self.assertFalse(replacement.exists())
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.live.readlink(), old)
+        self.assertEqual(update.run([self.live, "--version"], str(self.work)), "2.1.332 (Claude Code)")
 
     def test_native_claude_rechecks_launcher(self):
         old = self.native_claude()
@@ -292,6 +342,20 @@ esac
 
 
 class Activity(unittest.TestCase):
+    def test_unreadable_exe_only_blocks_plausible_claude(self):
+        with tempfile.TemporaryDirectory() as home:
+            proc = Path(home) / "123"
+            proc.mkdir()
+            with patch.object(Path, "iterdir", return_value=[proc]), patch.object(os, "getpid", return_value=1), \
+                    patch.object(Path, "readlink", side_effect=PermissionError) as readlink:
+                (proc / "cmdline").write_bytes(b"sshd: agent@pts/0\0")
+                (proc / "comm").write_text("sshd")
+                self.assertEqual(update.activity("claude", "@anthropic-ai/claude-code"), "idle")
+                readlink.assert_not_called()
+                (proc / "cmdline").write_bytes(b"2.1.332\0")
+                (proc / "comm").write_text("2.1.332")
+                self.assertEqual(update.activity("claude", "@anthropic-ai/claude-code"), "unknown")
+
     def test_versioned_claude_process(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
             proc = Path(home) / "123"
