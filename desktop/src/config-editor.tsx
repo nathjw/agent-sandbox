@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { structuredPatch } from "diff";
 import {
   ArrowUpRight,
@@ -48,6 +48,7 @@ type Props = Controls & {
   edit: () => void;
   reload: () => void;
   lock: (value: boolean) => void;
+  setRepositoryGuard: (message?: string) => void;
 };
 type Review = "pull" | "publish" | "discard";
 function ReviewDialog({
@@ -176,6 +177,7 @@ export function Configuration({
   busy,
   reload,
   lock,
+  setRepositoryGuard,
 }: Props) {
   const api = window.configuration;
   const base = catalog.repository?.lastCommit;
@@ -235,6 +237,15 @@ export function Configuration({
     published && !published.merged && published.url?.includes("/pull/")
       ? published
       : undefined;
+  const repositoryGuard = dirty
+    ? "Review or discard edits in Configuration before changing the repository."
+    : pending
+      ? "A merge is pending. Check the merge or stop checking in Configuration."
+      : undefined;
+  useLayoutEffect(() => {
+    setRepositoryGuard(repositoryGuard);
+    return () => setRepositoryGuard(undefined);
+  }, [repositoryGuard, setRepositoryGuard]);
   // Only apply the verified merge while this editor is open and idle.
   useEffect(() => {
     if (
@@ -348,6 +359,17 @@ export function Configuration({
     }
   }
   if (!active) return null;
+  const stopChecking = pending && (
+    <button
+      className="ghost"
+      onClick={() => {
+        setError("");
+        setPublished(undefined);
+      }}
+    >
+      Stop checking
+    </button>
+  );
   const dialog = review && docs && (
     <ReviewDialog
       close={() => setReview(undefined)}
@@ -401,8 +423,8 @@ export function Configuration({
           catalog={catalog}
           prompt={prompt}
           busy={busy || !!review}
-          dirty={dirty}
-          pending={!!pending}
+          repositoryGuard={repositoryGuard}
+          stopChecking={stopChecking}
           edit={() => {
             if (!dirty) setDocs(undefined);
             setError("");
@@ -523,15 +545,7 @@ export function Configuration({
               >
                 {checking ? "Checking…" : "Check merge now"}
               </button>
-              <button
-                className="ghost"
-                onClick={() => {
-                  setError("");
-                  setPublished(undefined);
-                }}
-              >
-                Stop checking
-              </button>
+              {stopChecking}
             </>
           ) : (
             published.note

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import type { Action, Desktop, Sandbox, Summary } from "../src/service.ts";
@@ -1127,7 +1127,7 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
   );
 });
 
-test("configuration fields, raw edits, access checks, manual merge and rollout", async (t) => {
+async function configurationPage(t: TestContext, sandboxes = items) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -1140,6 +1140,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         url: "https://github.com/acme/sandbox-config",
         lastCommit: "a".repeat(40),
       };
+      window.calls = [];
       window.sandbox = {
         platform: "linux",
         catalog: async () => ({
@@ -1150,7 +1151,10 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         }),
         list: async () => items,
         inspect: async (id) => ({ ...sample, id }),
-        perform: async () => "",
+        perform: async (action) => {
+          window.calls.push(action);
+          return "";
+        },
         chooseDirectory: async () => undefined,
         cancelReport: async () => {},
       };
@@ -1223,11 +1227,73 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         open: async () => {},
       };
     },
-    { items, sample },
+    { items: sandboxes, sample },
   );
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
-  const click = (name: string) =>
-    page.getByRole("button", { name, exact: true }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  return { page, click: (name: string) => button(name).click(), button };
+}
+
+test("a configuration draft blocks repository changes in setup and error recovery", async (t) => {
+  const { page, click, button } = await configurationPage(t, []);
+  await click("Configuration");
+  await click("Edit configuration");
+  const codex = page.getByLabel("codex", { exact: true });
+  await codex.fill("local-codex");
+  await click("Get started");
+  assert.ok(await button("Change").isDisabled());
+  await page.evaluate(() => {
+    window.sandbox.list = async () => {
+      throw Error("Cannot read inventory");
+    };
+  });
+  await click("Refresh");
+  await page.getByText("Cannot read inventory").waitFor();
+  assert.ok(await button("Connect configuration").isDisabled());
+  await click("Configuration");
+  await click("Edit configuration");
+  assert.equal(await codex.inputValue(), "local-codex");
+  await click("Discard all");
+  await click("Discard edits");
+  await click("Get started");
+  assert.ok(await button("Connect configuration").isEnabled());
+});
+
+test("a pending merge can be stopped after the configuration snapshot fails to load", async (t) => {
+  const { page, click, button } = await configurationPage(t, []);
+  await click("Configuration");
+  await click("Edit configuration");
+  await page.getByLabel("codex", { exact: true }).fill("local-codex");
+  await click("Review changes · 1");
+  await click("Open PR");
+  await page.getByText(/Merge manually/).waitFor();
+  await click("Get started");
+  assert.ok(await button("Change").isDisabled());
+  await click("Configuration");
+  await page.evaluate(() => {
+    window.configuration.documents = async () => {
+      throw Error("Snapshot unavailable");
+    };
+  });
+  await click("Edit configuration");
+  await page.getByText(/Snapshot unavailable/).waitFor();
+  await click("Back to configuration");
+  assert.ok(await button("Pull").isDisabled());
+  await click("Stop checking");
+  assert.ok(await button("Pull").isEnabled());
+  await click("Pull");
+  await page.locator("dialog button.primary").click();
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "pullConfig" },
+  ]);
+  await click("Get started");
+  await button("Change").click();
+  await page.getByLabel("Configuration repository").waitFor();
+});
+
+test("configuration fields, raw edits, access checks, manual merge and rollout", async (t) => {
+  const { page, click } = await configurationPage(t);
   await page.getByRole("heading", { name: "api-server" }).waitFor();
   await click("Host settings");
   assert.equal(await page.getByText(/acme\/sandbox-config/).count(), 0);

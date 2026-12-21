@@ -356,6 +356,7 @@ function App() {
   >();
   const [setupProfile, selectProfile] = useState("");
   const [configBusy, lockConfig] = useState(false);
+  const [repositoryGuard, setRepositoryGuard] = useState<string>();
   const [box, setBox] = useState<Sandbox>();
   const [query, search] = useState("");
   const [error, setError] = useState("");
@@ -461,7 +462,7 @@ function App() {
     };
   }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
-    if (busy) return;
+    if (busy || (action.kind === "configure" && repositoryGuard)) return;
     if (isReport(action)) return setReport({ label, action });
     const key = ++sequence.current;
     const scope = operationScope(action);
@@ -728,6 +729,7 @@ function App() {
                 editing={host === "edit"}
                 edit={() => setHost("edit")}
                 lock={lockConfig}
+                setRepositoryGuard={setRepositoryGuard}
                 reload={reload}
               />
             )}
@@ -743,7 +745,11 @@ function App() {
                     <button disabled={loading} onClick={reload}>
                       Retry
                     </button>
-                    <button onClick={() => prompt(configure)}>
+                    <button
+                      disabled={busy || loading || !!repositoryGuard}
+                      title={repositoryGuard}
+                      onClick={() => prompt(configure)}
+                    >
                       Connect configuration
                     </button>
                   </div>
@@ -765,6 +771,7 @@ function App() {
               ) : controls ? (
                 <Setup
                   {...controls}
+                  repositoryGuard={repositoryGuard}
                   choice={setupProfile}
                   selectProfile={selectProfile}
                   operation={tasks.find(

@@ -22,8 +22,8 @@ type Props = Pick<Controls, "catalog" | "prompt" | "busy"> & {
   edit: () => void;
   onPull: () => void;
   pullAndApply: () => void;
-  dirty: boolean;
-  pending: boolean;
+  repositoryGuard?: string;
+  stopChecking: React.ReactNode;
   children: React.ReactNode;
 };
 
@@ -34,12 +34,12 @@ export function ConfigOverview({
   edit,
   onPull,
   pullAndApply,
-  dirty,
-  pending,
+  repositoryGuard,
+  stopChecking,
   children,
 }: Props) {
   const repo = catalog.repository;
-  const locked = busy || dirty || pending;
+  const locked = busy || !!repositoryGuard;
   return (
     <>
       <div className="hero">
@@ -49,13 +49,11 @@ export function ConfigOverview({
         <div className="grow">
           <h1>Configuration</h1>
           <p>
-            {dirty
-              ? "Review or discard your edits before updating the repository."
-              : pending
-                ? "Open the editor to check the pending merge."
-                : "Manage the profiles, agents and harnesses shared by your sandboxes."}
+            {repositoryGuard ||
+              "Manage the profiles, agents and harnesses shared by your sandboxes."}
           </p>
         </div>
+        {stopChecking}
         {repo && (
           <button className="primary" disabled={busy} onClick={edit}>
             <Pencil /> Edit configuration
