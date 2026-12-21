@@ -110,6 +110,8 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "docs-site" }).waitFor();
   await button("Manage").click();
+  await page.getByText(/Stop the sandbox before resizing/).waitFor();
+  assert.ok(await button("Resize").isDisabled());
   await button("Delete").click();
   await page.getByLabel("Type docs-site to confirm").fill("wrong");
   await button("Delete sandbox").click();

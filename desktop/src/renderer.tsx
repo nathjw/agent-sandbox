@@ -205,10 +205,14 @@ function Inspector(props: PageProps) {
             </Row>
             <Row
               title="Resources"
-              description="Adjust CPUs, memory and disk capacity while stopped."
+              description={
+                state === "Stopped"
+                  ? "Adjust CPUs, memory and disk capacity."
+                  : "Stop the sandbox before resizing. Both virtual machines must be stopped."
+              }
             >
               <button
-                disabled={busy || state === "Running"}
+                disabled={busy || state !== "Stopped"}
                 onClick={() => prompt(resize(id))}
               >
                 Resize
