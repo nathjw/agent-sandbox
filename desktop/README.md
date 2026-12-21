@@ -127,6 +127,11 @@ The page checks both providers automatically and shows session expiry and
 gateway renewal details. After signing in through the terminal, return to
 the app to see the updated status.
 
+At startup, the desktop runs `asb auth ensure-renewal` in the background.
+It starts or reuses the shared worker for existing logins. Closing the desktop
+leaves the worker running. You can run the same command after a host restart
+without opening the desktop or starting a sandbox.
+
 Use **Shared secrets** on the same page to manage shared credentials.
 Open a sandbox’s **Secrets** tab to add a local credential or override an
 inherited one. **Remove** only deletes credentials owned by the current scope.

@@ -90,6 +90,49 @@ func rejectLegacyWorkerStop(context.Context, *Env, OAuthWorkerStatus) error {
 	return errors.New("unexpected legacy shutdown")
 }
 
+func TestEnsureGatewayRenewal(t *testing.T) {
+	h := newOAuthWorkerHarness(t)
+	h.env.testOAuthWorker = func(ctx context.Context) error {
+		return ensureOAuthWorker(ctx, h.env, "build-a", h.launch("build-a", noOAuthWorkerCycle), rejectLegacyWorkerStop)
+	}
+	for range 2 {
+		if running, err := EnsureGatewayRenewal(h.ctx, h.env); err != nil || !running {
+			t.Fatalf("ensure renewal: running=%v, err=%v", running, err)
+		}
+	}
+	if h.starts.Load() != 1 {
+		t.Fatalf("worker starts = %d, want 1", h.starts.Load())
+	}
+}
+
+func TestEnsureGatewayRenewalWithUnreadableLogin(t *testing.T) {
+	h := newOAuthWorkerHarness(t)
+	calls := 0
+	h.env.testOAuthWorker = func(context.Context) error { calls++; return nil }
+	if err := os.WriteFile(filepath.Join(h.env.StateRoot, "oauth", "claude-source.json"), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := EnsureGatewayRenewal(h.ctx, h.env); err == nil || running || calls != 0 {
+		t.Fatalf("unreadable login: running=%v, calls=%d, err=%v", running, calls, err)
+	}
+	codex := oauth.Manager{Root: h.env.StateRoot, Provider: oauth.Codex()}
+	if err := codex.Save(oauth.Token{AccessToken: "access", RefreshToken: "refresh"}); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := EnsureGatewayRenewal(h.ctx, h.env); err != nil || !running || calls != 1 {
+		t.Fatalf("second login: running=%v, calls=%d, err=%v", running, calls, err)
+	}
+}
+
+func TestEnsureGatewayRenewalReportsStartupFailure(t *testing.T) {
+	h := newOAuthWorkerHarness(t)
+	want := errors.New("worker unavailable")
+	h.env.testOAuthWorker = func(context.Context) error { return want }
+	if running, err := EnsureGatewayRenewal(h.ctx, h.env); running || !errors.Is(err, want) {
+		t.Fatalf("ensure renewal: running=%v, err=%v", running, err)
+	}
+}
+
 func TestOAuthWorkerReusesCurrentBuild(t *testing.T) {
 	h := newOAuthWorkerHarness(t)
 	if err := h.launch("build-a", noOAuthWorkerCycle)(); err != nil {

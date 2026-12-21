@@ -38,6 +38,19 @@ func ReadOAuthWorkerStatus(root string) OAuthWorkerStatus {
 	return s
 }
 
+// EnsureGatewayRenewal starts or reuses the worker for existing logins without
+// prompting for authorization or enrolling any new gateways.
+func EnsureGatewayRenewal(ctx context.Context, env *Env) (running bool, err error) {
+	active, err := oauthConfigured(env.StateRoot)
+	if err != nil || !active {
+		return false, err
+	}
+	if err := EnsureOAuthWorker(ctx, env); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // EnsureOAuthWorker keeps one renewal worker running the invoking CLI build.
 func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if env.testOAuthWorker != nil {

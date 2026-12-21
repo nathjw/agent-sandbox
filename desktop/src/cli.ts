@@ -188,6 +188,9 @@ export class CliService implements SandboxService {
   constructor(runner: Run = run) {
     this.run = runner;
   }
+  async ensureGatewayRenewal() {
+    await this.run({ args: ["auth", "ensure-renewal"] });
+  }
   async documents() {
     return configDocuments.parse(
       parse(await this.run({ args: ["config", "documents", "--json"] })),

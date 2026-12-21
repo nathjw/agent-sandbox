@@ -38,7 +38,7 @@ to a dedicated login, run `asb auth logout claude` first.
 
 ## Renewal and recovery
 
-`asb new`, `asb start`, and the warm refresh used by `asb run` deploy the login.
+`asb new`, `asb start`, `asb run` and `asb harness` deploy the login.
 A detached host worker renews the session before expiry and updates registered,
 running gateways over their SSH management channel. One host process owns
 renewal; gateways persist only access tokens in their restricted Squid include.
@@ -57,16 +57,19 @@ The worker checks every 30 seconds and renews within five minutes of expiry.
 Temporary failures retain credentials for retry. The next asb session checks
 the login with the provider; an access-token rejection gets one renewal attempt.
 An expired or revoked login brings browser authorization back to that host
-command. The background worker never opens a browser. After a host restart,
-`asb start` or `asb run` restarts renewal.
+command. The background worker never opens a browser.
+
+After a host restart, open Agent Sandbox Desktop or run `asb auth ensure-renewal`
+to restart renewal for registered gateways. Both reuse a healthy worker and
+skip startup when no login is configured. Neither starts a VM.
 
 `asb auth status` reports expiry and worker health without printing credentials.
 Worker diagnostics are under `~/.asb/oauth/worker.log`; the heartbeat is
 `worker.json`. The worker uses a versioned copy of the CLI executable so it
 survives `go run` cleanup and does not lock the installed Windows CLI binary.
 
-After rebuilding or installing asb, the next `asb start`, `asb run`, or
-`asb new` compares the worker's binary fingerprint with the invoking CLI.
+Each renewal startup compares the worker's binary fingerprint with the
+invoking CLI.
 An unchanged build reuses the worker. A changed build requests shutdown,
 allows the current refresh and gateway-update cycle to finish, then starts
 the current executable after the old worker releases its lifetime lock.

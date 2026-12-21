@@ -15,16 +15,16 @@ import (
 )
 
 func oauthConfigured(root string) (bool, error) {
+	var loadErr error
 	for _, p := range oauth.Providers() {
 		t, err := (oauth.Manager{Root: root, Provider: p}).Load()
-		if errors.Is(err, oauth.ErrReauthRequired) {
+		if t != nil || errors.Is(err, oauth.ErrReauthRequired) {
 			return true, nil
 		}
-		if err != nil || t != nil {
-			return t != nil, err
-		}
+		// An unreadable login must not prevent renewal for another provider.
+		loadErr = errors.Join(loadErr, err)
 	}
-	return false, nil
+	return false, loadErr
 }
 
 // EnsureOAuthLogin renews an enabled session before a VM operation. Revoked

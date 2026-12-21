@@ -5,6 +5,16 @@ import { CliService, terminalCommand } from "../src/cli.ts";
 import { invocation } from "../src/commands.ts";
 import type { Action } from "../src/service.ts";
 
+test("gateway renewal uses a non-interactive CLI command", async () => {
+  const calls: unknown[] = [];
+  const cli = new CliService(async (command) => {
+    calls.push(command);
+    return "Gateway renewal: running";
+  });
+  await cli.ensureGatewayRenewal();
+  assert.deepEqual(calls, [{ args: ["auth", "ensure-renewal"] }]);
+});
+
 test("empty and updated inventory, malformed JSON, nonzero exit", async () => {
   const cli = new CliService(async ({ args }) => {
     assert.deepEqual(args, ["list", "--json"]);

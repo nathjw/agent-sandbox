@@ -182,6 +182,12 @@ Common flow:
 			}
 			env = app.ResolveEnv(debug)
 			c := env.Console
+			// Desktop startup can precede setup. Renewal uses existing state
+			// only, without an upgrade prompt, config pull or VM probe.
+			if top.Name() == "auth" && cmd.Name() == "ensure-renewal" {
+				armSignals()
+				return nil
+			}
 			// Check local registration before any prompts, VM probes or command
 			// work. Config management must also work with missing or bad state.
 			var cfg *configrepo.Config
