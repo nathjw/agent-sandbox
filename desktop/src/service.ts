@@ -19,6 +19,8 @@ export const inventory = z.object({
 export const catalog = z.object({
   repository: z.object({ url: text, lastCommit: text }).nullable(),
   profiles: names,
+  profileDistros: z.record(text, text).optional(),
+  builtDistros: names.optional(),
   agents: names,
   harnesses: names,
 });

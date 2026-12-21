@@ -13,6 +13,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/configrepo"
+	"asb/internal/state"
 
 	"github.com/spf13/cobra"
 )
@@ -317,7 +318,34 @@ func TestConfigShowJSON(t *testing.T) {
 	if err := configrepo.Save(root, &configrepo.Config{URL: "local", LastCommit: "abc"}); err != nil {
 		t.Fatal(err)
 	}
+	if len(read()["profileDistros"].(map[string]any)) != 0 {
+		t.Fatal("incomplete profile offered for setup")
+	}
+	for file, data := range map[string]string{"profile.json": `{"distro":"kali"}`, "ports.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(root, "profiles", "demo", file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := state.NewBuildInfoStore(root)
+	info := &state.BuildInfo{}
+	info.Set("sandbox-kali", &state.TemplateBuildInfo{TemplateVmName: "sandbox", ContentHash: "a"})
+	if err := store.Save(info); err != nil {
+		t.Fatal(err)
+	}
+	if len(read()["builtDistros"].([]any)) != 0 {
+		t.Fatal("sandbox without gateway is incomplete")
+	}
+	info.Set("gateway", &state.TemplateBuildInfo{TemplateVmName: "gateway", ContentHash: "b"})
+	if err := store.Save(info); err != nil {
+		t.Fatal(err)
+	}
 	got := read()
+	if got["profileDistros"].(map[string]any)["demo"] != "kali" {
+		t.Fatal(got)
+	}
+	if built := got["builtDistros"].([]any); len(built) != 1 || built[0] != "kali" {
+		t.Fatal(got)
+	}
 	if got["repository"].(map[string]any)["lastCommit"] != "abc" {
 		t.Fatal(got)
 	}
