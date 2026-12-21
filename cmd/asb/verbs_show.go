@@ -15,6 +15,8 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/config"
+	"asb/internal/gateway"
 	"asb/internal/network"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -35,6 +37,7 @@ type showView struct {
 	Distro          string                 `json:"distro"`
 	Agent           string                 `json:"agent"`
 	Nested          bool                   `json:"nested"`
+	AllowedHosts    showAllowedHosts       `json:"allowedHosts"`
 	Network         showNetwork            `json:"network"`
 	VMs             showVMs                `json:"vms"`
 	Sizing          state.Sizing           `json:"sizing"`
@@ -46,6 +49,13 @@ type showView struct {
 	DirectRules     []state.DirectRule     `json:"directRules"`
 	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
 	Harnesses       []string               `json:"harnesses"`
+}
+
+// A null list is unknown, distinct from a known empty policy. Never infer
+// the deployed list from a profile that may have changed since the last run.
+type showAllowedHosts struct {
+	Applied []string `json:"applied"`
+	Profile []string `json:"profile"`
 }
 
 // showNetwork is the private-network wiring: the subnet is derived from the
@@ -136,6 +146,13 @@ func buildShowView(id string, st *state.State) showView {
 		DirectRules:     st.DirectRules,
 		WebSocketGrants: st.WebSocketGrants,
 		Harnesses:       make([]string, 0, len(st.Harnesses)),
+	}
+	if st.Refresh.AllowlistHash != "" {
+		v.AllowedHosts.Applied = st.Refresh.AllowedHosts
+	}
+	// A missing or invalid local profile must not block inspection.
+	if profile, err := config.Load(env.StateRoot, v.Profile); err == nil {
+		v.AllowedHosts.Profile, _ = config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	}
 	if v.HostServices == nil {
 		v.HostServices = []state.HostService{}
