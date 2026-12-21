@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ArrowRight, Check, LoaderCircle, Plus } from "lucide-react";
 import { configure, create } from "./forms.tsx";
+import { providers, useHostSignIn } from "./host-sign-in.tsx";
 import { readBindings } from "./secrets.tsx";
 import { api, type Controls } from "./ui.tsx";
 import type { Action, BindingReport, Catalog } from "./service.ts";
@@ -194,6 +195,64 @@ function GitHubToken({
   );
 }
 
+function AgentSignIn({
+  available,
+  busy,
+  run,
+  complete,
+}: Pick<Controls, "busy" | "run"> & {
+  available: (typeof providers)[number][];
+  complete: () => void;
+}) {
+  const { status, error, retry, watchLogin } = useHostSignIn(busy);
+  const connected = available.some(([, name]) => status?.connected.has(name));
+  return (
+    <>
+      <div className="setup-options" aria-live="polite">
+        {available.map(([provider, name]) =>
+          status?.connected.has(name) ? (
+            <button key={provider} disabled data-state="Done">
+              <Check /> {name} connected
+            </button>
+          ) : (
+            <button
+              key={provider}
+              disabled={busy || (!status && !error)}
+              onClick={() => {
+                watchLogin(name);
+                run("Sign in · " + provider, { kind: "login", provider });
+              }}
+            >
+              Sign in to {name} ↗
+            </button>
+          ),
+        )}
+        <button
+          disabled={busy}
+          className={connected ? "primary" : undefined}
+          onClick={complete}
+        >
+          {connected ? (
+            <>
+              Continue <ArrowRight />
+            </>
+          ) : (
+            "Skip"
+          )}
+        </button>
+      </div>
+      {error && (
+        <div className="actions" role="alert">
+          Could not check sign-in status.
+          <button disabled={busy} onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function setupProfiles(
   { profiles, profileDistros, builtDistros }: Catalog,
   choice: string,
@@ -240,13 +299,29 @@ export function Setup({
   const [tokenChoice, setTokenChoice] = useState<TokenChoice | undefined>(() =>
     sessionStorage.skipGitHubToken ? "skipped" : undefined,
   );
+  const available = providers.filter(
+    ([id]) => !repository || catalog.agents.includes(id),
+  );
+  const signInKey = available.map(([id]) => id).join(",");
+  const [completedSignInStep, setCompletedSignInStep] = useState(() =>
+    sessionStorage.getItem("completedSignInStep"),
+  );
+  const steps = [
+    "Connect your configuration",
+    "Prepare this host",
+    "Set up GitHub access",
+    ...(available.length ? ["Sign in to your agents"] : []),
+    "Choose a project",
+  ];
   const current = !repository
     ? 1
     : !ready || !profile
       ? 2
-      : tokenChoice
-        ? 4
-        : 3;
+      : !tokenChoice
+        ? 3
+        : available.length && completedSignInStep !== signInKey
+          ? 4
+          : steps.length;
   const task =
     operation?.kind === (current === 1 ? "configure" : "build") &&
     (!operation.distro || operation.distro === distro)
@@ -282,15 +357,7 @@ export function Setup({
         <div className="grow">
           <h1>Set up Agent Sandbox</h1>
           <p>
-            Step {current} of 4 ·{" "}
-            {
-              [
-                "Connect your configuration",
-                "Prepare this host",
-                "Set up GitHub access",
-                "Choose a project",
-              ][current - 1]
-            }
+            Step {current} of {steps.length} · {steps[current - 1]}
           </p>
         </div>
       </div>
@@ -432,44 +499,42 @@ export function Setup({
             <GitHubToken busy={busy} complete={setTokenChoice} />
           )}
         </Step>
+        {available.length > 0 && (
+          <Step
+            index={4}
+            current={current}
+            title="Sign in to your agents (optional)"
+            detail="You can manage sign-ins later in Global secrets."
+          >
+            {current === 4 && (
+              <AgentSignIn
+                available={available}
+                busy={busy}
+                run={run}
+                complete={() => {
+                  sessionStorage.completedSignInStep = signInKey;
+                  setCompletedSignInStep(signInKey);
+                }}
+              />
+            )}
+          </Step>
+        )}
         <Step
-          index={4}
+          index={steps.length}
           current={current}
           title="Create your first sandbox"
           detail="Choose a local Git project with at least one commit and select an agent."
         >
-          {current === 4 && (
-            <>
-              <div className="setup-options">
-                <button
-                  disabled={busy}
-                  className="primary"
-                  onClick={() => prompt(create(catalog, profile))}
-                >
-                  <Plus /> New sandbox
-                </button>
-                {(["claude", "codex"] as const)
-                  .filter((provider) => catalog.agents.includes(provider))
-                  .map((provider) => (
-                    <button
-                      key={provider}
-                      disabled={busy}
-                      onClick={() =>
-                        run("Sign in · " + provider, {
-                          kind: "login",
-                          provider,
-                        })
-                      }
-                    >
-                      Sign in to {provider === "claude" ? "Claude" : "Codex"} ↗
-                    </button>
-                  ))}
-              </div>
-              <p>
-                You can also sign in and add credentials later in Global
-                secrets.
-              </p>
-            </>
+          {current === steps.length && (
+            <div className="setup-options">
+              <button
+                disabled={busy}
+                className="primary"
+                onClick={() => prompt(create(catalog, profile))}
+              >
+                <Plus /> New sandbox
+              </button>
+            </div>
           )}
         </Step>
       </ol>

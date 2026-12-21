@@ -1732,14 +1732,14 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   );
 });
 
-test("first run connects, retries the selected image pair, and resumes at project creation", async (t) => {
+async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({
     viewport: { width: 1110, height: 780 },
   });
   page.setDefaultTimeout(4200);
-  await page.addInitScript(() => {
+  await page.addInitScript((agents) => {
     window.secrets = {
       store: async () => {
         document.body.dataset.stored = "yes";
@@ -1756,7 +1756,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
         profiles: ["development", "research"],
         profileDistros: { development: "ubuntu", research: "kali" },
         builtDistros: localStorage.built ? [localStorage.built] : [],
-        agents: ["claude", "codex"],
+        agents,
         harnesses: [],
       }),
       list: async () => [],
@@ -1768,6 +1768,15 @@ test("first run connects, retries the selected image pair, and resumes at projec
         window.calls.push(action);
         if (action.kind === "bindings")
           return { scope: action.scope, effective: false, secrets: [] };
+        if (action.kind === "authStatus") {
+          if (localStorage.statusError) throw Error("Unavailable");
+          return (
+            "Claude OAuth: " +
+            (localStorage.claude || "not configured") +
+            "\nCodex OAuth: " +
+            (localStorage.codex || "not configured")
+          );
+        }
         if (action.kind === "configure") {
           if (action.repository === "/repo")
             throw Error("Cannot read this repository");
@@ -1785,11 +1794,16 @@ test("first run connects, retries the selected image pair, and resumes at projec
         return "Completed";
       },
     };
-  });
+  }, agents);
+  return page;
+}
+
+test("first run connects, retries the selected image pair, and resumes at project creation", async (t) => {
+  const page = await firstRunPage(t);
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await page.getByText("Step 1 of 4", { exact: false }).waitFor();
+  await page.getByText("Step 1 of 5", { exact: false }).waitFor();
   assert.ok(await button("New sandbox").isDisabled());
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/first-run.png" });
@@ -1813,7 +1827,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
     { kind: "configure", repository: "nathjw/agent-sandbox-config-example" },
   ]);
   await page.reload();
-  await page.getByText(/Step 2 of 4/).waitFor();
+  await page.getByText(/Step 2 of 5/).waitFor();
   await page.getByLabel("Profile").selectOption("research");
   await page.getByText(/Kali sandbox and Ubuntu gateway/).waitFor();
   if (process.env.SCREENSHOTS)
@@ -1827,25 +1841,46 @@ test("first run connects, retries the selected image pair, and resumes at projec
   await page.getByText("Preparing the gateway").waitFor();
   assert.ok(await page.getByLabel("Profile").isDisabled());
   await page.evaluate(() => window.dispatchEvent(new Event("finish")));
-  await page.getByText(/Step 3 of 4/).waitFor();
+  await page.getByText(/Step 3 of 5/).waitFor();
   await page.getByLabel("GitHub personal access token").fill("discard-me");
+  await page.evaluate(() => {
+    localStorage.codex = "configured";
+  });
   await button("Skip").click();
-  await page.getByText(/Step 4 of 4/).waitFor();
+  await page.getByText(/Step 4 of 5/).waitFor();
   assert.equal(
     await page.evaluate(() => document.body.dataset.stored),
     undefined,
   );
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
-    kind: "bindings",
-    scope: "global",
-  });
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-2)), {
-    kind: "build",
-    distro: "kali",
-    force: false,
-    nested: false,
-  });
+  await button("Codex connected").waitFor();
+  assert.ok(await button("Codex connected").isDisabled());
+  assert.equal(
+    await page.locator(".setup").getByText("New sandbox").count(),
+    0,
+  );
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "build", distro: "kali", force: false, nested: false },
+    { kind: "build", distro: "kali", force: false, nested: false },
+    { kind: "bindings", scope: "global" },
+    { kind: "authStatus" },
+  ]);
   await page.setViewportSize({ width: 820, height: 600 });
+  await button("Sign in to Claude ↗").click();
+  await page.waitForFunction(() => window.calls.at(-1)?.kind === "authStatus");
+  assert.ok(await button("Sign in to Claude ↗").isEnabled());
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((a) => a.kind === "login")),
+    [{ kind: "login", provider: "claude" }],
+  );
+  await page.evaluate(() => {
+    localStorage.claude = "configured";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button("Claude connected").waitFor();
+  assert.ok(await button("Claude connected").isDisabled());
+  assert.ok(await button("Codex connected").isDisabled());
+  await button("Continue").click();
+  await page.getByText(/Step 5 of 5/).waitFor();
   await button("Host settings").click();
   await button("Get started").click();
   await page.locator("aside .new").click();
@@ -1858,15 +1893,11 @@ test("first run connects, retries the selected image pair, and resumes at projec
   );
   await page.keyboard.press("Escape");
   await page.reload();
-  await page.getByText(/Step 4 of 4/).waitFor();
+  await page.getByText(/Step 5 of 5/).waitFor();
   assert.equal(await page.getByLabel("Profile").inputValue(), "research");
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/setup-ready.png" });
-  await button("Sign in to Claude ↗").click();
-  assert.deepEqual(await page.evaluate(() => window.calls), [
-    { kind: "login", provider: "claude" },
-  ]);
   await page
     .locator(".setup")
     .getByRole("button", { name: "New sandbox" })
@@ -1879,6 +1910,71 @@ test("first run connects, retries the selected image pair, and resumes at projec
       .inputValue(),
     "research",
   );
+});
+
+async function signInPage(
+  t: TestContext,
+  agents: string[],
+  statusError = false,
+) {
+  const page = await firstRunPage(t, agents);
+  await page.addInitScript((statusError) => {
+    localStorage.repo = "/config";
+    localStorage.built = "ubuntu";
+    if (statusError) localStorage.statusError = "1";
+    sessionStorage.skipGitHubToken = "1";
+  }, statusError);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  return page;
+}
+
+test("first run allows reauthorization for expired logins and recognizes renewable access", async (t) => {
+  const page = await signInPage(t, ["claude", "codex"]);
+  await page.evaluate(() => {
+    const expiredAccess =
+      "configured\nAccess expires: 2001-01-01T00:00:00Z\nLogin ends: ";
+    localStorage.claude = expiredAccess + "2001-01-02T00:00:00Z";
+    localStorage.codex = expiredAccess + "2099-01-01T00:00:00Z";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByText("Codex connected").waitFor();
+  assert.equal(await page.getByText("Claude connected").count(), 0);
+  await page.getByText("Sign in to Claude ↗").click();
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((a) => a.kind === "login")),
+    [{ kind: "login", provider: "claude" }],
+  );
+});
+
+test("first run detects overlapping logins finishing in reverse order without a focus change", async (t) => {
+  const page = await signInPage(t, ["claude", "codex"]);
+  await page.getByText("Sign in to Claude ↗").click();
+  await page.getByText("Sign in to Codex ↗").click();
+  await page.waitForFunction(() => window.calls.at(-1)?.kind === "authStatus");
+  assert.ok(await page.getByRole("button", { name: "Skip" }).isEnabled());
+  await page.evaluate(() => {
+    localStorage.codex = "configured";
+  });
+  await page.getByText("Codex connected").waitFor();
+  await page.evaluate(() => {
+    localStorage.claude = "configured";
+  });
+  await page.getByText("Claude connected").waitFor();
+  assert.ok(await page.getByText("Codex connected").isDisabled());
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByText(/Step 5 of 5/).waitFor();
+});
+
+test("first run offers only available sign-ins and can skip even when status fails", async (t) => {
+  const page = await signInPage(t, ["codex"], true);
+  await page.getByText("Could not check sign-in status.").waitFor();
+  assert.equal(await page.getByText(/Sign in to Claude/).count(), 0);
+  assert.ok(await page.getByText("Sign in to Codex ↗").isEnabled());
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByText(/Step 5 of 5/).waitFor();
+  await page.reload();
+  await page.getByText(/Step 5 of 5/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
 });
 
 // Playwright exposes these host calls to each new document, as the preload does.
