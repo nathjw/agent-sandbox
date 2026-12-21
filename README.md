@@ -28,7 +28,7 @@ installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox
 If prompted, add the PATH export to your shell profile for future terminals.
 
 Open **Agent Sandbox** from Start, the Ubuntu application menu or
-`~/Applications` on macOS. Windows needs administrator rights for initial
+**Apps** on macOS (`~/Applications/Agent Sandbox.app`). Windows needs administrator rights for initial
 network setup. Use the same account throughout.
 
 ### First launch

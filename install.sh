@@ -44,6 +44,63 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
+install_macos_launcher() {
+  local bundle contents resources icon command_link register
+  mkdir -p "$HOME/Applications"
+  # Apps indexes the bundle in Applications. Keep its path stable while
+  # the managed launcher follows updates and rollbacks in versions.
+  bundle="$HOME/Applications/Agent Sandbox.app"
+  contents="$scratch/Agent Sandbox.app/Contents"
+  mkdir -p "$contents/MacOS" "$contents/Resources"
+  cat > "$contents/MacOS/launch" <<'MAC'
+#!/bin/bash
+exec "$HOME/.asb-desktop/launch"
+MAC
+  chmod 755 "$contents/MacOS/launch"
+  resources="$root/releases/$tag/app/Agent Sandbox.app/Contents/Resources"
+  for icon in "$resources/electron.icns" "$resources/agent-sandbox.icns" "$resources/Agent Sandbox.icns"; do
+    if [[ -s "$icon" ]]; then
+      cp "$icon" "$contents/Resources/AgentSandbox.icns"
+      break
+    fi
+  done
+  cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.nathjw.agent-sandbox.launcher</string>
+  <key>CFBundleName</key><string>Agent Sandbox</string>
+  <key>CFBundleDisplayName</key><string>Agent Sandbox</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleIconFile</key><string>AgentSandbox.icns</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+</dict></plist>
+PLIST
+  # Only migrate symlinks created by the previous installer.
+  if [[ -L "$bundle" && "$(readlink "$bundle")" == "$root/Agent Sandbox.app" ]]; then
+    unlink "$bundle"
+  fi
+  if [[ ! -e "$bundle" && ! -L "$bundle" ]]; then
+    mv "$scratch/Agent Sandbox.app" "$bundle"
+  elif [[ -L "$bundle" || ! -x "$bundle/Contents/MacOS/launch" ]] ||
+       ! cmp -s "$contents/Info.plist" "$bundle/Contents/Info.plist" ||
+       ! cmp -s "$contents/MacOS/launch" "$bundle/Contents/MacOS/launch"; then
+    warn "Leaving existing $bundle untouched. Move it aside and rerun to install the Apps launcher."
+    return
+  fi
+  command_link="$HOME/Applications/Agent Sandbox.command"
+  if [[ -L "$command_link" && "$(readlink "$command_link")" == "$root/launch" ]]; then
+    unlink "$command_link"
+  fi
+  register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  if [[ -x "$register" ]]; then
+    "$register" -f "$bundle" || warn "Open $bundle once in Finder to register it."
+  fi
+  echo "Open Agent Sandbox in Apps or $bundle"
+}
+
 # A subshell keeps the installer lock, umask and cleanup trap separate
 # from the host installer's staged CLI and package provisioning.
 install_desktop() (
@@ -136,29 +193,7 @@ if [[ "$old" != "$tag" ]]; then
 fi
 ln -sfn "$root/launch" "$HOME/.local/bin/asb-desktop"
 if [[ "$target" == darwin-arm64 ]]; then
-  mkdir -p "$HOME/Applications"
-  ln -sfn "$root/launch" "$HOME/Applications/Agent Sandbox.command"
-  icon="$root/releases/$tag/app/Agent Sandbox.app/Contents/Resources/electron.icns"
-  bundle="$root/Agent Sandbox.app"
-  if [[ -s "$icon" ]]; then
-    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-    cp "$icon" "$bundle/Contents/Resources/AgentSandbox.icns"
-    cp "$root/launch" "$bundle/Contents/MacOS/launch"
-    cat > "$bundle/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>io.nathjw.agent-sandbox.launcher</string>
-  <key>CFBundleName</key><string>Agent Sandbox</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>launch</string>
-  <key>CFBundleIconFile</key><string>AgentSandbox.icns</string>
-</dict></plist>
-PLIST
-    shortcut="$HOME/Applications/Agent Sandbox.app"
-    if [[ ! -e "$shortcut" && ! -L "$shortcut" ]]; then
-      ln -s "$bundle" "$shortcut"
-    fi
-  fi
+  install_macos_launcher
 else
   menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   mkdir -p "$menu"
