@@ -1,3 +1,4 @@
+import { CliHarnesses } from "./harness.ts";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -161,6 +162,7 @@ function displayUrl(url: string) {
 }
 
 export class CliService implements SandboxService {
+  readonly harnesses = new CliHarnesses(executable);
   private run: Run;
   constructor(runner: Run = run) {
     this.run = runner;

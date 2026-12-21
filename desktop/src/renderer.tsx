@@ -41,6 +41,7 @@ import {
 import { configure, create, destroy, resize } from "./forms.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
+import { HarnessList, useHarnesses } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { HostTools, Secrets } from "./settings.tsx";
@@ -398,6 +399,7 @@ function App() {
     setLoading(true);
     refresh((n) => n + 1);
   };
+  const sessions = useHarnesses(reload);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.theme = theme;
@@ -634,6 +636,7 @@ function App() {
               Update {update.tag}
             </button>
           )}
+          <HarnessList items={sessions} busy={busy} />
           <IconButton
             label="Refresh"
             disabled={loading || busy}
@@ -666,7 +669,7 @@ function App() {
             {controls && showingHost ? (
               <Host {...controls} update={update} />
             ) : error ? null : controls && box?.id === selected ? (
-              <Inspector {...controls} box={box} />
+              <Inspector {...controls} box={box} sessions={sessions} />
             ) : !loading && inspectionError ? (
               <p role="alert">{inspectionError}</p>
             ) : loading || selected ? (

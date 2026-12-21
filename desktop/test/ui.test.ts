@@ -568,6 +568,13 @@ test("prefilled choices show all options on each open and filter only new typing
   await agent.click();
   assert.equal(await agent.inputValue(), "claude");
   assert.equal(await options.count(), 7);
+  assert.ok(
+    await page
+      .getByRole("listbox")
+      .evaluate((el) => el.scrollHeight <= el.clientHeight),
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/choices.png" });
   await agent.pressSequentially("cod");
   assert.deepEqual(await options.allTextContents(), [
     "codex",
@@ -588,4 +595,134 @@ test("prefilled choices show all options on each open and filter only new typing
   await profile.press("Escape");
   assert.equal(await profile.inputValue(), "agent");
   assert.ok(await page.locator("dialog").isVisible());
+});
+
+test("launch, monitor, open and disconnect harnesses across sandboxes", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "local", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: ["dsh", "orchestrator"],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {},
+        perform: async () => {
+          throw Error("unexpected foreground operation");
+        },
+      };
+      type Session = import("../src/service.ts").HarnessSession;
+      let sessions: Session[] = [];
+      let send: (s: Session[]) => void;
+      window.harnesses = {
+        list: async () => sessions,
+        subscribe: (listener) => {
+          send = listener;
+          return () => {};
+        },
+        command: async ({ kind, id, harness }) => {
+          const previous = sessions.find(
+            (s) => s.id === id && s.harness === harness,
+          );
+          if (kind === "start") {
+            const s: Session = {
+              id,
+              harness,
+              phase: "Starting",
+              progress: [
+                "[network] Activating networks",
+                "[harness] installing " + harness,
+              ],
+            };
+            sessions = [...sessions, s];
+            window.addEventListener(
+              "ready",
+              () => {
+                sessions = sessions.map((item) =>
+                  item === s
+                    ? {
+                        ...item,
+                        phase: "Running",
+                        guestPort: 3080,
+                        address: "http://127.0.0.1:3080",
+                        pairing: harness === "orchestrator",
+                      }
+                    : item,
+                );
+                send(sessions);
+              },
+              { once: true },
+            );
+          } else if (kind === "disconnect")
+            sessions = sessions.map((s) =>
+              s === previous
+                ? { ...s, phase: "Disconnected", address: undefined }
+                : s,
+            );
+          else if (kind === "open" || kind === "copyCode")
+            document.body.dataset.request = kind + "/" + id + "/" + harness;
+          send(sessions);
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Workspaces");
+  const dsh = page.locator("article .harness").filter({ hasText: "dsh" });
+  const ao = page
+    .locator("article .harness")
+    .filter({ hasText: "orchestrator" });
+  await dsh.getByText("Launch", { exact: true }).click();
+  await dsh.getByText("Starting", { exact: true }).waitFor();
+  await dsh.locator("summary").click();
+  await dsh
+    .locator("pre")
+    .getByText(/Activating networks/)
+    .waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("ready")));
+  await dsh.getByText("Running", { exact: true }).waitFor();
+  await dsh.getByText("http://127.0.0.1:3080").click();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.request),
+    "open/api-server/dsh",
+  );
+  await ao.getByText("Launch", { exact: true }).click();
+  await ao.getByText("Starting", { exact: true }).waitFor();
+  if (process.env.SCREENSHOTS) {
+    await page.locator(".tunnel-note").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "../bin/harnesses.png" });
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("ready")));
+  await click("Copy pairing code");
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.request),
+    "copyCode/api-server/orchestrator",
+  );
+  await page.getByRole("button", { name: /docs-site/ }).click();
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await click("Harnesses · 2");
+  const dialog = page.getByRole("dialog", { name: "Harness sessions" });
+  await dialog.getByText("api-server · dsh").waitFor();
+  await dialog
+    .locator(".harness")
+    .filter({ hasText: "dsh" })
+    .getByText("Disconnect", { exact: true })
+    .click();
+  await dialog.getByText("Disconnected", { exact: true }).waitFor();
+  await dialog.getByText("Running", { exact: true }).waitFor();
+  await click("Close");
+  await page.getByRole("button", { name: "Harnesses · 1" }).waitFor();
+  assert.equal(await page.locator(".output-tabs").count(), 0);
 });

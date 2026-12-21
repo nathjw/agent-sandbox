@@ -66,6 +66,26 @@ Collapse it with the down chevron to keep just the status row, then use the up
 chevron to expand it again. Select a sandbox or **Host settings** to return to
 its latest operation. Select any previous run in the tab strip to revisit its log.
 
+### Harness sessions
+
+Under **Workspaces → Harnesses**, choose **Launch** beside an available or
+installed harness. The desktop starts a background CLI process for that
+sandbox and harness. Expand **Setup progress** for the recent steps or choose
+**Cancel setup** to interrupt the launch. Other sessions remain connected.
+
+When the tunnel is ready, click its loopback address to open the service in
+your browser, or copy the full link. For a paired client, copy the address
+and pairing code separately. Treat copied links and codes as credentials.
+The desktop keeps these in the main process and out of the Output tabs.
+
+Use **Harnesses** in the toolbar to manage sessions across sandboxes. Choose
+**Disconnect** to close one tunnel and leave the service running inside the
+sandbox. **Reconnect** starts a fresh tunnel. Closing the app or restarting
+for an update disconnects all local sessions.
+
+The packaged desktop includes the matching CLI. Source builds need a CLI
+that supports `asb harness --desktop`.
+
 ## Run from source
 
 Install [asb and the host prerequisites](../docs/installation.md), Git and Node.js 24.

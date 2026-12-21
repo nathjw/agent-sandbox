@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Desktop } from "./service.ts";
+import type { Desktop, HarnessBridge, HarnessSession } from "./service.ts";
 
 const api: Desktop = {
   platform: process.platform,
@@ -32,3 +32,14 @@ contextBridge.exposeInMainWorld("updates", {
     return () => ipcRenderer.removeListener("update", listener);
   },
 });
+
+const harnesses: HarnessBridge = {
+  list: () => ipcRenderer.invoke("harnessList"),
+  command: (request) => ipcRenderer.invoke("harnessCommand", request),
+  subscribe: (fn) => {
+    const listener = (_: unknown, sessions: HarnessSession[]) => fn(sessions);
+    ipcRenderer.on("harnessChange", listener);
+    return () => ipcRenderer.removeListener("harnessChange", listener);
+  },
+};
+contextBridge.exposeInMainWorld("harnesses", harnesses);

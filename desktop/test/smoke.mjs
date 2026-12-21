@@ -85,6 +85,12 @@ try {
     await page.getByText("ProvisioningFailed").waitFor();
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByText("Default agent · claude").waitFor();
+    // This fixture has no installed harness manifest. Verify the real
+    // background CLI exits cleanly and the failed launch can be dismissed.
+    const harness = page.locator("article .harness").filter({ hasText: "dsh" });
+    await harness.getByRole("button", { name: "Launch" }).click();
+    await harness.getByText("Failed", { exact: true }).waitFor();
+    await harness.getByRole("button", { name: "Dismiss session" }).click();
     await page.getByRole("button", { name: "Manage", exact: true }).click();
     await page.getByRole("button", { name: "View bindings" }).click();
     await page.getByText("No bindings in this scope.").waitFor();

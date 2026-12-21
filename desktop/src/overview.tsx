@@ -16,7 +16,7 @@ import {
   Status,
   type Controls,
 } from "./ui.tsx";
-import type { Sandbox } from "./service.ts";
+import type { Sandbox, HarnessSession } from "./service.ts";
 
 export function bytes(n: number) {
   if (!n) return "—";
@@ -24,7 +24,7 @@ export function bytes(n: number) {
     ? (n / 2 ** 30).toLocaleString() + " GiB"
     : (n / 2 ** 20).toLocaleString() + " MiB";
 }
-export type PageProps = Controls & { box: Sandbox };
+export type PageProps = Controls & { box: Sandbox; sessions: HarnessSession[] };
 export function Overview({ box, run, busy }: PageProps) {
   const { id, sizing, vms } = box;
   return (

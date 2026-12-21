@@ -169,10 +169,11 @@ export function Choice({
   }
   useLayoutEffect(() => {
     if (!open) return;
+    const desired = Math.min(255, list.current!.scrollHeight + 2);
     const place = () => {
       const rect = input.current!.getBoundingClientRect();
       const below = window.innerHeight - rect.bottom;
-      const above = below < 190 && rect.top > below;
+      const above = below < desired + 12 && rect.top > below;
       Object.assign(list.current!.style, {
         left: rect.left + "px",
         width: rect.width + "px",

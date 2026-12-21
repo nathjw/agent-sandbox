@@ -127,8 +127,6 @@ export function invocation(request: Action): Invocation {
       };
     case "execute":
       return { args: ["exec", ...ws, "--", "sh", "-lc", a.command] };
-    case "harness":
-      return { args: ["harness", a.harness, a.id], terminal: true };
     case "authStatus":
       return { args: ["auth", "status"] };
     case "login":

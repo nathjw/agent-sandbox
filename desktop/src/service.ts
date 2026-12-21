@@ -153,7 +153,6 @@ export const action = z.discriminatedUnion("kind", [
     ...workspace,
     command: text.trim().min(1),
   }),
-  z.object({ kind: z.literal("harness"), id, harness: name }),
   z.object({ kind: z.enum(["login", "logout"]), provider }),
   z.object({
     kind: z.literal("applyUpdates"),
@@ -222,7 +221,44 @@ export function isReport(action: Action) {
     "checkUpdates",
   ].includes(action.kind);
 }
+export const harnessTarget = z.object({ id, harness: name });
+export type HarnessTarget = z.infer<typeof harnessTarget>;
+export const harnessCommand = harnessTarget.extend({
+  kind: z.enum([
+    "start",
+    "disconnect",
+    "dismiss",
+    "open",
+    "copyURL",
+    "copyCode",
+  ]),
+});
+export type HarnessCommand = z.infer<typeof harnessCommand>;
+export type HarnessSession = HarnessTarget & {
+  phase: "Starting" | "Running" | "Disconnecting" | "Disconnected" | "Failed";
+  progress: string[];
+  address?: string;
+  guestPort?: number;
+  pairing?: boolean;
+  error?: string;
+};
+export interface HarnessService {
+  readonly active: boolean;
+  subscribe(listener: () => void): void;
+  list(): HarnessSession[];
+  start(target: HarnessTarget): void;
+  stop(target: HarnessTarget): void;
+  stopAll(): void;
+  dismiss(target: HarnessTarget): void;
+  details(target: HarnessTarget): { url: string; credential: string };
+}
+export interface HarnessBridge {
+  list(): Promise<HarnessSession[]>;
+  subscribe(listener: (sessions: HarnessSession[]) => void): () => void;
+  command(request: HarnessCommand): Promise<void>;
+}
 export interface SandboxService {
+  readonly harnesses: HarnessService;
   catalog(): Promise<Catalog>;
   list(): Promise<Summary[]>;
   inspect(id: string): Promise<Sandbox>;
@@ -232,7 +268,7 @@ export interface SandboxService {
     signal?: AbortSignal,
   ): Promise<Result>;
 }
-export interface Desktop extends Omit<SandboxService, "perform"> {
+export interface Desktop extends Omit<SandboxService, "perform" | "harnesses"> {
   perform(action: Action, progress: (text: string) => void): Promise<Result>;
   cancelReport(): Promise<void>;
   platform: string;

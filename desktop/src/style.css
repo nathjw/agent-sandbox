@@ -817,3 +817,45 @@ textarea {
 .choice-list [aria-selected="true"] {
   color: var(--color-brand-logo);
 }
+.harness + .harness,
+.tunnel-note {
+  border-top: 1px solid var(--border);
+}
+.harness .identity,
+.connection {
+  flex-wrap: wrap;
+}
+.harness .identity > svg,
+[data-state="Starting"] {
+  color: var(--color-brand-logo);
+}
+.harness details,
+.harness > p,
+.tunnel-note {
+  padding: 0 17px 13px;
+}
+.tunnel-note {
+  margin: 0;
+  padding-top: 12px;
+}
+.harness pre {
+  background: var(--sidebar);
+  padding: 12px;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-radius: var(--radius-md);
+}
+.harness .connection {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.harness .connection button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
