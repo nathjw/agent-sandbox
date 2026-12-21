@@ -26,9 +26,16 @@ Chrome or Chromium sandbox helper.
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.ps1)))
 ```
 
-Open **Agent Sandbox** from Start. The shortcut points directly to
-`agent-sandbox.exe` with no arguments. Rerunning the installer replaces an
-older shortcut, even when the installed version is already current.
+Open **Agent Sandbox** from Start. The shortcut runs
+`%USERPROFILE%\.asb-desktop\launch.exe` without arguments or PowerShell.
+This native launcher reads the active tag from `versions` and opens that
+release's `app\agent-sandbox.exe`. You can pin the running window to the
+taskbar. Its launch path stays the same across updates and rollbacks.
+
+If you pinned an older shortcut, unpin it once and pin the new window.
+Rerunning the installer replaces the Start shortcut even for the same release.
+The older v0.2.0 archive has no launcher, so its repaired shortcut opens that
+version directly until the first update that includes the launcher.
 
 The installer downloads the platform archive from the latest stable tag,
 checks its SHA-256 against the sidecar from that tag and installs the desktop
@@ -131,7 +138,7 @@ in `asb-desktop-<platform>-<arch>.tar.gz` with a matching `.sha256` sidecar.
 Pull requests and main builds upload workflow artifacts. The existing manual
 stable release step verifies all six assets before publishing them together.
 For a workflow artifact, unpack the outer ZIP and then the desktop tarball.
-Keep the app, CLI and BUILD file together.
+Keep the app, CLI, BUILD file and Windows launcher (when present) together.
 
 ## Service boundary
 

@@ -16,6 +16,7 @@
     function Test-DesktopPackage($folder) {
         if (!(Test-Path -LiteralPath "$folder\app\agent-sandbox.exe" -PathType Leaf) -or
             !(Test-Path -LiteralPath "$folder\asb.exe" -PathType Leaf) -or
+            ($tag -ne 'v0.2.0' -and !(Test-Path -LiteralPath "$folder\launch.exe" -PathType Leaf)) -or
             [IO.File]::ReadAllText("$folder\BUILD").Trim() -cne "$tag windows-amd64") {
             throw 'Invalid desktop package.'
         }
@@ -37,6 +38,13 @@
         & "$env:SystemRoot\System32\tar.exe" -xzf "$scratch\archive" -C "$scratch\package"
         if ($LASTEXITCODE) { throw 'Cannot extract desktop archive.' }
         Test-DesktopPackage "$scratch\package"
+        # v0.2.0 predates the native launcher. Keep its repair path usable
+        # until a release containing the launcher is available.
+        $target = "$release\app\agent-sandbox.exe"
+        if (Test-Path -LiteralPath "$scratch\package\launch.exe" -PathType Leaf) {
+            $target = "$root\launch.exe"
+            [IO.File]::Copy("$scratch\package\launch.exe", "$scratch\launch.exe")
+        }
         New-Item -ItemType Directory -Path $lock | Out-Null
         $locked = $true
         $old = ''
@@ -51,6 +59,13 @@
         } else {
             [IO.Directory]::Move("$scratch\package", $release)
         }
+        if ([IO.File]::Exists("$scratch\launch.exe")) {
+            if ([IO.File]::Exists($target)) {
+                [IO.File]::Replace("$scratch\launch.exe", $target, "$scratch\previous.exe")
+            } else {
+                [IO.File]::Move("$scratch\launch.exe", $target)
+            }
+        }
         if ($old -ne $tag) {
             $versions = "$tag`n"
             if ($old) { $versions += "$old`n" }
@@ -61,11 +76,11 @@
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Agent Sandbox.lnk'))
         # A reinstall also clears any command saved in an older shortcut.
-        $link.TargetPath = "$release\app\agent-sandbox.exe"
+        $link.TargetPath = $target
         $link.Arguments = ''
         $link.WorkingDirectory = $root
         $link.WindowStyle = 1
-        $link.IconLocation = "$release\app\agent-sandbox.exe,0"
+        $link.IconLocation = "$target,0"
         $link.Save()
         Write-Host "Installed Agent Sandbox $tag. Open Agent Sandbox from Start."
     } finally {

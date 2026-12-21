@@ -1,6 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
-import { existsSync } from "node:fs";
-import { refreshShortcut } from "./update/windows.ts";
+import {
+  configureWindowsLaunch,
+  configureStartMenu,
+  windowsAppId,
+} from "./update/windows.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliService } from "./cli.ts";
@@ -22,6 +25,8 @@ if (folder) {
 const current = "v" + app.getVersion();
 const managed = folder === join(root, "releases", current);
 const monitorId = managed && process.env.ASB_DESKTOP_MONITOR;
+const windowsInstall = managed && process.platform === "win32" && !monitorId;
+if (windowsInstall) app.setAppUserModelId(windowsAppId);
 const trial =
   managed &&
   process.env.ASB_DESKTOP_ATTEMPT &&
@@ -86,22 +91,17 @@ function openDesktop(service: SandboxService, install?: Installation) {
     if (!ready) {
       try {
         await updater?.start();
-        if (install && process.platform === "win32") {
-          const link = join(
-            app.getPath("appData"),
-            "Microsoft",
-            "Windows",
-            "Start Menu",
-            "Programs",
-            "Agent Sandbox.lnk",
-          );
-          try {
-            if (existsSync(link)) refreshShortcut(shell, link, install);
-          } catch {
+        if (install && windowsInstall) {
+          const report = () =>
             dialog.showErrorBox(
-              "Start menu shortcut unavailable",
+              "Windows shortcut unavailable",
               "Run the desktop installer again to repair the shortcut.",
             );
+          try {
+            const source = configureWindowsLaunch(win, install);
+            void configureStartMenu(shell, install.root, source).catch(report);
+          } catch {
+            report();
           }
         }
       } catch {
@@ -157,7 +157,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     )
       e.preventDefault();
   });
-  if (!trial) win.once("ready-to-show", () => win.show());
+  if (!trial && !windowsInstall) win.once("ready-to-show", () => win.show());
   app.on("second-instance", () => {
     if (ready) {
       if (win.isMinimized()) win.restore();

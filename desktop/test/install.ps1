@@ -4,7 +4,26 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) ("asb test " + [Guid]::NewGuid())
 $asset = 'asb-desktop-windows-amd64.tar.gz'
 try {
     [void][IO.Directory]::CreateDirectory("$dir\fixture\app")
-    [IO.File]::WriteAllText("$dir\fixture\app\agent-sandbox.exe", 'desktop')
+    # Exercise the actual GUI launcher with a stand-in desktop that records
+    # the selected executable. An unchanged copy of the link simulates a pin.
+    $archive = Join-Path $PSScriptRoot "..\..\dist\$asset"
+    & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $dir launch.exe
+    if ($LASTEXITCODE) { throw 'Missing release launcher.' }
+    $programs = & "$dir\launch.exe" --programs | Out-String
+    if ($programs.Trim() -ne [Environment]::GetFolderPath('Programs')) { throw 'Wrong Programs folder.' }
+    $probe = @'
+package main
+import ("os"; "path/filepath")
+func main() {
+    exe, _ := os.Executable()
+    if len(os.Args) == 1 {
+        _ = os.WriteFile(filepath.Join(filepath.Dir(exe), "started"), []byte(exe), 0600)
+    }
+}
+'@
+    [IO.File]::WriteAllText("$dir\probe.go", $probe)
+    go build -ldflags "-H=windowsgui" -o "$dir\fixture\app\agent-sandbox.exe" "$dir\probe.go"
+    if ($LASTEXITCODE) { throw 'Failed to build desktop probe.' }
     [IO.File]::WriteAllText("$dir\fixture\asb.exe", 'cli')
     Set-Variable HOME $dir -Scope Script -Force
     function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $OutFile) {
@@ -27,20 +46,34 @@ try {
     $oldLink.Arguments = 'obsolete arguments'
     $oldLink.Save()
     $script = Join-Path $PSScriptRoot '..\..\install-desktop.ps1'
-    foreach ($version in 'v1.0.0', 'v1.0.0', 'v1.0.1') {
+    $pin = Join-Path $dir 'Pinned.lnk'
+    foreach ($version in 'v0.2.0', 'v1.0.0', 'v1.0.0', 'v1.0.1') {
+        $files = @('app', 'asb.exe', 'BUILD')
+        if ($version -ne 'v0.2.0') {
+            [IO.File]::Copy("$dir\launch.exe", "$dir\fixture\launch.exe", $true)
+            $files += 'launch.exe'
+        }
         [IO.File]::WriteAllText("$dir\VERSION", $version)
         [IO.File]::WriteAllText("$dir\fixture\BUILD", "$version windows-amd64")
-        & "$env:SystemRoot\System32\tar.exe" -czf "$dir\$asset" -C "$dir\fixture" app asb.exe BUILD
+        & "$env:SystemRoot\System32\tar.exe" -czf "$dir\$asset" -C "$dir\fixture" @files
         if ($LASTEXITCODE) { throw 'Archive creation failed.' }
         $hash = (Get-FileHash -LiteralPath "$dir\$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
         [IO.File]::WriteAllText("$dir\$asset.sha256", "$hash  $asset")
         . $script
         $saved = $shortcutShell.CreateShortcut($shortcutPath)
         $exe = "$dir\.asb-desktop\releases\$version\app\agent-sandbox.exe"
-        if ($saved.TargetPath -ne $exe -or $saved.Arguments -or $saved.WorkingDirectory -ne "$dir\.asb-desktop") {
-            throw 'The Start menu shortcut must open the installed desktop directly without arguments.'
+        $target = if ($version -eq 'v0.2.0') { $exe } else { "$dir\.asb-desktop\launch.exe" }
+        if ($saved.TargetPath -ne $target -or $saved.Arguments -or $saved.WorkingDirectory -ne "$dir\.asb-desktop") {
+            throw 'Unexpected shortcut target, arguments or working directory.'
         }
         if ([IO.File]::ReadAllLines("$dir\.asb-desktop\versions")[0] -ne $version) { throw 'Wrong version.' }
+        if ($version -eq 'v0.2.0') { continue }
+        if (![IO.File]::Exists($pin)) { [IO.File]::Copy($shortcutPath, $pin) }
+        $marker = Join-Path ([IO.Path]::GetDirectoryName($exe)) 'started'
+        [IO.File]::Delete($marker)
+        Start-Process -FilePath $pin
+        for ($i = 0; $i -lt 100 -and ![IO.File]::Exists($marker); $i++) { Start-Sleep -Milliseconds 100 }
+        if ([IO.File]::ReadAllText($marker) -ne $exe) { throw 'The pinned link opened the wrong app.' }
     }
     [IO.File]::AppendAllText("$dir\$asset", 'corrupt')
     try { . $script; throw 'Accepted corrupt archive.' }
