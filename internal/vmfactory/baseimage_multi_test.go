@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	asb "asb"
 	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -128,6 +129,72 @@ func TestEnsureBaseImageOfflineUsesNewestLocal(t *testing.T) {
 	}
 	if base.Path != newBase {
 		t.Errorf("base.Path = %q, want the newest local %q", base.Path, newBase)
+	}
+}
+
+// A matching local disk and an offline fallback both avoid a download. Only
+// the former supplies a new upstream observation.
+func TestBuildCachesOnlySuccessfulBaseProbes(t *testing.T) {
+	previous := state.RemoteImageInfo{SHA256: digestB, CheckedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	for _, tc := range []struct {
+		name    string
+		prior   bool
+		offline bool
+	}{
+		{"offline with known update", true, true},
+		{"offline without prior check", false, true},
+		{"online with matching local disk", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diskRoot, tplDir := baseSweepFixture(t)
+			base := seedBase(t, diskRoot, BaseNameForDigest(distro.Ubuntu, digestA), digestA)
+			const vm = "asb-sbx-template-123456"
+			template := filepath.Join(tplDir, vm+".vhdx")
+			writeFile(t, template)
+			b := &Builder{
+				Hyperv: &parentProvider{Provider: &recordingProvider{}, parents: map[string]string{template: base}},
+				SSHKey: recordingGuestDeps{}, StateRoot: t.TempDir(), DiskRoot: diskRoot,
+				ArtifactsFS: asb.ArtifactFS(), HostPubkey: proofPubkey,
+			}
+			const key = state.ImageKeySandbox
+			info := &state.BuildInfo{}
+			info.Set(key, &state.TemplateBuildInfo{
+				TemplateVmName: vm, ContentHash: b.TemplateHashes(key)[key], BaseImageHash: digestA,
+			})
+			if tc.prior {
+				info.Remote = map[string]*state.RemoteImageInfo{distro.UbuntuID: &previous}
+			}
+			store := state.NewBuildInfoStore(b.StateRoot)
+			if err := store.Save(info); err != nil {
+				t.Fatal(err)
+			}
+			if tc.offline {
+				stubRemote(t, "", errors.New("offline"))
+			} else {
+				stubRemote(t, digestA, nil)
+			}
+			start := time.Now()
+			if _, err := b.Build(context.Background(), BuildOptions{Images: []string{key}}); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := saved.Remote[distro.UbuntuID]
+			switch {
+			case !tc.offline:
+				if got == nil || got.SHA256 != digestA || got.CheckedAt.Before(start) {
+					t.Fatalf("successful probe failed to refresh observation: %+v", got)
+				}
+			case tc.prior:
+				if got == nil || *got != previous || !saved.BaseImageStale(distro.UbuntuID) {
+					t.Fatalf("offline build lost known update: %+v", got)
+				}
+			case got != nil:
+				t.Fatalf("offline build invented an observation: %+v", got)
+			}
+		})
 	}
 }
 
