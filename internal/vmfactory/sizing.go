@@ -91,10 +91,15 @@ func DefaultSizing() Sizing {
 }
 
 func sizingForHost(cpus int, memoryBytes uint64) Sizing {
-	// QEMU requires whole MiB. Use a fixed fallback only if probing failed.
-	const mib = 1 << 20
-	memory := int64(memoryBytes / 2 / mib * mib)
-	if memory == 0 {
+	const mib, gib = 1 << 20, 1 << 30
+	memory := int64(memoryBytes / 2)
+	switch {
+	case memory >= gib:
+		memory = memory / gib * gib
+	case memory >= mib:
+		// Keep a positive, whole-MiB value for QEMU on small hosts.
+		memory = memory / mib * mib
+	default:
 		memory = 4 << 30
 	}
 	return Sizing{

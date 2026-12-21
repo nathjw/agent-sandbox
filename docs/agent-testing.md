@@ -380,8 +380,8 @@ worth knowing:
   squid is a TLS client of the outer MITM proxy.
 
 **Sizing.** The sandbox defaults to one fewer logical CPU than the host,
-half the host's RAM and a 50 GiB disk. For reproducible tests inside a dev
-VM, pass explicit flags, e.g.
+half the host's RAM rounded down to whole GiB and a 50 GiB disk. For
+reproducible tests inside a dev VM, pass explicit flags, e.g.
 `asb new --profile development --agent claude --nested --cpus 4 --memory 6G --disk 30G --workspace-disk 30G`.
 A nested sandbox needs the KVM/libvirt toolchain baked into the template:
 `asb build --nested` (or just `asb new --nested`, which rebuilds the template

@@ -42,7 +42,7 @@ asb new --profile development --agent claude --nested --cpus 4 --memory 6G --dis
 ```
 
 Each new sandbox defaults to one fewer logical CPU than its immediate host
-and half that host's RAM. Leave space for the additional gateway when sizing
-the outer VM.
+and half that host's RAM rounded down to whole GiB. Leave space for the
+additional gateway when sizing the outer VM.
 
 [Documentation index](README.md) · [Getting started](../README.md)
