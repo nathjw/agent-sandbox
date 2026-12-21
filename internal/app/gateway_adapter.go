@@ -126,6 +126,14 @@ func (g *GatewayAdapter) PushAllowlistInclude(ctx context.Context, body string) 
 
 // PushSecretInclude: mode 0600 root:proxy (secret bytes inline).
 func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) error {
+	return g.withCurrentSecretInclude(body, func(current string) error {
+		return g.swapSecretInclude(ctx, current)
+	})
+}
+
+// Keep the final read, secret swap and any accompanying policy changes
+// under the same lock as gateway renewal.
+func (g *GatewayAdapter) withCurrentSecretInclude(body string, deploy func(string) error) error {
 	if g.HostStateRoot != "" {
 		release, err := state.AcquireFileLock(filepath.Join(g.HostStateRoot, "oauth", "deploy-"+g.Guest.VMName+".lock"))
 		if err != nil {
@@ -140,6 +148,10 @@ func (g *GatewayAdapter) PushSecretInclude(ctx context.Context, body string) err
 			return err
 		}
 	}
+	return deploy(body)
+}
+
+func (g *GatewayAdapter) swapSecretInclude(ctx context.Context, body string) error {
 	return g.pushInclude(ctx, body, squidSecretPath, "0600", "root:proxy", true)
 }
 
@@ -244,7 +256,7 @@ func (g *GatewayAdapter) pushInclude(ctx context.Context, body, finalPath, mode,
 		"tmp=$(mktemp /tmp/sq-validate.XXXXXX.conf); sudo cp /etc/squid/squid.conf \"$tmp\" && "+
 			"sudo sed -i 's|include %s|include %s.candidate|' \"$tmp\"; "+
 			"if ! sudo squid -f \"$tmp\" -k parse >/dev/null 2>&1; then sudo squid -f \"$tmp\" -k parse 2>&1 | tail -n 5; sudo rm -f \"$tmp\"; echo VALIDATE_FAILED; exit 3; fi; "+
-			"sudo rm -f \"$tmp\"; sudo mv %s.candidate %s; sudo squid -k reconfigure",
+			"sudo rm -f \"$tmp\"; sudo mv %s.candidate %s && sudo squid -k reconfigure",
 		finalPath, finalPath, shellPath(finalPath), shellPath(finalPath))
 	exit, _, stderr, err := g.Guest.execRoot(ctx, guest.RootBashScriptInvocation("include-swap", script), 120*time.Second)
 	if err != nil {
