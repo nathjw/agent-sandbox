@@ -151,3 +151,15 @@ func TestPickHostPort(t *testing.T) {
 		t.Logf("note: next port %d was taken (expected %d) — window scan used %d", got, occupied+1, got)
 	}
 }
+
+func TestPreferredHarnessPort(t *testing.T) {
+	a := preferredHarnessPort("demo", orchestrator, 3011, true)
+	if a < 16000 || a >= 32000 || a != preferredHarnessPort("demo", orchestrator, 3011, true) ||
+		a == preferredHarnessPort("other", orchestrator, 3011, true) {
+		t.Fatalf("unexpected preferred port %d", a)
+	}
+	if preferredHarnessPort("demo", orchestrator, 3011, false) != 3011 ||
+		preferredHarnessPort("demo", "dsh", 3080, true) != 3080 {
+		t.Fatal("unrelated tunnels should retain the configured port")
+	}
+}

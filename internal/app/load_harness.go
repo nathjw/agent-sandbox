@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"net"
 	"net/url"
 	"os"
@@ -27,6 +28,7 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
+	Desktop      bool
 	resume       bool
 	offer        *harnesses.Offer
 	BundlePath   string
@@ -116,6 +118,15 @@ func execQuiet(ctx context.Context, sb *GuestAdapter, argv []string, timeout tim
 	}
 	Logf("guest=%s quiet-exec argv=%q exit=%d took=%s (output withheld: URL/token-bearing surface)", sb.VMName, logArgv(argv), res.ExitCode, time.Since(start).Round(time.Millisecond))
 	return res.ExitCode, res.Stdout, res.Stderr, nil
+}
+
+// Desktop saves each Orchestrator daemon as a distinct remote host. Prefer
+// the same loopback port per sandbox regardless of the order tunnels open.
+func preferredHarnessPort(id, harness string, guestPort int, desktop bool) int {
+	if desktop && harness == orchestrator {
+		return 16000 + int(crc32.ChecksumIEEE([]byte(id))%16000)
+	}
+	return guestPort
 }
 
 // pickHostPort finds a free host loopback port: the preferred port first,
@@ -259,13 +270,14 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	if err := r.ensureHarnessHome(ctx, sb, manifest.Home); err != nil {
 		return LoadResult{}, err
 	}
+	preferred := preferredHarnessPort(id, harnessName, manifest.Port, opts.Desktop)
 	if manifest.GuestService {
 		old := st.HarnessBundles[harnessName]
 		if useGuestService(old, opts) {
 			if old.Release != nil && old.UpdateMode == "pinned" {
 				return LoadResult{}, fmt.Errorf("exact release pinned; retain its exact manifest or explicitly migrate the installation")
 			}
-			return r.openGuestService(ctx, sb, st, manifest, urlRe, credRe)
+			return r.openGuestService(ctx, sb, st, manifest, urlRe, credRe, preferred)
 		}
 		// Never start a second service against a guest-owned database.
 		if code, _, _, err := sb.execAgent(ctx, "test ! -e "+guest.POSIXSingleQuote(homeService(manifest)), 15*time.Second); err != nil || code != 0 {
@@ -459,10 +471,10 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		}
 		captured = jOut
 	}
-	return r.harnessConnection(manifest, captured, urlSrc, urlRe, credRe)
+	return r.harnessConnection(manifest, captured, urlSrc, urlRe, credRe, preferred)
 }
 
-func (r *RunFlow) harnessConnection(manifest *harnesses.Manifest, captured, urlSrc string, urlRe, credRe *regexp.Regexp) (LoadResult, error) {
+func (r *RunFlow) harnessConnection(manifest *harnesses.Manifest, captured, urlSrc string, urlRe, credRe *regexp.Regexp, preferred int) (LoadResult, error) {
 	harnessName := manifest.Name
 	raw := extractHarnessURL(captured, urlRe)
 	if raw == "" {
@@ -473,7 +485,7 @@ func (r *RunFlow) harnessConnection(manifest *harnesses.Manifest, captured, urlS
 		credential = extractHarnessCredential(captured, credRe)
 	}
 
-	hostPort, err := pickHostPort(manifest.Port)
+	hostPort, err := pickHostPort(preferred)
 	if err != nil {
 		return LoadResult{}, err
 	}
