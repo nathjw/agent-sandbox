@@ -2,7 +2,10 @@
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ("asb test " + [Guid]::NewGuid())
 $asset = 'asb-desktop-windows-amd64.tar.gz'
+$originalLocal = $env:LOCALAPPDATA
+$originalPath = $env:Path
 try {
+    $env:LOCALAPPDATA = "$dir\local"
     [void][IO.Directory]::CreateDirectory("$dir\fixture\app")
     # Exercise the actual GUI launcher with a stand-in desktop that records
     # the selected executable. An unchanged copy of the link simulates a pin.
@@ -24,7 +27,8 @@ func main() {
     [IO.File]::WriteAllText("$dir\probe.go", $probe)
     go build -ldflags "-H=windowsgui" -o "$dir\fixture\app\agent-sandbox.exe" "$dir\probe.go"
     if ($LASTEXITCODE) { throw 'Failed to build desktop probe.' }
-    [IO.File]::WriteAllText("$dir\fixture\asb.exe", 'cli')
+    go build -o "$dir\fixture\asb.exe" "$dir\probe.go"
+    if ($LASTEXITCODE) { throw 'Failed to build CLI probe.' }
     Set-Variable HOME $dir -Scope Script -Force
     function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $OutFile) {
         Copy-Item -LiteralPath (Join-Path $dir ($Uri.Split('/')[-1])) -Destination $OutFile
@@ -45,7 +49,14 @@ func main() {
     $oldLink.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     $oldLink.Arguments = 'obsolete arguments'
     $oldLink.Save()
-    $script = Join-Path $PSScriptRoot '..\..\install-desktop.ps1'
+    # Keep the user registry out of the fixture. The process PATH still
+    # exercises immediate CLI discovery as in a pasted README command.
+    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\install.ps1'))
+    $source = $source.Replace("[Environment]::GetEnvironmentVariable('Path', 'User')", '$script:testPath')
+    $source = $source.Replace("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'User')", '$script:testPath = $newPath')
+    if ($source.Contains('::SetEnvironmentVariable')) { throw 'Unexpected registry access.' }
+    $script = [scriptblock]::Create($source)
+    $cli = "$dir\local\asb\bin\asb.exe"
     $pin = Join-Path $dir 'Pinned.lnk'
     foreach ($version in 'v0.2.0', 'v1.0.0', 'v1.0.0', 'v1.0.1') {
         $files = @('app', 'asb.exe', 'BUILD')
@@ -59,7 +70,18 @@ func main() {
         if ($LASTEXITCODE) { throw 'Archive creation failed.' }
         $hash = (Get-FileHash -LiteralPath "$dir\$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
         [IO.File]::WriteAllText("$dir\$asset.sha256", "$hash  $asset")
-        . $script
+        if ($version -eq 'v0.2.0') {
+            & $script -DesktopOnly
+            if (Test-Path $cli) { throw 'Unexpected standalone CLI.' }
+        } else {
+            & $script -All
+            if ((Get-Command asb.exe).Source -ne $cli -or $script:testPath -ne (Split-Path $cli)) {
+                throw 'CLI is missing from PATH.'
+            }
+            if ((Get-FileHash $cli).Hash -ne (Get-FileHash "$dir\fixture\asb.exe").Hash) {
+                throw 'CLI differs from verified archive.'
+            }
+        }
         $saved = $shortcutShell.CreateShortcut($shortcutPath)
         $exe = "$dir\.asb-desktop\releases\$version\app\agent-sandbox.exe"
         $target = if ($version -eq 'v0.2.0') { $exe } else { "$dir\.asb-desktop\launch.exe" }
@@ -76,8 +98,10 @@ func main() {
         if ([IO.File]::ReadAllText($marker) -ne $exe) { throw 'The pinned link opened the wrong app.' }
     }
     [IO.File]::AppendAllText("$dir\$asset", 'corrupt')
-    try { . $script; throw 'Accepted corrupt archive.' }
+    try { & $script -All; throw 'Accepted corrupt archive.' }
     catch { if ($_.Exception.Message -notmatch 'SHA-256 mismatch') { throw } }
 } finally {
+    $env:LOCALAPPDATA = $originalLocal
+    $env:Path = $originalPath
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -Recurse }
 }
