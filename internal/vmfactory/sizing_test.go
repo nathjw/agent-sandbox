@@ -1,6 +1,7 @@
 package vmfactory
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -56,13 +57,41 @@ func TestResolveSizingShrinkRefused(t *testing.T) {
 	}
 }
 
+func TestSizingForHost(t *testing.T) {
+	for _, tc := range []struct {
+		cpus                 int
+		ram                  uint64
+		wantCPUs, wantMemory int64
+	}{
+		{12, 32 << 30, 11, 16 << 30},
+		{8, 15 << 30, 7, 7680 << 20},
+		{2, (8193 << 20) + 4096, 1, 4096 << 20},
+		{1, 4 << 30, 1, 2 << 30},
+		{6, 0, 5, 4 << 30},
+	} {
+		got := sizingForHost(tc.cpus, tc.ram)
+		if got.CPUs != tc.wantCPUs || got.MemoryBytes != tc.wantMemory ||
+			got.DiskBytes != 50<<30 || got.WorkspaceDiskBytes != 50<<30 {
+			t.Errorf("host %d CPUs, %d bytes: %+v", tc.cpus, tc.ram, got)
+		}
+	}
+}
+
 func TestResolveSizingDefaultsAndFlags(t *testing.T) {
+	total := hostMemoryBytes()
+	if total == 0 {
+		t.Fatal("host physical memory probe failed")
+	}
 	s, err := ResolveSizing(0, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.CPUs != DefaultSandboxCPUs || s.MemoryBytes != DefaultSandboxMemoryBytes || s.DiskBytes != DefaultSandboxDiskBytes {
+	if s != sizingForHost(runtime.NumCPU(), total) {
 		t.Errorf("defaults: %+v", s)
+	}
+	partial, err := ResolveSizing(3, "", "", nil)
+	if err != nil || partial.CPUs != 3 || partial.MemoryBytes != s.MemoryBytes {
+		t.Fatalf("CPU override changed host memory default: %+v, %v", partial, err)
 	}
 	// persisted wins when flags absent
 	p := &Sizing{CPUs: 4, MemoryBytes: 4 << 30, DiskBytes: 20 << 30, WorkspaceDiskBytes: 30 << 30}

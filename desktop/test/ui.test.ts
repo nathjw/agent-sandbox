@@ -101,6 +101,12 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
         platform: "linux",
         catalog: async () => ({
           repository: { url: "owner/config", lastCommit: "af25" },
+          defaultSizing: {
+            cpus: 11,
+            memoryBytes: 15654 * 2 ** 20,
+            diskBytes: 50 * 2 ** 30,
+            workspaceDiskBytes: 50 * 2 ** 30,
+          },
           profiles: ["development"],
           agents: ["claude", "codex"],
           harnesses: ["dsh"],
@@ -143,12 +149,50 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     { kind: "stop", id: "api-server" },
   ]);
   await button("New sandbox").click();
+  const resources = page.getByRole("group", { name: "Resources and options" });
+  await resources.waitFor();
+  for (const [label, expected] of [
+    ["vCPUs", "11"],
+    ["Memory", "15654M"],
+    ["Disk", "50G"],
+    ["Workspace disk", "50G"],
+  ]) {
+    const input = resources.getByLabel(label, { exact: true });
+    assert.ok(await input.isVisible());
+    assert.equal(await input.getAttribute("placeholder"), expected);
+    assert.equal(await input.inputValue(), "");
+  }
+  assert.ok(
+    await resources.getByLabel("Capture guest diagnostics").isChecked(),
+  );
+  assert.ok(
+    await resources.getByLabel("Enable nested virtualization").isVisible(),
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/new-sandbox.png" });
+  await page.setViewportSize({ width: 820, height: 600 });
+  assert.ok(
+    await page
+      .locator("dialog")
+      .evaluate(
+        (dialog) =>
+          dialog.scrollHeight <= dialog.clientHeight &&
+          dialog.scrollWidth <= dialog.clientWidth,
+      ),
+    "The complete new sandbox form should fit a small window",
+  );
   await page.getByLabel("Sandbox name").fill("demo");
   await button("Choose folder").click();
+  await resources.getByLabel("Memory").fill("8G");
+  await resources.getByLabel("Enable nested virtualization").check();
   await button("Create sandbox").click();
   await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
-  assert.equal(await page.evaluate(() => window.calls[1].kind), "create");
+  const created = await page.evaluate(() => window.calls[1]);
+  assert.ok(created.kind === "create");
+  assert.equal(created.memory, "8G");
+  assert.equal(created.cpus, undefined);
+  assert.equal(created.nested, true);
   await page.setViewportSize({ width: 820, height: 600 });
   await button("Collapse output").click();
   await button("Workspaces").click();
@@ -1202,6 +1246,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
     .locator(".setup")
     .getByRole("button", { name: "New sandbox" })
     .click();
+  assert.ok(await page.getByLabel("Capture guest diagnostics").isVisible());
   assert.equal(
     await page
       .locator("dialog")

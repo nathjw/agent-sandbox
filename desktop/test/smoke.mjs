@@ -89,6 +89,29 @@ try {
       await page.getByRole("combobox", { name: "Profile" }).inputValue(),
       "development",
     );
+    const defaults = await page.evaluate(
+      async () => (await window.sandbox.catalog()).defaultSizing,
+    );
+    assert.ok(defaults.cpus >= 1 && defaults.memoryBytes > 0);
+    await page.getByRole("button", { name: "New sandbox" }).first().click();
+    const resources = page.getByRole("group", {
+      name: "Resources and options",
+    });
+    assert.equal(
+      await resources.getByLabel("vCPUs").getAttribute("placeholder"),
+      String(defaults.cpus),
+    );
+    const memory = await resources
+      .getByLabel("Memory")
+      .getAttribute("placeholder");
+    assert.equal(
+      parseInt(memory, 10) * (memory.endsWith("G") ? 2 ** 30 : 2 ** 20),
+      defaults.memoryBytes,
+    );
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Cancel" })
+      .click();
     const sandbox = join(root, "data", "sandboxes", "demo");
     await mkdir(sandbox, { recursive: true });
     await writeFile(

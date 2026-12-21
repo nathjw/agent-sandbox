@@ -16,8 +16,15 @@ export const inventory = z.object({
     z.object({ ...identity, vms: z.object({ sandbox: text, gateway: text }) }),
   ),
 });
+const sizing = z.object({
+  cpus: z.number(),
+  memoryBytes: z.number(),
+  diskBytes: z.number(),
+  workspaceDiskBytes: z.number(),
+});
 export const catalog = z.object({
   repository: z.object({ url: text, lastCommit: text }).nullable(),
+  defaultSizing: sizing.optional(),
   profiles: names,
   profileDistros: z.record(text, text).optional(),
   builtDistros: names.optional(),
@@ -33,12 +40,7 @@ export const detail = z.object({
   agent: text,
   network: z.object({ subnet: text, switch: text, egress: text }),
   vms: z.object({ sandbox: vm, gateway: vm }),
-  sizing: z.object({
-    cpus: z.number(),
-    memoryBytes: z.number(),
-    diskBytes: z.number(),
-    workspaceDiskBytes: z.number(),
-  }),
+  sizing,
   workspaceDisk: z.object({ path: text, sizeBytes: z.number() }).optional(),
   caFingerprint: text,
   secrets: names,

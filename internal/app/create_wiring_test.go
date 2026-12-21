@@ -10,6 +10,15 @@ import (
 	"asb/internal/vmfactory"
 )
 
+func TestFreshSandboxUsesHostSizing(t *testing.T) {
+	o := &CreateOrchestrator{Env: &Env{StateRoot: t.TempDir()}}
+	in := &CreateInput{ID: "fresh", Profile: &config.Profile{}}
+	_, _, sizing, err := o.PreFlight(t.Context(), in)
+	if err != nil || sizing != vmfactory.DefaultSizing() {
+		t.Fatalf("fresh sizing: %+v, %v", sizing, err)
+	}
+}
+
 // The fresh-create state record must stamp the baselines the
 // warm-run gates compare — hostServices (an empty snapshot would make every
 // first `vm run` see a delta) and

@@ -13,21 +13,35 @@ export const configure: Prompt = {
     return { kind: "configure", repository };
   },
 };
-function Resources() {
+function sizeHint(bytes?: number) {
+  if (!bytes) return;
+  return bytes % 2 ** 30 === 0 ? bytes / 2 ** 30 + "G" : bytes / 2 ** 20 + "M";
+}
+function Resources({ defaults }: { defaults?: Catalog["defaultSizing"] }) {
+  const sizes = [
+    ["Memory", "memory", defaults?.memoryBytes],
+    ["Disk", "disk", defaults?.diskBytes],
+    ["Workspace disk", "workspaceDisk", defaults?.workspaceDiskBytes],
+  ] as const;
   return (
-    <div className="grid">
+    <div className="grid resource-sizes">
       <label>
         vCPUs
-        <input type="number" name="cpus" min="1" placeholder="2" />
+        <input
+          type="number"
+          name="cpus"
+          min="1"
+          placeholder={defaults?.cpus.toString()}
+        />
       </label>
-      {["Memory", "Disk", "Workspace disk"].map((label, i) => (
-        <label key={label}>
+      {sizes.map(([label, name, bytes]) => (
+        <label key={name}>
           {label}
           <input
-            name={["memory", "disk", "workspaceDisk"][i]}
+            name={name}
             pattern="[1-9][0-9]*[KkMmGgTt]"
             title="Use a size like 4G or 512M"
-            placeholder={["4G", "80G", "60G"][i]}
+            placeholder={sizeHint(bytes)}
           />
         </label>
       ))}
@@ -64,18 +78,23 @@ export function create(c: Catalog, profile = c.profiles[0]): Prompt {
             initial={c.agents[0]}
           />
         </div>
-        <details>
-          <summary>Resources and options</summary>
-          <p>Leave sizes blank to use profile defaults.</p>
-          <Resources />
-          <label>
-            <input type="checkbox" name="diagnostics" defaultChecked /> Capture
-            guest diagnostics
-          </label>
-          <label>
-            <input type="checkbox" name="nested" /> Enable nested virtualization
-          </label>
-        </details>
+        <fieldset className="create-resources">
+          <legend>Resources and options</legend>
+          <p>
+            Leave fields blank to use defaults or keep previously saved sizes.
+          </p>
+          <Resources defaults={c.defaultSizing} />
+          <div className="resource-options">
+            <label>
+              <input type="checkbox" name="diagnostics" defaultChecked />{" "}
+              Capture guest diagnostics
+            </label>
+            <label>
+              <input type="checkbox" name="nested" /> Enable nested
+              virtualization
+            </label>
+          </div>
+        </fieldset>
       </>
     ),
     action: (get) => {

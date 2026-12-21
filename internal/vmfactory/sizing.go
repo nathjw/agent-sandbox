@@ -5,6 +5,7 @@ package vmfactory
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 )
 
@@ -24,8 +25,6 @@ const (
 	TemplateGatewayCPUs        = 4
 
 	DefaultWorkspaceDiskSizeBytes = 50 << 30
-	DefaultSandboxCPUs            = 8
-	DefaultSandboxMemoryBytes     = 16 << 30
 	DefaultSandboxDiskBytes       = 50 << 30
 )
 
@@ -86,16 +85,29 @@ func ParseSize(s string) (int64, error) {
 	return p, nil
 }
 
-// ResolveSizing resolves the create sizing from flags + persisted state
-// (absent flags → persisted values;
-// explicit flags override; grow-only vs the 15G template baseline).
-func ResolveSizing(cpusFlag int64, memFlag, diskFlag string, persisted *Sizing) (Sizing, error) {
-	out := Sizing{
-		CPUs:               DefaultSandboxCPUs,
-		MemoryBytes:        DefaultSandboxMemoryBytes,
+// DefaultSizing is shared by fresh sandbox creation and the desktop form.
+func DefaultSizing() Sizing {
+	return sizingForHost(runtime.NumCPU(), hostMemoryBytes())
+}
+
+func sizingForHost(cpus int, memoryBytes uint64) Sizing {
+	// QEMU requires whole MiB. Use a fixed fallback only if probing failed.
+	const mib = 1 << 20
+	memory := int64(memoryBytes / 2 / mib * mib)
+	if memory == 0 {
+		memory = 4 << 30
+	}
+	return Sizing{
+		CPUs:               int64(max(1, cpus-1)),
+		MemoryBytes:        memory,
 		DiskBytes:          DefaultSandboxDiskBytes,
 		WorkspaceDiskBytes: DefaultWorkspaceDiskSizeBytes,
 	}
+}
+
+// ResolveSizing applies saved values over host defaults, then explicit flags.
+func ResolveSizing(cpusFlag int64, memFlag, diskFlag string, persisted *Sizing) (Sizing, error) {
+	out := DefaultSizing()
 	if persisted != nil {
 		if persisted.CPUs > 0 {
 			out.CPUs = persisted.CPUs
