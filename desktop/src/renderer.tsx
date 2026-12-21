@@ -353,7 +353,7 @@ function Host({
       </div>
       {update && <UpdateControls state={update} busy={busy} />}
       {catalog.repository && (
-        <HostTools run={run} prompt={prompt} busy={busy} />
+        <HostTools catalog={catalog} run={run} prompt={prompt} busy={busy} />
       )}
     </>
   );

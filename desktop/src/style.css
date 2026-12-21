@@ -416,9 +416,49 @@ section > .line {
   min-width: 115px;
 }
 .row + .row,
+.base-images + .row,
 dl > div + div,
 .panel > .actions {
   border-top: 1px solid var(--border);
+}
+.base-images {
+  container-type: inline-size;
+  padding: 0 12px 10px;
+  overflow-wrap: anywhere;
+}
+.image-summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 175px;
+  gap: 3px 12px;
+  align-items: center;
+  padding: 8px 6px 8px 30px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-sm);
+}
+.image-summary strong {
+  color: var(--foreground);
+}
+.image-summary svg {
+  position: absolute;
+  left: 5px;
+}
+@container (width < 720px) {
+  .image-summary {
+    grid-template-columns: 1fr;
+  }
+}
+.base-images details[open] svg {
+  transform: rotate(90deg);
+}
+.base-images dl {
+  margin: 0 0 8px;
+  background: var(--input);
+  border-radius: var(--radius-md);
+}
+.image-update {
+  color: var(--color-status-in-review);
 }
 .panel button:not(.icon, .link) {
   background: var(--secondary);

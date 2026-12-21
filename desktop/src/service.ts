@@ -22,12 +22,29 @@ const sizing = z.object({
   diskBytes: z.number(),
   workspaceDiskBytes: z.number(),
 });
+const baseImage = z.object({
+  role: z.enum(["sandbox", "gateway"]),
+  distro: text,
+  name: text,
+  build: z
+    .object({
+      templateVmName: text,
+      contentHash: text,
+      builtAt: text,
+      asbVersion: text,
+      baseImageHash: text.optional(),
+    })
+    .optional(),
+  upstream: z.object({ sha256: text, checkedAt: text }).optional(),
+});
+export type BaseImage = z.infer<typeof baseImage>;
 export const catalog = z.object({
   repository: z.object({ url: text, lastCommit: text }).nullable(),
   defaultSizing: sizing.optional(),
   profiles: names,
   profileDistros: z.record(text, text).optional(),
   builtDistros: names.optional(),
+  baseImages: baseImage.array().optional(),
   agents: names,
   harnesses: names,
 });

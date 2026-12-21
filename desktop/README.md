@@ -58,6 +58,13 @@ go straight to **New sandbox** after connecting a repository and let creation
 build any required templates. Use **Host settings → Maintenance** for other
 distributions, nested tools or forced rebuilds.
 
+**Host settings → Maintenance → Base images** shows the last recorded build
+of each supported template, including its build time and CLI version. Expand
+a row to see the template VM name, SHA-256 hashes and last upstream check.
+The comparison uses cached data. Opening the page does not contact image
+servers or verify the disks. Rebuilding updates templates for new sandboxes.
+Existing sandboxes keep their original base until you recreate them.
+
 **New sandbox** always shows **Resources and options**. The suggested values
 come from the host. A new sandbox uses one fewer vCPU than the host's logical
 CPU count (minimum one) and half its RAM. Enter a size such as `8G` or
