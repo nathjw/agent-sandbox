@@ -207,8 +207,12 @@ function Logs({ text, live }: { text: string; live: boolean }) {
   );
 }
 
+function isSSH(kind: Action["kind"]) {
+  return kind === "ssh" || kind === "gatewaySSH";
+}
+
 function Details({ text, kind }: { text: string; kind: Action["kind"] }) {
-  if (kind === "ssh" || kind === "gatewaySSH") {
+  if (isSSH(kind)) {
     const lines = text.split(/\r?\n/);
     const command = lines.findIndex((line) => line.startsWith("ssh "));
     const parts =
@@ -218,17 +222,19 @@ function Details({ text, kind }: { text: string; kind: Action["kind"] }) {
             lines.slice(command).join("\n"),
           ]
         : [text];
-    return parts.map((part, i) => (
-      <div key={i}>
-        <div className="line">
-          <h2>
-            {i === parts.length - 1 ? "SSH command" : "SSH configuration"}
-          </h2>
-          <CopyButton value={part} />
+    return parts.map((part, i) => {
+      const title =
+        i === parts.length - 1 ? "SSH command" : "SSH configuration";
+      return (
+        <div key={i}>
+          <div className="line">
+            <h2>{title}</h2>
+            <CopyButton label={"Copy " + title} value={part} />
+          </div>
+          <pre>{part}</pre>
         </div>
-        <pre>{part}</pre>
-      </div>
-    ));
+      );
+    });
   }
   if (kind === "status")
     return (
@@ -323,7 +329,9 @@ export function Report({
       <div className="line">
         <h2 id="report-title">{title}</h2>
         <div className="actions">
-          {typeof result === "string" && !logs && <CopyButton value={result} />}
+          {typeof result === "string" && !logs && !isSSH(action.kind) && (
+            <CopyButton value={result} />
+          )}
           <IconButton label="Close" disabled={applying} onClick={dismiss}>
             <X />
           </IconButton>

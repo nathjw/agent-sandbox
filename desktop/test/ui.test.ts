@@ -107,6 +107,7 @@ async function inventoryPage(t: TestContext) {
     ({ items, sample }) => {
       window.calls = [];
       const api: Desktop = {
+        copyText: async () => {},
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
@@ -135,6 +136,49 @@ async function inventoryPage(t: TestContext) {
   );
   return { page, errors };
 }
+
+test("SSH dialogs copy only the chosen section through the desktop", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const config = "Host api-server\n  HostName 192.168.122.77\n  User agent";
+  const command = String.raw`ssh -i "C:\Users\Dev User\.asb\ssh\id_ed25519" agent@192.168.122.77`;
+  await page.evaluate(
+    ({ config, command }) => {
+      window.invocations = [];
+      window.sandbox.perform = async (action) =>
+        action.kind === "ssh" ? config + "\n\n" + command : command;
+      window.sandbox.copyText = async (text) => {
+        window.invocations.push(text);
+      };
+    },
+    { config, command },
+  );
+  const ssh = page.getByRole("button", { name: "SSH", exact: true });
+  const dialog = page.getByRole("dialog");
+  const copy = dialog.getByRole("button", { name: /^Copy/ });
+  await ssh.first().click();
+  await dialog.getByText("SSH configuration").waitFor();
+  assert.equal(await copy.count(), 2);
+  await dialog.getByRole("button", { name: "Copy SSH configuration" }).click();
+  await dialog.getByRole("button", { name: "Copy SSH command" }).click();
+  assert.deepEqual(await page.evaluate(() => window.invocations), [
+    config,
+    command,
+  ]);
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  await ssh.last().click();
+  await dialog.getByText("SSH command").waitFor();
+  assert.equal(await copy.count(), 1);
+  await page.evaluate(() => {
+    window.sandbox.copyText = async () => {
+      throw Error("Clipboard unavailable");
+    };
+  });
+  await copy.click();
+  await dialog.getByRole("button", { name: "Copy failed" }).waitFor();
+  assert.deepEqual(errors, []);
+});
 
 test("inventory, selection, theme, dialogs and operation output", async (t) => {
   const { page, errors } = await inventoryPage(t);
@@ -492,6 +536,7 @@ test("host shows independent template builds and refreshes them after a build", 
           return "Built templates";
         },
         chooseDirectory: async () => undefined,
+        copyText: async () => {},
         cancelReport: async () => {},
       };
     },
@@ -536,6 +581,7 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
     ({ items, sample }) => {
       let first = true;
       const api: Desktop = {
+        copyText: async () => {},
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
@@ -588,6 +634,7 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
   await page.addInitScript(
     ({ items, sample }) => {
       window.sandbox = {
+        copyText: async () => {},
         cancelReport: async () => {},
         platform: "win32",
         catalog: async () => ({
@@ -691,6 +738,7 @@ test("output follows the selected sandbox and host without losing earlier runs",
     ({ items, sample }) => {
       let count = 0;
       window.sandbox = {
+        copyText: async () => {},
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
@@ -777,6 +825,7 @@ test("gateway traffic, effective bindings and software review stay inside the de
         list: async () => items,
         inspect: async () => sample,
         chooseDirectory: async () => undefined,
+        copyText: async () => {},
         cancelReport: async () => {
           stop();
           document.body.dataset.cancelled = "true";
@@ -948,6 +997,7 @@ test("prefilled choices show all options on each open and filter only new typing
       },
       perform: async () => "",
       chooseDirectory: async () => undefined,
+      copyText: async () => {},
       cancelReport: async () => {},
     };
   });
@@ -1007,6 +1057,7 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
         list: async () => items,
         inspect: async (id) => ({ ...sample, id }),
         chooseDirectory: async () => undefined,
+        copyText: async () => {},
         cancelReport: async () => {},
         perform: async () => {
           throw Error("unexpected foreground operation");
@@ -1281,6 +1332,7 @@ test("manage global and sandbox secrets without logging values or removing inher
         }),
         list: async () => items,
         inspect: async (id) => ({ ...sample, id }),
+        copyText: async () => {},
         cancelReport: async () => {},
         chooseDirectory: async () => undefined,
         perform: async (action) => {
@@ -1454,6 +1506,7 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
       inspect: async () => {
         throw Error("No sandbox");
       },
+      copyText: async () => {},
       cancelReport: async () => {},
       chooseDirectory: async () => undefined,
       perform: async (action) => {
@@ -1557,6 +1610,7 @@ async function configurationPage(t: TestContext, sandboxes = items) {
           return "";
         },
         chooseDirectory: async () => undefined,
+        copyText: async () => {},
         cancelReport: async () => {},
       };
       const profile = "profiles/development/profile.json";
@@ -1832,6 +1886,7 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
     };
     window.calls = [];
     window.sandbox = {
+      copyText: async () => {},
       cancelReport: async () => {},
       platform: "win32",
       catalog: async () => ({
@@ -2096,6 +2151,7 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
         harnesses: [],
       }),
       list: async () => [],
+      copyText: async () => {},
       cancelReport: async () => {},
       chooseDirectory: async () => "/repo",
       inspect: async () => {
@@ -2216,6 +2272,7 @@ test("a changed template offers a one-click update and refreshes the pair", asyn
           ...warning(id),
         }),
         chooseDirectory: async () => undefined,
+        copyText: async () => {},
         cancelReport: async () => {},
         perform: async (action) => {
           window.calls.push(action);

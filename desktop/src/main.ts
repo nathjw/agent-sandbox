@@ -91,6 +91,10 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("catalog", () => service.catalog());
   handle("list", () => service.list());
   handle("inspect", (id) => service.inspect(sandboxId.parse(id)));
+  handle("copyText", (text) => {
+    if (typeof text !== "string") throw Error("Expected text to copy.");
+    clipboard.writeText(text);
+  });
   handle(
     "chooseDirectory",
     async () =>
