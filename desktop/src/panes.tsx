@@ -20,7 +20,7 @@ export function usePaneSize(pane: "navigation" | "output") {
   }, [key, preferred]);
 
   // Clamp the displayed size without discarding a larger window's preference.
-  const min = side ? 200 : 110;
+  const min = side ? 200 : 144;
   const max = Math.max(
     min,
     side ? Math.min(480, viewport - 590) : viewport - 240,

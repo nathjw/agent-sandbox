@@ -320,3 +320,67 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
     initial + 90,
   );
 });
+
+test("output follows the selected sandbox and host without losing earlier runs", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      let count = 0;
+      window.sandbox = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "example", lastCommit: "123" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({
+          ...sample,
+          id,
+          vms: {
+            sandbox: { ...sample.vms.sandbox, state: "Stopped" },
+            gateway: { ...sample.vms.gateway, state: "Stopped" },
+          },
+        }),
+        chooseDirectory: async () => undefined,
+        perform: async (action) =>
+          "Run " + ++count + " for " + ("id" in action ? action.id : "host"),
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string | RegExp) =>
+    page.getByRole("button", { name, exact: typeof name === "string" }).click();
+  const log = (s: string) =>
+    page.locator("#operation-log").filter({ hasText: s }).waitFor();
+  await click("Manage");
+  assert.ok(
+    await page.getByRole("button", { name: "Resize", exact: true }).isEnabled(),
+  );
+  await click("Start");
+  await log("Run 1 for api-server");
+  await click("Start");
+  await log("Run 2 for api-server");
+  await click(/docs-site/);
+  await click("Start");
+  await log("Run 3 for docs-site");
+  await click("Host settings");
+  await click("Pull");
+  await page.locator("dialog button.primary").click();
+  await log("Run 4 for host");
+  await click(/api-server development/);
+  await log("Run 2 for api-server");
+  await click(/#1 api-server/);
+  await log("Run 1 for api-server");
+  await click("Close output tab");
+  await log("Run 2 for api-server");
+  await click(/docs-site development/);
+  await log("Run 3 for docs-site");
+  await click("Host settings");
+  await log("Run 4 for host");
+});

@@ -63,7 +63,8 @@ Drag the right edge of the sandbox list or the top edge of **Output**.
 Use the arrow keys on a focused divider for smaller adjustments, or double-click
 to reset it. Both sizes are saved. Output scrolls within its selected height.
 Collapse it with the down chevron to keep just the status row, then use the up
-chevron to expand it again.
+chevron to expand it again. Select a sandbox or **Host settings** to return to
+its latest operation. Select any previous run in the tab strip to revisit its log.
 
 ## Run from source
 
@@ -113,7 +114,7 @@ the `code` command and Remote - SSH.
 
 Press Ctrl+K (⌘K on macOS) to find a sandbox by name, profile, distribution
 or power state. The app remembers your theme and last selection. It keeps the
-latest operation output in memory, capped at 256 Ki characters. Avoid putting
+last 24 operation logs in memory, capped at 256 Ki characters each. Avoid putting
 credentials in guest commands. Secret values go directly into the terminal.
 
 ## Build and test
