@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyRound, Plus, X } from "lucide-react";
+import { KeyRound, Plus, Upload, X } from "lucide-react";
 import { HostSignIn } from "./host-sign-in.tsx";
 import { api, errorMessage, IconButton, type Controls } from "./ui.tsx";
 import type { BindingReport, SecretBridge, SecretTarget } from "./service.ts";
@@ -162,7 +162,7 @@ function Editor({
           {scope === "global"
             ? "Shared across sandboxes unless overridden."
             : "Only affects " + scope + ". Global secrets stay unchanged."}{" "}
-          Changes take effect on the next agent run.
+          Push after saving or wait for the next agent run.
         </p>
         <label>
           Type
@@ -341,10 +341,25 @@ export function Secrets({
           Add secret
         </button>
       </div>
-      <p className="secret-hint">
-        Values stay hidden. Changes apply on the next agent run, subject to the
-        sandbox profile.
-      </p>
+      <div className="line secret-hint">
+        <p className="grow">
+          Values stay hidden. Push saved secrets and local configuration now or
+          wait for the next agent run. Profile restrictions apply.
+        </p>
+        <button
+          disabled={busy}
+          onClick={() => {
+            setNotice("");
+            run(id ? "Push secrets" : "Push secrets to all running sandboxes", {
+              kind: "pushSecrets",
+              scope,
+            });
+          }}
+        >
+          <Upload />
+          {id ? "Push to sandbox" : "Push to all running sandboxes"}
+        </button>
+      </div>
       {notice && <p role="status">{notice}</p>}
       {error ? (
         <p role="alert">

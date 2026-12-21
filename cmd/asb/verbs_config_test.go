@@ -407,3 +407,52 @@ func TestBaseImagesByArchitecture(t *testing.T) {
 		t.Fatal(arm)
 	}
 }
+
+func TestConfigRefreshRequiresExplicitScope(t *testing.T) {
+	withEnv(t, testEnv(t))
+	var out bytes.Buffer
+	env.Console.Out, env.Console.Err = &out, &out
+	refresh := findChild(t, newConfigCmd(), "refresh")
+	for _, args := range [][]string{nil, {""}, {".."}, {"missing"}, {"a", "b"}} {
+		if code := mapExit(runLeaf(t, refresh, args...)); code != cli.ExitUsage {
+			t.Fatalf("refresh %v exit = %d", args, code)
+		}
+	}
+	if err := refresh.Flags().Set("all", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if code := mapExit(runLeaf(t, refresh, "demo")); code != cli.ExitUsage {
+		t.Fatalf("refresh --all demo exit = %d", code)
+	}
+	out.Reset()
+	if code := mapExit(runLeaf(t, refresh)); code != cli.ExitOK || !strings.Contains(out.String(), "No sandboxes") {
+		t.Fatalf("empty refresh exit = %d, output %q", code, out.String())
+	}
+}
+
+func TestConfigRefreshTargetsOneOrContinuesAfterFailure(t *testing.T) {
+	withEnv(t, testEnv(t))
+	var out bytes.Buffer
+	env.Console.Out, env.Console.Err = &out, &out
+	for _, id := range []string{"broken", "offline"} {
+		st := &state.State{ID: id, SchemaVersion: state.SchemaVersion}
+		if id == "broken" {
+			st.ID = "wrong"
+			st.VMS = &state.VMS{}
+		}
+		if err := state.NewStore(env.SandboxDir(id)).Save(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh := findChild(t, newConfigCmd(), "refresh")
+	if code := mapExit(runLeaf(t, refresh, "offline")); code != cli.ExitFailure || !strings.Contains(out.String(), "Skipped offline") || strings.Contains(out.String(), "broken") {
+		t.Fatalf("single refresh exit = %d, output %q", code, out.String())
+	}
+	out.Reset()
+	if err := refresh.Flags().Set("all", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if code := mapExit(runLeaf(t, refresh)); code != cli.ExitFailure || !strings.Contains(out.String(), "Refresh failed for broken") || !strings.Contains(out.String(), "Skipped offline") {
+		t.Fatalf("global refresh exit = %d, output %q", code, out.String())
+	}
+}

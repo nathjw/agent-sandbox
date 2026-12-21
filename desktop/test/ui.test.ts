@@ -1228,6 +1228,7 @@ test("manage global and sandbox secrets without logging values or removing inher
               "Codex: refresh failed",
               "OAuth access-token deployment to docs-site failed",
             ].join("\r\n");
+          if (action.kind === "pushSecrets") return "Refreshed " + action.scope;
           if (action.kind !== "bindings") return "Done";
           const global = action.scope === "global";
           return {
@@ -1292,6 +1293,8 @@ test("manage global and sandbox secrets without logging values or removing inher
   assert.equal(await page.locator("dialog, .output-tabs").count(), 0);
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/global-secrets.png" });
+  await click("Push to all running sandboxes");
+  await page.getByText("Refreshed global").waitFor();
   await click("Add secret");
   await page.getByLabel("GitHub owner (optional)").fill("Acme-Team");
   const input = page.getByLabel("Secret value");
@@ -1334,6 +1337,8 @@ test("manage global and sandbox secrets without logging values or removing inher
       scheme: "bearer",
     },
   });
+  await click("Push to sandbox");
+  await page.getByText("Refreshed api-server").waitFor();
   await click("Remove");
   await page.getByText("Remove registry-token from api-server?").waitFor();
   await click("Remove secret");
@@ -1346,6 +1351,13 @@ test("manage global and sandbox secrets without logging values or removing inher
         a.scope === "api-server" &&
         a.name === "registry-token",
     ),
+  );
+  assert.deepEqual(
+    actions.filter((a) => a.kind === "pushSecrets"),
+    [
+      { kind: "pushSecrets", scope: "global" },
+      { kind: "pushSecrets", scope: "api-server" },
+    ],
   );
   assert.ok(!JSON.stringify(actions).includes("fixture only"));
   assert.ok(
@@ -1411,6 +1423,11 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
   await page.getByText("Global secrets", { exact: true }).click();
   await page.getByRole("alert").getByText("Cannot read host login").waitFor();
   await page.getByText("No secrets in this scope.").waitFor();
+  assert.ok(
+    await page
+      .getByRole("button", { name: "Push to all running sandboxes" })
+      .isEnabled(),
+  );
   assert.ok(await page.getByRole("button", { name: "Add secret" }).isEnabled());
   await page.getByRole("button", { name: "Retry" }).click();
   const codex = page

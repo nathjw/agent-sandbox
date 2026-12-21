@@ -573,6 +573,7 @@ function App() {
         "removeConfig",
         "pullConfig",
         "removeSecret",
+        "pushSecrets",
       ].includes(action.kind)
     )
       reload();
