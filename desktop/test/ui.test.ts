@@ -358,6 +358,87 @@ test("periodic desktop updates wait for active work and only install the confirm
   assert.deepEqual(await calls(), ["later", "v1.2.0"]);
 });
 
+test("a desktop update waits for a pending secret save and the editor to close", async (t) => {
+  const { page, dialog, calls } = await updatePage(t, {
+    current: "v1.0.0",
+    phase: "idle",
+  });
+  await page.evaluate(() => {
+    window.sandbox.perform = async (action) =>
+      action.kind === "bindings"
+        ? { scope: action.scope, effective: true, secrets: [] }
+        : "";
+    window.secrets = {
+      store: () =>
+        new Promise<void>((resolve) => {
+          window.addEventListener("finishSave", () => resolve(), {
+            once: true,
+          });
+        }),
+    };
+  });
+  await page.getByRole("button", { name: "Secrets", exact: true }).click();
+  await page.getByRole("button", { name: "Add secret" }).click();
+  await page.getByLabel("Secret value").fill("fixture only");
+  await page.getByRole("button", { name: "Save secret" }).click();
+  await page.getByRole("button", { name: "Saving…" }).waitFor();
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "available",
+      tag: "v1.1.0",
+    }),
+  );
+  await page.locator("header").getByText("Update v1.1.0").waitFor();
+  assert.equal(await dialog.isVisible(), false);
+  assert.equal(await page.locator("dialog[open]").count(), 1);
+  await page.evaluate(() => window.dispatchEvent(new Event("finishSave")));
+  await dialog.getByText(/Agent Sandbox v1.1.0/).waitFor();
+  assert.equal(
+    await page.getByRole("dialog", { name: "Add secret" }).count(),
+    0,
+  );
+  assert.deepEqual(await calls(), []);
+});
+
+test("a desktop update shows installation errors on the sandbox page and keeps check failures quiet", async (t) => {
+  const { page, dialog, calls } = await updatePage(t, {
+    current: "v1.0.0",
+    phase: "available",
+    tag: "v1.1.0",
+  });
+  await dialog.getByRole("button", { name: "Update and restart" }).click();
+  await page.getByRole("progressbar").waitFor();
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "failed",
+      error: "Could not install the update.",
+    }),
+  );
+  const failure = page.getByRole("dialog", { name: "Desktop update failed" });
+  await failure.getByText("Could not install the update.").waitFor();
+  await failure.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  assert.deepEqual(await calls(), ["v1.1.0"]);
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "checking",
+    }),
+  );
+  await page.evaluate(() =>
+    window.publishUpdate({
+      current: "v1.0.0",
+      phase: "failed",
+      error: "Could not check for updates.",
+    }),
+  );
+  await page.getByRole("button", { name: "Host settings" }).click();
+  await page.getByText("Could not check for updates.").waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+});
+
 test("host shows independent template builds and refreshes them after a build", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

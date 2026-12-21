@@ -386,10 +386,7 @@ function App() {
   const [active, focus] = useState<number>();
   const navigation = usePaneSize("navigation");
   const filter = useRef<HTMLInputElement>(null);
-  const update = useUpdate();
-  const updating = !!(
-    update && ["downloading", "verifying", "restarting"].includes(update.phase)
-  );
+  const { update, updating, installFailed, dismissFailure } = useUpdate();
   const busy =
     configBusy || tasks.some((task) => task.state === "Running") || updating;
   const offerUpdate =
@@ -814,8 +811,12 @@ function App() {
           }}
         />
       </main>
-      {update && (offerUpdate || updating) && (
-        <UpdateDialog key={update.tag} state={update} />
+      {update && (offerUpdate || updating || installFailed) && (
+        <UpdateDialog
+          key={update.tag}
+          state={update}
+          dismissFailure={dismissFailure}
+        />
       )}
       {report && <Report {...report} close={() => setReport(undefined)} />}
       {modal && (

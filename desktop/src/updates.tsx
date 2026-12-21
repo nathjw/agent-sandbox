@@ -13,19 +13,44 @@ declare global {
     };
   }
 }
+function installing(update?: Update) {
+  return (
+    !!update &&
+    ["downloading", "verifying", "restarting"].includes(update.phase)
+  );
+}
+
 export function useUpdate() {
-  const [state, setState] = useState<Update>();
+  const [{ update, installFailed }, setState] = useState<{
+    update?: Update;
+    installFailed?: boolean;
+  }>({});
   useEffect(() => {
     const bridge = window.updates;
     if (!bridge) return;
-    const unsubscribe = bridge.subscribe(setState);
+    const unsubscribe = bridge.subscribe((next) => {
+      setState((previous) => ({
+        update: next,
+        installFailed: next.phase === "failed" && installing(previous.update),
+      }));
+    });
     void bridge
       .mounted()
-      .then((initial) => setState((previous) => previous ?? initial));
+      .then((initial) =>
+        setState((previous) =>
+          previous.update ? previous : { update: initial },
+        ),
+      );
     return unsubscribe;
   }, []);
-  return state;
+  return {
+    update,
+    updating: installing(update),
+    installFailed,
+    dismissFailure: () => setState(({ update }) => ({ update })),
+  };
 }
+
 function description({ phase, tag, percent, error }: Update) {
   const messages = {
     unmanaged: "Automatic updates require a managed installation.",
@@ -63,26 +88,53 @@ function UpdateActions({ tag, busy }: { tag: string; busy: boolean }) {
   );
 }
 
-export function UpdateDialog({ state }: { state: Update }) {
+export function UpdateDialog({
+  state,
+  dismissFailure,
+}: {
+  state: Update;
+  dismissFailure: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const available = state.phase === "available";
+  const failed = state.phase === "failed";
   useEffect(() => {
-    dialog.current!.showModal();
+    const element = dialog.current!;
+    // Child dialogs can close by unmounting without firing a close event.
+    const observer = new MutationObserver(showWhenReady);
+    function showWhenReady() {
+      if (!element.isConnected || document.querySelector("dialog[open]"))
+        return;
+      observer.disconnect();
+      element.showModal();
+    }
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["open"],
+    });
+    showWhenReady();
+    return () => observer.disconnect();
   }, []);
   return (
     <dialog
       ref={dialog}
       aria-labelledby="update-title"
       aria-describedby="update-description"
-      closedby={available ? "any" : "none"}
+      closedby={available || failed ? "any" : "none"}
       onCancel={(event) => {
         event.preventDefault();
         if (available) void window.updates?.later();
+        if (failed) dismissFailure();
       }}
     >
       <form>
         <h2 id="update-title">
-          {available ? "Desktop update available" : "Updating Agent Sandbox"}
+          {failed
+            ? "Desktop update failed"
+            : available
+              ? "Desktop update available"
+              : "Updating Agent Sandbox"}
         </h2>
         <p id="update-description">
           {available
@@ -92,6 +144,12 @@ export function UpdateDialog({ state }: { state: Update }) {
         {available && state.tag ? (
           <footer>
             <UpdateActions tag={state.tag} busy={false} />
+          </footer>
+        ) : failed ? (
+          <footer>
+            <button type="button" onClick={dismissFailure}>
+              Dismiss
+            </button>
           </footer>
         ) : (
           <progress
