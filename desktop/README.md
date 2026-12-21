@@ -71,7 +71,12 @@ its latest operation. Select any previous run in the tab strip to revisit its lo
 
 ### Secrets
 
-Choose **Global secrets** above **Host settings** to manage shared credentials.
+Manage Claude and Codex logins under **Global secrets → Host sign-in**.
+The page checks both providers automatically and shows session expiry and
+gateway renewal details. After signing in through the terminal, return to
+the app to see the updated status.
+
+Use **Shared secrets** on the same page to manage shared credentials.
 Open a sandbox’s **Secrets** tab to add a local credential or override an
 inherited one. **Remove** only deletes credentials owned by the current scope.
 Removing a local override restores the matching global value.
@@ -172,9 +177,10 @@ the `code` command and Remote - SSH.
 1. Open **Host settings** and connect a trusted configuration repository. The
    example button fills in the example repository. Check its contents before
    connecting. Use a Git credential helper or SSH for private repositories.
-2. Sign in to your provider. For a private project, you can store a scoped
-   GitHub token before creation with `asb secret add demo gh` in a terminal.
-   Use the same sandbox name in the next step.
+2. Sign in to your provider under **Global secrets**. For a private project,
+   you can store a scoped GitHub token before creation with
+   `asb secret add demo gh` in a terminal. Use the same sandbox name in the
+   next step.
 3. Choose **New sandbox** and select a Git repository root with at least one
    commit. Choose a profile and agent. Leave resource overrides blank to keep
    profile defaults. Monitor provisioning in **Output**.

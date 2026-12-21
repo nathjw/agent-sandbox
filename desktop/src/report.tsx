@@ -230,7 +230,7 @@ function Details({ text, kind }: { text: string; kind: Action["kind"] }) {
       </div>
     ));
   }
-  if (kind === "status" || kind === "authStatus")
+  if (kind === "status")
     return (
       <div className="panel">
         {text

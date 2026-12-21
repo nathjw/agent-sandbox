@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, X } from "lucide-react";
+import { HostSignIn } from "./host-sign-in.tsx";
 import { api, errorMessage, IconButton, type Controls } from "./ui.tsx";
 import type { BindingReport, SecretBridge, SecretTarget } from "./service.ts";
 
@@ -271,7 +272,8 @@ export function Secrets({
   id,
   busy,
   prompt,
-}: { id?: string } & Pick<Controls, "busy" | "prompt">) {
+  run,
+}: { id?: string } & Pick<Controls, "busy" | "prompt" | "run">) {
   const scope = id ?? "global";
   const [report, setReport] = useState<BindingReport>();
   const [error, setError] = useState("");
@@ -306,14 +308,20 @@ export function Secrets({
   if (reserved) return <p>The CLI reserves global for shared credentials.</p>;
   return (
     <>
-      <div className={id ? "line" : "hero"}>
-        {!id && (
-          <span className="glyph">
-            <KeyRound />
-          </span>
-        )}
+      {!id && (
+        <>
+          <div className="hero">
+            <span className="glyph">
+              <KeyRound />
+            </span>
+            <h1>Global secrets</h1>
+          </div>
+          <HostSignIn busy={busy} prompt={prompt} run={run} />
+        </>
+      )}
+      <div className={id ? "line" : "line shared-secrets"}>
         <div className="grow">
-          {id ? <h2>Sandbox secrets</h2> : <h1>Global secrets</h1>}
+          <h2>{id ? "Sandbox secrets" : "Shared secrets"}</h2>
           <p>
             {id
               ? "A local value overrides the global value for every binding with the same name."
