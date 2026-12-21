@@ -9,7 +9,7 @@ import { ArrowRight, Check, LoaderCircle, Plus } from "lucide-react";
 import { configure, create } from "./forms.tsx";
 import { readBindings } from "./secrets.tsx";
 import { api, type Controls } from "./ui.tsx";
-import type { Action, Catalog } from "./service.ts";
+import type { Action, BindingReport, Catalog } from "./service.ts";
 
 type Operation = {
   kind: Action["kind"];
@@ -57,6 +57,31 @@ function Step({
 
 type TokenChoice = "configured" | "skipped";
 
+// Match the CLI's PresetGH independently of the order in secret list.
+function isDefaultGitHubToken(secret: BindingReport["secrets"][number]) {
+  const preset = [
+    ["api.github.com", "token"],
+    ["uploads.github.com", "token"],
+    ["github.com", "basic", "x-access-token"],
+    ["codeload.github.com", "basic", "x-access-token"],
+  ];
+  return (
+    secret.logicalName === "github-token" &&
+    secret.bindings.length === preset.length &&
+    preset.every(([host, scheme, username]) =>
+      secret.bindings.some(
+        (binding) =>
+          binding.targetHostPattern === host &&
+          !binding.targetPort &&
+          !binding.githubOwner &&
+          binding.headerName === "Authorization" &&
+          binding.scheme === scheme &&
+          binding.basicUsername === username,
+      ),
+    )
+  );
+}
+
 function GitHubToken({
   busy,
   complete,
@@ -65,7 +90,7 @@ function GitHubToken({
   complete: (choice: TokenChoice) => void;
 }) {
   const [state, setState] = useState<
-    "checking" | "unavailable" | "ready" | "saving"
+    "checking" | "unavailable" | "conflict" | "ready" | "saving"
   >("checking");
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -75,9 +100,12 @@ function GitHubToken({
     readBindings("global", false)
       .then(({ secrets }) => {
         if (stale) return;
-        if (secrets.some((s) => s.logicalName.toLowerCase() === "github-token"))
-          complete("configured");
-        else setState("ready");
+        const existing = secrets.find(
+          (s) => s.logicalName.toLowerCase() === "github-token",
+        );
+        if (!existing) setState("ready");
+        else if (isDefaultGitHubToken(existing)) complete("configured");
+        else setState("conflict");
       })
       .catch(() => {
         if (!stale) setState("unavailable");
@@ -117,6 +145,11 @@ function GitHubToken({
       >
         {state === "checking" ? (
           <span role="status">Checking Global secrets…</span>
+        ) : state === "conflict" ? (
+          <span role="alert">
+            Another secret uses the name github-token. Review it in Global
+            secrets or skip this step.
+          </span>
         ) : state === "unavailable" ? (
           <>
             <span role="alert">Could not check Global secrets.</span>
