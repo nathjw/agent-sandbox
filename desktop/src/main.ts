@@ -19,6 +19,9 @@ import {
   action as actionSchema,
   isReport,
   harnessCommand,
+  configURL,
+  configChange,
+  configPull,
   secretTarget,
   sandboxId,
   type SandboxService,
@@ -194,6 +197,28 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("applyUpdate", (tag) => {
     if (!busy && confirmDisconnect()) return updater?.apply(tag);
   });
+  handle("configDocuments", () => service.documents());
+  handle("configOpen", (url) => shell.openExternal(configURL.parse(url)));
+  async function changeConfig<T>(fn: () => Promise<T>) {
+    if (
+      busy ||
+      updater?.busy ||
+      sessions.list().some((s) => s.phase === "Starting")
+    )
+      throw Error("Wait for the current operation to finish.");
+    busy = true;
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+    }
+  }
+  handle("configPublish", (data) =>
+    changeConfig(() => service.publish(configChange.parse(data))),
+  );
+  handle("configApply", (data) =>
+    changeConfig(() => service.apply(configPull.parse(data))),
+  );
   handle("storeSecret", async (data) => {
     if (busy || updater?.busy)
       throw Error("Wait for the current operation to finish.");

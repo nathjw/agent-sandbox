@@ -281,7 +281,7 @@ export interface HarnessBridge {
   subscribe(listener: (sessions: HarnessSession[]) => void): () => void;
   command(request: HarnessCommand): Promise<void>;
 }
-export interface SandboxService {
+export interface SandboxService extends ConfigurationService {
   readonly harnesses: HarnessService;
   storeSecret: SecretBridge["store"];
   catalog(): Promise<Catalog>;
@@ -295,10 +295,63 @@ export interface SandboxService {
 }
 export interface Desktop extends Omit<
   SandboxService,
-  "perform" | "harnesses" | "storeSecret"
+  "perform" | "harnesses" | "storeSecret" | keyof ConfigurationService
 > {
   perform(action: Action, progress: (text: string) => void): Promise<Result>;
   cancelReport(): Promise<void>;
   platform: string;
   chooseDirectory(): Promise<string | undefined>;
+}
+
+const configFiles = z.record(text, text);
+const revision = text.regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+export const configDocuments = z.object({
+  repository: text,
+  base: revision,
+  mode: z.enum(["local", "github", "readonly"]),
+  reason: text.optional(),
+  files: configFiles,
+});
+export const configChange = z.object({
+  repository: text,
+  base: revision,
+  files: configFiles,
+  message: text.trim().min(1).max(240),
+  merge: z.boolean(),
+});
+export const configURL = text.regex(
+  /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/(pull\/\d+|compare\/main\.\.\.asb-config-[a-zA-Z0-9]+)$/,
+);
+export const configPublished = z.object({
+  commit: revision,
+  merged: z.boolean(),
+  url: configURL.optional(),
+  note: text.optional(),
+});
+export const configPull = z.object({
+  repository: text,
+  base: z.union([revision, z.literal("")]),
+});
+export const configApplied = z.object({
+  commit: revision,
+  sandboxes: z.array(
+    z.object({
+      id: text,
+      status: z.enum(["Applied", "Failed", "Skipped"]),
+      error: text.optional(),
+    }),
+  ),
+});
+export type Documents = z.infer<typeof configDocuments>;
+export type ConfigChange = z.infer<typeof configChange>;
+export type ConfigPull = z.infer<typeof configPull>;
+export type Published = z.infer<typeof configPublished>;
+export type Applied = z.infer<typeof configApplied>;
+export interface ConfigurationService {
+  documents(): Promise<Documents>;
+  publish(change: ConfigChange): Promise<Published>;
+  apply(request: ConfigPull): Promise<Applied>;
+}
+export interface ConfigurationBridge extends ConfigurationService {
+  open(url: string): Promise<void>;
 }
