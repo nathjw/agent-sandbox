@@ -836,6 +836,7 @@ function App() {
               ) : controls ? (
                 <Setup
                   {...controls}
+                  creating={running?.kind === "create"}
                   repositoryGuard={repositoryGuard}
                   choice={setupProfile}
                   selectProfile={selectProfile}

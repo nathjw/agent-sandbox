@@ -1931,6 +1931,13 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
           );
           localStorage.built = action.distro;
         }
+        if (action.kind === "create") {
+          progress("Preparing template images");
+          await new Promise((resolve) =>
+            window.addEventListener("finish", resolve, { once: true }),
+          );
+          throw Error("Sandbox creation failed");
+        }
         return "Completed";
       },
     };
@@ -2038,10 +2045,10 @@ test("first run connects, retries the selected image pair, and resumes at projec
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/setup-ready.png" });
-  await page
+  const newSandbox = page
     .locator(".setup")
-    .getByRole("button", { name: "New sandbox" })
-    .click();
+    .getByRole("button", { name: "New sandbox" });
+  await newSandbox.click();
   assert.ok(await page.getByLabel("Capture guest diagnostics").isVisible());
   assert.equal(
     await page
@@ -2050,6 +2057,25 @@ test("first run connects, retries the selected image pair, and resumes at projec
       .inputValue(),
     "research",
   );
+  await page.getByLabel("Sandbox name").fill("demo");
+  await button("Choose folder").click();
+  await button("Create sandbox").click();
+  await page.getByText("Preparing template images").waitFor();
+  const status = page.locator(".setup").getByRole("status");
+  assert.match(await status.innerText(), /Creating sandbox.*Output/);
+  assert.ok(await newSandbox.isDisabled());
+  assert.ok(
+    await status.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      const pane = el.closest(".scroll")!.getBoundingClientRect();
+      return bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+    }),
+    "Creation progress should stay in view when Output opens",
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByText("Sandbox creation failed").waitFor();
+  assert.equal(await status.count(), 0);
+  assert.ok(await newSandbox.isEnabled());
 });
 
 async function signInPage(
