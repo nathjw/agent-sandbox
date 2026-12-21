@@ -348,6 +348,17 @@ test("desktop update at startup can be dismissed and offered again by a manual c
   await dialog.getByRole("button", { name: "Later" }).click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(await calls(), ["later", "check", "later"]);
+
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await calls(), [
+    "later",
+    "check",
+    "later",
+    "check",
+    "later",
+  ]);
 });
 
 test("periodic desktop updates wait for active work and only install the confirmed version", async (t) => {
@@ -400,7 +411,50 @@ test("periodic desktop updates wait for active work and only install the confirm
   await progress.waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await progress.getAttribute("value"), "42");
+  const updating = page.getByRole("dialog", { name: "Updating Agent Sandbox" });
+  await updating.getByText("Downloading v1.2.0 · 42%").waitFor();
+  const bar = await progress.boundingBox();
+  const frame = await updating.boundingBox();
+  assert.ok(bar && frame && bar.width > frame.width * 0.85);
   assert.deepEqual(await calls(), ["later", "v1.2.0"]);
+});
+
+test("desktop update keeps controls locked when progress is indeterminate", async (t) => {
+  const {
+    page,
+    dialog: offer,
+    calls,
+  } = await updatePage(t, {
+    current: "v1.0.0",
+    phase: "available",
+    tag: "v1.1.0",
+  });
+  await offer.getByRole("button", { name: "Update and restart" }).click();
+  const dialog = page.getByRole("dialog", { name: "Updating Agent Sandbox" });
+  await dialog.getByText("Downloading v1.1.0 · 42%").waitFor();
+  for (const [phase, message] of [
+    ["downloading", "Downloading v1.1.0…"],
+    ["verifying", "Verifying and unpacking v1.1.0…"],
+    ["restarting", "Restarting into v1.1.0…"],
+  ] as const) {
+    await page.evaluate(
+      (phase) =>
+        window.publishUpdate({ current: "v1.0.0", tag: "v1.1.0", phase }),
+      phase,
+    );
+    await dialog.getByText(message).waitFor();
+    assert.equal(
+      await dialog.getByRole("progressbar").getAttribute("value"),
+      null,
+    );
+    for (const name of ["Close dialog", "Later", "Update and restart"]) {
+      assert.ok(await dialog.getByRole("button", { name }).isDisabled());
+    }
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    assert.ok(await dialog.isVisible());
+  }
+  assert.deepEqual(await calls(), ["v1.1.0"]);
 });
 
 test("a desktop update waits for a pending secret save and the editor to close", async (t) => {

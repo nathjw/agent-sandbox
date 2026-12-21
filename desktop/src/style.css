@@ -590,6 +590,52 @@ dialog::backdrop {
   background: #0007;
   backdrop-filter: blur(2px);
 }
+.update-dialog {
+  width: min(420px, 100vw - 24px);
+  max-width: none;
+  background: var(--popover);
+  border-color: color-mix(in oklch, var(--foreground) 2%, transparent);
+  border-radius: 24px;
+  box-shadow: 0 4px 12px -4px #0002;
+}
+.update-dialog::backdrop {
+  background: color-mix(in oklch, var(--background) 85%, transparent);
+  backdrop-filter: blur(1px);
+}
+[data-theme="light"] .update-dialog::backdrop {
+  background: color-mix(in oklch, var(--foreground) 45%, transparent);
+}
+.update-dialog > .icon {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+}
+.update-copy {
+  padding: 20px 48px 20px 20px;
+  overflow-wrap: anywhere;
+}
+.update-copy h2 {
+  font-weight: 600;
+  line-height: 24px;
+}
+.update-copy p {
+  margin-top: 4px;
+  font-size: var(--font-size-base);
+  line-height: 20px;
+}
+.update-dialog progress {
+  display: block;
+  width: calc(100% - 40px);
+  margin: 0 20px 12px;
+  accent-color: var(--color-status-working);
+}
+.update-dialog footer {
+  flex-wrap: wrap;
+  border: 0;
+  padding: 4px 16px 16px;
+}
 form {
   padding: 20px 22px;
   gap: 15px;
