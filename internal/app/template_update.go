@@ -96,6 +96,13 @@ func TemplateUpdateInput(env *Env, id string) (*CreateInput, error) {
 	if _, _, err := agents.Load(env.StateRoot, ws.Agent); err != nil {
 		return nil, err
 	}
+	// OAuth setup visits all previously provisioned agents, including
+	// overrides in other workspaces that are no longer the default.
+	for provider := range configuredOAuthProviders(env.StateRoot) {
+		if _, err := oauthHomes(env.StateRoot, st, provider); err != nil {
+			return nil, fmt.Errorf("%s OAuth workspace setup: %w", provider, err)
+		}
+	}
 	return &CreateInput{
 		ID: id, Profile: profile, Agent: ws.Agent,
 		Nested: st.Config.Nested, DiagCapture: !st.Config.DisableDiagCapture,

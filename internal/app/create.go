@@ -254,7 +254,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	if err != nil {
 		return nil, err
 	}
-	secretSrc, secretsHash, err := o.mergedSecrets(in, st, network.SandboxIP(octet))
+	secretSrc, _, err := o.mergedSecrets(in, st, network.SandboxIP(octet))
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,6 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			Logf("allowlist hash stamp write failed (first warm run will re-push): %v", err)
 		}
 	}
-	_ = secretsHash
 	if adopted != nil && len(enabled) == 0 {
 		// A deleted pair leaves the workspace disk behind. The previous
 		// gateway registration cannot describe this replacement VM.

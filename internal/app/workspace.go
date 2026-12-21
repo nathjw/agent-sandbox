@@ -14,11 +14,27 @@ import (
 	"time"
 )
 
-// ---- workspace new / delete (provision procedure) ----
+// LockWorkspaceChanges keeps workspace edits and template replacement
+// mutually exclusive from the initial state read through the last save.
+func LockWorkspaceChanges(env *Env, id string) (func(), error) {
+	unlock, err := state.TryAcquireFileLock(filepath.Join(env.SandboxDir(id), ".template-update.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("lock sandbox %q for workspace changes: %w", id, err)
+	}
+	if unlock == nil {
+		return nil, fmt.Errorf("a workspace change or template update is in progress for %q", id)
+	}
+	return unlock, nil
+}
 
 // WorkspaceNew provisions a workspace (mkdir + agent-home + implicit repo +
 // config seed; install+health deferred to the first vm run) and records it.
 func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPath *string) error {
+	unlock, err := LockWorkspaceChanges(env, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
 	if err != nil {
@@ -82,6 +98,11 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 // already-provisioned agent keeps its stamps, so re-defaulting it does not
 // re-provision. Unknown agents and unknown workspaces are errors.
 func WorkspaceSetAgent(ctx context.Context, env *Env, id, name, agent string) error {
+	unlock, err := LockWorkspaceChanges(env, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
 	if err != nil {
@@ -108,6 +129,11 @@ func WorkspaceSetAgent(ctx context.Context, env *Env, id, name, agent string) er
 // WorkspaceDelete removes <inVmPath> incl. agent-home + the state record
 // (workspace VHDX untouched).
 func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
+	unlock, err := LockWorkspaceChanges(env, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
 	st, err := store.Load()
 	if err != nil {

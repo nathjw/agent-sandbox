@@ -337,13 +337,9 @@ func verbUpdateTemplate(cmd *cobra.Command, args []string) int {
 		c.WriteError("Updating templates requires VM-runtime administration privileges")
 		return cli.ExitNotElevated
 	}
-	unlock, err := state.TryAcquireFileLock(filepath.Join(env.SandboxDir(id), ".template-update.lock"))
+	unlock, err := app.LockWorkspaceChanges(env, id)
 	if err != nil {
-		c.WriteError("Cannot lock sandbox for update: %v", err)
-		return cli.ExitFailure
-	}
-	if unlock == nil {
-		c.WriteError("A template update is already running for %q", id)
+		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
 	defer unlock()

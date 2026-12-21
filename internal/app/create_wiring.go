@@ -320,7 +320,10 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			VSwitch:   names.PrivateSw,
 			CIDROctet: octet,
 		}
-		adopted.Refresh.AllowedHosts = nil // The previous gateway no longer exists.
+		// The previous gateway's stamps cannot describe this replacement.
+		// The first warm refresh reconciles any binding changes during creation.
+		adopted.Security.SecretsHash = ""
+		adopted.Refresh.AllowedHosts = nil
 		adopted.HostServices = hostServicesSnapshot(in.Profile.HostServices)
 		adopted.DirectRules = directRulesSnapshot(in.Profile.DirectAllow)
 		adopted.Status = state.StatusProvisioning
