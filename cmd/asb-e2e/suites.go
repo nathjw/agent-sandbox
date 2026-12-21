@@ -175,9 +175,12 @@ func runCore(h *e2e.Harness) {
 	}
 
 	// --- vm exec: echo + exit code + no-args→2 ---
-	er := h.ExecIn("echo e2e-marker-123")
+	er := h.RunWithEnv("core-exec-echo", "", []string{"ASB_DEBUG="},
+		"exec", h.FixtureID, "--", "sh", "-c", "echo e2e-marker-123")
 	h.ExpectExit(er, 0, "vm exec echo")
-	h.ExpectOut(er, "e2e-marker-123", "vm exec echo output")
+	if strings.TrimSpace(er.Stdout) != "e2e-marker-123" {
+		h.Failf("vm exec stdout = %q, want only the guest command output", er.Stdout)
+	}
 	er = h.ExecIn("exit 7")
 	if er.Exit != 7 {
 		h.Failf("vm exec exit propagation: got %d, want 7", er.Exit)
