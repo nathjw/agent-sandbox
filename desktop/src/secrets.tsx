@@ -283,9 +283,13 @@ export async function readBindings(scope: string, effective: boolean) {
 export function Secrets({
   id,
   busy,
+  pushingSecrets,
   prompt,
   run,
-}: { id?: string } & Pick<Controls, "busy" | "prompt" | "run">) {
+}: { id?: string; pushingSecrets: boolean } & Pick<
+  Controls,
+  "busy" | "prompt" | "run"
+>) {
   const scope = id ?? "global";
   const [report, setReport] = useState<BindingReport>();
   const [error, setError] = useState("");
@@ -293,8 +297,11 @@ export function Secrets({
   const [editor, edit] = useState<{ selected?: Secret }>();
   const [notice, setNotice] = useState("");
   const reserved = id === "global";
+  // A push only changes the guests. Re-reading host metadata afterwards
+  // can sync the config repository and overwrite the files just pushed.
+  const deferReads = busy && !pushingSecrets;
   useEffect(() => {
-    if (busy || reserved) return;
+    if (deferReads || reserved) return;
     let stale = false;
     setError("");
     setReport(undefined);
@@ -308,7 +315,7 @@ export function Secrets({
     return () => {
       stale = true;
     };
-  }, [scope, revision, busy, reserved, id]);
+  }, [scope, revision, deferReads, reserved, id]);
   if (reserved) return <p>The CLI reserves global for shared credentials.</p>;
   return (
     <>
@@ -320,7 +327,12 @@ export function Secrets({
             </span>
             <h1>Global secrets</h1>
           </div>
-          <HostSignIn busy={busy} prompt={prompt} run={run} />
+          <HostSignIn
+            deferReads={deferReads}
+            busy={busy}
+            prompt={prompt}
+            run={run}
+          />
         </>
       )}
       <div className={id ? "line" : "line shared-secrets"}>

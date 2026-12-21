@@ -89,6 +89,7 @@ const sample: Sandbox = {
 declare global {
   interface Window {
     calls: Action[];
+    invocations: string[];
     updateCalls: string[];
     publishUpdate: (update: Update) => void;
   }
@@ -1185,6 +1186,73 @@ const githubBindings = [
   basicUsername: i < 2 ? undefined : "x-access-token",
   headerName: "Authorization",
 }));
+
+for (const scope of ["global", "api-server"]) {
+  test(`pushing secrets to ${scope} makes no follow-up CLI calls`, async (t) => {
+    const { page } = await inventoryPage(t);
+    await page.goto(new URL("../dist/index.html", import.meta.url).href);
+    await page.getByRole("heading", { name: "api-server" }).waitFor();
+    await page.evaluate(() => {
+      window.invocations = [];
+      const api = window.sandbox;
+      const { catalog, list, inspect } = api;
+      api.catalog = () => {
+        window.invocations.push("catalog");
+        return catalog();
+      };
+      api.list = () => {
+        window.invocations.push("list");
+        return list();
+      };
+      api.inspect = (id) => {
+        window.invocations.push("inspect");
+        return inspect(id);
+      };
+      api.perform = async (action) => {
+        window.invocations.push(action.kind);
+        if (action.kind === "bindings")
+          return {
+            scope: action.scope,
+            effective: action.scope !== "global",
+            secrets: [],
+          };
+        if (action.kind === "authStatus")
+          return "Claude OAuth: not configured\nCodex OAuth: not configured";
+        if (action.kind !== "pushSecrets") throw Error("Unexpected action");
+        await new Promise((resolve) =>
+          window.addEventListener("finishPush", resolve, { once: true }),
+        );
+        if (action.scope !== "global") throw Error("Sandbox push failed");
+        return "Global push succeeded";
+      };
+    });
+    const global = scope === "global";
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await button(global ? "Global secrets" : "Secrets").click();
+    await page.getByText("No secrets in this scope.").waitFor();
+    await page.evaluate(() => {
+      window.invocations = [];
+    });
+    const push = button(
+      global ? "Push to all running sandboxes" : "Push to sandbox",
+    );
+    await push.click();
+    await page.getByText("Waiting for output…").waitFor();
+    assert.ok(await push.isDisabled());
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("finishPush"));
+    });
+    await page
+      .getByText(global ? "Global push succeeded" : "Sandbox push failed")
+      .waitFor();
+    await push.click({ trial: true });
+    assert.deepEqual(await page.evaluate(() => window.invocations), [
+      "pushSecrets",
+    ]);
+  });
+}
 
 test("manage global and sandbox secrets without logging values or removing inherited credentials", async (t) => {
   const browser = await chromium.launch();
