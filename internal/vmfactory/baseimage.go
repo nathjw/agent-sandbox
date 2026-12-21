@@ -19,13 +19,13 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"asb/internal/distro"
+	"asb/internal/hostexec"
 )
 
 // BaseImage is one acquired base disk: the converted image plus the upstream
@@ -160,8 +160,8 @@ func (b *Builder) EnsureBaseImage(ctx context.Context, d distro.Distro) (BaseIma
 	// fail fast BEFORE the long download: the converter is a one-time host
 	// prerequisite and there is no point fetching a base image for a
 	// conversion that cannot run.
-	if _, err := exec.LookPath("qemu-img"); err != nil {
-		return BaseImage{}, false, fmt.Errorf("qemu-img not found on PATH — install QEMU (e.g. 'winget install SoftwareFreedomConservancy.QEMU' or 'choco install qemu'), reopen the shell, and re-run; it is a one-time host prerequisite")
+	if _, err := hostexec.QEMUImg(); err != nil {
+		return BaseImage{}, false, err
 	}
 
 	// Stage under the digest so a partial download for one image never blocks
