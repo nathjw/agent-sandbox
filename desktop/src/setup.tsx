@@ -22,6 +22,7 @@ type Operation = {
 function Step({
   index,
   current,
+  running,
   title,
   detail,
   action,
@@ -29,6 +30,7 @@ function Step({
 }: {
   index: number;
   current: number;
+  running?: boolean;
   title: string;
   detail?: string;
   action?: ReactNode;
@@ -36,8 +38,9 @@ function Step({
 }) {
   const item = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
+    // Starting an operation can open Output and shrink the visible setup area.
     if (index === current) item.current?.scrollIntoView({ block: "nearest" });
-  }, [index, current]);
+  }, [index, current, running]);
   const done = index < current;
   return (
     <li ref={item} aria-current={index === current ? "step" : undefined}>
@@ -275,6 +278,7 @@ export function setupProfiles(
 
 export function Setup({
   catalog,
+  creating,
   run,
   prompt,
   busy,
@@ -283,6 +287,7 @@ export function Setup({
   selectProfile,
   choice,
 }: Controls & {
+  creating: boolean;
   operation?: Operation;
   repositoryGuard?: string;
   choice: string;
@@ -522,6 +527,7 @@ export function Setup({
         <Step
           index={steps.length}
           current={current}
+          running={creating}
           title="Create your first sandbox"
           detail="Choose a local Git project with at least one commit and select an agent."
         >
@@ -534,6 +540,12 @@ export function Setup({
               >
                 <Plus /> New sandbox
               </button>
+              {creating && (
+                <span role="status" className="actions">
+                  <LoaderCircle className="spin" />
+                  Creating sandbox… Follow progress in Output.
+                </span>
+              )}
             </div>
           )}
         </Step>

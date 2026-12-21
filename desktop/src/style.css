@@ -1300,6 +1300,10 @@ textarea {
 .setup-options button[data-state="Done"] {
   opacity: 1;
 }
+.setup-options .actions {
+  align-self: center;
+  flex-wrap: nowrap;
+}
 form.setup-options {
   flex-direction: row;
   padding: 0;
