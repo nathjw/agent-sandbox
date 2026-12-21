@@ -1,6 +1,10 @@
 package secrets
 
-import "asb/internal/state"
+import (
+	"fmt"
+
+	"asb/internal/state"
+)
 
 // ResolvedBinding is one effective binding with its resolved value. Missing
 // marks a binding whose value file is absent (Value is then "").
@@ -10,12 +14,28 @@ type ResolvedBinding struct {
 	Missing bool
 }
 
+// EffectiveBindings requires both scopes to be readable. A partial list
+// could substitute a global credential for a sandbox override.
+func (s *Store) EffectiveBindings(sandboxID string) ([]state.BindingRecord, map[string]string, error) {
+	global, err := s.List(GlobalScope)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list global secrets: %w", err)
+	}
+	local, err := s.List(sandboxID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list secrets for %s: %w", sandboxID, err)
+	}
+	merged, sources := MergeBindingsSource(local, global)
+	return merged, sources, nil
+}
+
 // ResolveEffective resolves each binding from the scope that supplies its
 // metadata. A sandbox can override only some hosts of a global preset.
 func ResolveEffective(store *Store, sandboxID string, injectGitCredentials bool) ([]ResolvedBinding, []string, string, error) {
-	globalList, _ := store.List(GlobalScope)
-	sandboxList, _ := store.List(sandboxID)
-	merged, sources := MergeBindingsSource(sandboxList, globalList)
+	merged, sources, err := store.EffectiveBindings(sandboxID)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	filtered, warnings := FilterForProfile(merged, injectGitCredentials)
 	var out []ResolvedBinding
 	for _, b := range filtered {

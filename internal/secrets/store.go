@@ -163,7 +163,10 @@ func (s *Store) List(scope string) ([]state.BindingRecord, error) {
 	dir := scopeDir(s.root, scope)
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		// A dangling link also returns ENOENT and must fail the push.
+		if _, statErr := os.Lstat(dir); os.IsNotExist(statErr) {
+			return nil, nil
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -176,11 +179,11 @@ func (s *Store) List(scope string) ([]state.BindingRecord, error) {
 		logical := strings.TrimSuffix(e.Name(), ".json")
 		raw, err := os.ReadFile(s.metaPath(scope, logical))
 		if err != nil {
-			continue
+			return nil, err
 		}
 		var bindings []state.BindingRecord
 		if jsonUnmarshal(raw, &bindings) != nil {
-			continue
+			return nil, fmt.Errorf("invalid binding metadata for %s/%s", scope, logical)
 		}
 		out = append(out, bindings...)
 	}

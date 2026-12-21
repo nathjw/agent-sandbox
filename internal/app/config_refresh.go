@@ -83,6 +83,10 @@ func RefreshRunningSandbox(ctx context.Context, env *Env, id string, forceSecret
 		return false, err
 	}
 	if forceSecrets {
+		// The manual command streams warnings. Keep config apply's JSON clean.
+		if env.Console != nil {
+			r.Console = env.Console
+		}
 		st.Security.SecretsHash = ""
 	}
 	if err := r.WarmRefresh(ctx, st, p); err != nil {

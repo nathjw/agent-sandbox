@@ -1,12 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"asb/internal/cli"
 	"asb/internal/gateway"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -41,7 +43,8 @@ func TestRefreshRunningSkipsStoppedAndContinuesAfterFailure(t *testing.T) {
 	}
 }
 
-func TestManualPushRefreshesEvenAnUnchangedEmptySecretSet(t *testing.T) {
+func refreshFixture(t *testing.T) *Env {
+	t.Helper()
 	env := &Env{StateRoot: t.TempDir(), testProvider: refreshProvider{}}
 	dir := filepath.Join(env.StateRoot, "profiles", "demo")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -52,6 +55,11 @@ func TestManualPushRefreshesEvenAnUnchangedEmptySecretSet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return env
+}
+
+func TestManualPushRefreshesEvenAnUnchangedEmptySecretSet(t *testing.T) {
+	env := refreshFixture(t)
 	// A missing sandbox IP makes the secret renderer fail before any SSH.
 	// A routine refresh skips that renderer when the hashes already match.
 	st := &state.State{
@@ -81,5 +89,82 @@ func TestManualPushRefreshesEvenAnUnchangedEmptySecretSet(t *testing.T) {
 	}
 	if saved, err := store.Load(); err != nil || saved.Security.SecretsHash != st.Security.SecretsHash {
 		t.Fatalf("failed push changed the stored hash: %v", err)
+	}
+}
+
+func TestRefreshFailsOnUnreadableOverrideAndContinues(t *testing.T) {
+	env := refreshFixture(t)
+	for _, id := range []string{"broken", "stopped"} {
+		st := &state.State{
+			ID: id, SchemaVersion: state.SchemaVersion,
+			Config: state.Config{ProfileName: "demo"},
+			VMS:    &state.VMS{Sandbox: state.VMRef{Name: id}, Gateway: state.VMRef{Name: id + "-gateway"}},
+		}
+		if err := state.NewStore(env.SandboxDir(id)).Save(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(env.StateRoot, "secrets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.StateRoot, "secrets", "broken"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := RefreshRunningSandbox(t.Context(), env, "broken", true); ok || err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("manual push: %v, %v", ok, err)
+	}
+	got, err := RefreshRunning(t.Context(), env)
+	if err != nil || len(got) != 2 || got[0].Status != "Failed" || !strings.Contains(got[0].Error, "broken") || got[1].Status != "Skipped" {
+		t.Fatalf("refresh all: %+v, %v", got, err)
+	}
+}
+
+func TestActivationIncludeRejectsLostOverrideDirectory(t *testing.T) {
+	env, st := oauthTargetFixture(t)
+	store := secrets.NewStore(env.StateRoot)
+	b := state.BindingRecord{LogicalName: "api", TargetHostPattern: "api.example.com", HeaderName: "Authorization", Scheme: "bearer"}
+	for _, scope := range []string{secrets.GlobalScope, st.ID} {
+		if err := store.Set(scope, b.LogicalName, secrets.NewSecret(scope+"-value"), []state.BindingRecord{b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	render := oauthProviders{}.activationInclude(env, st, true)
+	if body, err := render(); err != nil || !strings.Contains(body, st.ID+"-value") {
+		t.Fatalf("missing initial override: %v", err)
+	}
+	dir := filepath.Join(env.StateRoot, "secrets", st.ID)
+	if err := os.Rename(dir, dir+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := render(); err == nil || body != "" {
+		t.Fatal("deployment re-read returned an include despite unreadable sandbox bindings")
+	}
+}
+
+func TestManualPushReportsProfileWarnings(t *testing.T) {
+	env := refreshFixture(t)
+	var warnings bytes.Buffer
+	env.Console = &cli.Console{Out: &warnings, Err: &warnings, NoColor: true}
+	st := &state.State{
+		ID: "demo", SchemaVersion: state.SchemaVersion,
+		Config: state.Config{ProfileName: "demo"},
+		VMS:    &state.VMS{Sandbox: state.VMRef{Name: "demo"}, Gateway: state.VMRef{Name: "gateway"}},
+	}
+	if err := state.NewStore(env.SandboxDir(st.ID)).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.StateRoot, "secrets", st.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "github-token.json"), []byte(`[{"logicalName":"github-token"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The profile filters this binding before the missing IP stops deployment.
+	if _, err := RefreshRunningSandbox(t.Context(), env, st.ID, true); err == nil || !strings.Contains(warnings.String(), "injectGitCredentials=false") {
+		t.Fatalf("missing profile warning: %q, %v", warnings.String(), err)
 	}
 }
