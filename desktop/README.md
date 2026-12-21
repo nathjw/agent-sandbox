@@ -96,7 +96,9 @@ Use **Secrets** for credentials.
 - For GitHub, sign in with `gh auth login` using an account with write access.
   **Open PR** publishes a branch and pull request. **Commit and merge** also
   requests an immediate merge. If GitHub requires checks or approval, follow
-  the link, merge manually, then select **Pull & apply**.
+  the link and merge manually. While the editor is open and idle it
+  checks every 30 seconds and applies the verified merge. After a restart
+  use **Pull & apply** to refresh from main.
 - Repositories with insufficient permissions or unsupported providers open
   read-only. Pull the latest configuration before editing a stale checkout.
 

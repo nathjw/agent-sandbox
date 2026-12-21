@@ -22,6 +22,7 @@ import {
   configURL,
   configChange,
   configPull,
+  configPublished,
   secretTarget,
   sandboxId,
   type SandboxService,
@@ -217,6 +218,9 @@ function openDesktop(service: SandboxService, install?: Installation) {
   }
   handle("configPublish", (data) =>
     changeConfig(() => service.publish(configChange.parse(data))),
+  );
+  handle("configMergeStatus", (data) =>
+    service.mergeStatus(configPublished.parse(data)),
   );
   handle("configApply", (data) =>
     changeConfig(() => service.apply(configPull.parse(data))),

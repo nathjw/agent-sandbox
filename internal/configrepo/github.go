@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -144,4 +145,45 @@ func (d *Documents) commitGitHub(cache string, c Change, api request) (Published
 	result.Merged = true
 	result.Note = ""
 	return result, nil
+}
+
+// CheckMerge only follows the exact PR head published from this editor.
+// A retargeted PR or additional commits require a fresh user review.
+func CheckMerge(root string, input Published) (Published, error) {
+	cfg, err := Load(root)
+	if err != nil || cfg == nil {
+		return Published{}, errors.New("configuration repository unavailable")
+	}
+	return checkMerge(githubRepo(cfg.URL), input, githubAPI)
+}
+
+func checkMerge(repo string, input Published, api request) (Published, error) {
+	prefix := "https://github.com/" + repo + "/pull/"
+	number, ok := strings.CutPrefix(input.URL, prefix)
+	if !ok || repo == "" || !regexp.MustCompile(`^[1-9][0-9]*$`).MatchString(number) || !commitID.MatchString(input.Commit) {
+		return Published{}, errors.New("configuration pull request does not match the repository")
+	}
+	var pr struct {
+		State    string
+		Head     gitObject
+		Base     struct{ Ref string }
+		Merged   bool
+		MergeSHA string `json:"merge_commit_sha"`
+	}
+	if err := api("GET", "repos/"+repo+"/pulls/"+number, nil, &pr); err != nil {
+		return Published{}, err
+	}
+	if pr.Head.SHA != input.Commit || pr.Base.Ref != "main" {
+		return Published{}, errors.New("the pull request changed. Review the changes on GitHub before applying main")
+	}
+	if !pr.Merged {
+		if pr.State != "open" {
+			return Published{}, errors.New("pull request closed without merging")
+		}
+		return Published{URL: input.URL, Commit: input.Commit}, nil
+	}
+	if !commitID.MatchString(pr.MergeSHA) {
+		return Published{}, errors.New("the merge commit is unavailable")
+	}
+	return Published{URL: input.URL, Merged: true, Commit: pr.MergeSHA}, nil
 }

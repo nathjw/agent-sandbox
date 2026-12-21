@@ -67,6 +67,7 @@ Local files absent from the repo stay in place.
 	c.AddCommand(set, show, pull, rm,
 		configEditorCommand("documents", "view tracked JSON files and publishing access"),
 		configEditorCommand("publish", "commit JSON changes from stdin and optionally merge the pull request"),
+		configEditorCommand("merge-status", "check whether the published pull request merged into main"),
 		configEditorCommand("apply", "pull main and refresh running sandboxes using a repository request on stdin"),
 	)
 	return gateFree(c)

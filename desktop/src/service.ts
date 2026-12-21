@@ -349,6 +349,7 @@ export type Published = z.infer<typeof configPublished>;
 export type Applied = z.infer<typeof configApplied>;
 export interface ConfigurationService {
   documents(): Promise<Documents>;
+  mergeStatus(request: Published): Promise<Published>;
   publish(change: ConfigChange): Promise<Published>;
   apply(request: ConfigPull): Promise<Applied>;
 }

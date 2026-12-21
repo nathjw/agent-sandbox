@@ -206,6 +206,19 @@ export class CliService implements SandboxService {
       ),
     );
   }
+  async mergeStatus(request: import("./service.ts").Published) {
+    const input = JSON.stringify(configPublished.parse(request));
+    return configPublished.parse(
+      parse(
+        await this.run(
+          { args: ["config", "merge-status", "--json"] },
+          undefined,
+          undefined,
+          input,
+        ),
+      ),
+    );
+  }
   async apply(request: ConfigPull) {
     const body = JSON.stringify(configPull.parse(request));
     return configApplied.parse(

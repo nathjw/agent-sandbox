@@ -984,6 +984,11 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
           mode: document.body.dataset.readonly ? "readonly" : "github",
           reason: "A writable repository is required to manage configuration.",
         }),
+        mergeStatus: async (input) => ({
+          ...input,
+          merged: true,
+          commit: "c".repeat(40),
+        }),
         publish: async (change) => {
           document.body.dataset.published = JSON.stringify(change);
           const merged = !!document.body.dataset.merge;
@@ -1051,6 +1056,10 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   const profile = JSON.parse(sent.files["profiles/development/profile.json"]);
   assert.equal(profile.injectGitCredentials, false);
   assert.deepEqual(profile.futureField, { extra: true });
+  await click("Check merge now");
+  await page.waitForFunction(
+    () => document.body.dataset.applied === "c".repeat(40),
+  );
   await page.evaluate(() => (document.body.dataset.merge = "1"));
   await raw.fill(value.replace("example.org", "another.example.org"));
   await click("Review changes · 1");

@@ -168,6 +168,8 @@ export function ConfigEditor({
   const [phase, setPhase] = useState("");
   const [error, setError] = useState("");
   const [published, setPublished] = useState<Published>();
+  const [check, setCheck] = useState(0);
+  const [checking, setChecking] = useState(false);
   const [applied, setApplied] = useState<Applied>();
   const [revision, refresh] = useState(0);
   const changed = Object.keys(drafts);
@@ -200,6 +202,80 @@ export function ConfigEditor({
       stale = true;
     };
   }, [active, api, repository, base, revision, dirty, phase]);
+  const pending =
+    published && !published.merged && published.url?.includes("/pull/")
+      ? published
+      : undefined;
+  // Only apply the verified merge while this editor is open and idle.
+  useEffect(() => {
+    if (
+      !pending ||
+      !docs ||
+      !active ||
+      busy ||
+      dirty ||
+      review ||
+      phase ||
+      error ||
+      !repository
+    )
+      return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function follow(request: Published, source: string) {
+      if (stale) return;
+      setChecking(true);
+      try {
+        const status = await api.mergeStatus(request);
+        if (stale) return;
+        if (!status.merged) {
+          timer = setTimeout(() => follow(request, source), 30000);
+          return;
+        }
+        setPublished(status);
+        lock(true);
+        setPhase(
+          "Pulling the verified merge and refreshing running sandboxes…",
+        );
+        try {
+          const report = await api.apply({
+            repository: source,
+            base: status.commit,
+          });
+          setApplied(report);
+          reload();
+        } catch (err) {
+          setError(errorMessage(err));
+        } finally {
+          lock(false);
+          setPhase("");
+        }
+      } catch (err) {
+        if (!stale) setError(errorMessage(err));
+      } finally {
+        if (!stale) setChecking(false);
+      }
+    }
+    if (check) void follow(pending, docs.repository);
+    else timer = setTimeout(() => follow(pending, docs.repository), 30000);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+      setChecking(false);
+    };
+  }, [
+    active,
+    api,
+    repository,
+    docs,
+    pending,
+    check,
+    busy,
+    dirty,
+    review,
+    phase,
+    error,
+  ]);
   const value = drafts[file] ?? docs?.files[file] ?? "";
   const parsed = readJSON(value);
   const invalid = changed.find((path) => readJSON(drafts[path]).error);
@@ -237,6 +313,7 @@ export function ConfigEditor({
           message,
           merge,
         });
+        setCheck(0);
         setPublished(result);
         setDrafts({});
         if (!result.merged) return;
@@ -309,7 +386,10 @@ export function ConfigEditor({
               Discard all
             </button>
           ) : (
-            <button disabled={busy} onClick={() => setReview("pull")}>
+            <button
+              disabled={busy || !!pending}
+              onClick={() => setReview("pull")}
+            >
               Pull &amp; apply
             </button>
           )}
@@ -351,7 +431,33 @@ export function ConfigEditor({
               : "Branch pushed"}{" "}
             · {published.commit.slice(0, 8)}
           </strong>
-          {published.note}
+          {pending ? (
+            <>
+              Merge manually on GitHub. While this page is open without edits,
+              the desktop checks every 30 seconds and applies the verified
+              merge.
+              <button
+                disabled={busy || dirty || checking}
+                onClick={() => {
+                  setError("");
+                  setCheck((n) => n + 1);
+                }}
+              >
+                {checking ? "Checking…" : "Check merge now"}
+              </button>
+              <button
+                className="ghost"
+                onClick={() => {
+                  setError("");
+                  setPublished(undefined);
+                }}
+              >
+                Stop checking
+              </button>
+            </>
+          ) : (
+            published.note
+          )}
           {published.url && (
             <button
               className="link"
