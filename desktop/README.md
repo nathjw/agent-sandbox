@@ -5,26 +5,16 @@ x64 with Hyper-V, Linux x64 with KVM/libvirt and macOS arm64 with QEMU/HVF.
 
 ## Install the desktop
 
-Run the command for your platform as your regular user. The installers need a
-[stable release](https://github.com/nathjw/agent-sandbox/releases/latest)
-with desktop archives. Before the first such release, use the source instructions below.
-
-**Ubuntu x64 or macOS on Apple silicon** in Bash
-
-```sh
-installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.sh) && bash -c "$installer"
-```
+Use the [one-command install](../README.md#install-agent-sandbox) for the desktop,
+terminal CLI and host setup. Both applications share your existing state and
+configuration. To install only the desktop on an already configured host, use
+the same command with `--desktop-only` or `-DesktopOnly` in place of `--all` or
+`-All`. That option leaves any standalone CLI on PATH alone.
 
 Open Agent Sandbox from the Linux application menu, open **Agent Sandbox**
 in `~/Applications` on macOS, or run `~/.local/bin/asb-desktop`.
 Linux needs a working Chromium sandbox, either user namespaces or a system
 Chrome or Chromium sandbox helper.
-
-**Windows x64** in PowerShell
-
-```powershell
-& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.ps1)))
-```
 
 Open **Agent Sandbox** from Start. The shortcut runs
 `%USERPROFILE%\.asb-desktop\launch.exe` without arguments or PowerShell.
@@ -39,9 +29,22 @@ version directly until the first update that includes the launcher.
 
 The installer downloads the platform archive from the latest stable tag,
 checks its SHA-256 against the sidecar from that tag and installs the desktop
-and matching CLI in `~/.asb-desktop/releases/<tag>`. It leaves any standalone
-CLI on PATH alone. You still need the [VM host prerequisites](../docs/installation.md)
-to run sandboxes. The desktop shares your existing ASB configuration and state.
+and matching CLI in `~/.asb-desktop/releases/<tag>`. The combined command also installs a separate copy of the CLI on PATH.
+
+### First launch
+
+[Get started](../README.md#first-launch) opens while the host has no connected
+repository or no sandboxes. Choose the example or connect a trusted repository
+on `main`. Pick a compatible profile to build just its guest distribution and
+the Ubuntu gateway. Watch Output for progress. If a build fails, fix the
+reported issue and select **Retry build**. You can return from Host settings
+via **Get started**.
+
+The desktop uses local CLI build records to resume setup. Creating a sandbox
+still checks that its template disks exist and are current. You can also
+go straight to **New sandbox** after connecting a repository and let creation
+build any required templates. Use **Host settings → Maintenance** for other
+distributions, nested tools or forced rebuilds.
 
 ### Updates
 

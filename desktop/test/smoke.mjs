@@ -41,18 +41,6 @@ try {
     "-m",
     "fixture",
   );
-  const sandbox = join(root, "data", "sandboxes", "demo");
-  await mkdir(sandbox, { recursive: true });
-  await writeFile(
-    join(sandbox, "state.json"),
-    JSON.stringify({
-      schemaVersion: 2,
-      id: "demo",
-      status: "ProvisioningFailed",
-      config: { profileName: "development", distro: "ubuntu" },
-      workspaces: [{ name: "default", agent: "claude" }],
-    }),
-  );
   const executablePath = process.argv[2];
   const app = await _electron.launch({
     executablePath,
@@ -76,7 +64,8 @@ try {
   try {
     const page = await app.firstWindow();
     page.setDefaultTimeout(6000);
-    await page.getByRole("button", { name: "Connect", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Set up Agent Sandbox" }).waitFor();
+    await page.getByRole("button", { name: "Host settings" }).click();
     assert.equal(await page.evaluate(() => typeof window.require), "undefined");
     await page.getByRole("button", { name: "CLI version" }).click();
     await page.locator("dialog pre").waitFor();
@@ -86,12 +75,33 @@ try {
       await page.locator("dialog pre").textContent(),
     );
     await page.getByRole("button", { name: "Done" }).click();
-    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("button", { name: "Get started" }).click();
+    await page.getByRole("button", { name: "Use my repository…" }).click();
     await page.getByLabel("Configuration repository").fill(repo);
     await page
       .locator("dialog")
       .getByRole("button", { name: "Connect", exact: true })
       .click();
+    await page
+      .getByRole("button", { name: "Build templates" })
+      .waitFor({ timeout: 20000 });
+    assert.equal(
+      await page.getByRole("combobox", { name: "Profile" }).inputValue(),
+      "development",
+    );
+    const sandbox = join(root, "data", "sandboxes", "demo");
+    await mkdir(sandbox, { recursive: true });
+    await writeFile(
+      join(sandbox, "state.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "demo",
+        status: "ProvisioningFailed",
+        config: { profileName: "development", distro: "ubuntu" },
+        workspaces: [{ name: "default", agent: "claude" }],
+      }),
+    );
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page
       .getByRole("heading", { name: "demo" })
       .waitFor({ timeout: 20000 });

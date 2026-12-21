@@ -1,9 +1,11 @@
 # Installation and host requirements
 
-Use the [quick start](../README.md) to install the latest stable CLI or
-switch a source installation to releases. The installers download the binary
-and its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases)
-and verify it before replacing the CLI. The default guest is Ubuntu 24.04.
+Use the [quick start](../README.md#install-agent-sandbox) to install the desktop
+and terminal CLI together. The installer verifies the platform archive against
+its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases).
+The terminal CLI is a separate copy so `asb upgrade` and desktop rollbacks
+work independently. For a **CLI-only install**, replace `--all` with `--release`
+or `-All` with `-Release` in the quick start command. The default guest is Ubuntu 24.04.
 
 After installing on any platform, [choose a config repo](configuration.md)
 before running `asb build` or creating a sandbox. For the example setup, run
@@ -49,10 +51,9 @@ To install a release instead, run `./install.sh --release` or
 
 ## macOS on Apple silicon
 
-Use the [one-command installer](../README.md#run-claude-code) from a native
-arm64 terminal as your regular user. It fetches the latest stable
-`asb-darwin-arm64`, verifies its SHA-256 checksum with `shasum` and installs it
-in `~/.local/bin`. It needs Git and SSH, and runs `brew install qemu` if
+Use the [one-command installer](../README.md#install-agent-sandbox) from a native
+arm64 terminal as your regular user. It checks the download with `shasum` and installs
+the terminal CLI in `~/.local/bin`. It needs Git and SSH, and runs `brew install qemu` if
 QEMU is missing. Go is only needed for [source builds](#optional-source-install).
 
 If `~/.local/bin` isn't already on PATH, add

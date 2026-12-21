@@ -6,7 +6,7 @@
 #
 #   ./install.sh
 #
-# Use --release for the latest stable binary. Without arguments,
+# Use --all for the desktop and CLI or --release for just the CLI. Without arguments,
 # install this checkout, rebuilding bin/asb when missing or stale.
 #
 # On Ubuntu, the installer runs these steps in order.
@@ -44,12 +44,160 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
-release=0
-if [ "$#" -eq 1 ] && [ "$1" = --release ]; then
-    release=1
-elif [ "$#" -ne 0 ]; then
-    die "usage: install.sh [--release]"
+# A subshell keeps the installer lock, umask and cleanup trap separate
+# from the host installer's staged CLI and package provisioning.
+install_desktop() (
+umask 077
+fail() { echo "Agent Sandbox: $*" >&2; exit 1; }
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) target=linux-amd64; exe=app/agent-sandbox ;;
+  Darwin-arm64) target=darwin-arm64; exe='app/Agent Sandbox.app/Contents/MacOS/agent-sandbox' ;;
+  *) fail 'Use Linux x64 or a native Apple silicon shell.' ;;
+esac
+root="$HOME/.asb-desktop"
+base=https://github.com/nathjw/agent-sandbox/releases
+asset="asb-desktop-$target.tar.gz"
+fetch=(curl -q -fsSL --proto '=https' --proto-redir '=https')
+tag="$("${fetch[@]}" "$base/latest/download/VERSION")"
+stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+[[ "$tag" =~ $stable ]] || fail 'Invalid release version.'
+mkdir -p "$root/releases" "$HOME/.local/bin"
+scratch=$(mktemp -d "$root/.install-XXXXXXXX")
+locked=false
+cleanup() {
+  if $locked; then rmdir "$root/.activate"; fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+url="$base/download/$tag/$asset"
+echo "Downloading Agent Sandbox $tag for $target"
+expected=$("${fetch[@]}" "$url.sha256")
+"${fetch[@]}" "$url" -o "$scratch/archive"
+if [[ "$target" == darwin-arm64 ]]; then
+  actual=$(shasum -a 256 < "$scratch/archive")
+else
+  actual=$(sha256sum < "$scratch/archive")
 fi
+[[ "$expected" == "${actual%% *}  $asset" ]] || fail 'SHA-256 mismatch.'
+mkdir "$scratch/package"
+tar -xzf "$scratch/archive" -C "$scratch/package"
+verify() {
+  [[ -x "$1/$exe" && -x "$1/asb" && "$(cat "$1/BUILD")" == "$tag $target" ]] || fail 'Invalid desktop package.'
+}
+verify "$scratch/package"
+# Stage the shell CLI from the verified archive, even on a same-tag repair.
+# It remains independent of the desktop updater and rollback pointer.
+if [[ -n "${1:-}" ]]; then
+  cp "$scratch/package/asb" "$1"
+fi
+# Use a system-managed Chromium helper where user namespaces are restricted.
+if [[ "$target" == linux-amd64 && -f "$scratch/package/app/chrome-sandbox" ]]; then
+  for helper in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox /usr/lib/chromium-browser/chrome-sandbox; do
+    if [[ -x "$helper" && "$(stat -Lc '%u:%a' "$helper")" == 0:4755 ]]; then
+      ln -sfn "$helper" "$scratch/package/app/chrome-sandbox"
+      break
+    fi
+  done
+fi
+mkdir "$root/.activate" || fail 'An installation or update is in progress.'
+locked=true
+old=''
+if [[ -f "$root/versions" ]]; then
+  read -r old < "$root/versions"
+  [[ "$old" =~ $stable ]] || fail 'Invalid installed version.'
+  IFS=. read -r a b c <<< "${tag#v}"
+  IFS=. read -r x y z <<< "${old#v}"
+  (( a > x || (a == x && (b > y || (b == y && c >= z))) )) || fail 'Refusing to downgrade.'
+fi
+if [[ -e "$root/releases/$tag" ]]; then
+  verify "$root/releases/$tag"
+else
+  mv "$scratch/package" "$root/releases/$tag"
+fi
+cat > "$scratch/launch" <<'LAUNCH'
+#!/usr/bin/env bash
+set -eu
+root="$HOME/.asb-desktop"
+read -r tag < "$root/versions"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+app="$root/releases/$tag/app"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [[ "$(uname -s)" == Darwin ]]; then
+  exec "$app/Agent Sandbox.app/Contents/MacOS/agent-sandbox"
+fi
+exec "$app/agent-sandbox"
+LAUNCH
+chmod 755 "$scratch/launch"
+mv -f "$scratch/launch" "$root/launch"
+if [[ "$old" != "$tag" ]]; then
+  printf '%s\n' "$tag" > "$scratch/versions"
+  if [[ -n "$old" ]]; then printf '%s\n' "$old" >> "$scratch/versions"; fi
+  mv -f "$scratch/versions" "$root/versions"
+fi
+ln -sfn "$root/launch" "$HOME/.local/bin/asb-desktop"
+if [[ "$target" == darwin-arm64 ]]; then
+  mkdir -p "$HOME/Applications"
+  ln -sfn "$root/launch" "$HOME/Applications/Agent Sandbox.command"
+  icon="$root/releases/$tag/app/Agent Sandbox.app/Contents/Resources/electron.icns"
+  bundle="$root/Agent Sandbox.app"
+  if [[ -s "$icon" ]]; then
+    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+    cp "$icon" "$bundle/Contents/Resources/AgentSandbox.icns"
+    cp "$root/launch" "$bundle/Contents/MacOS/launch"
+    cat > "$bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.nathjw.agent-sandbox.launcher</string>
+  <key>CFBundleName</key><string>Agent Sandbox</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleIconFile</key><string>AgentSandbox.icns</string>
+</dict></plist>
+PLIST
+    shortcut="$HOME/Applications/Agent Sandbox.app"
+    if [[ ! -e "$shortcut" && ! -L "$shortcut" ]]; then
+      ln -s "$bundle" "$shortcut"
+    fi
+  fi
+else
+  menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  mkdir -p "$menu"
+  icon=utilities-terminal
+  if [[ -s "$root/releases/$tag/app/agent-sandbox.png" ]]; then
+    icon="$root/agent-sandbox.png"
+    cp "$root/releases/$tag/app/agent-sandbox.png" "$scratch/icon.png"
+    mv -f "$scratch/icon.png" "$icon"
+  fi
+  cat > "$menu/agent-sandbox.desktop" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=Agent Sandbox
+Exec="$root/launch"
+Icon=$icon
+Terminal=false
+Categories=Development;
+ENTRY
+fi
+echo "Installed Agent Sandbox Desktop $tag. Run $HOME/.local/bin/asb-desktop"
+)
+
+release=0
+combined=0
+case "$#:${1:-}" in
+    0:) ;;
+    1:--release) release=1 ;;
+    1:--all) release=1; combined=1 ;;
+    1:--desktop-only) install_desktop; exit 0 ;;
+    *) die "usage: install.sh [--all | --release | --desktop-only]" ;;
+esac
+
+first_setup() {
+    if [ "$combined" -eq 1 ]; then
+        echo "Open Agent Sandbox to choose your configuration and build VM templates."
+    else
+        echo "First setup: asb config set nathjw/agent-sandbox-config-example"
+    fi
+}
 
 download_release() {
     local base=https://github.com/nathjw/agent-sandbox/releases
@@ -86,7 +234,9 @@ install_macos() {
     mkdir -p "$dir"
     BIN_SRC="$(mktemp "$dir/.asb-install-XXXXXXXX")"
     trap 'rm -f -- "$BIN_SRC"' EXIT
-    if [ "$release" -eq 1 ]; then
+    if [ "$combined" -eq 1 ]; then
+        install_desktop "$BIN_SRC"
+    elif [ "$release" -eq 1 ]; then
         download_release asb-darwin-arm64
     else
         local checkout
@@ -99,7 +249,7 @@ install_macos() {
     mv -f "$BIN_SRC" "$dir/asb"
     trap - EXIT
     echo "Installed $dir/asb"
-    echo "First setup: asb config set nathjw/agent-sandbox-config-example"
+    first_setup
     case ":$PATH:" in
         *":$dir:"*) ;;
         *) echo 'Add to your shell profile: export PATH="$HOME/.local/bin:$PATH"' ;;
@@ -157,10 +307,10 @@ bin_is_stale() {
 
 if [ "$release" -eq 1 ]; then
     [ "$(uname -sm)" = "Linux x86_64" ] || die "releases require Linux x64"
-    [ "$(id -u)" -ne 0 ] || die "run --release from your regular account without sudo"
+    [ "$(id -u)" -ne 0 ] || die "install releases from your regular account without sudo"
     BIN_SRC="$(mktemp)"
     trap 'rm -f -- "$BIN_SRC"' EXIT
-    download_release
+    if [ "$combined" -eq 0 ]; then download_release; fi
 else
     SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     BIN_SRC="$SCRIPT_DIR/bin/asb"
@@ -330,10 +480,11 @@ else
     fi
 fi
 
-step "[8/9] installing the asb binary"
+step "[8/9] installing Agent Sandbox"
 BIN_DIR="$USER_HOME/.local/bin"
 [ -d "$BIN_DIR" ] || bin_dir_created=1
 run_user mkdir -p "$BIN_DIR"
+if [ "$combined" -eq 1 ]; then install_desktop "$BIN_SRC"; fi
 if [ "$(id -u)" -eq 0 ]; then
     run_root install -o "$INVOKING_USER" -g "$(id -gn "$INVOKING_USER")" -m 0755 "$BIN_SRC" "$BIN_DIR/asb"
 else
@@ -391,4 +542,4 @@ elif [ "$bin_dir_created" -eq 1 ]; then
 else
     echo "verify with: asb version"
 fi
-echo "First setup: asb config set nathjw/agent-sandbox-config-example"
+first_setup

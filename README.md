@@ -3,9 +3,47 @@
 Run coding agents in a disposable Linux VM with a copy of your Git project.
 A gateway VM limits network access and supplies [host-managed credentials](docs/networking.md).
 
-**[Agent Sandbox Desktop](desktop/README.md)** manages local sandboxes, workspaces,
-network access and host settings. [Install the desktop in one command](desktop/README.md#install-the-desktop)
-on Windows, Linux or macOS. The release includes its own matching `asb` CLI.
+## Install Agent Sandbox
+
+Run **one command** as your regular user. It installs [Agent Sandbox Desktop](desktop/README.md)
+and the matching `asb` CLI on PATH from the same verified release.
+Enable hardware virtualization first. [Host requirements and CLI-only install](docs/installation.md)
+
+**Windows x64 · PowerShell** — enable Hyper-V and install Git, OpenSSH Client,
+PowerShell 7 and QEMU. Check that `pwsh` and `qemu-img` are on PATH.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All
+```
+
+**Ubuntu x64 or Apple silicon Mac · Terminal** — Ubuntu 22.04 / 24.04 uses
+`sudo` for missing KVM dependencies. Log out and back in if prompted.
+On macOS use a native arm64 shell with Git and SSH. Setup uses Homebrew
+if QEMU is missing.
+
+```sh
+installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) && bash -c "$installer" -- --all && export PATH="$HOME/.local/bin:$PATH"
+```
+
+If prompted, add the PATH export to your shell profile for future terminals.
+
+Open **Agent Sandbox** from Start, the Ubuntu application menu or
+`~/Applications` on macOS. Windows needs administrator rights for initial
+network setup. Use the same account throughout.
+
+### First launch
+
+**Get started** guides you through three steps.
+
+1. Choose the [example configuration](https://github.com/nathjw/agent-sandbox-config-example)
+   or connect a trusted Git repository or local clone.
+2. Select a profile and click **Build templates**. The first build downloads
+   the sandbox and gateway images and can take several minutes.
+3. Sign in if needed, then click **New sandbox** and choose a local Git project
+   with at least one commit.
+
+Setup recognizes existing configuration and template builds. Once you have a
+sandbox, the desktop opens your inventory directly.
 
 ## Run Claude Code
 
@@ -16,38 +54,8 @@ on Windows, Linux or macOS. The release includes its own matching `asb` CLI.
 > and pause for me to sign in to Claude Code and enter my GitHub token privately.
 > Create the demo sandbox for this project and show me how to launch Claude.
 
-**Or install manually** with hardware virtualization enabled and at least
-6 GiB free for the pair shown below. Windows and Ubuntu use x64 hosts.
-
-**macOS on Apple silicon** — run this command in a native arm64 terminal
-as your regular user. Have Git and SSH on PATH. The installer uses Homebrew
-if QEMU is missing. You don't need Go or a checkout of this repository.
-
-```sh
-installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) && bash -c "$installer" -- --release && export PATH="$HOME/.local/bin:$PATH"
-```
-
-If the installer prints a PATH reminder, add the export to `~/.zprofile`
-for future terminals. See [macOS setup](docs/installation.md#macos-on-apple-silicon).
-
-**Ubuntu 22.04 / 24.04 with KVM** — run as your regular user. Setup uses
-`sudo` for missing dependencies. Log out and back in if prompted.
-
-```bash
-installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) &&
-  bash -c "$installer" -- --release
-```
-
-**Windows with Hyper-V** — install Git, the OpenSSH client, PowerShell 7 and
-QEMU. Open PowerShell and check both tools are on PATH before installing.
-
-```powershell
-Get-Command pwsh, qemu-img -CommandType Application -ErrorAction Stop
-$installer = Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1
-& ([scriptblock]::Create($installer)) -Release
-```
-
-On Windows, open a new elevated PowerShell for initial VM setup.
+**Or use the CLI** after installation. Allow at least 6 GiB of free memory
+for the pair shown below. On Windows use an elevated PowerShell for initial setup.
 
 **Choose a config repo and sign in on the host.** ASB starts with no agents,
 harnesses or profiles. Use the [example config](https://github.com/nathjw/agent-sandbox-config-example)

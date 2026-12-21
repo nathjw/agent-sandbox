@@ -40,7 +40,7 @@ const resources = (get: (key: string) => string) => ({
   disk: get("disk") || undefined,
   workspaceDisk: get("workspaceDisk") || undefined,
 });
-export function create(c: Catalog): Prompt {
+export function create(c: Catalog, profile = c.profiles[0]): Prompt {
   return {
     title: "New sandbox",
     description:
@@ -55,7 +55,7 @@ export function create(c: Catalog): Prompt {
             name="profile"
             label="Profile"
             options={c.profiles}
-            initial={c.profiles[0]}
+            initial={profile}
           />
           <Choice
             name="agent"

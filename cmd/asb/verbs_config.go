@@ -6,7 +6,10 @@ import (
 	"fmt"
 
 	"asb/internal/cli"
+	"asb/internal/config"
 	"asb/internal/configrepo"
+	"asb/internal/distro"
+	"asb/internal/state"
 
 	"github.com/spf13/cobra"
 )
@@ -51,7 +54,7 @@ Local files absent from the repo stay in place.
 		Args:  cobra.NoArgs,
 		RunE:  runVerb(verbConfigShow),
 	}
-	show.Flags().Bool("json", false, "include local profile, agent and harness names in machine-readable output")
+	show.Flags().Bool("json", false, "include local profiles, agents, harnesses and template build history in machine-readable output")
 	pull := &cobra.Command{
 		Use:   "pull",
 		Short: "force re-pull of the configuration repo (also repairs local edits)",
@@ -119,7 +122,33 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 				names = []string{}
 			}
 			view[kind] = names
+			if kind == "profiles" {
+				profiles := map[string]string{}
+				for _, name := range names {
+					if p, err := config.Load(env.StateRoot, name); err == nil {
+						profiles[name] = p.Distro.ID
+					}
+				}
+				view["profileDistros"] = profiles
+			}
 		}
+		// Report recorded builds without starting a VM runtime. The build
+		// gate still checks the actual disks and freshness before cloning.
+		built := []string{}
+		if info, err := state.NewBuildInfoStore(env.StateRoot).Load(); err == nil {
+			has := func(key string) bool {
+				image := info.Get(key)
+				return image != nil && image.TemplateVmName != "" && image.ContentHash != ""
+			}
+			if has(state.ImageKeyGateway) {
+				for _, id := range distro.IDs() {
+					if has(state.SandboxImageKeyFor(id)) {
+						built = append(built, id)
+					}
+				}
+			}
+		}
+		view["builtDistros"] = built
 		fmt.Fprintln(c.Out, jsonOut(view))
 		return cli.ExitOK
 	}
