@@ -12,7 +12,7 @@ body {
 }
 #root {
   display: grid;
-  grid-template-columns: clamp(218px, 21vw, 286px) 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100vh;
 }
 button,
@@ -181,6 +181,7 @@ label {
   min-width: 0;
 }
 aside {
+  position: relative;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
   padding: 0 12px 12px;
@@ -443,15 +444,53 @@ dl > div {
   flex-wrap: wrap;
   gap: 6px;
 }
+.splitter {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+}
+.splitter[aria-orientation="vertical"] {
+  inset: 0 -4px 0 auto;
+  width: 8px;
+  cursor: col-resize;
+}
+.splitter[aria-orientation="horizontal"] {
+  inset: -4px 0 auto;
+  height: 8px;
+  cursor: row-resize;
+}
+.splitter:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  background: var(--color-brand-logo);
+}
 .output {
+  position: relative;
   border-top: 1px solid var(--border);
   background: var(--sidebar);
-  max-height: 42vh;
   flex: none;
 }
 .output .line {
-  padding: 6px 18px;
-  border-bottom: 1px solid var(--border);
+  padding: 5px 18px;
+  flex: none;
+}
+.output strong {
+  min-width: 0;
+}
+.output .operation {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.output .actions {
+  flex: none;
+}
+.output pre {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border);
 }
 .output pre,
 .error {

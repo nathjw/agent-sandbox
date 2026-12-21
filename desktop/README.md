@@ -57,6 +57,14 @@ Development builds and manually unpacked archives run without automatic
 updates. Desktop updates leave guest software and separately installed CLIs
 alone. For sandbox software use **Manage → Software updates**.
 
+### Resize the workspace
+
+Drag the right edge of the sandbox list or the top edge of **Output**.
+Use the arrow keys on a focused divider for smaller adjustments, or double-click
+to reset it. Both sizes are saved. Output scrolls within its selected height.
+Collapse it with the down chevron to keep just the status row, then use the up
+chevron to expand it again.
+
 ## Run from source
 
 Install [asb and the host prerequisites](../docs/installation.md), Git and Node.js 24.

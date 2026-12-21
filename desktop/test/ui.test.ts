@@ -104,7 +104,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     await page.screenshot({ path: "../bin/overview.png" });
   await button("Check health").click();
   await page.getByText("All checks passed").waitFor();
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Use light theme").click();
   await page.getByRole("searchbox").fill("docs");
   await page.keyboard.press("Enter");
@@ -122,10 +122,11 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByLabel("Sandbox name").fill("demo");
   await button("Choose folder").click();
   await button("Create sandbox").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.equal(await page.evaluate(() => window.calls[1].kind), "create");
   await page.setViewportSize({ width: 820, height: 600 });
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Workspaces").click();
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/workspaces.png" });
@@ -137,6 +138,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   await page.getByLabel("Agent", { exact: true }).fill("codex");
   await page.getByRole("checkbox").check();
   await button("Continue").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "setAgent",
@@ -144,9 +146,10 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     workspace: "default",
     agent: "codex",
   });
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Push").click();
   await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "push",
@@ -154,10 +157,11 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
     workspace: "default",
   });
   await button("Host settings").click();
-  await button("Hide output").click();
+  await button("Collapse output").click();
   await button("Store ↗").click();
   await page.getByLabel("GitHub owner (optional)").fill("dev");
   await button("Continue in terminal ↗").click();
+  await button("Expand output").click();
   await page.getByText("All checks passed").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     kind: "addSecret",
@@ -214,4 +218,103 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
   await page.getByRole("button", { name: "Check health" }).click();
   await page.getByText("VM runtime not available").waitFor();
   assert.equal(await page.locator("h1").innerText(), "docs-site");
+});
+
+test("resizing panes, streaming logs, collapse, and saved layout", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1160, height: 790 },
+  });
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async () => sample,
+        chooseDirectory: async () => undefined,
+        perform: async (_action, progress) => {
+          progress("Starting");
+          await new Promise((resolve) =>
+            window.addEventListener("stream", resolve, { once: true }),
+          );
+          progress("\nline\n".repeat(500));
+          await new Promise((resolve) =>
+            window.addEventListener("finish", resolve, { once: true }),
+          );
+          throw Error("Operation failed");
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const resize = async (name: string, dx: number, dy: number) => {
+    const box = (await page.getByRole("separator", { name }).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  const width = () => page.locator("aside").evaluate((el) => el.clientWidth);
+  const height = () =>
+    page.locator(".output").evaluate((el) => el.clientHeight);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const initial = await width();
+  await resize("Resize navigation", 90, 0);
+  assert.equal(await width(), initial + 90);
+  await button("Check health").click();
+  await page.getByText("Starting").waitFor();
+  const start = await height();
+  await resize("Resize output", 0, -65);
+  assert.equal(await height(), start + 65);
+  await page.evaluate(() => window.dispatchEvent(new Event("stream")));
+  await page.waitForFunction(() => {
+    const log = document.querySelector("pre")!;
+    return log.scrollHeight > log.clientHeight;
+  });
+  assert.equal(await height(), start + 65);
+  await button("Collapse output").click();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.locator(".output .status").getByText("Failed").waitFor();
+  assert.ok((await height()) < 50);
+  assert.equal(
+    await page
+      .locator(".output")
+      .evaluate((el) => el.getBoundingClientRect().bottom),
+    790,
+  );
+  await button("Expand output").click();
+  await page.getByText("Operation failed").waitFor();
+  assert.equal(await height(), start + 65);
+  await page.reload();
+  await button("Expand output").click();
+  assert.equal(await height(), start + 65);
+  assert.equal(await width(), initial + 90);
+  await page
+    .getByRole("separator", { name: "Resize output" })
+    .press("ArrowDown");
+  await page.waitForFunction(
+    (h) => document.querySelector(".output")!.clientHeight === h,
+    start + 55,
+  );
+  await page.setViewportSize({ width: 820, height: 600 });
+  await page.waitForFunction(
+    () => document.querySelector("aside")!.clientWidth <= 230,
+  );
+  await page.setViewportSize({ width: 1160, height: 790 });
+  await page.waitForFunction(
+    (w) => document.querySelector("aside")!.clientWidth === w,
+    initial + 90,
+  );
 });

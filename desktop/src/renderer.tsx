@@ -3,10 +3,9 @@ import { createRoot } from "react-dom/client";
 import {
   Box,
   Boxes,
-  CheckCircle2,
+  ChevronUp,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   LoaderCircle,
   Monitor,
   Moon,
@@ -42,34 +41,55 @@ import { Network, Overview, type PageProps } from "./overview.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
 import { HostTools, Secrets } from "./settings.tsx";
+import { usePaneSize } from "./panes.tsx";
 const tabs = ["Overview", "Workspaces", "Network", "Manage"] as const;
 type Task = {
   label: string;
   state: "Running" | "Failed" | "Done";
   text: string;
 };
-function Output({ task, hide }: { task: Task; hide: () => void }) {
+function Output({ task }: { task?: Task }) {
   const log = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
+  const { size, handle } = usePaneSize("output");
+  const [open, setOpen] = useState<boolean>();
+  const expanded = open ?? !!task;
+  useEffect(() => {
+    if (task?.state === "Running") follow.current = true;
+  }, [task?.label, task?.state]);
   useEffect(() => {
     const el = log.current!;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-  }, [task.text]);
+    if (expanded && follow.current) el.scrollTop = el.scrollHeight;
+  }, [expanded, task?.text, size]);
   return (
-    <div className="output">
+    <div className="output" style={{ height: expanded ? size : undefined }}>
+      {expanded && handle}
       <div className="line">
         <strong>
-          <Status state={task.state} />
-          {task.label}
+          <Terminal /> Output
+          {task && (
+            <>
+              <Status state={task.state} />
+              <span className="operation">{task.label}</span>
+            </>
+          )}
         </strong>
         <div className="actions">
-          <CopyButton value={task.text} />
-          <IconButton label="Hide output" onClick={hide}>
-            <ChevronDown />
-          </IconButton>
+          {task?.text && <CopyButton value={task.text} />}
+          <button
+            className="icon"
+            title={expanded ? "Collapse output" : "Expand output"}
+            aria-expanded={expanded}
+            aria-controls="operation-log"
+            onClick={() => setOpen(!expanded)}
+          >
+            {expanded ? <ChevronDown /> : <ChevronUp />}
+          </button>
         </div>
       </div>
       <pre
+        id="operation-log"
+        hidden={!expanded}
         ref={log}
         onScroll={(e) => {
           const el = e.currentTarget;
@@ -77,7 +97,7 @@ function Output({ task, hide }: { task: Task; hide: () => void }) {
             el.scrollHeight - el.scrollTop - el.clientHeight < 20;
         }}
       >
-        {task.text || "Waiting for output…"}
+        {task ? task.text || "Waiting for output…" : "No output yet."}
       </pre>
     </div>
   );
@@ -303,7 +323,7 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [modal, prompt] = useState<Prompt>();
   const [task, setTask] = useState<Task>();
-  const [visible, show] = useState(false);
+  const navigation = usePaneSize("navigation");
   const filter = useRef<HTMLInputElement>(null);
   const update = useUpdate();
   const busy =
@@ -388,7 +408,6 @@ function App() {
   }, [selected, loading, showingHost, error]);
   const run: Controls["run"] = async (label, action) => {
     if (busy) return;
-    show(true);
     setTask({ label, state: "Running", text: "" });
     try {
       const result = await api.perform(action, (chunk) =>
@@ -405,7 +424,6 @@ function App() {
       if (action.kind === "configure") setHost(false);
     } catch (e) {
       setTask({ label, state: "Failed", text: errorMessage(e) });
-      show(true);
     }
     if (
       [
@@ -441,7 +459,8 @@ function App() {
   };
   return (
     <>
-      <aside>
+      <aside style={{ width: navigation.size }}>
+        {navigation.handle}
         <div className="brand">
           <Boxes />
           Agent Sandbox
@@ -519,18 +538,6 @@ function App() {
           {update && update.phase === "available" && !showingHost && (
             <button onClick={() => setHost(true)}>Update {update.tag}</button>
           )}
-          {task && (
-            <button className="ghost" onClick={() => show(!visible)}>
-              {busy ? (
-                <LoaderCircle className="spin" />
-              ) : task.state === "Failed" ? (
-                <CircleAlert />
-              ) : (
-                <CheckCircle2 />
-              )}
-              Output
-            </button>
-          )}
           <IconButton
             label="Refresh"
             disabled={loading || busy}
@@ -586,9 +593,7 @@ function App() {
             )}
           </article>
         </div>
-        {visible && task && (
-          <Output key={task.label} task={task} hide={() => show(false)} />
-        )}
+        <Output task={task} />
       </main>
       {modal && (
         <Modal spec={modal} close={() => prompt(undefined)} run={run} />
