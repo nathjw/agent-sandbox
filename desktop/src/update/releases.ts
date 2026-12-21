@@ -123,6 +123,7 @@ export async function stage(
   for (const file of [
     executable(folder),
     join(folder, cliName),
+    ...(process.platform === "win32" ? [join(folder, "launch.exe")] : []),
     join(folder, "BUILD"),
   ]) {
     const stat = await lstat(file);
