@@ -46,6 +46,12 @@ the Ubuntu gateway. Watch Output for progress. If a build fails, fix the
 reported issue and select **Retry build**. You can return from Host settings
 via **Get started**.
 
+After the build, enter a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
+for the repositories you need, or select **Skip**. **Save token** adds it to
+**Global secrets**, shared across sandboxes. Setup recognizes an existing
+global GitHub token. For a token limited to one sandbox, skip this step and
+use that sandbox’s **Secrets** tab.
+
 The desktop uses local CLI build records to resume setup. Creating a sandbox
 still checks that its template disks exist and are current. You can also
 go straight to **New sandbox** after connecting a repository and let creation

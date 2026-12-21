@@ -1427,6 +1427,11 @@ test("first run connects, retries the selected image pair, and resumes at projec
   });
   page.setDefaultTimeout(4200);
   await page.addInitScript(() => {
+    window.secrets = {
+      store: async () => {
+        document.body.dataset.stored = "yes";
+      },
+    };
     window.calls = [];
     window.sandbox = {
       cancelReport: async () => {},
@@ -1448,6 +1453,8 @@ test("first run connects, retries the selected image pair, and resumes at projec
       chooseDirectory: async () => "/repo",
       perform: async (action, progress) => {
         window.calls.push(action);
+        if (action.kind === "bindings")
+          return { scope: action.scope, effective: false, secrets: [] };
         if (action.kind === "configure") {
           if (action.repository === "/repo")
             throw Error("Cannot read this repository");
@@ -1469,7 +1476,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await page.getByText("Step 1 of 3", { exact: false }).waitFor();
+  await page.getByText("Step 1 of 4", { exact: false }).waitFor();
   assert.ok(await button("New sandbox").isDisabled());
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/first-run.png" });
@@ -1493,7 +1500,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
     { kind: "configure", repository: "nathjw/agent-sandbox-config-example" },
   ]);
   await page.reload();
-  await page.getByText(/Step 2 of 3/).waitFor();
+  await page.getByText(/Step 2 of 4/).waitFor();
   await page.getByLabel("Profile").selectOption("research");
   await page.getByText(/Kali sandbox and Ubuntu gateway/).waitFor();
   if (process.env.SCREENSHOTS)
@@ -1507,8 +1514,19 @@ test("first run connects, retries the selected image pair, and resumes at projec
   await page.getByText("Preparing the gateway").waitFor();
   assert.ok(await page.getByLabel("Profile").isDisabled());
   await page.evaluate(() => window.dispatchEvent(new Event("finish")));
-  await page.getByText(/Step 3 of 3/).waitFor();
+  await page.getByText(/Step 3 of 4/).waitFor();
+  await page.getByLabel("GitHub personal access token").fill("discard-me");
+  await button("Skip").click();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.stored),
+    undefined,
+  );
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    kind: "bindings",
+    scope: "global",
+  });
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-2)), {
     kind: "build",
     distro: "kali",
     force: false,
@@ -1527,7 +1545,7 @@ test("first run connects, retries the selected image pair, and resumes at projec
   );
   await page.keyboard.press("Escape");
   await page.reload();
-  await page.getByText(/Step 3 of 3/).waitFor();
+  await page.getByText(/Step 4 of 4/).waitFor();
   assert.equal(await page.getByLabel("Profile").inputValue(), "research");
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   if (process.env.SCREENSHOTS)
@@ -1548,4 +1566,91 @@ test("first run connects, retries the selected image pair, and resumes at projec
       .inputValue(),
     "research",
   );
+});
+
+test("first run saves a masked global GitHub token and recognizes it on reload", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4200);
+  await page.addInitScript(() => {
+    let failRead = !localStorage.configured;
+    window.calls = [];
+    window.sandbox = {
+      platform: "linux",
+      catalog: async () => ({
+        repository: { url: "/config", lastCommit: "abc" },
+        profiles: ["development"],
+        builtDistros: ["ubuntu"],
+        agents: [],
+        harnesses: [],
+      }),
+      list: async () => [],
+      cancelReport: async () => {},
+      chooseDirectory: async () => "/repo",
+      inspect: async () => {
+        throw Error("unexpected inspection");
+      },
+      perform: async (action) => {
+        window.calls.push(action);
+        if (failRead) {
+          failRead = false;
+          throw Error("Unavailable");
+        }
+        return {
+          scope: "global",
+          effective: false,
+          secrets: localStorage.configured
+            ? [{ logicalName: "github-token", bindings: [] }]
+            : [],
+        };
+      },
+    };
+    window.secrets = {
+      store: async (target, value) => {
+        if (value !== "synthetic-token") throw Error(value);
+        document.body.dataset.target = JSON.stringify(target);
+        localStorage.configured = "yes";
+      },
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByText("Could not check Global secrets.").waitFor();
+  assert.ok(await button("Skip").isEnabled());
+  assert.equal(await button("Save token").count(), 0);
+  await button("Retry").click();
+  const token = page.getByLabel("GitHub personal access token");
+  assert.equal(await token.getAttribute("type"), "password");
+  await token.fill("synthetic-failure");
+  await button("Save token").click();
+  await page.getByRole("alert").filter({ hasText: "Could not save" }).waitFor();
+  assert.equal(await token.inputValue(), "");
+  assert.ok(!(await page.locator("body").innerText()).includes("synthetic-"));
+  await token.fill(" synthetic-token ");
+  await button("Save token").click();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(document.body.dataset.target!)),
+    {
+      scope: "global",
+      binding: { preset: "gh" },
+    },
+  );
+  const exposed = await page.evaluate(() =>
+    JSON.stringify([
+      window.calls,
+      localStorage,
+      sessionStorage,
+      document.body.textContent,
+    ]),
+  );
+  assert.doesNotMatch(exposed, /synthetic-/);
+  await page.reload();
+  await page.getByText(/Step 4 of 4/).waitFor();
+  assert.equal(await token.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "bindings", scope: "global" },
+  ]);
 });
