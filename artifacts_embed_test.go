@@ -109,6 +109,57 @@ func TestGitHubWrapperRepoOwnerSkipsFlagValues(t *testing.T) {
 	}
 }
 
+func TestSQLProfileKeepsStartupOutOfExecOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("profile runs in the Linux guest")
+	}
+	body, err := fs.ReadFile(ArtifactFS(), "shared/asb-sql.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep workspace staging away from the host's /data disk.
+	profile := strings.ReplaceAll(string(body), "/data/workspace", "./unused-workspace")
+	const mock = `
+docker() {
+    echo "$1" >> calls
+    case "$1" in
+        info) echo "Docker diagnostics" ;;
+        ps) return 0 ;;
+        run)
+            if [ "$state" = stopped ]; then
+                echo "name already in use" >&2
+                return 1
+            fi
+            echo container-id ;;
+        start) echo "$2" ;;
+    esac
+}
+`
+	for _, tc := range []struct{ shell, state, calls string }{
+		{"bash", "absent", "info\nps\nrun\n"},
+		{"bash", "stopped", "info\nps\nrun\nstart\n"},
+		{"sh", "stopped", "info\nps\nrun\nstart\n"},
+	} {
+		t.Run(tc.shell+"/"+tc.state, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(tc.shell, "-c", mock+profile+"\nsh -c pwd\nwait")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "state="+tc.state)
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != dir+"\n" {
+				t.Errorf("exec pwd: %v, got %q, want only %q", err, out, dir+"\n")
+			}
+			calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+			if err != nil || string(calls) != tc.calls {
+				t.Errorf("docker calls: %v, got %q, want %q", err, calls, tc.calls)
+			}
+		})
+	}
+}
+
 // Parity: the embedded tree carries every pinned artifact.
 func TestEmbeddedArtifactTree(t *testing.T) {
 	root := ArtifactFS()

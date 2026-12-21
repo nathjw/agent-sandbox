@@ -133,7 +133,7 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		}
 		var exit int
 		var stdout, stderr string
-		err := c.Task(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		err := c.TaskQuiet(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
 			g := &app.GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Sandbox.Name)}
 			inner := fmt.Sprintf("cd %s && %s", guest.POSIXSingleQuote(ws.InVmPath), renderExecCommand(fwd))
 			var err error

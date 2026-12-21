@@ -3,14 +3,14 @@
 # image, ~1.5GB — the template pre-pulls so clones usually start instantly). Best-effort: this
 # hook must NEVER break or error a login shell, so every step is guarded and failures are
 # swallowed. `docker start` resumes the SAME container (data intact) after a stop.
-if command -v docker &>/dev/null && docker info &>/dev/null 2>&1; then
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     if ! docker ps -q --filter name=sqlserver 2>/dev/null | grep -q .; then
         ( docker run -d --name sqlserver --restart=unless-stopped \
             -e 'ACCEPT_EULA=Y' \
             -e 'MSSQL_SA_PASSWORD=Password01!' \
             -p 1433:1433 \
-            mcr.microsoft.com/mssql/server:2022-latest 2>/dev/null || \
-          docker start sqlserver 2>/dev/null ) &
+            mcr.microsoft.com/mssql/server:2022-latest || \
+          docker start sqlserver ) >/dev/null 2>&1 &
     fi
 fi
 

@@ -77,7 +77,7 @@ test("use project cwd, preserve resource defaults, keep delete conservative", ()
   );
   assert.throws(() => invocation({ kind: "resize", id: "dev" }));
 });
-test("workspace routing, command stays a single guest argument", () => {
+test("workspace routing keeps the command in one non-login shell argument", () => {
   const ws = { id: "box", workspace: "docs" };
   assert.deepEqual(invocation({ kind: "pull", ...ws }).args, [
     "sync",
@@ -94,7 +94,7 @@ test("workspace routing, command stays a single guest argument", () => {
     "docs",
     "--",
     "sh",
-    "-lc",
+    "-c",
     command,
   ]);
   const run = invocation({ kind: "run", ...ws, agent: "codex" });

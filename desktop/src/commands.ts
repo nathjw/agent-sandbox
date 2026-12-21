@@ -128,7 +128,9 @@ export function invocation(request: Action): Invocation {
         terminal: true,
       };
     case "execute":
-      return { args: ["exec", ...ws, "--", "sh", "-lc", a.command] };
+      // asb exec already loads the guest login environment. A second login
+      // runs the Bash profile hooks under sh and leaks Docker diagnostics.
+      return { args: ["exec", ...ws, "--", "sh", "-c", a.command] };
     case "authStatus":
       return { args: ["auth", "status"] };
     case "login":
