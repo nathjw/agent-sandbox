@@ -75,7 +75,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           go test . ./internal/selfupdate ./cmd/asb ./cmd/asb-desktop-launcher -count=1
-          go test ./internal/guest -run 'Test(HostKey|MigrateToOpenSSHFormat)' -count=1
+          go test ./internal/guest -run 'Test(HostKey|MigrateToOpenSSHFormat|DesktopTunnel)' -count=1
       - name: Build, smoke test and checksum the CLI
         run: |
           mkdir dist

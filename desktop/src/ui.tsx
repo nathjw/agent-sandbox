@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, FolderOpen, X } from "lucide-react";
+import {
+  useId,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Check, ChevronDown, Copy, FolderOpen, X } from "lucide-react";
 import type { Action, Catalog, Desktop } from "./service.ts";
 
 declare global {
@@ -137,24 +144,140 @@ export function Choice({
   initial?: string;
   placeholder?: string;
 }) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [value, setValue] = useState(initial);
+  // Only edits made while open filter this pass through the options.
+  const [query, setQuery] = useState<string>();
+  const previous = useRef(initial);
+  const [index, highlight] = useState(-1);
+  const open = query !== undefined && options.length > 0;
+  const matches = options.filter((item) =>
+    item.toLowerCase().includes((query ?? "").toLowerCase()),
+  );
+  function expand() {
+    if (!options.length || open) return;
+    previous.current = value;
+    setQuery("");
+    highlight(-1);
+    input.current?.select();
+  }
+  function choose(item: string) {
+    setValue(item);
+    setQuery(undefined);
+  }
+  useLayoutEffect(() => {
+    if (!open) return;
+    const desired = Math.min(255, list.current!.scrollHeight + 2);
+    const place = () => {
+      const rect = input.current!.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      const above = below < desired + 12 && rect.top > below;
+      Object.assign(list.current!.style, {
+        left: rect.left + "px",
+        width: rect.width + "px",
+        maxHeight: Math.min(255, (above ? rect.top : below) - 12) + "px",
+        top: above ? "auto" : rect.bottom + 4 + "px",
+        bottom: above ? window.innerHeight - rect.top + 4 + "px" : "auto",
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open && index >= 0)
+      list.current?.children[index]?.scrollIntoView({ block: "nearest" });
+  }, [index, open]);
   return (
-    <label>
-      {label}
-      <input
-        name={name}
-        required
-        pattern="[a-zA-Z0-9._\-]+"
-        title="Letters, digits, dots, underscores and hyphens"
-        list={name + "-choices"}
-        defaultValue={initial}
-        placeholder={placeholder}
-      />
-      <datalist id={name + "-choices"}>
-        {options.map((o) => (
-          <option key={o} value={o} />
-        ))}
-      </datalist>
-    </label>
+    <div className="choice">
+      <label htmlFor={id}>{label}</label>
+      <div className="choice-input">
+        <input
+          id={id}
+          ref={input}
+          name={name}
+          required
+          pattern="[a-zA-Z0-9._\-]+"
+          autoComplete="off"
+          title="Letters, digits, dots, underscores and hyphens"
+          value={value}
+          placeholder={placeholder}
+          role={options.length ? "combobox" : undefined}
+          aria-expanded={options.length ? open : undefined}
+          aria-controls={open ? id + "-list" : undefined}
+          aria-autocomplete={options.length ? "list" : undefined}
+          aria-activedescendant={
+            open && index >= 0 ? id + "-" + index : undefined
+          }
+          onFocus={expand}
+          onClick={expand}
+          onBlur={() => setQuery(undefined)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setQuery(e.target.value);
+            highlight(-1);
+          }}
+          onKeyDown={(e) => {
+            if (!options.length) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              expand();
+              if (matches.length)
+                highlight(
+                  e.key === "ArrowDown"
+                    ? (index + 1) % matches.length
+                    : index <= 0
+                      ? matches.length - 1
+                      : index - 1,
+                );
+            } else if (
+              open &&
+              e.key === "Enter" &&
+              matches[index] !== undefined
+            ) {
+              e.preventDefault();
+              choose(matches[index]);
+            } else if (open && e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              choose(previous.current);
+            }
+          }}
+        />
+        {options.length > 0 && <ChevronDown aria-hidden />}
+      </div>
+      {open && (
+        <div
+          id={id + "-list"}
+          className="choice-list"
+          role="listbox"
+          aria-label={label}
+          ref={list}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {matches.map((item, i) => (
+            <div
+              key={item}
+              id={id + "-" + i}
+              role="option"
+              aria-selected={item === value}
+              data-highlight={index === i}
+              onClick={() => choose(item)}
+            >
+              {item}
+              {item === value && <Check />}
+            </div>
+          ))}
+          {!matches.length && <p>No matching suggestions</p>}
+        </div>
+      )}
+    </div>
   );
 }
 export function Folder({ repository = false }: { repository?: boolean }) {

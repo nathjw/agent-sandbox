@@ -1,4 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import {
+  app,
+  clipboard,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  shell,
+} from "electron";
 import {
   configureWindowsLaunch,
   configureStartMenu,
@@ -10,6 +18,8 @@ import { CliService } from "./cli.ts";
 import {
   action as actionSchema,
   isReport,
+  harnessCommand,
+  secretTarget,
   sandboxId,
   type SandboxService,
 } from "./service.ts";
@@ -86,11 +96,63 @@ function openDesktop(service: SandboxService, install?: Installation) {
         (state) => {
           if (!win.isDestroyed()) win.webContents.send("update", state);
         },
-        () => app.exit(),
+        () => {
+          service.harnesses.stopAll();
+          app.exit();
+        },
       )
     : undefined;
   let ready = false;
   const timeout = trial ? setTimeout(() => app.exit(1), 45000) : undefined;
+  const sessions = service.harnesses;
+  sessions.subscribe(() => {
+    if (!win.isDestroyed())
+      win.webContents.send("harnessChange", sessions.list());
+  });
+  win.on("closed", () => {
+    sessions.subscribe(() => {});
+    sessions.stopAll();
+  });
+  handle("harnessList", () => sessions.list());
+  handle("harnessCommand", async (value) => {
+    const { kind, ...target } = harnessCommand.parse(value);
+    switch (kind) {
+      case "start":
+        if (busy || updater?.busy)
+          throw Error("Wait for the current operation to finish.");
+        return sessions.start(target);
+      case "disconnect":
+        return sessions.stop(target);
+      case "dismiss":
+        return sessions.dismiss(target);
+      case "open":
+        return shell.openExternal(sessions.details(target).url).catch(() => {
+          throw Error("Could not open the harness in your browser.");
+        });
+      case "copyURL":
+        clipboard.writeText(sessions.details(target).url);
+        return;
+      case "copyCode": {
+        const code = sessions.details(target).credential;
+        if (!code) throw Error("No pairing code for this harness.");
+        clipboard.writeText(code);
+        return;
+      }
+    }
+  });
+  function confirmDisconnect() {
+    return (
+      !sessions.active ||
+      dialog.showMessageBoxSync(win, {
+        message: "Disconnect active harnesses?",
+        detail:
+          "Closing Agent Sandbox ends local tunnels and cancels setup. Running services stay in the sandbox.",
+        buttons: ["Keep open", "Disconnect and close"],
+        cancelId: 0,
+        defaultId: 0,
+      }) === 1
+    );
+  }
   handle("mounted", async (): Promise<Update> => {
     if (!ready) {
       try {
@@ -130,12 +192,28 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("checkUpdate", () => updater?.check(true));
   handle("later", () => updater?.later());
   handle("applyUpdate", (tag) => {
-    if (!busy) return updater?.apply(tag);
+    if (!busy && confirmDisconnect()) return updater?.apply(tag);
+  });
+  handle("storeSecret", async (data) => {
+    if (busy || updater?.busy)
+      throw Error("Wait for the current operation to finish.");
+    const request = data as { target: unknown; value: unknown };
+    const parsed = secretTarget.safeParse(request?.target);
+    if (!parsed.success || typeof request.value !== "string")
+      throw Error("Invalid secret details.");
+    busy = true;
+    try {
+      await service.storeSecret(parsed.data, request.value);
+    } finally {
+      busy = false;
+    }
   });
   handle("perform", async (action) => {
     if (updater?.busy) throw Error("The desktop is updating.");
-    if (busy) throw Error("An operation is already running.");
     const request = actionSchema.parse(action);
+    // Metadata reads are independent of the foreground command and its log.
+    if (request.kind === "bindings") return service.perform(request, () => {});
+    if (busy) throw Error("An operation is already running.");
     if (isReport(request)) report = new AbortController();
     busy = true;
     try {
@@ -152,7 +230,7 @@ function openDesktop(service: SandboxService, install?: Installation) {
     }
   });
   win.on("close", (e) => {
-    if (updater?.busy) {
+    if (updater?.busy || !confirmDisconnect()) {
       e.preventDefault();
       return;
     }

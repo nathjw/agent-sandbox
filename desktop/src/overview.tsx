@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Box,
   Cpu,
@@ -16,7 +17,7 @@ import {
   Status,
   type Controls,
 } from "./ui.tsx";
-import type { Sandbox } from "./service.ts";
+import type { Sandbox, HarnessSession } from "./service.ts";
 
 export function bytes(n: number) {
   if (!n) return "—";
@@ -24,7 +25,7 @@ export function bytes(n: number) {
     ? (n / 2 ** 30).toLocaleString() + " GiB"
     : (n / 2 ** 20).toLocaleString() + " MiB";
 }
-export type PageProps = Controls & { box: Sandbox };
+export type PageProps = Controls & { box: Sandbox; sessions: HarnessSession[] };
 export function Overview({ box, run, busy }: PageProps) {
   const { id, sizing, vms } = box;
   return (
@@ -154,6 +155,7 @@ export function Network({ box, run, busy }: PageProps) {
           ]}
         />
       </Section>
+      <AllowedHosts key={id} box={box} />
       <Section title="Host services">
         {box.hostServices.map((s) => (
           <Row key={s.name} title={s.name}>
@@ -191,5 +193,120 @@ export function Network({ box, run, busy }: PageProps) {
         {!box.webSocketGrants.length && <Row title="No grants" />}
       </Section>
     </>
+  );
+}
+
+function AllowedHosts({ box }: { box: Sandbox }) {
+  const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState(false);
+  const { applied, profile } = box.allowedHosts ?? {};
+  const differs =
+    applied &&
+    profile &&
+    (applied.length !== profile.length ||
+      applied.some((e, i) => e !== profile[i]));
+  const showProfile = !applied || (differs && preview);
+  const entries = showProfile ? profile : applied;
+  const filter = query.trim().toLowerCase();
+  const rows = entries
+    ?.map((value) => {
+      const [host, port] = value.split(":");
+      return { value, host, ports: port || "80, 443" };
+    })
+    .filter(
+      ({ value, ports }) =>
+        value.toLowerCase().includes(filter) || ports.includes(filter),
+    );
+  return (
+    <Section
+      title="Allowed hosts"
+      action={
+        differs ? (
+          <div className="actions policy-tabs">
+            <button
+              aria-pressed={!showProfile}
+              onClick={() => setPreview(false)}
+            >
+              Last applied
+            </button>
+            <button
+              aria-pressed={!!showProfile}
+              onClick={() => setPreview(true)}
+            >
+              Profile
+            </button>
+          </div>
+        ) : (
+          entries && (
+            <span className="badge">
+              {applied ? "Last applied" : "Profile only"}
+            </span>
+          )
+        )
+      }
+    >
+      <div className="policy-note">
+        <p>
+          To change network settings, edit{" "}
+          <code>profiles/{box.profile}/ports.json</code> in your config
+          repository.
+        </p>
+        <p>
+          {!box.allowedHosts
+            ? "Update the CLI to view allowed hosts."
+            : !profile
+              ? "The local profile is missing or invalid."
+              : !applied
+                ? "Showing profile rules. No applied snapshot is available yet."
+                : differs
+                  ? "The profile differs from the last applied rules. Run an agent to refresh the gateway."
+                  : "These gateway rules match the local profile."}
+        </p>
+      </div>
+      {entries && rows && (
+        <>
+          <div className="row">
+            <input
+              type="search"
+              className="grow"
+              placeholder="Filter by host or port"
+              aria-label="Filter allowed hosts"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <span aria-live="polite">
+              {filter ? rows.length + " of " : ""}
+              {entries.length} {entries.length === 1 ? "rule" : "rules"}
+            </span>
+          </div>
+          {rows.length ? (
+            <div className="allowed-hosts">
+              <table aria-label="Allowed hosts">
+                <thead>
+                  <tr>
+                    <th>Host pattern</th>
+                    <th>Ports</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ value, host, ports }) => (
+                    <tr key={value}>
+                      <td>
+                        <code>{host}</code>
+                      </td>
+                      <td>{ports}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Row
+              title={entries.length ? "No matching hosts" : "No allowed hosts"}
+            />
+          )}
+        </>
+      )}
+    </Section>
   );
 }

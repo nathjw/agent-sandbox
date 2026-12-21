@@ -1,3 +1,4 @@
+import { CliHarnesses } from "./harness.ts";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -5,6 +6,8 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { stripVTControlCharacters as plain } from "node:util";
 import {
   sandboxId,
+  secretTarget,
+  type SecretTarget,
   catalog,
   bindingReport,
   softwareReport,
@@ -65,9 +68,15 @@ export type Run = (
   command: Invocation,
   progress?: (chunk: string) => void,
   signal?: AbortSignal,
+  input?: string,
 ) => Promise<string>;
 const limit = 256 * 1024;
-export const run: Run = async ({ args, cwd, terminal }, progress, signal) => {
+export const run: Run = async (
+  { args, cwd, terminal },
+  progress,
+  signal,
+  input,
+) => {
   if (cwd && !existsSync(join(cwd, ".git")))
     throw Error(
       "Choose the root of a Git repository. This folder has no .git entry.",
@@ -84,7 +93,7 @@ export const run: Run = async ({ args, cwd, terminal }, progress, signal) => {
       stdio:
         terminal && process.platform === "linux"
           ? "ignore"
-          : ["ignore", "pipe", "pipe"],
+          : [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       env: {
         ...process.env,
         ...(!terminal && { NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" }),
@@ -99,6 +108,12 @@ export const run: Run = async ({ args, cwd, terminal }, progress, signal) => {
         );
       });
       return;
+    }
+    if (input !== undefined) {
+      child.stdin!.on("error", () =>
+        reject(Error("Could not send the secret to the CLI.")),
+      );
+      child.stdin!.end(input);
     }
     let truncated = false;
     let output = "",
@@ -161,6 +176,7 @@ function displayUrl(url: string) {
 }
 
 export class CliService implements SandboxService {
+  readonly harnesses = new CliHarnesses(executable);
   private run: Run;
   constructor(runner: Run = run) {
     this.run = runner;
@@ -202,6 +218,37 @@ export class CliService implements SandboxService {
     if (record.id !== id)
       throw Error("Sandbox identity changed. Refresh the inventory.");
     return record;
+  }
+  async storeSecret(request: SecretTarget, value: string) {
+    const { scope, binding } = secretTarget.parse(request);
+    if (!value || /[\x00-\x1f\x7f]/.test(value))
+      throw Error("Enter a nonempty secret without control characters.");
+    const args = ["secret", "add", scope];
+    if ("preset" in binding) args.push(binding.preset);
+    else {
+      args.push(
+        binding.name,
+        "--host",
+        binding.host,
+        "--header",
+        binding.header,
+        "--scheme",
+        binding.scheme,
+      );
+      if (binding.scheme === "basic") {
+        if (!binding.username)
+          throw Error("Enter the Basic authentication username.");
+        args.push("--username", binding.username);
+      }
+    }
+    // Input travels only on stdin. Never forward subprocess text to the UI.
+    try {
+      await this.run({ args }, undefined, undefined, value);
+    } catch {
+      throw Error(
+        "Could not store this secret. Check the binding details and local secret store.",
+      );
+    }
   }
   async perform(
     action: Action,

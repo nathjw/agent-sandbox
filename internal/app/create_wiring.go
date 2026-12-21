@@ -334,6 +334,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			VSwitch:   names.PrivateSw,
 			CIDROctet: octet,
 		}
+		adopted.Refresh.AllowedHosts = nil // The previous gateway no longer exists.
 		adopted.Status = state.StatusProvisioning
 		adopted.CreatedAt = now
 		// The pipeline pushes THIS profile's wss grants, so the audit snapshot

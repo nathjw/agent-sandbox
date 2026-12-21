@@ -1,113 +1,6 @@
-import { KeyRound } from "lucide-react";
 import { api, Row, Section, type Controls } from "./ui.tsx";
 
 type Tools = Pick<Controls, "run" | "busy" | "prompt">;
-export function Secrets({
-  run,
-  prompt,
-  busy,
-  id,
-  labels,
-}: Tools & { id?: string; labels?: string[] }) {
-  const scope = id ?? "global";
-  if (id === "global")
-    return (
-      <Section title="Secrets">
-        <Row
-          title="The CLI reserves global for shared credentials."
-          description={labels?.join(", ")}
-        />
-      </Section>
-    );
-  return (
-    <Section
-      title={id ? "Sandbox secrets" : "Global secrets"}
-      action={
-        <button
-          disabled={busy}
-          onClick={() =>
-            run("Secret bindings · " + scope, { kind: "bindings", scope })
-          }
-        >
-          View bindings
-        </button>
-      }
-    >
-      <Row
-        title={id ? "Effective credentials" : "Shared credentials"}
-        description={
-          id
-            ? labels?.join(", ") || "No credentials apply to this sandbox."
-            : "Global secrets apply to all sandboxes unless overridden."
-        }
-      >
-        {(["addSecret", "removeSecret"] as const).map((kind) => {
-          const add = kind === "addSecret";
-          return (
-            <button
-              disabled={busy}
-              key={kind}
-              className={add ? "" : "danger"}
-              onClick={() =>
-                prompt({
-                  title: (add ? "Store secret · " : "Remove secret · ") + scope,
-                  description:
-                    (add
-                      ? "Enter the value privately in the terminal. This replaces any existing preset in "
-                      : "Remove the selected preset from ") +
-                    (id
-                      ? "sandbox " + id + "."
-                      : "the global store for all sandboxes."),
-                  danger: !add,
-                  submit: add ? "Continue in terminal ↗" : "Remove secret",
-                  content: (
-                    <>
-                      <label>
-                        Preset
-                        <select name="preset">
-                          <option value="gh">GitHub token</option>
-                          <option value="claude">Claude</option>
-                        </select>
-                      </label>
-                      <label>
-                        GitHub owner (optional)
-                        <input
-                          name="owner"
-                          pattern="[A-Za-z0-9\-]+"
-                          placeholder="All owners"
-                        />
-                      </label>
-                    </>
-                  ),
-                  action: (get) => {
-                    const preset = get("preset"),
-                      owner = get("owner");
-                    if (owner && preset !== "gh")
-                      throw Error("An owner only applies to GitHub tokens.");
-                    return {
-                      kind,
-                      scope,
-                      preset: preset + (owner ? ":" + owner : ""),
-                    };
-                  },
-                })
-              }
-            >
-              {add ? (
-                <>
-                  <KeyRound />
-                  Store ↗
-                </>
-              ) : (
-                "Remove"
-              )}
-            </button>
-          );
-        })}
-      </Row>
-    </Section>
-  );
-}
 export function HostTools(props: Tools) {
   const { run, prompt, busy } = props;
   return (
@@ -154,7 +47,6 @@ export function HostTools(props: Tools) {
           </Row>
         ))}
       </Section>
-      <Secrets {...props} />
       <Section title="Maintenance">
         <Row
           title="Base images"

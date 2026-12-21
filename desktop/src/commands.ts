@@ -127,8 +127,6 @@ export function invocation(request: Action): Invocation {
       };
     case "execute":
       return { args: ["exec", ...ws, "--", "sh", "-lc", a.command] };
-    case "harness":
-      return { args: ["harness", a.harness, a.id], terminal: true };
     case "authStatus":
       return { args: ["auth", "status"] };
     case "login":
@@ -139,16 +137,7 @@ export function invocation(request: Action): Invocation {
       };
     case "bindings":
       return { args: ["secret", "list", a.scope, "--json"] };
-    case "addSecret":
     case "removeSecret":
-      return {
-        args: [
-          "secret",
-          a.kind === "addSecret" ? "add" : "remove",
-          a.scope,
-          a.preset,
-        ],
-        terminal: a.kind === "addSecret",
-      };
+      return { args: ["secret", "remove", "--literal", a.scope, a.name] };
   }
 }

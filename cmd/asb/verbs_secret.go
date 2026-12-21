@@ -257,6 +257,7 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
 		type jsonBinding struct {
 			TargetHostPattern string `json:"targetHostPattern"`
+			TargetPort        int    `json:"targetPort,omitempty"`
 			HeaderName        string `json:"headerName"`
 			Scheme            string `json:"scheme"`
 			BasicUsername     string `json:"basicUsername,omitempty"`
@@ -286,7 +287,7 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 				src = sources[secrets.BindingKey(b)]
 			}
 			js.Bindings = append(js.Bindings, jsonBinding{
-				TargetHostPattern: b.TargetHostPattern, HeaderName: b.HeaderName,
+				TargetHostPattern: b.TargetHostPattern, TargetPort: b.TargetPort, HeaderName: b.HeaderName,
 				Scheme: b.Scheme, BasicUsername: b.BasicUsername, GitHubOwner: b.GitHubOwner, Source: src,
 			})
 		}
@@ -403,7 +404,7 @@ func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	// A preset token names the preset's logical secret (its store key), so
 	// `remove gh` removes github-token rather than a secret literally named
 	// "gh".
-	if logical, _, ok := secrets.PresetFor(name); ok {
+	if logical, _, ok := secrets.PresetFor(name); ok && !flagBoolOf(cmd, "literal") {
 		name = logical
 	}
 	if err := secrets.ValidateLogicalName(name); err != nil {

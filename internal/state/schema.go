@@ -108,6 +108,9 @@ type Refresh struct {
 	// once, then converge. A grant change changes the HTTP render and
 	// therefore the hash, so it re-pushes on the next warm run.
 	AllowlistHash string `json:"allowlistHash,omitempty"`
+	// AllowedHosts records the entries behind the last successful HTTP + DNS
+	// refresh. Keep [] distinct from null (no snapshot on older records).
+	AllowedHosts []string `json:"allowedHosts"`
 	// GlobalAgentsHash gates the warm-run global-agent config re-push:
 	// sha256 of the profile's CLI→agent mapping plus every referenced agent
 	// definition's config hash. A changed mapping or agent config re-seeds

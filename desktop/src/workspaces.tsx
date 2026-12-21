@@ -6,10 +6,18 @@ import {
   Plus,
   Terminal,
 } from "lucide-react";
+import { Harnesses } from "./harnesses.tsx";
 import type { PageProps } from "./overview.tsx";
 import { Choice, Folder, Row, Section, api } from "./ui.tsx";
 
-export function Workspaces({ box, catalog, prompt, run, busy }: PageProps) {
+export function Workspaces({
+  box,
+  catalog,
+  prompt,
+  run,
+  busy,
+  sessions,
+}: PageProps) {
   const { id } = box;
   return (
     <>
@@ -258,60 +266,13 @@ export function Workspaces({ box, catalog, prompt, run, busy }: PageProps) {
           </Row>
         </Section>
       )}
-      <Section
-        title="Harnesses"
-        action={
-          <button
-            disabled={busy}
-            onClick={() =>
-              prompt({
-                title: "Launch harness",
-                description:
-                  "Install or start a web UI and keep the tunnel open in your terminal.",
-                content: (
-                  <Choice
-                    name="harness"
-                    label="Harness"
-                    options={catalog.harnesses}
-                    initial={catalog.harnesses[0]}
-                  />
-                ),
-                submit: "Launch ↗",
-                action: (get) => ({
-                  kind: "harness",
-                  id,
-                  harness: get("harness"),
-                }),
-              })
-            }
-          >
-            Launch harness ↗
-          </button>
-        }
-      >
-        {box.harnesses.map((harness) => (
-          <Row key={harness} title={harness}>
-            <button
-              disabled={busy}
-              onClick={() =>
-                run("Open " + harness, { kind: "harness", id, harness })
-              }
-            >
-              Open ↗
-            </button>
-          </Row>
-        ))}
-        {!box.harnesses.length && (
-          <Row
-            title="No installed harnesses"
-            description={
-              catalog.harnesses.length
-                ? "Available · " + catalog.harnesses.join(", ")
-                : undefined
-            }
-          />
-        )}
-      </Section>
+      <Harnesses
+        id={id}
+        installed={box.harnesses}
+        available={catalog.harnesses}
+        items={sessions}
+        busy={busy}
+      />
     </>
   );
 }

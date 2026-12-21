@@ -369,6 +369,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(enabled.decorate(st.VMS.Sandbox.IP, httpBody), dnsBody)
+			st.Refresh.AllowedHosts = entries
 			stamped = true
 		}
 	}

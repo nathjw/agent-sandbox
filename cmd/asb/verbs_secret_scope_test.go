@@ -285,6 +285,18 @@ func TestSecretGenericNameCollidingWithPreset(t *testing.T) {
 	if !hasName(t, "mybox", "gh") {
 		t.Errorf("generic form must store the literal name 'gh' (got %v)", storedNames(t, "mybox"))
 	}
+	preset := findChild(t, newSecretCmd(), "add")
+	if got := mapExit(runWithValue(t, preset, "ghp_other", "mybox", "gh")); got != cli.ExitOK {
+		t.Fatalf("preset add: %d", got)
+	}
+	rm := findChild(t, newSecretCmd(), "remove")
+	if err := rm.ParseFlags([]string{"--literal"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mapExit(runLeaf(t, rm, "mybox", "gh")); got != cli.ExitOK || hasName(t, "mybox", "gh") || !hasName(t, "mybox", "github-token") {
+		t.Fatalf("literal removal must preserve the preset: %v", storedNames(t, "mybox"))
+	}
+
 }
 
 // runWithValue executes a verb with a piped secret value on stdin (the

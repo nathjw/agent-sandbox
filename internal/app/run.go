@@ -554,6 +554,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	} else {
 		Logf("gate=allowlist unchanged (skipped)")
 	}
+	// A hash match also lets older records acquire the applied host list
+	// without a redundant gateway push.
+	st.Refresh.AllowedHosts = entries
 	// Restore removed logins before a changed or missing agent definition
 	// can interrupt config refresh. Never mark a new provider active here.
 	if _, tracked := registered["codex"]; tracked && !enabled["codex"] || len(registered) > 0 && len(enabled) == 0 {

@@ -66,6 +66,54 @@ Collapse it with the down chevron to keep just the status row, then use the up
 chevron to expand it again. Select a sandbox or **Host settings** to return to
 its latest operation. Select any previous run in the tab strip to revisit its log.
 
+### Secrets
+
+Choose **Global secrets** above **Host settings** to manage shared credentials.
+Open a sandbox’s **Secrets** tab to add a local credential or override an
+inherited one. **Remove** only deletes credentials owned by the current scope.
+Removing a local override restores the matching global value.
+
+Choose **Add secret** for a GitHub token (optionally scoped to one owner), a
+Claude token, or a custom HTTP header for an exact host and optional port.
+**Replace** accepts a new value without revealing the old one. The desktop
+passes the masked input to the CLI over stdin. Values stay out of command
+arguments, task history and Output. Review all destinations for a name before
+overriding it. The local value applies to every binding of that name, subject
+to profile restrictions, on the next agent run.
+
+### Allowed hosts
+
+Open **Network → Allowed hosts** to search the gateway rules by host or port.
+The last applied list comes from the last recorded HTTP and DNS refresh.
+If the local profile differs, choose **Profile** to inspect its rules. Older
+sandboxes show the profile alone until the next successful refresh.
+
+To change network settings, edit `profiles/<profile>/ports.json` in the config
+repository. Update `networkAllow` for web destinations or `hostServices` for
+gateway access to host services. Commit and push the change, then use **Host
+settings → Pull** and **Run agent** to refresh the sandbox. The profile is
+shared by every sandbox using it.
+
+### Harness sessions
+
+Select **Launch harness** beside **Run agent** or go to **Workspaces → Harnesses**.
+Choose **Launch** beside an available or installed harness. The desktop starts a background CLI process for that
+sandbox and harness. Expand **Setup progress** for the recent steps or choose
+**Cancel setup** to interrupt the launch. Other sessions remain connected.
+
+When the tunnel is ready, click its loopback address to open the service in
+your browser, or copy the full link. For a paired client, copy the address
+and pairing code separately. Treat copied links and codes as credentials.
+The desktop keeps these in the main process and out of the Output tabs.
+
+Use **Harnesses** in the toolbar to manage sessions across sandboxes. Choose
+**Disconnect** to close one tunnel and leave the service running inside the
+sandbox. **Reconnect** starts a fresh tunnel. Closing the app or restarting
+for an update disconnects all local sessions.
+
+The packaged desktop includes the matching CLI. Source builds need a CLI
+that supports `asb harness --desktop`.
+
 ## Run from source
 
 Install [asb and the host prerequisites](../docs/installation.md), Git and Node.js 24.
@@ -111,8 +159,8 @@ the `code` command and Remote - SSH.
    **Live logs** streams gateway traffic. Filter by host or status, show only
    denied requests, pause the display, or copy the visible rows. Closing the
    viewer stops streaming.
-6. Under **Manage**, **View bindings** shows hosts, headers and the source of
-   each credential. **Check for updates** previews installed and available
+6. **Secrets** shows hosts, headers and the source of each credential. Under
+   **Manage**, **Check for updates** previews installed and available
    software versions. Choose **Apply** to approve the displayed changes. A
    changed plan requires a new review. Stop both VMs before resizing.
 7. Use **Delete** to remove a sandbox.
@@ -122,7 +170,7 @@ the `code` command and Remote - SSH.
 Press Ctrl+K (⌘K on macOS) to find a sandbox by name, profile, distribution
 or power state. The app remembers your theme and last selection. It keeps the
 last 24 operation logs in memory, capped at 256 Ki characters each. Avoid putting
-credentials in guest commands. Secret values go directly into the terminal.
+credentials in guest commands. Use **Secrets** to enter secret values.
 
 ## Build and test
 

@@ -6,6 +6,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -432,5 +435,56 @@ func TestShowIsGateFree(t *testing.T) {
 	// and it rejects extra positionals like every other <id> verb
 	if err := show.Args(show, []string{"a", "b"}); err == nil {
 		t.Error("show accepted two positionals")
+	}
+}
+
+func TestShowAllowedHosts(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("demo")
+	st.Refresh.AllowlistHash = "previous"
+	st.Refresh.AllowedHosts = []string{"old.example"}
+	store := state.NewStore(e.SandboxDir(st.ID))
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	read := func() showAllowedHosts {
+		t.Helper()
+		var v showView
+		if err := json.Unmarshal([]byte(captureShow(t, "demo", "--json")), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.AllowedHosts
+	}
+	if got := read(); got.Profile != nil || !slices.Equal(got.Applied, st.Refresh.AllowedHosts) {
+		t.Fatalf("missing profile: %+v", got)
+	}
+	dir := filepath.Join(e.StateRoot, "profiles", "default")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("profile.json", `{"distro":"ubuntu"}`)
+	write("ports.json", `{"networkAllow":{"api":["api.test","*.example.org:8443"],"other":["api.test","git.test"]},"hostServices":[{"name":"example","port":3000}]}`)
+	want := []string{"*.example.org:8443", "api.test", "git.test", "host.agent-sbx.internal:3000"}
+	if got := read(); !slices.Equal(got.Profile, want) || !slices.Equal(got.Applied, st.Refresh.AllowedHosts) {
+		t.Fatalf("changed profile: %+v", got)
+	}
+	write("ports.json", `{"networkAllow":{"api":["https://invalid"]}}`)
+	if got := read(); got.Profile != nil {
+		t.Fatalf("invalid profile: %+v", got)
+	}
+	write("ports.json", "{}")
+	st.Refresh.AllowlistHash = ""
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got.Profile == nil || len(got.Profile) != 0 || got.Applied != nil {
+		t.Fatalf("empty profile with invalidated snapshot: %+v", got)
 	}
 }

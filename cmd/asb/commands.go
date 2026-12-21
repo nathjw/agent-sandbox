@@ -234,7 +234,9 @@ can hold the tunnel yourself.`,
 		Args: cobra.MaximumNArgs(2),
 	}
 	f := c.Flags()
+	f.Bool("desktop", false, "hold a local tunnel until stdin closes and emit JSON connection details on stdout")
 	f.Bool("no-tunnel", false, "print the URL + ssh one-liner and exit (tunnel yourself)")
+	c.MarkFlagsMutuallyExclusive("desktop", "no-tunnel")
 	f.Bool("force-harness-install", false, "re-run install+health even when stamped")
 	f.Bool("reseed", false, "re-push the config seed and re-run the first-boot dance")
 	f.String("bundle", "", "install a local service bundle through SSH")
@@ -756,6 +758,7 @@ token maps to its stored name (gh → github-token, gh:example-user →
 github-token-example-user, claude → anthropic-auth-token).`,
 		Args: cobra.ArbitraryArgs,
 	}
+	rm.Flags().Bool("literal", false, "remove by exact stored name without resolving preset aliases")
 	rm.RunE = runVerb(verbSecretRemove)
 	c.AddCommand(add, list, rm)
 	return gateFree(c)

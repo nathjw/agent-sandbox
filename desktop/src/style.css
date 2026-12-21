@@ -42,7 +42,7 @@ footer,
 .metrics p,
 .status,
 .output strong,
-.hero p {
+.hero > .grow > p {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -326,7 +326,7 @@ article {
 .hero .grow {
   min-width: 155px;
 }
-.hero p {
+.hero > .grow > p {
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -764,4 +764,162 @@ textarea {
   .traffic span:last-child {
     display: none;
   }
+}
+.choice {
+  min-width: 0;
+}
+.choice label {
+  display: block;
+}
+.choice-input {
+  position: relative;
+}
+.choice-input input {
+  width: 100%;
+}
+.choice-input [role="combobox"] {
+  padding-right: 32px;
+}
+.choice-input svg {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted-foreground);
+}
+.choice-list {
+  position: fixed;
+  z-index: 2;
+  padding: 4px;
+  overflow: auto;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 20px #0003;
+}
+.choice-list [role="option"],
+.choice-list p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.choice-list [role="option"] {
+  cursor: pointer;
+}
+.choice-list [role="option"]:is(:hover, [data-highlight="true"]) {
+  background: var(--sidebar-accent);
+}
+.choice-list [aria-selected="true"] {
+  color: var(--color-brand-logo);
+}
+.harness + .harness,
+.tunnel-note {
+  border-top: 1px solid var(--border);
+}
+.harness .identity,
+.connection {
+  flex-wrap: wrap;
+}
+.harness .identity > svg,
+[data-state="Starting"] {
+  color: var(--color-brand-logo);
+}
+.harness details,
+.harness > p,
+.tunnel-note {
+  padding: 0 17px 13px;
+}
+.tunnel-note {
+  margin: 0;
+  padding-top: 12px;
+}
+.harness pre {
+  background: var(--sidebar);
+  padding: 12px;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-radius: var(--radius-md);
+}
+.harness .connection {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.harness .connection button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.policy-note {
+  padding: 12px 17px 0;
+  overflow-wrap: anywhere;
+}
+.policy-note code {
+  color: var(--foreground);
+  user-select: text;
+}
+.policy-tabs [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--color-brand-logo);
+}
+.allowed-hosts {
+  max-height: 290px;
+  overflow: auto;
+  user-select: text;
+}
+.allowed-hosts table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+.allowed-hosts th,
+.allowed-hosts td {
+  padding: 7px 17px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.allowed-hosts th {
+  position: sticky;
+  top: 0;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.allowed-hosts td:last-child {
+  width: 24%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.allowed-hosts tr:hover {
+  background: var(--accent);
+}
+
+.host + .host {
+  margin-top: 2px;
+}
+.host[aria-current="true"] svg {
+  color: var(--color-brand-logo);
+}
+.secret-hint {
+  margin: 14px 0;
+}
+.secret-binding {
+  padding-block: 9px;
+}
+.secret-binding span:not(.badge) {
+  color: var(--muted-foreground);
+}
+.secret-binding code {
+  user-select: text;
+  overflow-wrap: anywhere;
 }

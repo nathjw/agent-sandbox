@@ -19,7 +19,12 @@ try {
     join(repo, "profiles/development/profile.json"),
     JSON.stringify({ distro: "ubuntu" }),
   );
-  await writeFile(join(repo, "profiles/development/ports.json"), "{}");
+  await writeFile(
+    join(repo, "profiles/development/ports.json"),
+    JSON.stringify({
+      networkAllow: { tools: ["api.example.org", "*.example.test:8080"] },
+    }),
+  );
   const git = (...args) => execFileSync("git", args, { cwd: repo });
   git("init", "-b", "main");
   git("add", ".");
@@ -83,12 +88,49 @@ try {
       .getByRole("heading", { name: "demo" })
       .waitFor({ timeout: 20000 });
     await page.getByText("ProvisioningFailed").waitFor();
+    await page.getByRole("button", { name: "Network", exact: true }).click();
+    await page.getByText("api.example.org", { exact: true }).waitFor();
+    await page.getByText("*.example.test", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByText("Default agent · claude").waitFor();
-    await page.getByRole("button", { name: "Manage", exact: true }).click();
-    await page.getByRole("button", { name: "View bindings" }).click();
-    await page.getByText("No bindings in this scope.").waitFor();
-    await page.getByRole("button", { name: "Done", exact: true }).click();
+    // This fixture has no installed harness manifest. Verify the real
+    // background CLI exits cleanly and the failed launch can be dismissed.
+    const harness = page.locator("article .harness").filter({ hasText: "dsh" });
+    await harness.getByRole("button", { name: "Launch" }).click();
+    await harness.getByText("Failed", { exact: true }).waitFor();
+    await harness.getByRole("button", { name: "Dismiss session" }).click();
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Global secrets");
+    await page.getByText("No secrets in this scope.").waitFor();
+    await click("Add secret");
+    await page.getByLabel("Secret value").fill("synthetic-global");
+    await click("Save secret");
+    await page.getByText("github-token", { exact: true }).waitFor();
+    await page.locator(".list button").first().click();
+    await click("Secrets");
+    await click("Override");
+    await page.getByLabel("Secret value").fill("synthetic-local");
+    await click("Override secret");
+    await page.getByText("Secret saved in demo.").waitFor();
+    await click("Remove");
+    await click("Remove secret");
+    await page.getByText("Inherited", { exact: true }).waitFor();
+    assert.ok(
+      !(await page.locator("body").textContent()).includes("synthetic-"),
+    );
+    await click("Add secret");
+    await page.getByRole("combobox", { name: "Type" }).selectOption("custom");
+    await page.getByLabel("Secret name").fill("registry-token");
+    await page
+      .getByLabel("Exact host and optional port")
+      .fill("registry.example.org:8443");
+    await page.getByLabel("Secret value").fill("synthetic-private");
+    await click("Save secret");
+    await page
+      .getByText("registry.example.org:8443", { exact: true })
+      .waitFor();
+    await click("Manage");
     // This fixture lacks a software manifest. A failed probe still returns a
     // structured per-tool report and cannot offer to apply a change.
     await page.getByRole("button", { name: "Check for updates" }).click();
@@ -99,7 +141,7 @@ try {
       .waitFor();
     assert.equal(await page.locator("dialog button.primary").count(), 0);
     console.log(
-      "Config, inventory, workspace, bindings and software review read through Electron IPC",
+      "Verified config, inventory, workspace, allowed hosts, secret overrides, custom bindings and software review through Electron IPC",
     );
   } finally {
     await app.close();

@@ -30,7 +30,7 @@ test("no raw verbs, path traversal or injected flags", async () => {
   assert.throws(() => invocation({ kind: "spawn" } as unknown as Action));
   assert.throws(() => invocation({ kind: "configure", repository: "--help" }));
   assert.throws(() =>
-    invocation({ kind: "addSecret", scope: "demo", preset: "gh;echo" }),
+    invocation({ kind: "removeSecret", scope: "demo", name: "gh;echo" }),
   );
 });
 test("use project cwd, preserve resource defaults, keep delete conservative", () => {
@@ -118,7 +118,7 @@ test("config choices and old version fallback", async () => {
     lastCommit: "abc",
   });
 });
-test("credentials stay out of config URLs and secret prompts run externally", async () => {
+test("credentials stay out of config URLs and removal uses exact stored names", async () => {
   assert.throws(
     () =>
       invocation({
@@ -137,8 +137,8 @@ test("credentials stay out of config URLs and secret prompts run externally", as
   );
   assert.equal((await c.catalog()).repository?.url, "https://host/repo");
   assert.deepEqual(
-    invocation({ kind: "addSecret", scope: "demo", preset: "gh:org" }),
-    { args: ["secret", "add", "demo", "gh:org"], terminal: true },
+    invocation({ kind: "removeSecret", scope: "demo", name: "gh" }),
+    { args: ["secret", "remove", "--literal", "demo", "gh"] },
   );
 });
 test("interactive shells use terminals and updates require a reviewed plan", () => {
@@ -202,5 +202,63 @@ test("bindings validate scope and return metadata without values or raw progress
       JSON.stringify({ scope: "another", effective: true, secrets: [] }),
     ).perform({ kind: "bindings", scope: "demo" }, () => {}),
     /scope/,
+  );
+});
+
+test("secret writes use stdin only and never relay CLI output, even on failure", async () => {
+  const value = "  synthetic sensitive input  ";
+  const target = { scope: "demo", binding: { preset: "gh:org" } };
+  let calls = 0;
+  const cli = new CliService(async (command, progress, signal, input) => {
+    calls++;
+    assert.equal(progress, undefined);
+    assert.equal(input, value);
+    assert.deepEqual(command, { args: ["secret", "add", "demo", "gh:org"] });
+    return value;
+  });
+  assert.equal(await cli.storeSecret(target, value), undefined);
+  await assert.rejects(cli.storeSecret(target, "bad\nline"));
+  await assert.rejects(cli.storeSecret({ ...target, scope: "_global" }, value));
+  await assert.rejects(
+    cli.storeSecret({ ...target, binding: { preset: "--help" } }, value),
+  );
+  assert.equal(calls, 1);
+  const failure = new CliService(async () => {
+    throw Error(value);
+  });
+  await assert.rejects(
+    failure.storeSecret(target, value),
+    /Could not store this secret/,
+  );
+  const custom = new CliService(async ({ args }, _, __, input) => {
+    assert.deepEqual(args, [
+      "secret",
+      "add",
+      "global",
+      "npm",
+      "--host",
+      "registry.example.org:443",
+      "--header",
+      "Authorization",
+      "--scheme",
+      "basic",
+      "--username",
+      "bot",
+    ]);
+    assert.equal(input, value);
+    return "";
+  });
+  await custom.storeSecret(
+    {
+      scope: "global",
+      binding: {
+        name: "npm",
+        host: "registry.example.org:443",
+        header: "Authorization",
+        scheme: "basic",
+        username: "bot",
+      },
+    },
+    value,
   );
 });

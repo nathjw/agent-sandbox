@@ -55,7 +55,27 @@ const sample: Sandbox = {
       hostPath: "/home/dev/api-server",
     },
   ],
-  hostServices: [],
+  allowedHosts: {
+    applied: [
+      "*.githubusercontent.com",
+      "api.anthropic.com",
+      "api.github.com",
+      "github.com",
+      "host.agent-sbx.internal:3000",
+      "packages.example.org:8443",
+      "registry.npmjs.org",
+    ],
+    profile: [
+      "*.githubusercontent.com",
+      "api.github.com",
+      "github.com",
+      "host.agent-sbx.internal:3000",
+      "packages.example.org:8443",
+      "registry.npmjs.org",
+      "updates.example.org",
+    ],
+  },
+  hostServices: [{ name: "dashboard", port: 3000 }],
   directRules: [],
   webSocketGrants: [],
 };
@@ -140,6 +160,7 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   );
   await button("Choose agent").click();
   await page.getByLabel("Agent", { exact: true }).fill("codex");
+  await page.getByRole("option", { name: "codex", exact: true }).click();
   await page.getByRole("checkbox").check();
   await button("Continue").click();
   await button("Expand output").click();
@@ -162,16 +183,6 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   });
   await button("Host settings").click();
   await button("Collapse output").click();
-  await button("Store ↗").click();
-  await page.getByLabel("GitHub owner (optional)").fill("dev");
-  await button("Continue in terminal ↗").click();
-  await button("Expand output").click();
-  await page.getByText("All checks passed").waitFor();
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
-    kind: "addSecret",
-    scope: "global",
-    preset: "gh:dev",
-  });
   assert.deepEqual(errors, []);
 });
 test("retry, stale selection and failed actions preserve the current sandbox", async (t) => {
@@ -489,6 +500,28 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByLabel("Passed").waitFor();
   await click("Done");
   await click("Network");
+  await page.getByText("profiles/development/ports.json").waitFor();
+  await page.getByText("*.githubusercontent.com").waitFor();
+  await page.getByText("host.agent-sbx.internal").waitFor();
+  await page.getByText("api.anthropic.com").waitFor();
+  if (process.env.SCREENSHOTS) {
+    await page
+      .getByRole("heading", { name: "Allowed hosts" })
+      .evaluate((e) =>
+        e.closest("section")!.scrollIntoView({ block: "center" }),
+      );
+    await page.screenshot({ path: "../bin/allowed-hosts.png" });
+  }
+  const hosts = page.getByRole("searchbox", { name: "Filter allowed hosts" });
+  await hosts.fill("8443");
+  assert.equal(await page.locator(".allowed-hosts tbody tr").count(), 1);
+  await page.getByText("packages.example.org").waitFor();
+  await hosts.fill("UPDATES");
+  await page.getByText("No matching hosts").waitFor();
+  await click("Profile");
+  await page.getByText("updates.example.org").waitFor();
+  await hosts.fill("");
+  assert.equal(await page.getByText("api.anthropic.com").count(), 0);
   await click("Live logs");
   await page.getByText("allowed.example:443").waitFor();
   if (process.env.SCREENSHOTS)
@@ -505,11 +538,15 @@ test("gateway traffic, effective bindings and software review stay inside the de
   await page.getByText("blocked.example:443").waitFor();
   await click("Close");
   await page.waitForFunction(() => document.body.dataset.cancelled === "true");
-  await click("Manage");
-  await click("View bindings");
+  await click("Secrets");
   await page.getByText("api.github.com").waitFor();
   await page.getByText("Authorization · Bearer").waitFor();
-  await click("Done");
+  await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Remove", exact: true }).count(),
+    0,
+  );
+  await click("Manage");
   await click("Check for updates");
   await page.getByText("agent codex").waitFor();
   if (process.env.SCREENSHOTS)
@@ -527,4 +564,360 @@ test("gateway traffic, effective bindings and software review stay inside the de
   });
   await click("Done");
   assert.equal(await page.locator(".output-tabs").count(), 0);
+});
+
+test("prefilled choices show all options on each open and filter only new typing", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 820, height: 600 } });
+  page.setDefaultTimeout(3500);
+  await page.addInitScript(() => {
+    window.sandbox = {
+      platform: "win32",
+      catalog: async () => ({
+        repository: { url: "local", lastCommit: "abc" },
+        profiles: ["agent", "development"],
+        agents: [
+          "claude",
+          "claudelocal",
+          "codex",
+          "dsh",
+          "octopus",
+          "octopusopencode",
+          "opencode",
+        ],
+        harnesses: [],
+      }),
+      list: async () => [],
+      inspect: async () => {
+        throw Error("no sandbox");
+      },
+      perform: async () => "",
+      chooseDirectory: async () => undefined,
+      cancelReport: async () => {},
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.locator("aside .new").click();
+  const agent = page.getByRole("combobox", { name: "Agent", exact: true });
+  const options = page.getByRole("option");
+  await agent.click();
+  assert.equal(await agent.inputValue(), "claude");
+  assert.equal(await options.count(), 7);
+  assert.ok(
+    await page
+      .getByRole("listbox")
+      .evaluate((el) => el.scrollHeight <= el.clientHeight),
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/choices.png" });
+  await agent.pressSequentially("cod");
+  assert.deepEqual(await options.allTextContents(), [
+    "codex",
+    "octopusopencode",
+    "opencode",
+  ]);
+  await agent.press("ArrowDown");
+  await agent.press("Enter");
+  assert.equal(await agent.inputValue(), "codex");
+  await agent.click();
+  assert.equal(await options.count(), 7);
+  await options.last().click();
+  assert.equal(await agent.inputValue(), "opencode");
+  const profile = page.getByRole("combobox", { name: "Profile" });
+  await profile.click();
+  assert.equal(await options.count(), 2);
+  await profile.fill("dev");
+  await profile.press("Escape");
+  assert.equal(await profile.inputValue(), "agent");
+  assert.ok(await page.locator("dialog").isVisible());
+});
+
+test("launch, monitor, open and disconnect harnesses across sandboxes", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "local", lastCommit: "abc" },
+          profiles: [],
+          agents: [],
+          harnesses: ["dsh", "orchestrator"],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {},
+        perform: async () => {
+          throw Error("unexpected foreground operation");
+        },
+      };
+      type Session = import("../src/service.ts").HarnessSession;
+      let sessions: Session[] = [];
+      let send: (s: Session[]) => void;
+      window.harnesses = {
+        list: async () => sessions,
+        subscribe: (listener) => {
+          send = listener;
+          return () => {};
+        },
+        command: async ({ kind, id, harness }) => {
+          const previous = sessions.find(
+            (s) => s.id === id && s.harness === harness,
+          );
+          if (kind === "start") {
+            const s: Session = {
+              id,
+              harness,
+              phase: "Starting",
+              progress: [
+                "[network] Activating networks",
+                "[harness] installing " + harness,
+              ],
+            };
+            sessions = [...sessions, s];
+            window.addEventListener(
+              "ready",
+              () => {
+                sessions = sessions.map((item) =>
+                  item === s
+                    ? {
+                        ...item,
+                        phase: "Running",
+                        guestPort: 3080,
+                        address: "http://127.0.0.1:3080",
+                        pairing: harness === "orchestrator",
+                      }
+                    : item,
+                );
+                send(sessions);
+              },
+              { once: true },
+            );
+          } else if (kind === "disconnect")
+            sessions = sessions.map((s) =>
+              s === previous
+                ? { ...s, phase: "Disconnected", address: undefined }
+                : s,
+            );
+          else if (kind === "open" || kind === "copyCode")
+            document.body.dataset.request = kind + "/" + id + "/" + harness;
+          send(sessions);
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/launch-header.png" });
+  await click("Launch harness");
+  const picker = page.getByRole("dialog", {
+    name: "Launch harness · api-server",
+  });
+  const row = picker.locator(".harness").filter({ hasText: "dsh" });
+  await row.getByRole("button", { name: "Launch", exact: true }).click();
+  await row.getByText("Starting", { exact: true }).waitFor();
+  await click("Close");
+  await click("Workspaces");
+  const dsh = page.locator("article .harness").filter({ hasText: "dsh" });
+  const ao = page
+    .locator("article .harness")
+    .filter({ hasText: "orchestrator" });
+  await dsh.getByText("Starting", { exact: true }).waitFor();
+  await dsh.locator("summary").click();
+  await dsh
+    .locator("pre")
+    .getByText(/Activating networks/)
+    .waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("ready")));
+  await dsh.getByText("Running", { exact: true }).waitFor();
+  await dsh.getByText("http://127.0.0.1:3080").click();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.request),
+    "open/api-server/dsh",
+  );
+  await ao.getByText("Launch", { exact: true }).click();
+  await ao.getByText("Starting", { exact: true }).waitFor();
+  if (process.env.SCREENSHOTS) {
+    await page.locator(".tunnel-note").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "../bin/harnesses.png" });
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("ready")));
+  await click("Copy pairing code");
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.request),
+    "copyCode/api-server/orchestrator",
+  );
+  await page.getByRole("button", { name: /docs-site/ }).click();
+  await page.getByRole("heading", { name: "docs-site" }).waitFor();
+  await click("Launch harness");
+  const other = page.getByRole("dialog", {
+    name: "Launch harness · docs-site",
+  });
+  await other.getByText("orchestrator", { exact: true }).waitFor();
+  assert.equal(await other.getByText("Running", { exact: true }).count(), 0);
+  await click("Close");
+  await click("Harnesses · 2");
+  const dialog = page.getByRole("dialog", { name: "Harness sessions" });
+  await dialog.getByText("api-server · dsh").waitFor();
+  await dialog
+    .locator(".harness")
+    .filter({ hasText: "dsh" })
+    .getByText("Disconnect", { exact: true })
+    .click();
+  await dialog.getByText("Disconnected", { exact: true }).waitFor();
+  await dialog.getByText("Running", { exact: true }).waitFor();
+  await click("Close");
+  await page.getByRole("button", { name: "Harnesses · 1" }).waitFor();
+  assert.equal(await page.locator(".output-tabs").count(), 0);
+});
+
+test("manage global and sandbox secrets without logging values or removing inherited credentials", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1240, height: 830 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      window.secrets = {
+        store: async (target, value) => {
+          if (value !== "fixture only")
+            throw Error("Expected a synthetic secret");
+          document.body.dataset.target = JSON.stringify(target);
+        },
+      };
+      window.sandbox = {
+        platform: "linux",
+        catalog: async () => ({
+          repository: { url: "owner/config", lastCommit: "test" },
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        cancelReport: async () => {},
+        chooseDirectory: async () => undefined,
+        perform: async (action) => {
+          window.calls.push(action);
+          if (action.kind !== "bindings") return "Done";
+          const global = action.scope === "global";
+          return {
+            scope: action.scope,
+            effective: !global,
+            secrets: [
+              {
+                logicalName: "github-token",
+                bindings: [
+                  "api.github.com",
+                  "uploads.github.com",
+                  "github.com",
+                  "codeload.github.com",
+                ].map((targetHostPattern, i) => ({
+                  targetHostPattern,
+                  scheme: i < 2 ? "token" : "basic",
+                  headerName: "Authorization",
+                  source: "global",
+                })),
+              },
+              {
+                logicalName: "registry-token",
+                bindings: [
+                  {
+                    targetHostPattern: "registry.example.org",
+                    targetPort: 8443,
+                    scheme: "bearer",
+                    headerName: "Authorization",
+                    source: global ? "global" : "sandbox",
+                  },
+                ],
+              },
+            ],
+          };
+        },
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  assert.deepEqual(await page.locator("aside .host").allTextContents(), [
+    "Global secrets",
+    "Host settings",
+  ]);
+  await click("Global secrets");
+  await page.getByText("registry.example.org:8443").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/global-secrets.png" });
+  await click("Add secret");
+  await page.getByLabel("GitHub owner (optional)").fill("Acme-Team");
+  const input = page.getByLabel("Secret value");
+  assert.equal(await input.getAttribute("type"), "password");
+  await input.fill("fixture only");
+  await click("Save secret");
+  await page.getByText("Secret saved in global.").waitFor();
+  const target = () =>
+    page.evaluate(() => JSON.parse(document.body.dataset.target!));
+  assert.deepEqual(await target(), {
+    scope: "global",
+    binding: { preset: "gh:acme-team" },
+  });
+  await page.locator(".list button").first().click();
+  await click("Secrets");
+  await page.getByText("Inherited", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Remove", exact: true }).count(),
+    1,
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/sandbox-secrets.png" });
+  await page.setViewportSize({ width: 820, height: 600 });
+  await click("Replace");
+  assert.equal(await input.inputValue(), "");
+  assert.equal(
+    await page.getByLabel("Exact host and optional port").inputValue(),
+    "registry.example.org:8443",
+  );
+  await input.fill("fixture only");
+  await click("Replace secret");
+  await page.getByText("Secret saved in api-server.").waitFor();
+  assert.deepEqual(await target(), {
+    scope: "api-server",
+    binding: {
+      name: "registry-token",
+      host: "registry.example.org:8443",
+      header: "Authorization",
+      scheme: "bearer",
+    },
+  });
+  await click("Remove");
+  await page.getByText("Remove registry-token from api-server?").waitFor();
+  await click("Remove secret");
+  await page.getByText("Done", { exact: true }).first().waitFor();
+  const actions = await page.evaluate(() => window.calls);
+  assert.ok(
+    actions.some(
+      (a) =>
+        a.kind === "removeSecret" &&
+        a.scope === "api-server" &&
+        a.name === "registry-token",
+    ),
+  );
+  assert.ok(!JSON.stringify(actions).includes("fixture only"));
+  assert.ok(
+    !(await page.locator("body").textContent())?.includes("fixture only"),
+  );
 });
