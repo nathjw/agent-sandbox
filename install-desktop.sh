@@ -87,15 +87,42 @@ ln -sfn "$root/launch" "$HOME/.local/bin/asb-desktop"
 if [[ "$target" == darwin-arm64 ]]; then
   mkdir -p "$HOME/Applications"
   ln -sfn "$root/launch" "$HOME/Applications/Agent Sandbox.command"
+  icon="$root/releases/$tag/app/Agent Sandbox.app/Contents/Resources/electron.icns"
+  bundle="$root/Agent Sandbox.app"
+  if [[ -s "$icon" ]]; then
+    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+    cp "$icon" "$bundle/Contents/Resources/AgentSandbox.icns"
+    cp "$root/launch" "$bundle/Contents/MacOS/launch"
+    cat > "$bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.nathjw.agent-sandbox.launcher</string>
+  <key>CFBundleName</key><string>Agent Sandbox</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleIconFile</key><string>AgentSandbox.icns</string>
+</dict></plist>
+PLIST
+    shortcut="$HOME/Applications/Agent Sandbox.app"
+    if [[ ! -e "$shortcut" && ! -L "$shortcut" ]]; then
+      ln -s "$bundle" "$shortcut"
+    fi
+  fi
 else
   menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   mkdir -p "$menu"
+  icon=utilities-terminal
+  if [[ -s "$root/releases/$tag/app/agent-sandbox.png" ]]; then
+    icon="$root/agent-sandbox.png"
+    cp "$root/releases/$tag/app/agent-sandbox.png" "$scratch/icon.png"
+    mv -f "$scratch/icon.png" "$icon"
+  fi
   cat > "$menu/agent-sandbox.desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Agent Sandbox
 Exec="$root/launch"
-Icon=utilities-terminal
+Icon=$icon
 Terminal=false
 Categories=Development;
 ENTRY

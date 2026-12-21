@@ -150,3 +150,36 @@ func TestPullForApplyChecksSourceAndMergedCommit(t *testing.T) {
 		t.Fatal(string(body), err)
 	}
 }
+
+func TestManualMergeChecksHeadTargetAndRepository(t *testing.T) {
+	input := Published{URL: "https://github.com/org/config/pull/23", Commit: strings.Repeat("a", 40)}
+	confirmed := strings.Repeat("b", 40)
+	merged := false
+	branch := "main"
+	api := func(method, path string, body, result any) error {
+		if method != "GET" || path != "repos/org/config/pulls/23" {
+			t.Fatal(path)
+		}
+		out, _ := json.Marshal(map[string]any{"head": gitObject{SHA: strings.Repeat("a", 40)}, "base": map[string]string{"ref": branch}, "state": "open", "merged": merged, "merge_commit_sha": confirmed})
+		return json.Unmarshal(out, result)
+	}
+	if p, err := checkMerge("org/config", input, api); err != nil || p.Merged {
+		t.Fatal(p, err)
+	}
+	merged = true
+	if p, err := checkMerge("org/config", input, api); err != nil || !p.Merged || p.Commit != confirmed {
+		t.Fatal(p, err)
+	}
+	if _, err := checkMerge("another/config", input, api); err == nil {
+		t.Fatal("changed repo")
+	}
+	branch = "different"
+	if _, err := checkMerge("org/config", input, api); err == nil {
+		t.Fatal("changed target")
+	}
+	branch = "main"
+	input.Commit = confirmed
+	if _, err := checkMerge("org/config", input, api); err == nil {
+		t.Fatal("changed head")
+	}
+}

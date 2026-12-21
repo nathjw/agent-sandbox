@@ -17,7 +17,11 @@ try {
   }
   await writeFile(
     join(repo, "profiles/development/profile.json"),
-    JSON.stringify({ distro: "ubuntu" }),
+    JSON.stringify({
+      distro: "ubuntu",
+      injectGitCredentials: false,
+      unknown: { nested: [1, true] },
+    }),
   );
   await writeFile(
     join(repo, "profiles/development/ports.json"),
@@ -58,6 +62,10 @@ try {
     ],
     env: {
       ...process.env,
+      GIT_AUTHOR_NAME: "Desktop Test",
+      GIT_AUTHOR_EMAIL: "desktop@example.com",
+      GIT_COMMITTER_NAME: "Desktop Test",
+      GIT_COMMITTER_EMAIL: "desktop@example.com",
       ASB_STATE_ROOT: join(root, "data"),
       ASB_DESKTOP_CLI: resolve(
         "../bin/" + (process.platform === "win32" ? "asb.exe" : "asb"),
@@ -101,6 +109,17 @@ try {
     await harness.getByRole("button", { name: "Dismiss session" }).click();
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
+    await click("Configuration");
+    await page.getByRole("checkbox", { name: "injectGitCredentials" }).check();
+    await click("Review changes · 1");
+    await click("Commit and apply");
+    await page.getByText(/Pulled main/).waitFor({ timeout: 15000 });
+    await page.getByText(/demo · Skipped/).waitFor();
+    const committed = JSON.parse(
+      git("show", "main:profiles/development/profile.json").toString(),
+    );
+    assert.equal(committed.injectGitCredentials, true);
+    assert.deepEqual(committed.unknown, { nested: [1, true] });
     await click("Global secrets");
     await page.getByText("No secrets in this scope.").waitFor();
     await click("Add secret");

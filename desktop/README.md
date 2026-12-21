@@ -15,8 +15,8 @@ with desktop archives. Before the first such release, use the source instruction
 installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install-desktop.sh) && bash -c "$installer"
 ```
 
-Open Agent Sandbox from the Linux application menu, double-click
-`~/Applications/Agent Sandbox.command` on macOS, or run `~/.local/bin/asb-desktop`.
+Open Agent Sandbox from the Linux application menu, open **Agent Sandbox**
+in `~/Applications` on macOS, or run `~/.local/bin/asb-desktop`.
 Linux needs a working Chromium sandbox, either user namespaces or a system
 Chrome or Chromium sandbox helper.
 
@@ -81,6 +81,33 @@ arguments, task history and Output. Review all destinations for a name before
 overriding it. The local value applies to every binding of that name, subject
 to profile restrictions, on the next agent run.
 
+### Configuration
+
+Open **Configuration** above **Host settings**. Search the committed JSON
+files under `profiles/`, `agents/` and `harnesses/`. **Fields** edits individual
+values, objects and lists while preserving unedited properties and numbers.
+Use **Raw JSON** for direct edits. Drafts stay in memory while switching files
+and pages. **Review changes** shows the diff and commit message for every
+edited file. Only commit settings you intend to share with the repository.
+Use **Secrets** for credentials.
+
+- Local Git repositories use a clean `main` checkout or a bare repository.
+  **Commit and apply** commits locally using your Git identity.
+- For GitHub, sign in with `gh auth login` using an account with write access.
+  **Open PR** publishes a branch and pull request. **Commit and merge** also
+  requests an immediate merge. If GitHub requires checks or approval, follow
+  the link and merge manually. While the editor is open and idle it
+  checks every 30 seconds and applies the verified merge. After a restart
+  use **Pull & apply** to refresh from main.
+- Repositories with insufficient permissions or unsupported providers open
+  read-only. Pull the latest configuration before editing a stale checkout.
+
+After a confirmed merge or local commit, the app pulls main and runs the
+normal configuration refresh for each running sandbox. It reports individual
+failures and skips stopped sandboxes. **Pull & apply** retries the refresh.
+This replaces managed local files. Changes that require elevation, a new VM
+or a harness restart still have the same requirements as the CLI.
+
 ### Allowed hosts
 
 Open **Network → Allowed hosts** to search the gateway rules by host or port.
@@ -88,10 +115,8 @@ The last applied list comes from the last recorded HTTP and DNS refresh.
 If the local profile differs, choose **Profile** to inspect its rules. Older
 sandboxes show the profile alone until the next successful refresh.
 
-To change network settings, edit `profiles/<profile>/ports.json` in the config
-repository. Update `networkAllow` for web destinations or `hostServices` for
-gateway access to host services. Commit and push the change, then use **Host
-settings → Pull** and **Run agent** to refresh the sandbox. The profile is
+To change network settings, edit `profiles/<profile>/ports.json` in **Configuration**. Update `networkAllow` for web destinations or `hostServices` for
+gateway access to host services. Review, commit and merge to refresh running sandboxes. The profile is
 shared by every sandbox using it.
 
 ### Harness sessions

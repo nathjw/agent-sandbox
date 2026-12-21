@@ -53,3 +53,13 @@ const harnesses: HarnessBridge = {
   },
 };
 contextBridge.exposeInMainWorld("harnesses", harnesses);
+
+import type { ConfigurationBridge } from "./service.ts";
+const configuration: ConfigurationBridge = {
+  documents: () => ipcRenderer.invoke("configDocuments"),
+  publish: (change) => ipcRenderer.invoke("configPublish", change),
+  mergeStatus: (request) => ipcRenderer.invoke("configMergeStatus", request),
+  apply: (request) => ipcRenderer.invoke("configApply", request),
+  open: (url) => ipcRenderer.invoke("configOpen", url),
+};
+contextBridge.exposeInMainWorld("configuration", configuration);

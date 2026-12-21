@@ -29,6 +29,13 @@ func verbConfigEditor(cmd *cobra.Command, _ []string) int {
 	switch cmd.Name() {
 	case "documents":
 		output, err = configrepo.Open(root)
+	case "merge-status":
+		var input configrepo.Published
+		if err := json.NewDecoder(cmd.InOrStdin()).Decode(&input); err != nil {
+			env.Console.WriteError("expected pull request metadata on stdin")
+			return cli.ExitUsage
+		}
+		output, err = configrepo.CheckMerge(root, input)
 	case "publish", "apply":
 		body, readErr := io.ReadAll(cmd.InOrStdin())
 		var c configrepo.Change

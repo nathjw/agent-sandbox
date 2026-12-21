@@ -923,3 +923,188 @@ textarea {
   user-select: text;
   overflow-wrap: anywhere;
 }
+
+.scroll[hidden] {
+  display: none;
+}
+.config-page {
+  max-width: 1380px;
+}
+.config-hero {
+  margin-bottom: 20px;
+}
+.config-note {
+  margin: 10px 0 14px;
+}
+.config-layout {
+  display: grid;
+  grid-template-columns: clamp(165px, 19vw, 256px) minmax(0, 1fr);
+  gap: 17px;
+  align-items: start;
+}
+.config-files {
+  position: sticky;
+  top: 8px;
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+}
+.config-files .search {
+  margin: 0 0 10px;
+}
+.config-files .caption {
+  text-transform: capitalize;
+  padding: 10px 7px 5px;
+}
+.config-files button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
+  color: var(--muted-foreground);
+  padding: 7px 9px;
+}
+.config-files button:hover,
+.config-files button[aria-current="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.config-files button[aria-current="true"],
+.config-files button span {
+  color: var(--color-brand-logo);
+}
+.config-toolbar {
+  padding: 10px 15px;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.config-document .config-toolbar button[aria-pressed="true"] {
+  background: var(--popover);
+}
+.config-document .config-toolbar button[aria-pressed="false"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+}
+.config-fields {
+  padding: 7px 14px 10px;
+}
+.config-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.config-field + .config-field {
+  border-top: 1px solid var(--border);
+}
+.config-field > code {
+  width: clamp(100px, 25%, 185px);
+  font-size: 12px;
+}
+.config-field > .grow {
+  min-width: min(160px, 100%);
+}
+.config-field input:not([type="checkbox"]),
+.config-field select,
+.config-field textarea {
+  width: 100%;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+}
+.config-field input:disabled,
+.config-field textarea:disabled,
+.config-field select:disabled {
+  opacity: 1;
+  color: var(--foreground);
+}
+.config-field .config-bool {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+}
+.config-field > .icon {
+  color: var(--muted-foreground);
+}
+.config-field > .icon:hover {
+  color: var(--color-status-needs-you);
+}
+.config-field.group {
+  align-items: flex-start;
+}
+.config-field details {
+  flex: 1;
+  min-width: 0;
+}
+.config-field details > .config-fields {
+  padding: 4px 0 4px 12px;
+  border-left: 1px solid var(--border);
+  margin: 4px 0 0 8px;
+}
+.config-field summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  min-height: 30px;
+}
+.config-field details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.config-field .badge {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.add-field {
+  padding: 8px 0;
+}
+.config-raw {
+  display: block;
+  width: 100%;
+  min-height: clamp(260px, 55vh, 730px);
+  border: none;
+  border-radius: 0;
+  white-space: pre;
+  overflow: auto;
+  padding: 16px;
+  font: 12px/1.65 var(--font-family-mono);
+  resize: vertical;
+  tab-size: 2;
+}
+.config-raw:focus-visible {
+  outline-offset: -2px;
+}
+.config-diff [data-mark="+"] {
+  color: var(--color-status-ready);
+  background: color-mix(in oklch, var(--color-status-ready) 8%, transparent);
+}
+.config-diff [data-mark="-"] {
+  color: var(--color-status-needs-you);
+  background: color-mix(
+    in oklch,
+    var(--color-status-needs-you) 8%,
+    transparent
+  );
+}
+@media (max-width: 960px) {
+  .config-layout {
+    grid-template-columns: 1fr;
+  }
+  .config-files {
+    position: static;
+    max-height: 145px;
+  }
+  .config-files .search {
+    position: sticky;
+    top: 0;
+    background: var(--card);
+  }
+}
