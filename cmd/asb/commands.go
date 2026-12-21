@@ -758,6 +758,7 @@ token maps to its stored name (gh → github-token, gh:example-user →
 github-token-example-user, claude → anthropic-auth-token).`,
 		Args: cobra.ArbitraryArgs,
 	}
+	rm.Flags().Bool("literal", false, "remove by exact stored name without resolving preset aliases")
 	rm.RunE = runVerb(verbSecretRemove)
 	c.AddCommand(add, list, rm)
 	return gateFree(c)
