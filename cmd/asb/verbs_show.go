@@ -31,6 +31,7 @@ import (
 type showView struct {
 	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
 	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+	SecretsUnavailable    bool `json:"secretsUnavailable,omitempty"`
 
 	ID              string                 `json:"id"`
 	Status          string                 `json:"status"`
@@ -154,6 +155,10 @@ func buildShowView(id string, st *state.State) showView {
 		WebSocketGrants: st.WebSocketGrants,
 		Harnesses:       make([]string, 0, len(st.Harnesses)),
 	}
+	if v.Secrets == nil {
+		v.SecretsUnavailable = true
+		v.Secrets = []string{}
+	}
 	if st.Refresh.AllowlistHash != "" {
 		v.AllowedHosts.Applied = st.Refresh.AllowedHosts
 	}
@@ -234,12 +239,12 @@ func showVMRow(snap *app.VMSnapshot, ref state.VMRef) showVM {
 
 // effectiveSecretLabels lists the secrets that apply to this sandbox as
 // "name (scope)" — the same global-overlaid-by-sandbox merge `asb secret
-// list` shows, deduped and sorted. Names only; values never leave the store.
+// list` shows, deduped and sorted. A nil slice means the metadata is unavailable.
 func effectiveSecretLabels(id string) []string {
-	store := secrets.NewStore(env.StateRoot)
-	global, _ := store.List(secrets.GlobalScope)
-	local, _ := store.List(id)
-	bindings, sources := secrets.MergeBindingsSource(local, global)
+	bindings, sources, err := secrets.NewStore(env.StateRoot).EffectiveBindings(id)
+	if err != nil {
+		return nil
+	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(bindings))
 	for _, b := range bindings {
@@ -363,7 +368,7 @@ func renderShow(v showView, plain bool) string {
 
 	section("SECURITY")
 	kv("ca", orDash(v.CAFingerprint))
-	kv("secrets", joinOrNone(v.Secrets))
+	kv("secrets", v.secretLabels())
 	kv("direct egress", directEgressCell(v.DirectRules))
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
@@ -422,7 +427,7 @@ func renderShowPlain(v showView) string {
 
 	b.WriteString("\n")
 	kv("ca", orDash(v.CAFingerprint))
-	kv("secrets", joinOrNone(v.Secrets))
+	kv("secrets", v.secretLabels())
 	kv("direct egress", directEgressCell(v.DirectRules))
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
@@ -551,6 +556,13 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func (v showView) secretLabels() string {
+	if v.SecretsUnavailable {
+		return "unavailable"
+	}
+	return joinOrNone(v.Secrets)
 }
 
 func joinOrNone(items []string) string {
