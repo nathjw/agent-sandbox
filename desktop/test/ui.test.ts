@@ -661,7 +661,9 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
       type Session = import("../src/service.ts").HarnessSession;
       let sessions: Session[] = [];
       let send: (s: Session[]) => void;
+      let installed = false;
       window.harnesses = {
+        orchestratorInstalled: async () => installed,
         list: async () => sessions,
         subscribe: (listener) => {
           send = listener;
@@ -690,8 +692,11 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
                     ? {
                         ...item,
                         phase: "Running",
-                        guestPort: 3080,
-                        address: "http://127.0.0.1:3080",
+                        guestPort: harness === "orchestrator" ? 3011 : 3080,
+                        address:
+                          harness === "orchestrator"
+                            ? "http://127.0.0.1:18999"
+                            : "http://127.0.0.1:3080",
                         pairing: harness === "orchestrator",
                       }
                     : item,
@@ -700,13 +705,18 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
               },
               { once: true },
             );
-          } else if (kind === "disconnect")
+          } else if (kind === "installOrchestrator") installed = true;
+          else if (kind === "disconnect")
             sessions = sessions.map((s) =>
               s === previous
                 ? { ...s, phase: "Disconnected", address: undefined }
                 : s,
             );
-          else if (kind === "open" || kind === "copyCode")
+          else if (
+            kind === "open" ||
+            kind === "copyCode" ||
+            kind === "openOrchestrator"
+          )
             document.body.dataset.request = kind + "/" + id + "/" + harness;
           send(sessions);
         },
@@ -724,6 +734,18 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
   const picker = page.getByRole("dialog", {
     name: "Launch harness · api-server",
   });
+  const install = picker.getByRole("button", {
+    name: "Install Agent Orchestrator Desktop",
+  });
+  await install.waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/ao-install.png" });
+  await install.click();
+  await picker.getByText(/Desktop installed/).waitFor();
+  assert.equal(
+    await picker.getByText("Open in Agent Orchestrator Desktop").count(),
+    0,
+  );
   const row = picker.locator(".harness").filter({ hasText: "dsh" });
   await row.getByRole("button", { name: "Launch", exact: true }).click();
   await row.getByText("Starting", { exact: true }).waitFor();
@@ -753,6 +775,20 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
     await page.screenshot({ path: "../bin/harnesses.png" });
   }
   await page.evaluate(() => window.dispatchEvent(new Event("ready")));
+  await click("Launch harness");
+  const open = picker.getByRole("button", {
+    name: "Open in Agent Orchestrator Desktop",
+  });
+  await open.waitFor();
+  assert.equal(await picker.getByRole("button", { name: /18999/ }).count(), 0);
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/ao-open.png" });
+  await open.click();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.request),
+    "openOrchestrator/api-server/orchestrator",
+  );
+  await picker.getByRole("button", { name: "Close", exact: true }).click();
   await click("Copy pairing code");
   assert.equal(
     await page.evaluate(() => document.body.dataset.request),

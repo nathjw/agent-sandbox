@@ -78,6 +78,29 @@ function SessionRow({
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [pending, setPending] = useState(false);
+  const [desktop, setDesktop] = useState<boolean>();
+  const orchestrator = target.harness === "orchestrator";
+  useEffect(() => {
+    if (!orchestrator || !window.harnesses) return;
+    let current = true;
+    const check = () =>
+      void window.harnesses
+        ?.orchestratorInstalled()
+        .then((installed) => {
+          if (current) setDesktop(installed);
+        })
+        .catch(() => {
+          if (current) setError("Could not check the desktop installation.");
+        });
+    check();
+    window.addEventListener("focus", check);
+    window.addEventListener("orchestrator-install", check);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", check);
+      window.removeEventListener("orchestrator-install", check);
+    };
+  }, [orchestrator, session?.phase]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(""), 1600);
@@ -97,6 +120,8 @@ function SessionRow({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      if (kind === "installOrchestrator" || kind === "openOrchestrator")
+        window.dispatchEvent(new Event("orchestrator-install"));
       setPending(false);
     }
   }
@@ -123,14 +148,18 @@ function SessionRow({
           </div>
           {running && session ? (
             <div className="connection">
-              <button
-                className="link"
-                title="Open in browser"
-                onClick={() => void command("open")}
-              >
-                {session.address}
-                <ArrowUpRight />
-              </button>
+              {orchestrator ? (
+                <code>{session.address}</code>
+              ) : (
+                <button
+                  className="link"
+                  title="Open in browser"
+                  onClick={() => void command("open")}
+                >
+                  {session.address}
+                  <ArrowUpRight />
+                </button>
+              )}
               <span>Guest port {session.guestPort}</span>
             </div>
           ) : (
@@ -144,7 +173,9 @@ function SessionRow({
                       ? "Local tunnel closed."
                       : installed
                         ? "Installed in this sandbox"
-                        : "Available to install")}
+                        : orchestrator
+                          ? "Launch installs the daemon in this sandbox."
+                          : "Available to install")}
             </p>
           )}
         </div>
@@ -195,6 +226,35 @@ function SessionRow({
           )}
         </div>
       </div>
+      {orchestrator && desktop !== undefined && (
+        <div className="orchestrator-action">
+          {desktop === false ? (
+            <button
+              disabled={pending}
+              onClick={() => void command("installOrchestrator")}
+            >
+              {pending ? <LoaderCircle className="spin" /> : <ArrowUpRight />}
+              Install Agent Orchestrator Desktop
+            </button>
+          ) : running ? (
+            <button
+              className="primary"
+              disabled={pending}
+              onClick={() => void command("openOrchestrator")}
+            >
+              {pending ? <LoaderCircle className="spin" /> : <ArrowUpRight />}
+              Open in Agent Orchestrator Desktop
+            </button>
+          ) : null}
+          <p>
+            {!desktop
+              ? "Install the desktop on this computer to pair automatically."
+              : running
+                ? "Opens this sandbox as a remote host and pairs it if needed."
+                : "Desktop installed. Launch the harness to open this sandbox in Orchestrator."}
+          </p>
+        </div>
+      )}
       {!!progress.length && (
         <details>
           <summary>Setup progress</summary>

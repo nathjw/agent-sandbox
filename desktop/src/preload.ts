@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld("updates", {
 });
 
 const harnesses: HarnessBridge = {
+  orchestratorInstalled: () => ipcRenderer.invoke("orchestratorInstalled"),
   list: () => ipcRenderer.invoke("harnessList"),
   command: (request) => ipcRenderer.invoke("harnessCommand", request),
   subscribe: (fn) => {

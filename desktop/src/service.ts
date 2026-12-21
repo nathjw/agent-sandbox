@@ -257,6 +257,8 @@ export const harnessCommand = harnessTarget.extend({
     "open",
     "copyURL",
     "copyCode",
+    "openOrchestrator",
+    "installOrchestrator",
   ]),
 });
 export type HarnessCommand = z.infer<typeof harnessCommand>;
@@ -279,6 +281,7 @@ export interface HarnessService {
   details(target: HarnessTarget): { url: string; credential: string };
 }
 export interface HarnessBridge {
+  orchestratorInstalled(): Promise<boolean>;
   list(): Promise<HarnessSession[]>;
   subscribe(listener: (sessions: HarnessSession[]) => void): () => void;
   command(request: HarnessCommand): Promise<void>;
