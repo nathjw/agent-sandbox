@@ -1,4 +1,4 @@
-"""Guest-side npm transaction. Run as agent, through the configured gateway."""
+"""Guest-side software transaction. Run as agent, through the configured gateway."""
 import hashlib
 import json
 import os
@@ -10,6 +10,8 @@ import sys
 import tempfile
 
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
+CLAUDE_PLATFORM = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}.get(os.uname().machine)
 REGISTRY = "https://registry.npmjs.org/"
 
 
@@ -37,6 +39,10 @@ def activity(cli, package):
                 comm = (proc / "comm").read_text().strip()
                 if (comm == cli or comm.startswith(cli + "-") or
                         any(Path(a).name == cli or f"/{package}/" in a for a in args[:3])):
+                    return "busy"
+                # A direct invocation can have a version number as its name.
+                if (cli == "claude" and
+                        (proc / "exe").readlink().parent == Path.home() / ".local/share/claude/versions"):
                     return "busy"
             except (FileNotFoundError, ProcessLookupError):
                 continue  # process exited
@@ -74,7 +80,7 @@ def verify(binary, version, spec, work, health=False):
     try:
         output = run([binary, spec["probe"]], work)
         if VERSION.findall(output) != [version]:
-            raise Failure("executable version disagrees with npm package")
+            raise Failure("executable version disagrees with expected version")
         if health:
             run([binary, spec["health"]], work)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -96,11 +102,14 @@ def inspect(spec, live, root, result, work, adopt):
         return False
     target = live.resolve()
     if spec["executable"] == "claude" and target.parent == live.parents[1] / "share/claude/versions":
-        result["action"] = "unsupported native Claude installer"
-        if VERSION.fullmatch(target.name):
-            result["installed"] = target.name
-            verify(live, target.name, spec, work)
-        return False
+        if (not VERSION.fullmatch(target.name) or not target.is_file() or
+                Path(os.path.abspath(live.parent / live.readlink())) != target):
+            return False
+        result["native"] = True
+        result["installed"] = target.name
+        result["identity"] = str(target) + ":" + fingerprint(live)
+        verify(live, target.name, spec, work)
+        return True
     staged = target.is_relative_to(root)
     prefix = root / target.relative_to(root).parts[0] if staged else live.parents[1]
     try:
@@ -122,13 +131,52 @@ def inspect(spec, live, root, result, work, adopt):
     return True
 
 
-def stage(spec, live, root, result, work):
+def claude_release(desired, result, work):
+    if not CLAUDE_PLATFORM:
+        raise Failure("unsupported Claude platform")
+    try:
+        version = desired
+        if version == "latest":
+            version = run(["curl", "-qfsS", CLAUDE_RELEASES + "/latest"], work, 60)
+        if not VERSION.fullmatch(version):
+            raise ValueError()
+        manifest = json.loads(run(["curl", "-qfsS", f"{CLAUDE_RELEASES}/{version}/manifest.json"], work, 60))
+        entry = manifest["platforms"][CLAUDE_PLATFORM]
+        if (manifest["version"] != version or entry["binary"] != "claude" or
+                not re.fullmatch(r"[a-f0-9]{64}", entry["checksum"])):
+            raise ValueError()
+        result["checksum"] = entry["checksum"]
+        return version
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+        raise Failure("Claude release unavailable (check version and gateway policy)") from exc
+
+
+def stage_claude(spec, live, root, result, work):
+    version = result["available"]
+    versions = live.parents[1] / "share/claude/versions"
+    with tempfile.TemporaryDirectory(dir=versions.parent) as directory:
+        stage = Path(directory)
+        binary = stage / "claude"
+        try:
+            url = f"{CLAUDE_RELEASES}/{version}/{CLAUDE_PLATFORM}/claude"
+            run(["curl", "-qfsS", "-o", binary, url], work, 480)
+            if fingerprint(binary) != result["checksum"]:
+                raise Failure("Claude download checksum mismatch")
+            binary.chmod(0o755)
+            verify(binary, version, spec, work, True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Failure("Claude download failed (check gateway policy)") from exc
+        activate(spec, live, root, result, work, stage, versions / version)
+
+
+def stage_npm(spec, live, root, result, work):
     root.mkdir(parents=True, exist_ok=True)
     version = result["available"]
     original = live.readlink() if result.get("identity") else None
     prefix = Path(tempfile.mkdtemp(prefix=version + "-", dir=root))
     try:
-        activate(spec, live, root, result, work, prefix)
+        candidate = install_npm(spec, version, prefix, work)
+        activate(spec, live, root, result, work, prefix, candidate)
     finally:
         # Reclaim only this attempt, and only if the old installation is
         # still in place (including a verified link restoration on rollback).
@@ -141,9 +189,8 @@ def stage(spec, live, root, result, work):
             shutil.rmtree(prefix)
 
 
-def activate(spec, live, root, result, work, stage):
-    version = result["available"]
-    candidate = stage / "bin" / live.name
+def install_npm(spec, version, stage, work):
+    candidate = stage / "bin" / spec["executable"]
     try:
         run(["npm", "install", "--global", "--prefix", stage, "--no-audit", "--no-fund",
              spec["package"] + "@" + version], work, 480)
@@ -154,10 +201,16 @@ def activate(spec, live, root, result, work, stage):
         (stage / ".asb-receipt").write_text(identity)
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
         raise Failure("npm staging failed (check package availability and gateway policy)") from exc
+    return candidate
+
+
+def activate(spec, live, root, result, work, stage, candidate):
+    version = result["available"]
     old = result.get("identity")
     if old:
         previous = live.readlink()
-        (stage / "previous").symlink_to(live.resolve(strict=True))
+        if not result.get("native"):
+            (stage / "previous").symlink_to(live.resolve(strict=True))
     # Verify the live target and activity again after the slow network step.
     current = {}
     if (not inspect(spec, live, root, current, work, result.get("adopting"))
@@ -167,11 +220,21 @@ def activate(spec, live, root, result, work, stage):
     if result["busy"] != "idle":
         result["action"] = "deferred (restart pending)"
         return
+    if result.get("native"):
+        # Publish a complete version without overwriting a concurrent native
+        # install. A retained copy from a previous attempt must match exactly.
+        try:
+            candidate.hardlink_to(stage / "claude")
+        except FileExistsError:
+            pass
+        if (candidate.is_symlink() or not candidate.is_file() or
+                fingerprint(candidate) != result["checksum"]):
+            raise Failure("conflicting native Claude version")
     live.parent.mkdir(parents=True, exist_ok=True)
     if old:
         pending = stage / "activate"
         pending.symlink_to(candidate)
-        if live.readlink() != previous or str(live.resolve()) + ":" + fingerprint(live) != old:
+        if str(live.resolve()) + ":" + fingerprint(live) != old or live.readlink() != previous:
             raise Failure("installation changed before activation")
         pending.replace(live)
     else:
@@ -212,15 +275,18 @@ def transaction(request, result, work):
     if managed and result["installed"] == "absent" and request["bulk"]:
         result["action"] = "not installed (select explicitly)"
         return
-    try:
-        version = json.loads(run(["npm", "view", spec["package"] + "@" + spec["desired"],
-                                  "version", "--json"], work, 60))
-        if not VERSION.fullmatch(version) or spec["desired"] not in ("latest", version):
-            raise ValueError()
-    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
-        if not managed:
-            return
-        raise Failure("version unavailable (check npm package and gateway policy)") from exc
+    if result.get("native"):
+        version = claude_release(spec["desired"], result, work)
+    else:
+        try:
+            version = json.loads(run(["npm", "view", spec["package"] + "@" + spec["desired"],
+                                      "version", "--json"], work, 60))
+            if not VERSION.fullmatch(version) or spec["desired"] not in ("latest", version):
+                raise ValueError()
+        except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+            if not managed:
+                return
+            raise Failure("version unavailable (check npm package and gateway policy)") from exc
     result["available"] = version
     if not managed:
         return
@@ -234,10 +300,14 @@ def transaction(request, result, work):
     expected = request.get("expected")
     if expected is None:
         return
-    if any(result.get(k, "") != expected.get(k, "") for k in ("installed", "identity", "available", "action")):
+    fields = ("installed", "identity", "available", "action", "native", "checksum")
+    if any(result.get(k, "") != expected.get(k, "") for k in fields):
         raise Failure("plan changed, check again")
     if result["action"] in ("install", "update"):
-        stage(spec, live, root, result, work)
+        if result.get("native"):
+            stage_claude(spec, live, root, result, work)
+        else:
+            stage_npm(spec, live, root, result, work)
     elif result["action"] == "adopt":
         root.mkdir(parents=True, exist_ok=True)
         with (root / "original").open("x") as receipt:

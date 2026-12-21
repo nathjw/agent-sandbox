@@ -92,7 +92,7 @@ model gateway, MCP server or account-specific model catalogue.
 ## Software updates
 
 Run these commands on the host. Use `asb start dev` first if the sandbox is
-stopped. CLI probes and npm requests run as the guest agent with the existing
+stopped. CLI probes and downloads run as the guest agent with the existing
 gateway policy. A check does not install packages, switch executables, start
 services or pull configuration.
 
@@ -126,12 +126,21 @@ For example, add this optional member to `agents/codex/agent.json`.
 }
 ```
 
-Use `desired` to follow npm's latest tag or select an exact version. ASB
+Use `desired` to follow the latest release or select an exact version. ASB
 refuses downgrades. Optional `tested` records an exact version for reference.
 Set `pinned` to `true` to freeze the current executable across all aliases.
 The supported npm identities are `@openai/codex`, `@opencode/cli`,
-`@deepseek-ai/dsh` and `@anthropic-ai/claude-code`. The native Claude installer
-and custom harness scripts have no staged update action. ASB leaves them alone.
+`@deepseek-ai/dsh` and `@anthropic-ai/claude-code`. Custom harness scripts
+have no staged update action.
+
+For Claude Code installed by the sandbox template or the example configuration,
+use **Software updates** in Desktop or `asb update dev --agent claude`. ASB
+recognizes the native launcher at `~/.local/bin/claude` pointing into
+`~/.local/share/claude/versions/`. Keep the example's `npm-stage` policy.
+ASB uses the native release manifest at `downloads.claude.ai` for this layout,
+checks the Linux binary's SHA-256 and tests it in a temporary home before
+switching the launcher. The previous binary stays in the native versions
+directory. Claude's own automatic update settings remain independent of ASB.
 
 For an older npm installation, review the detected package and executable
 first. Use `asb update dev --agent codex --adopt` to explicitly manage and
@@ -139,14 +148,16 @@ update a matching legacy npm symlink under `~/.local/bin`. ASB refuses PATH
 overrides, unrelated links and modified receipts. Normal install and force
 install flows record ownership only when the tool was absent before install.
 
-ASB stages the exact version under `~/.local/share/asb-tools/<executable>/`
+ASB stages npm versions under `~/.local/share/asb-tools/<executable>/`
 and verifies the package, binary version and help command using a temporary
-home. It rechecks activity before replacing the link. Active CLI processes,
-a running DSH Web unit or uncertain activity defer the switch. Stop the tool
-when safe, repeat the update and launch it again. No restart runs in the
-background. A failed activation restores the previous link. Each upgraded
-version retains a `previous` link next to its `bin` directory for recovery.
-Keep earlier directories while their targets may still be needed.
+home. Each upgraded npm version retains a `previous` link next to its `bin`
+directory for recovery. Keep earlier directories while their targets may
+still be needed.
+
+For both installation types ASB rechecks activity before replacing the link.
+Active CLI processes, a running DSH Web unit or uncertain activity defer the
+switch. Stop the tool when safe, repeat the update and launch it again. No
+restart runs in the background. A failed activation restores the previous link.
 
 [Orchestrator](harness-bundles.md) retains its GitHub bundle receipts, backups
 and managed daemon idle claim. Its host-only release check cannot certify

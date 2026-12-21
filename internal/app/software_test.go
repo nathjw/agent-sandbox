@@ -86,3 +86,23 @@ func TestExplicitToolCheckPreservesRegistryError(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeClaudePlan(t *testing.T) {
+	p := SoftwarePlan{selection: SoftwareSelection{Agent: "claude"}, Source: "npm:@anthropic-ai/claude-code@latest"}
+	status := toolStatus{Installed: "2.1.332", Available: "2.1.353", Native: true, Checksum: strings.Repeat("a", 64), Action: "update"}
+	p.planTool(status, nil)
+	if !p.Ready() || p.Source != "Claude native installer" || p.Restart != "next launch" {
+		t.Fatalf("native update unavailable: %+v", p)
+	}
+	approval := SoftwarePlanID("test", []SoftwarePlan{p})
+	status.Checksum = strings.Repeat("b", 64)
+	p.planTool(status, nil)
+	if approval == SoftwarePlanID("test", []SoftwarePlan{p}) {
+		t.Fatal("approval survives a changed native release checksum")
+	}
+	status.Available = "2.1.330"
+	p.planTool(status, nil)
+	if p.Ready() || p.Err == nil || !strings.Contains(p.Err.Error(), "downgrade") {
+		t.Fatalf("native downgrade allowed: %+v", p)
+	}
+}
