@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -24,9 +25,23 @@ func TestHostKeyWindowsPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "D:P(A;;FA;;;" + user.User.Sid.String() + ")"
-		if sd.String() != want {
-			t.Fatalf("got %s, want %s", sd.String(), want)
+		flags, _, err := sd.Control()
+		if err != nil || flags&windows.SE_DACL_PROTECTED == 0 {
+			t.Fatalf("DACL allows inheritance: %s (%v)", sd.String(), err)
+		}
+		acl, _, err := sd.DACL()
+		if err != nil || acl == nil || acl.AceCount != 1 {
+			t.Fatalf("expected one access entry: %s (%v)", sd.String(), err)
+		}
+		var entry *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, 0, &entry); err != nil {
+			t.Fatal(err)
+		}
+		// SidStart is the first word of the variable-length SID in the ACE.
+		sid := (*windows.SID)(unsafe.Pointer(&entry.SidStart))
+		if entry.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || entry.Header.AceFlags != 0 ||
+			entry.Mask&windows.FILE_GENERIC_READ != windows.FILE_GENERIC_READ || !sid.Equals(user.User.Sid) {
+			t.Fatalf("unexpected private key grant: %s", sd.String())
 		}
 	}
 	assertPrivate()
