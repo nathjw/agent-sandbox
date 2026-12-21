@@ -24,7 +24,10 @@ type templateUpdateProvider struct {
 }
 
 func (p *templateUpdateProvider) TeardownSandbox(_ context.Context, sandbox, gateway, sw string, _ int) error {
-	p.removed = []string{sandbox, gateway, sw}
+	p.removed = []string{sandbox}
+	if p.teardownErr == nil {
+		p.removed = append(p.removed, gateway, sw)
+	}
 	return p.teardownErr
 }
 
@@ -68,6 +71,19 @@ func TestTemplateUpdateRecreatesOnlyTheSelectedPair(t *testing.T) {
 	if err := state.NewBuildInfoStore(env.StateRoot).Save(builds); err != nil {
 		t.Fatal(err)
 	}
+	profile := filepath.Join(env.StateRoot, "profiles", "default", "profile.json")
+	for _, target := range []string{"missing", "codex"} {
+		body := `{"distro":"ubuntu","globalAgents":{"claude":"` + target + `"}}`
+		if err := os.WriteFile(profile, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := TemplateUpdateInput(env, id); err == nil || !strings.Contains(err.Error(), "globalAgents") || provider.removed != nil {
+			t.Errorf("invalid global agent %q reached update preparation: %v", target, err)
+		}
+	}
+	if err := testconfig.Write(env.StateRoot); err != nil {
+		t.Fatal(err)
+	}
 	in, err := TemplateUpdateInput(env, id)
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +124,17 @@ func TestTemplateUpdateRecreatesOnlyTheSelectedPair(t *testing.T) {
 	run("VM busy")
 	if len(provider.paths) != 0 {
 		t.Fatal("failed teardown removed disks")
+	}
+	if !reflect.DeepEqual(provider.removed, []string{"sbx"}) {
+		t.Fatal("expected partial teardown")
+	}
+	in, err = TemplateUpdateInput(env, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := in.replace
+	if !pending.VMS.TemplateUpdatePending || pending.Status == state.StatusReady || pending.VMS.Sandbox.Name != "sbx" || pending.VMS.Gateway.Name != "gw" {
+		t.Errorf("partial teardown lost recovery checkpoint: %s %+v", pending.Status, pending.VMS)
 	}
 	provider.teardownErr = nil
 	run("network unavailable")

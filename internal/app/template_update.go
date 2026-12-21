@@ -66,6 +66,9 @@ func TemplateUpdateInput(env *Env, id string) (*CreateInput, error) {
 	if profile.Distro.ID != sandboxDistroID(st) {
 		return nil, fmt.Errorf("profile %q now selects %s; restore %s before updating", profile.Name, profile.Distro.ID, sandboxDistroID(st))
 	}
+	if _, _, err := globalAgentPlan(env.StateRoot, profile.GlobalAgents); err != nil {
+		return nil, err
+	}
 	ws := st.DefaultWorkspace()
 	if ws == nil || ws.Agent == "" {
 		return nil, fmt.Errorf("sandbox %q has no default workspace agent", id)
@@ -91,6 +94,10 @@ func (o *CreateOrchestrator) replacePair(ctx context.Context, in *CreateInput, c
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	pending, err := state.NewStore(o.Env.SandboxDir(in.ID)).BeginTemplateUpdate(in.replace)
+	if err != nil {
+		return err
+	}
 	o.Console.Info("Replacing the sandbox and gateway VMs, keeping the workspace disk")
-	return DeleteSandbox(ctx, o.Env, in.ID, DeleteOptions{expected: in.replace})
+	return DeleteSandbox(ctx, o.Env, in.ID, DeleteOptions{expected: pending})
 }
