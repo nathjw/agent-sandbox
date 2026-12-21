@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   KeyRound,
+  FileJson,
   LoaderCircle,
   Monitor,
   Moon,
@@ -45,6 +46,7 @@ import { Network, Overview, type PageProps } from "./overview.tsx";
 import { HarnessList, LaunchHarness, useHarnesses } from "./harnesses.tsx";
 import { Workspaces } from "./workspaces.tsx";
 import { useUpdate, UpdateControls, type Update } from "./updates.tsx";
+import { ConfigEditor } from "./config-editor.tsx";
 import { Secrets } from "./secrets.tsx";
 import { HostTools } from "./settings.tsx";
 import { usePaneSize } from "./panes.tsx";
@@ -387,7 +389,10 @@ function App() {
   const [catalog, setCatalog] = useState<Catalog>();
   const [items, setItems] = useState<Summary[]>([]);
   const [selected, select] = useState<string>(localStorage.selected || "");
-  const [host, setHost] = useState<"settings" | "secrets" | undefined>();
+  const [host, setHost] = useState<
+    "settings" | "secrets" | "config" | undefined
+  >();
+  const [configBusy, lockConfig] = useState(false);
   const [box, setBox] = useState<Sandbox>();
   const [query, search] = useState("");
   const [error, setError] = useState("");
@@ -402,6 +407,7 @@ function App() {
   const filter = useRef<HTMLInputElement>(null);
   const update = useUpdate();
   const busy =
+    configBusy ||
     tasks.some((task) => task.state === "Running") ||
     !!(
       update &&
@@ -636,7 +642,20 @@ function App() {
         </button>
         <button
           className="host"
-          aria-current={!!showingHost && host !== "secrets"}
+          aria-current={host === "config"}
+          onClick={() => {
+            focus(undefined);
+            setHost("config");
+          }}
+        >
+          <FileJson />
+          Configuration
+        </button>
+        <button
+          className="host"
+          aria-current={
+            !!showingHost && host !== "secrets" && host !== "config"
+          }
           onClick={() => {
             focus(undefined);
             setHost("settings");
@@ -652,11 +671,13 @@ function App() {
           Local host
           <ChevronRight />
           <strong className="grow">
-            {host === "secrets"
-              ? "Global secrets"
-              : showingHost
-                ? "Settings"
-                : selected || "Sandboxes"}
+            {host === "config"
+              ? "Configuration"
+              : host === "secrets"
+                ? "Global secrets"
+                : showingHost
+                  ? "Settings"
+                  : selected || "Sandboxes"}
           </strong>
           {update && update.phase === "available" && !showingHost && (
             <button
@@ -683,49 +704,63 @@ function App() {
             {theme === "dark" ? <Sun /> : <Moon />}
           </IconButton>
         </header>
-        <div className="scroll" key={showingHost ? "host:" + host : selected}>
-          <article>
-            {error && (
-              <div className="error" role="alert">
-                {error}
-                <div className="actions">
-                  <button disabled={loading} onClick={reload}>
-                    Retry
-                  </button>
-                  <button onClick={() => prompt(configure)}>
-                    Connect configuration
-                  </button>
-                </div>
-              </div>
-            )}
-            {controls && host === "secrets" ? (
-              <Secrets {...controls} />
-            ) : controls && showingHost ? (
-              <Host {...controls} update={update} />
-            ) : error ? null : controls && box?.id === selected ? (
-              <Inspector {...controls} box={box} sessions={sessions} />
-            ) : !loading && inspectionError ? (
-              <p role="alert">{inspectionError}</p>
-            ) : loading || selected ? (
-              <div className="empty">
-                <LoaderCircle className="spin" />
-                Reading local state…
-              </div>
-            ) : (
-              <div className="empty">
-                <Boxes />
-                <h1>Create your first sandbox</h1>
-                <p>
-                  Choose a Git project, a profile and an agent to get started.
-                </p>
-                <button className="primary" disabled={busy} onClick={add}>
-                  <Plus />
-                  New sandbox
-                </button>
-              </div>
-            )}
+        <div className="scroll" hidden={host !== "config"}>
+          <article className="config-page">
+            <ConfigEditor
+              active={host === "config"}
+              repository={catalog?.repository?.url}
+              base={catalog?.repository?.lastCommit}
+              busy={busy || loading}
+              lock={lockConfig}
+              reload={reload}
+            />
           </article>
         </div>
+        {host !== "config" && (
+          <div className="scroll" key={showingHost ? "host:" + host : selected}>
+            <article>
+              {error && (
+                <div className="error" role="alert">
+                  {error}
+                  <div className="actions">
+                    <button disabled={loading} onClick={reload}>
+                      Retry
+                    </button>
+                    <button onClick={() => prompt(configure)}>
+                      Connect configuration
+                    </button>
+                  </div>
+                </div>
+              )}
+              {controls && host === "secrets" ? (
+                <Secrets {...controls} />
+              ) : controls && showingHost ? (
+                <Host {...controls} update={update} />
+              ) : error ? null : controls && box?.id === selected ? (
+                <Inspector {...controls} box={box} sessions={sessions} />
+              ) : !loading && inspectionError ? (
+                <p role="alert">{inspectionError}</p>
+              ) : loading || selected ? (
+                <div className="empty">
+                  <LoaderCircle className="spin" />
+                  Reading local state…
+                </div>
+              ) : (
+                <div className="empty">
+                  <Boxes />
+                  <h1>Create your first sandbox</h1>
+                  <p>
+                    Choose a Git project, a profile and an agent to get started.
+                  </p>
+                  <button className="primary" disabled={busy} onClick={add}>
+                    <Plus />
+                    New sandbox
+                  </button>
+                </div>
+              )}
+            </article>
+          </div>
+        )}
         <Output
           task={task}
           tasks={tasks}

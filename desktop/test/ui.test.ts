@@ -856,6 +856,7 @@ test("manage global and sandbox secrets without logging values or removing inher
   await page.getByRole("heading", { name: "api-server" }).waitFor();
   assert.deepEqual(await page.locator("aside .host").allTextContents(), [
     "Global secrets",
+    "Configuration",
     "Host settings",
   ]);
   await click("Global secrets");
@@ -919,5 +920,158 @@ test("manage global and sandbox secrets without logging values or removing inher
   assert.ok(!JSON.stringify(actions).includes("fixture only"));
   assert.ok(
     !(await page.locator("body").textContent())?.includes("fixture only"),
+  );
+});
+
+test("configuration fields, raw edits, access checks, manual merge and rollout", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1260, height: 820 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      const repository = {
+        url: "https://github.com/acme/sandbox-config",
+        lastCommit: "a".repeat(40),
+      };
+      window.sandbox = {
+        platform: "linux",
+        catalog: async () => ({
+          repository,
+          profiles: [],
+          agents: [],
+          harnesses: [],
+        }),
+        list: async () => items,
+        inspect: async (id) => ({ ...sample, id }),
+        perform: async () => "",
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {},
+      };
+      const profile = "profiles/development/profile.json";
+      const files = {
+        [profile]: JSON.stringify(
+          {
+            distro: "ubuntu",
+            injectGitCredentials: true,
+            globalAgents: { claude: "claude", codex: "codex", dsh: "dsh" },
+            futureField: { extra: true },
+          },
+          null,
+          2,
+        ),
+        "profiles/development/ports.json": JSON.stringify(
+          {
+            networkAllow: { tools: ["example.org", "registry.npmjs.org"] },
+            hostServices: [],
+          },
+          null,
+          2,
+        ),
+        "profiles/research/profile.json": "{}",
+        "profiles/research/ports.json": "{}",
+        "agents/claude/agent.json": "{}",
+        "agents/codex/agent.json": "{}",
+        "harnesses/dsh/harness.json": "{}",
+      };
+      window.configuration = {
+        documents: async () => ({
+          repository: "acme/sandbox-config",
+          base: repository.lastCommit,
+          files,
+          mode: document.body.dataset.readonly ? "readonly" : "github",
+          reason: "A writable repository is required to manage configuration.",
+        }),
+        publish: async (change) => {
+          document.body.dataset.published = JSON.stringify(change);
+          const merged = !!document.body.dataset.merge;
+          if (merged) {
+            Object.assign(files, change.files);
+            repository.lastCommit = "b".repeat(40);
+          }
+          return {
+            merged,
+            commit: "b".repeat(40),
+            url: "https://github.com/acme/sandbox-config/pull/23",
+            note: merged ? undefined : "Merge manually, then pull and apply.",
+          };
+        },
+        apply: async (request) => {
+          document.body.dataset.applied = request.base;
+          return {
+            commit: "b".repeat(40),
+            sandboxes: [
+              { id: "api-server", status: "Applied" },
+              { id: "docs-site", status: "Failed", error: "Gateway offline" },
+              { id: "playground", status: "Skipped" },
+            ],
+          };
+        },
+        open: async () => {},
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("heading", { name: "api-server" }).waitFor();
+  await click("Configuration");
+  await page.getByRole("checkbox", { name: "injectGitCredentials" }).uncheck();
+  await page.getByLabel("codex", { exact: true }).fill("local-codex");
+  await click("Host settings");
+  await click("Configuration");
+  assert.equal(
+    await page.getByLabel("codex", { exact: true }).inputValue(),
+    "local-codex",
+  );
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/configuration.png" });
+  await page.getByTitle("profiles/development/ports.json").click();
+  await click("Raw JSON");
+  const raw = page.getByRole("textbox", { name: "Raw JSON" });
+  const value = await raw.inputValue();
+  await raw.fill("{");
+  assert.ok(
+    await page.getByRole("button", { name: /Review changes/ }).isDisabled(),
+  );
+  await raw.fill(value.replace("example.org", "api.example.org"));
+  await click("Review changes · 2");
+  await page.getByText(/local-codex/).waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/config-review.png" });
+  await click("Commit and merge");
+  await page.getByText(/Merge manually/).waitFor();
+  const state = await page.evaluate(() => ({ ...document.body.dataset }));
+  assert.equal(state.applied, undefined);
+  const sent = JSON.parse(state.published!);
+  assert.equal(sent.merge, true);
+  const profile = JSON.parse(sent.files["profiles/development/profile.json"]);
+  assert.equal(profile.injectGitCredentials, false);
+  assert.deepEqual(profile.futureField, { extra: true });
+  await page.evaluate(() => (document.body.dataset.merge = "1"));
+  await raw.fill(value.replace("example.org", "another.example.org"));
+  await click("Review changes · 1");
+  await click("Commit and merge");
+  await page.getByText(/Gateway offline/).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.applied),
+    "b".repeat(40),
+  );
+  await click("Host settings");
+  await page.evaluate(() => (document.body.dataset.readonly = "1"));
+  await click("Configuration");
+  await page.getByText(/writable repository/).waitFor();
+  assert.ok(await raw.evaluate((el) => (el as HTMLTextAreaElement).readOnly));
+  await click("Fields");
+  assert.equal(
+    await page.getByRole("button", { name: /Review changes/ }).count(),
+    0,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: /Add field|Add item/ }).count(),
+    0,
   );
 });
