@@ -1,29 +1,34 @@
 # Agent Sandbox
 
-Run Claude Code, Codex, OpenCode or DSH in a disposable Linux VM on your
-computer. Your agent installs dependencies, edits code and runs tests on a
-copy of your Git project. **You decide when to pull changes back.**
+Agent Sandbox runs your AI coding agent in an isolated Linux virtual machine
+on your computer. The agent can install packages, edit files and run tests on
+a **copy of your Git project**. You review the changes and decide when to
+bring them back.
 
-- A separate gateway VM blocks outbound connections unless your profile allows them.
-- The gateway adds [host-managed tokens](docs/authentication.md) to matching requests
-  so the agent can use a service without seeing the token.
-- Stop both VMs between sessions. Your files and agent history stay on the
-  [workspace disk](docs/workspaces.md).
+You control which sites the agent can reach. A separate virtual machine
+called the **gateway** blocks other connections and lets the agent use
+services like GitHub without seeing your token.
 
-[Install](#install-agent-sandbox) · [Desktop quick start](#first-launch) · [CLI quick start](#run-claude-code) · [All guides](docs/README.md)
+The [example configuration](https://github.com/nathjw/agent-sandbox-config-example)
+includes Claude Code, Codex, OpenCode and DSH. You can [bring your own
+agent or harness](#make-the-config-yours), including browser-based tools,
+by specifying how to install and run it.
 
-![Agent Sandbox desktop showing the running demo workspace, agent selector, shell, VS Code and Git sync controls](docs/screenshots/workspaces.png)
+[Install](#install-agent-sandbox) · [Desktop guide](#first-launch) · [Terminal guide](#use-the-terminal) · [All guides](docs/README.md)
+
+![Agent Sandbox showing a project with controls to run an agent, open VS Code and copy changes back](docs/screenshots/workspaces.png)
 
 ## Install Agent Sandbox
 
-Enable hardware virtualization. As your regular user, run the command for
-your platform to install the desktop app and `asb` CLI. [Requirements and CLI-only install](docs/installation.md)
+Enable hardware virtualization, then run the command for your system as your
+regular user. It installs the desktop app and the `asb` command-line tool.
+[Full requirements and installation help](docs/installation.md)
 
 ### Windows x64
 
 Enable Hyper-V and install Git, OpenSSH Client, PowerShell 7 and QEMU.
-Run the installer in PowerShell. Initial network setup requires administrator
-rights on the same account.
+Run this in PowerShell. Initial network setup needs administrator rights
+on the same account.
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All
@@ -31,9 +36,9 @@ rights on the same account.
 
 ### Ubuntu x64 or macOS on Apple silicon
 
-- **Ubuntu 22.04 or 24.04** requires `/dev/kvm`, `curl` and `sudo`.
-  Setup installs missing packages. Log out and back in if prompted.
-- **macOS** requires a native arm64 terminal, Git, SSH and either QEMU or Homebrew.
+- **Ubuntu 22.04 or 24.04** needs `/dev/kvm`, `curl` and `sudo`. The installer
+  adds missing packages. Log out and back in if prompted.
+- **macOS** needs a native arm64 terminal, Git, SSH and either QEMU or Homebrew.
 
 ```sh
 installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) && bash -c "$installer" -- --all && export PATH="$HOME/.local/bin:$PATH"
@@ -43,64 +48,91 @@ Add the PATH export to your shell profile if prompted.
 
 ## First launch
 
-Both quick starts use a local Git project with at least one commit and a
-[Git identity](docs/installation.md#git-identity). Allow 6 GiB of RAM for the
-example below, including 2 GiB for the gateway. Keep secrets out of project files.
+This example uses a Claude Code account and 6 GiB of free memory.
+[Other agents](docs/agents.md) have their own sign-in steps.
 
-Open **Agent Sandbox** from Start, the Ubuntu application menu or Apps on macOS.
+Choose a local Git project with at least one commit and a
+[Git name and email](docs/installation.md#git-identity). Start with no
+uncommitted changes and leave the original folder unchanged until you
+bring edits back.
+Keep secrets out of the project. The agent can read the files you copy.
 
-1. In **Get started**, choose **Use example repository** for the
-   [agent settings and network rules](https://github.com/nathjw/agent-sandbox-config-example).
-2. Choose **development** and **Build templates**. The first download and
-   build can take several minutes.
-3. **Skip** the GitHub token. Local sync needs no token or remote.
-4. **Sign in to Claude** in your browser. When the button reads **Claude connected**,
-   select **Continue**. You can also **Skip** and sign in later under **Global secrets**.
-5. Select **New sandbox**, name it `demo`, choose your project folder and select **claude**.
-6. Under **Resources and options**, enter `2` for **vCPUs** and `4G` for
-   **Memory**. Leaving **Memory** blank gives a new sandbox half your computer's RAM.
+Open **Agent Sandbox** from Start on Windows, the Ubuntu application menu or
+Apps on macOS.
 
-<img src="docs/screenshots/new-sandbox.png" width="556" alt="New sandbox dialog with the development profile, Claude, 2 vCPUs and 4 GiB of memory">
+1. Choose **Use example repository** to load agent settings and network
+   rules. You'll select your own project in **New sandbox**.
+2. Choose **development** under **Profile**, then **Build templates**.
+   The first download and build can take several minutes.
+3. **Add a GitHub token** so the agent can read private code on GitHub.
+   [Create a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=Agent+Sandbox&contents=read),
+   select only the repositories you need and set **Contents** to **Read-only**.
+   Paste the token into the app and select **Save token**.
 
-Select **Create sandbox**, then **Run agent**. Try asking Claude to
-*add a test for an edge case and run it*.
+   The app encrypts the token and stores it locally in **Global secrets**.
+   Sandboxes with GitHub access enabled can use its permissions. The gateway
+   adds it to matching outbound GitHub requests, so **the agent never sees
+   the token**. Local project sync needs no token.
+4. Choose **Sign in to Claude** and follow the browser prompts. When you
+   see **Claude connected**, select **Continue**.
+5. Select **New sandbox**, name it `demo`, choose your project's folder and
+   select **claude**. Under **Resources and options**, set **vCPUs** to `2`
+   and **Memory** to `4G`. Select **Create sandbox**.
 
-In **Workspaces**, review edits using **VS Code** or **Shell**. With a clean
-local working tree, use **Pull** to bring back commits and uncommitted edits.
-**Push** sends local changes into the sandbox.
+<img src="docs/screenshots/new-sandbox.png" width="556" alt="New sandbox with the development profile, Claude, 2 vCPUs and 4 GiB of memory">
 
-## Run Claude Code
+### Try a change
 
-To start from the CLI instead, run these commands in your Git project and
-sign in when your browser opens. On Windows, elevate PowerShell for initial setup.
+Select **Run agent** and ask Claude to do a small task.
+
+> Add a test for an edge case in this project. Run it and show me what changed.
+
+Open **Workspaces** and review the changes with **VS Code** or **Shell**.
+Select **Pull** to copy commits and uncommitted edits back to your project.
+**Push** copies changes in the other direction. Neither publishes to GitHub.
+
+Select **Stop** when you're done. Your files and agent history stay in the
+[sandbox](docs/workspaces.md) for next time.
+
+## Use the terminal
+
+Prefer the command line? Start in your Git project and run these commands
+one at a time. On Windows, use PowerShell as administrator for initial setup.
+Enter the [read-only GitHub token from step 3](#first-launch) at the secret
+prompt, then sign in to Claude in your browser.
 
 ```sh
 asb version
 asb config set nathjw/agent-sandbox-config-example
+asb secret add global gh
 asb auth login claude
 asb new --name demo --profile development --agent claude --cpus 2 --memory 4G
 asb run demo
 ```
 
-Press `Ctrl-b`, then `d` to detach. Run `asb run demo` to reconnect,
-`asb sync pull demo` to bring changes back or `asb stop demo` to stop both VMs.
-See [Codex sign-in](docs/authentication.md#codex-login) and [other agents](docs/agents.md).
+After [trying a change](#try-a-change), press `Ctrl-b` followed by `d` to
+leave the session running. Review the files with `asb shell demo`. Type `exit` to
+return to your computer, then run `asb sync pull demo` to bring changes back.
+Use `asb stop demo` to stop and `asb run demo` to resume.
 
 ## Make the config yours
 
-Check which services your agent can reach under **Network → Allowed hosts**.
-
-<img src="docs/screenshots/allowed-hosts.png" width="744" alt="Allowed hosts filtered by openai, showing the API and authentication hosts on ports 80 and 443">
-
-To customize access, clone the example outside your project.
+Check **Network → Allowed hosts** to see which sites the agent can reach.
+Use a configuration repository you trust. To customize the example, run
+these commands from your project's root folder.
 
 ```sh
+cd ..
 git clone https://github.com/nathjw/agent-sandbox-config-example.git my-asb
 cd my-asb
 asb config set "$(pwd)"
 ```
 
-Edit `profiles/development/ports.json`, commit on `main`, then run
-`asb config pull`. The gateway refreshes on the next agent run.
+- Define your [agent's install and launch commands](docs/configuration.md) in `agents/<name>/agent.json`.
+- For a service such as a browser-based coding tool, define a [harness](docs/harnesses.md#define-another-harness) in `harnesses/<name>/harness.json`.
+- Set [allowed destinations](docs/networking.md) in `profiles/development/ports.json`.
 
-[Configuration](docs/configuration.md) · [Network access](docs/networking.md) · [Troubleshooting](docs/troubleshooting.md) · [Updates](docs/installation.md#update-and-removal) · [MIT](LICENSE)
+Commit your changes on `main` and run `asb config pull`. The gateway picks
+up new network rules the next time you run the agent.
+
+[Other agents](docs/agents.md) · [Sign-in and tokens](docs/authentication.md) · [Troubleshooting](docs/troubleshooting.md) · [Updates](docs/installation.md#update-and-removal) · [MIT](LICENSE)
