@@ -676,23 +676,35 @@ textarea {
   overflow-x: auto;
   border-top: 1px solid var(--border);
 }
-.output-tabs button {
+.output-tab {
+  display: flex;
   max-width: 250px;
   flex: none;
-  padding: 6px 14px;
+  border-right: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.output-tab button[aria-pressed] {
+  padding: 6px 4px 6px 12px;
   font-size: 12px;
   background: transparent;
-  color: var(--muted-foreground);
   border: 0;
-  border-right: 1px solid var(--border);
   border-radius: 0;
   box-shadow: none;
 }
-.output-tabs button span {
+.output-tab button:only-child {
+  padding-right: 12px;
+}
+.output-tab .icon {
+  flex: none;
+  align-self: center;
+  padding: 3px;
+  margin-right: 4px;
+}
+.output-tab span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.output-tabs button[aria-pressed="true"] {
+.output-tab:has([aria-pressed="true"]) {
   background: var(--sidebar-accent);
   box-shadow: inset 0 2px var(--color-brand-logo);
   color: var(--foreground);

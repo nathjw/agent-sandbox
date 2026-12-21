@@ -90,7 +90,7 @@ function Output({
   dismiss: (key: number) => void;
 }) {
   const log = useRef<HTMLPreElement>(null);
-  const selectedTab = useRef<HTMLButtonElement>(null);
+  const selectedTab = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const { size, handle } = usePaneSize("output");
   const [open, setOpen] = useState<boolean>();
@@ -127,14 +127,6 @@ function Output({
           )}
         </strong>
         <div className="actions">
-          {task && task.state !== "Running" && expanded && (
-            <IconButton
-              label="Close output tab"
-              onClick={() => dismiss(task.key)}
-            >
-              <X />
-            </IconButton>
-          )}
           {task?.text && <CopyButton value={task.text} />}
           <button
             className="icon"
@@ -150,18 +142,30 @@ function Output({
       {expanded && tasks.length > 0 && (
         <div className="output-tabs" role="group" aria-label="Output tabs">
           {tasks.map((item) => (
-            <button
+            <div
+              className="output-tab"
               key={item.key}
               ref={item === task ? selectedTab : undefined}
-              aria-pressed={item === task}
-              onClick={() => focus(item.key)}
-              title={item.label + " · " + item.state}
             >
-              <i data-state={item.state} />
-              <span>
-                #{item.key} {item.scope || "Local host"} · {item.label}
-              </span>
-            </button>
+              <button
+                aria-pressed={item === task}
+                onClick={() => focus(item.key)}
+                title={item.label + " · " + item.state}
+              >
+                <i data-state={item.state} />
+                <span>
+                  #{item.key} {item.scope || "Local host"} · {item.label}
+                </span>
+              </button>
+              {item.state !== "Running" && (
+                <IconButton
+                  label={`Close output tab #${item.key}`}
+                  onClick={() => dismiss(item.key)}
+                >
+                  <X />
+                </IconButton>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -796,7 +800,7 @@ function App() {
           focus={focus}
           dismiss={(key) => {
             setTasks((old) => old.filter((t) => t.key !== key));
-            focus(undefined);
+            if (key === active) focus(undefined);
           }}
         />
       </main>
