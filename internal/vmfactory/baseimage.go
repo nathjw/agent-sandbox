@@ -36,6 +36,9 @@ type BaseImage struct {
 	SHA256 string
 	// Distro is the guest distribution this base was acquired for.
 	Distro string
+	// upstreamCheckedAt records when this build confirmed SHA256 upstream.
+	// Local disks used after a failed probe leave it zero.
+	upstreamCheckedAt time.Time
 }
 
 // BaseNameForDigest is the content-addressed base disk file name for a distro:
@@ -149,10 +152,12 @@ func (b *Builder) EnsureBaseImage(ctx context.Context, d distro.Distro) (BaseIma
 		}
 		return BaseImage{}, false, fmt.Errorf("%s checksum list: %w", d.ID, fetchErr)
 	}
+	checkedAt := time.Now().UTC()
 	// A local base already holding the published digest: nothing to fetch.
 	for _, local := range LocalBases(b.DiskRoot, d) {
 		if strings.EqualFold(local.SHA256, want) {
 			status(d.ID + " base image is current (" + shortDigest(want) + ")")
+			local.upstreamCheckedAt = checkedAt
 			return local, false, nil
 		}
 	}
@@ -236,7 +241,10 @@ func (b *Builder) EnsureBaseImage(ctx context.Context, d distro.Distro) (BaseIma
 	_ = os.WriteFile(vhdx+".sha256", []byte(strings.ToLower(want)+"\n"), 0o644)
 	_ = os.Remove(imgPath) // the source image is not kept after a successful build
 	status(d.ID + " base image ready: " + filepath.Base(vhdx))
-	return BaseImage{Path: vhdx, SHA256: strings.ToLower(want), Distro: d.ID}, true, nil
+	return BaseImage{
+		Path: vhdx, SHA256: strings.ToLower(want), Distro: d.ID,
+		upstreamCheckedAt: checkedAt,
+	}, true, nil
 }
 
 // shortDigest renders a digest for console lines (12 hex chars).

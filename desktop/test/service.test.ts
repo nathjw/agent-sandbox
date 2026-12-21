@@ -109,6 +109,29 @@ test("config choices and old version fallback", async () => {
     await new CliService(async () => JSON.stringify(empty)).catalog(),
     empty,
   );
+  const images = {
+    ...empty,
+    baseImages: [
+      {
+        role: "gateway",
+        distro: "ubuntu",
+        name: "Ubuntu 24.04 LTS",
+        build: {
+          templateVmName: "asb-gw-template-demo",
+          asbVersion: "0.3.1",
+          contentHash: "a",
+          baseImageHash: "b",
+          builtAt: "2026-01-01T12:30:00Z",
+        },
+        upstream: { sha256: "c", checkedAt: "2026-01-01T13:30:00Z" },
+      },
+      { role: "sandbox", distro: "kali", name: "Kali Linux (current)" },
+    ],
+  };
+  assert.deepEqual(
+    await new CliService(async () => JSON.stringify(images)).catalog(),
+    images,
+  );
   const legacy = new CliService(async ({ args }) => {
     if (args.includes("--json")) throw Error("unknown flag: --json");
     return "url:         owner/repo\nlast commit: abc";

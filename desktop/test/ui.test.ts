@@ -227,7 +227,95 @@ test("inventory, selection, theme, dialogs and operation output", async (t) => {
   });
   await button("Host settings").click();
   await button("Collapse output").click();
+  await page.getByText("Template build history is unavailable.").waitFor();
   assert.deepEqual(errors, []);
+});
+test("host shows independent template builds and refreshes them after a build", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1240, height: 830 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(
+    ({ items, sample }) => {
+      window.calls = [];
+      const ubuntu = {
+        distro: "ubuntu",
+        name: "Ubuntu 24.04 LTS",
+        upstream: { sha256: "a".repeat(64), checkedAt: "2026-05-20T00:00:00Z" },
+      };
+      const build = {
+        templateVmName: "asb-sbx-template-123456",
+        builtAt: "2026-05-11T12:00:00Z",
+        asbVersion: "0.3.1+6543210",
+        baseImageHash: "A".repeat(64),
+        contentHash: "c".repeat(64),
+      };
+      window.sandbox = {
+        platform: "win32",
+        catalog: async () => ({
+          repository: { url: "repo", lastCommit: "abc" },
+          agents: [],
+          profiles: [],
+          harnesses: [],
+          baseImages: [
+            { ...ubuntu, role: "sandbox", build },
+            {
+              ...ubuntu,
+              role: "gateway",
+              build: {
+                ...build,
+                templateVmName: "asb-gw-template-123456",
+                baseImageHash: window.calls.length
+                  ? build.baseImageHash
+                  : "b".repeat(64),
+              },
+            },
+            { distro: "kali", name: "Kali Linux (current)", role: "sandbox" },
+          ],
+        }),
+        list: async () => items,
+        inspect: async () => sample,
+        perform: async (action) => {
+          window.calls.push(action);
+          return "Built templates";
+        },
+        chooseDirectory: async () => undefined,
+        cancelReport: async () => {},
+      };
+    },
+    { items, sample },
+  );
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Host settings").click();
+  await page.getByText("Sandbox · Ubuntu 24.04 LTS").waitFor();
+  await page.getByText("Sandbox · Kali Linux (current)").waitFor();
+  await page.getByText("No build recorded").waitFor();
+  await page.getByText("Matched at last check").waitFor();
+  await page.getByText("Update available at last check").waitFor();
+  await page.getByText("Gateway · Ubuntu 24.04 LTS").click();
+  await page.getByText("asb-gw-template-123456").waitFor();
+  for (const hash of ["a", "b", "c"]) {
+    await page.getByText(hash.repeat(64)).filter({ visible: true }).waitFor();
+  }
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/base-images.png" });
+  await page.setViewportSize({ width: 820, height: 700 });
+  assert.ok(
+    await page
+      .locator(".base-images")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await button("Build…").click();
+  await page.getByLabel("Guest distribution").selectOption("ubuntu");
+  await button("Build").click();
+  await page.getByText("Matched at last check").nth(1).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "build", distro: "ubuntu", nested: false, force: false },
+  ]);
 });
 test("retry, stale selection and failed actions preserve the current sandbox", async (t) => {
   const browser = await chromium.launch();

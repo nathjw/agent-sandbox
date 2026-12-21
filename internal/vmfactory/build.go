@@ -156,16 +156,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (map[string]stri
 			return nil, err
 		}
 	}
-	// Record each distro's upstream observation so the run-time advisory can
-	// tell "templates are behind the published image" without another fetch.
+	// An offline fallback leaves the last successful upstream observation intact.
 	for _, base := range bases {
-		if base.SHA256 == "" {
+		if base.upstreamCheckedAt.IsZero() || base.SHA256 == "" {
 			continue
 		}
 		if bi.Remote == nil {
 			bi.Remote = map[string]*state.RemoteImageInfo{}
 		}
-		bi.Remote[base.Distro] = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: time.Now().UTC()}
+		bi.Remote[base.Distro] = &state.RemoteImageInfo{SHA256: base.SHA256, CheckedAt: base.upstreamCheckedAt}
 	}
 	if err := state.NewBuildInfoStore(b.StateRoot).Save(bi); err != nil {
 		return nil, err
