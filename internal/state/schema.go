@@ -20,13 +20,16 @@ const SchemaVersion = 2
 
 // VMRef is one VM's name + ip.
 type VMRef struct {
-	Name string `json:"name"`
-	IP   string `json:"ip"`
+	Template string `json:"template,omitempty"`
+	Name     string `json:"name"`
+	IP       string `json:"ip"`
 }
 
 // VMS holds the two VMs and their wiring — replaced wholesale on the
 // delete→new recreate path.
 type VMS struct {
+	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+
 	Sandbox   VMRef  `json:"sandbox"`
 	Gateway   VMRef  `json:"gateway"`
 	VSwitch   string `json:"vSwitch"`
@@ -53,7 +56,8 @@ type Config struct {
 	// Nested records the --nested capability request. It survives
 	// delete→new (like the rest of Config) so a recreate keeps the nested
 	// virtualization setting instead of silently downgrading the sandbox.
-	Nested bool `json:"nested,omitempty"`
+	Nested             bool `json:"nested,omitempty"`
+	DisableDiagCapture bool `json:"disableDiagCapture,omitempty"`
 }
 
 // WorkspaceDisk is the persistent data disk — survives (unless --delete-disk).

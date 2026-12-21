@@ -35,6 +35,7 @@ func verbCommands() []*cobra.Command {
 		newRunCmd(),
 		newHarnessCmd(),
 		newUpdateCmd(),
+		newUpdateTemplateCmd(),
 		newWorkspaceCmd(),
 		newResizeCmd(),
 		newShellCmd(),
@@ -73,6 +74,16 @@ basename is used. --profile and --agent are required.`,
 	f.Bool("nested", false, "expose hardware virtualization to this sandbox so it can run its own hypervisor (nested sandboxes); requires host-level nested virt")
 	c.RunE = runVerb(verbNew)
 	return c
+}
+
+func newUpdateTemplateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "update-template <sandbox>",
+		Short: "recreate both VMs with current templates, keeping the workspace disk",
+		Long:  "Replace both VMs with current templates. This ends sessions and discards changes on the system disks. The workspace disk and saved settings are retained.",
+		Args:  cobra.ExactArgs(1),
+		RunE:  runVerb(verbUpdateTemplate),
+	}
 }
 
 func newBuildCmd() *cobra.Command {

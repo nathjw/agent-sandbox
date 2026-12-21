@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -86,6 +87,8 @@ func toWebSocketGrantRefs(in []config.WebSocketGrant) []create.WebSocketGrantRef
 
 // CreateInput is the CLI-resolved input for vm new.
 type CreateInput struct {
+	// Only TemplateUpdateInput authorizes replacing this specific VM pair.
+	replace           *state.State
 	ID                string
 	Profile           *config.Profile
 	Agent             string
@@ -118,6 +121,9 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 		return nil, "", vmfactory.Sizing{}, err
 	}
 	suffix := vmfactory.NewSuffix()
+	if in.replace != nil && !reflect.DeepEqual(st, in.replace) {
+		return nil, "", vmfactory.Sizing{}, fmt.Errorf("sandbox changed while preparing the update; refresh and retry")
+	}
 	if st == nil {
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
 		if err != nil {
@@ -133,9 +139,9 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 		}
 		return nil, suffix, sizing, nil
 	}
-	// state exists: refuse when LIVE VMs (preflight 8); adopt otherwise (9)
+	// Only a template update can replace a live pair.
 	live := false
-	if st.VMS != nil {
+	if in.replace == nil && st.VMS != nil {
 		for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
 			if ok, err := o.Hyperv.VMExists(ctx, ref.Name); err == nil && ok {
 				live = true
@@ -219,9 +225,18 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// host IP (egress static; 192.168.64.1)
 	hostIP := "192.168.64.1"
 	// CA (step ca; generated up-front so the early checkpoint carries it)
-	ca, err := gateway.GenerateCA(in.ID)
+	var ca *gateway.CA
+	if in.replace != nil {
+		cert, key, readErr := readCAMaterial(o.Env.CADir(in.ID))
+		if readErr != nil {
+			return nil, readErr
+		}
+		ca, err = gateway.ParseCA(cert, key)
+	} else {
+		ca, err = gateway.GenerateCA(in.ID)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("generate CA: %w", err)
+		return nil, fmt.Errorf("prepare CA: %w", err)
 	}
 	// console password (reuse on adopt; applied post-pipeline)
 	consolePassword := o.consolePassword(adopted)
@@ -244,9 +259,33 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 		return nil, err
 	}
 
+	// Pin the paths and stamps to the same local build snapshot for both clones.
+	builds, err := vmfactory.LoadBuildInfo(o.Env.StateRoot)
+	if err != nil {
+		return nil, err
+	}
+	sbKey := vmfactory.SandboxImageKey(in.Profile.Distro.ID)
+	cx := c2(o, names, octet, sizing, in)
+	cx.sandboxTemplate, err = o.Factory.TemplatePathFor(builds, sbKey)
+	if err != nil {
+		return nil, err
+	}
+	cx.gatewayTemplate, err = o.Factory.TemplatePathFor(builds, state.ImageKeyGateway)
+	if err != nil {
+		return nil, err
+	}
+	sb, gw := builds.Get(sbKey), builds.Get(state.ImageKeyGateway)
+	// Keep retries available through provisioning and the post-create steps.
+	st.VMS.TemplateUpdatePending = in.replace != nil
+	st.VMS.Sandbox.Template = sb.TemplateVmName
+	st.VMS.Gateway.Template = gw.TemplateVmName
+	st.Config.DisableDiagCapture = !in.DiagCapture
+	if in.replace == nil {
+		st.Config.Distro = in.Profile.Distro.ID
+	}
 	c := &create.Context{
 		Store:   &stateStoreAdapter{store: store, live: st},
-		Hyperv:  &createHyperv{o: o, cx: c2(o, names, octet, sizing, in)},
+		Hyperv:  &createHyperv{o: o, cx: cx},
 		Guest:   o.guestDeps(names),
 		Gateway: o.gatewayDeps(names, ca),
 		Sandbox: o.sandboxDeps(names, ca),
@@ -282,9 +321,9 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			Fingerprint: ca.Fingerprint(), MaterialHash: ca.MaterialHash(),
 		},
 		HostServices:    toServiceRefs(in.Profile.HostServices),
-		TemplateHashes:  o.Factory.TemplateHashes(vmfactory.SandboxImageKey(in.Profile.Distro.ID), state.ImageKeyGateway),
-		TemplateVhdxSbx: o.Factory.TemplateVhdx(vmfactory.SandboxImageKey(in.Profile.Distro.ID)),
-		TemplateVhdxGw:  o.Factory.TemplateVhdx(state.ImageKeyGateway),
+		TemplateHashes:  map[string]string{state.ImageKeySandbox: sb.ContentHash, state.ImageKeyGateway: gw.ContentHash},
+		TemplateVhdxSbx: cx.sandboxTemplate,
+		TemplateVhdxGw:  cx.gatewayTemplate,
 		GitIdentity:     in.GitIdentity,
 	}
 	c.SetAllowlist(entries)
@@ -336,6 +375,11 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	// templates step pre-work: vm build-if-changed happened in the CLI verb
 	// (elevated); the pipeline asserts freshness.
+	if in.replace != nil {
+		if err := o.replacePair(ctx, in, cx); err != nil {
+			return nil, err
+		}
+	}
 	pipeline := create.NewPipeline()
 	pipeline.Console = o.Console
 	if err := pipeline.Run(ctx, c); err != nil {
@@ -398,6 +442,12 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			return nil, err
 		}
 		if err := EnsureOAuthWorker(ctx, o.Env); err != nil {
+			return nil, err
+		}
+	}
+	if st.VMS.TemplateUpdatePending {
+		st.VMS.TemplateUpdatePending = false
+		if err := store.Save(st); err != nil {
 			return nil, err
 		}
 	}

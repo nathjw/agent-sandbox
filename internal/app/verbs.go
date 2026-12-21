@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type DeleteOptions struct {
 	Force      bool
 	Forget     bool
 	DeleteDisk bool
+	expected   *state.State // template update refuses to tear down a changed pair
 }
 
 // DeleteSandbox implements vm delete: teardown-sandbox.ps1 (both VMs +
@@ -63,6 +65,9 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 		if err == nil {
 			st = s
 		}
+	}
+	if opts.expected != nil && !reflect.DeepEqual(st, opts.expected) {
+		return fmt.Errorf("sandbox changed before update; refresh and retry")
 	}
 	svc := env.VMRuntime()
 	if st != nil && st.VMS != nil {

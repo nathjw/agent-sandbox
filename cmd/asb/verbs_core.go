@@ -325,3 +325,56 @@ func armSignals() context.CancelFunc {
 	signalCtx = ctx
 	return stop
 }
+
+func verbUpdateTemplate(cmd *cobra.Command, args []string) int {
+	c := env.Console
+	id, err := resolveExistingID(env, idOf(args))
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	if !app.Elevated() {
+		c.WriteError("Updating templates requires VM-runtime administration privileges")
+		return cli.ExitNotElevated
+	}
+	unlock, err := state.TryAcquireFileLock(filepath.Join(env.SandboxDir(id), ".template-update.lock"))
+	if err != nil {
+		c.WriteError("Cannot lock sandbox for update: %v", err)
+		return cli.ExitFailure
+	}
+	if unlock == nil {
+		c.WriteError("A template update is already running for %q", id)
+		return cli.ExitFailure
+	}
+	defer unlock()
+	in, err := app.TemplateUpdateInput(env, id)
+	if err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	svc := env.VMRuntime()
+	factory := newFactory(env, svc)
+	factory.Nested = in.Nested
+	key := loadKey(env)
+	if len(key) == 0 || factory.HostPubkey == "" {
+		c.WriteError("Cannot read the host SSH key")
+		return cli.ExitFailure
+	}
+	if err := ensureTemplates(ctxOf(), factory, env, in.Profile.Distro.ID); err != nil {
+		c.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	ident := resolveGitIdentity(env, nil, c)
+	in.GitIdentity = create.GitIdentity{Name: ident.Name, Email: ident.Email}
+	orch := app.NewCreateOrchestrator(env, svc, factory, key, factoryPubkey(factory), c, nil, nil)
+	err = c.Task(fmt.Sprintf("Updating sandbox '%s'", id), func(t *cli.TaskHandle) error {
+		_, err := orch.Run(ctxOf(), in)
+		return err
+	})
+	if err != nil {
+		c.WriteError("Template update failed: %v", err)
+		return cli.ExitFailure
+	}
+	c.Success("Sandbox '%s' is running on the updated templates", id)
+	return cli.ExitOK
+}

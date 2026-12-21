@@ -90,6 +90,9 @@ func splitComma(s string) []string {
 // ---- asb list ----
 
 type listEntry struct {
+	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
+	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+
 	ID           string            `json:"id"`
 	Status       string            `json:"status"`
 	VMs          map[string]string `json:"vms"`
@@ -122,6 +125,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
+	builds, _ := state.NewBuildInfoStore(env.StateRoot).Load()
 	entries := make([]listEntry, 0, len(ids))
 	svc := env.VMRuntime()
 	// ONE batched snapshot covers every VM of every sandbox (per-VM
@@ -153,6 +157,9 @@ func verbList(cmd *cobra.Command, args []string) int {
 			continue
 		}
 		e := listEntry{
+			TemplatesChanged:      app.TemplatesChanged(st, builds),
+			TemplateUpdatePending: st.VMS != nil && st.VMS.TemplateUpdatePending,
+
 			ID: id, Status: st.Status, Network: "nat", Profile: st.Config.ProfileName, Distro: st.Config.Distro, Sizing: st.Config.Sizing,
 			VMs: map[string]string{"sandbox": "Unknown", "gateway": "Unknown"},
 			IPs: map[string]string{},
