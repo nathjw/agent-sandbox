@@ -2,7 +2,13 @@
 # Run the public installer against an isolated release mirror.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-tmp=$(mktemp -d)
+native=$(uname -s)
+if [[ "$native" == Darwin ]]; then
+  # Use a user directory rather than the system's transient /var/folders tree.
+  tmp=$(mktemp -d "$HOME/AgentSandboxInstaller.XXXXXXXX")
+else
+  tmp=$(mktemp -d)
+fi
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/test user" XDG_DATA_HOME="$tmp/menu" MIRROR="$tmp"
 mkdir -p "$tmp/bin" "$tmp/package/app"
@@ -34,7 +40,6 @@ release(){
   hash=$(shasum -a 256 < "$tmp/archive")
   echo "${hash%% *}  asb-desktop-$target.tar.gz" > "$tmp/checksum"
 }
-native=$(uname -s)
 if [[ "$native" == Linux ]]; then
 # Model an already provisioned Ubuntu login. Keep host paths and root
 # operations outside the test, including on CI machines with real libvirt.
@@ -123,8 +128,25 @@ done
 
 if [[ "$native" == Darwin ]]; then
   plutil -lint "$contents/Info.plist"
-  registered=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("io.nathjw.agent-sandbox.launcher").path.js')
-  [[ "$registered" -ef "$bundle" ]]
+  if ! swift - "$bundle" <<'SWIFT'
+import AppKit
+let expected = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+let id = "io.nathjw.agent-sandbox.launcher"
+for _ in 0..<20 {
+    let urls = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
+    if urls.contains(where: { $0.resolvingSymlinksInPath().path == expected.path }) {
+        print("Launch Services found", expected.path)
+        exit(0)
+    }
+    Thread.sleep(forTimeInterval: 0.25)
+}
+print("Expected", expected.path, "but found", NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id))
+exit(1)
+SWIFT
+  then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -v -f "$bundle"
+    exit 1
+  fi
 fi
 
 # Recreate both legacy shortcuts and repair them without a release change.
