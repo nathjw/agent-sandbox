@@ -17,7 +17,7 @@ const initial: Record<string, unknown> = {
   Object: {},
 };
 
-function AddField({ node, text, update }: Props) {
+function AddField({ node, text, update, parent }: Props & { parent?: string }) {
   const [adding, setAdding] = useState(false);
   const [kind, choose] = useState("Text");
   const [key, setKey] = useState("");
@@ -28,6 +28,7 @@ function AddField({ node, text, update }: Props) {
       <button className="link" onClick={() => setAdding(true)}>
         <Plus />
         {array ? "Add item" : "Add field"}
+        {parent && " to " + parent}
       </button>
     );
   const invalid =
@@ -136,7 +137,7 @@ function Value({
   return <input {...input} spellCheck={false} />;
 }
 
-export function Fields(props: Props & { depth?: number }) {
+export function Fields(props: Props & { depth?: number; parent?: string }) {
   const { text, node, readonly, update, depth = 0 } = props;
   const [remove, confirm] = useState<number | string>();
   if (node.type !== "object" && node.type !== "array")
@@ -149,6 +150,8 @@ export function Fields(props: Props & { depth?: number }) {
         const value = list ? item : item.children![1];
         const label = list ? "Item " + (index + 1) : String(key);
         const nested = value.type === "object" || value.type === "array";
+        const count = value.children?.length ?? 0;
+        const unit = value.type === "array" ? "item" : "field";
         const controls = readonly ? null : remove === key ? (
           <div className="actions">
             <button
@@ -179,9 +182,17 @@ export function Fields(props: Props & { depth?: number }) {
                 <summary>
                   <ChevronRight />
                   {label}
-                  <span className="badge">{value.children?.length ?? 0}</span>
+                  <span className="badge">
+                    {count} {unit}
+                    {count === 1 ? "" : "s"}
+                  </span>
                 </summary>
-                <Fields {...props} node={value} depth={depth + 1} />
+                <Fields
+                  {...props}
+                  parent={label}
+                  node={value}
+                  depth={depth + 1}
+                />
               </details>
             ) : (
               <>

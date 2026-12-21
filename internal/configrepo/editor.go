@@ -66,7 +66,7 @@ func openDocuments(root string, api request) (*Documents, error) {
 	// Read exact Git blobs, including whitespace, without following symlinks.
 	tree, err := exec.Command("git", "-C", cache, "ls-tree", "-rz", d.Base, "--", "profiles", "agents", "harnesses").Output()
 	if err != nil {
-		return nil, errors.New("configuration snapshot unavailable. Pull main in Host settings")
+		return nil, errors.New("configuration snapshot unavailable. Pull main in Configuration")
 	}
 	var blobs []string
 	var ids bytes.Buffer

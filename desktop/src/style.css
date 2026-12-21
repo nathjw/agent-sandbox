@@ -974,11 +974,22 @@ textarea {
 .config-page {
   max-width: 1380px;
 }
+.config-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .config-hero {
   margin-bottom: 20px;
 }
 .config-note {
   margin: 10px 0 14px;
+}
+.config-fix,
+.config-fields button.link {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .config-layout {
   display: grid;
@@ -993,11 +1004,16 @@ textarea {
   overflow: auto;
 }
 .config-files .search {
-  margin: 0 0 10px;
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  margin: 0 0 8px;
 }
 .config-files .caption {
-  text-transform: capitalize;
-  padding: 10px 7px 5px;
+  padding: 14px 9px 5px;
+}
+.config-files .caption strong {
+  color: var(--foreground);
 }
 .config-files button {
   display: flex;
@@ -1018,8 +1034,21 @@ textarea {
   color: var(--foreground);
 }
 .config-files button[aria-current="true"],
-.config-files button span {
+.config-files button i {
   color: var(--color-brand-logo);
+}
+.config-files button i {
+  flex: none;
+}
+.config-folder {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.config-files button:not([aria-current="true"]) .grow {
+  color: var(--foreground);
+}
+.config-toolbar strong {
+  min-width: min(180px, 100%);
 }
 .config-toolbar {
   padding: 10px 15px;
@@ -1104,6 +1133,7 @@ textarea {
   transform: rotate(90deg);
 }
 .config-field .badge {
+  white-space: nowrap;
   color: var(--muted-foreground);
   font-size: 11px;
 }
@@ -1145,11 +1175,6 @@ textarea {
   .config-files {
     position: static;
     max-height: 145px;
-  }
-  .config-files .search {
-    position: sticky;
-    top: 0;
-    background: var(--card);
   }
 }
 

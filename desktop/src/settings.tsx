@@ -86,27 +86,6 @@ export function HostTools(props: Tools) {
           Stop all
         </button>
       </Row>
-      <Row
-        title="Disconnect configuration"
-        description="Keep local files and forget the repository."
-      >
-        <button
-          disabled={busy}
-          className="danger"
-          onClick={() =>
-            prompt({
-              title: "Disconnect configuration?",
-              description:
-                "Reconnect a repository to use your sandboxes again.",
-              danger: true,
-              submit: "Disconnect",
-              action: () => ({ kind: "removeConfig" }),
-            })
-          }
-        >
-          Disconnect
-        </button>
-      </Row>
     </Section>
   );
 }

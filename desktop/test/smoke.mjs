@@ -143,6 +143,11 @@ try {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
     await click("Configuration");
+    await click("Pull & apply");
+    await click("Pull and apply");
+    await page.getByText(/demo · Skipped/).waitFor({ timeout: 15000 });
+    await click("Dismiss refresh results");
+    await click("Edit configuration");
     await page.getByRole("checkbox", { name: "injectGitCredentials" }).check();
     await click("Review changes · 1");
     await click("Commit and apply");

@@ -430,7 +430,7 @@ test("output follows the selected sandbox and host without losing earlier runs",
   await click(/docs-site/);
   await click("Start");
   await log("Run 3 for docs-site");
-  await click("Host settings");
+  await click("Configuration");
   await click("Pull");
   await page.locator("dialog button.primary").click();
   await log("Run 4 for host");
@@ -1144,9 +1144,9 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
         platform: "linux",
         catalog: async () => ({
           repository,
-          profiles: [],
-          agents: [],
-          harnesses: [],
+          profiles: ["development", "research"],
+          agents: ["claude", "codex"],
+          harnesses: ["dsh"],
         }),
         list: async () => items,
         inspect: async (id) => ({ ...sample, id }),
@@ -1208,6 +1208,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
           };
         },
         apply: async (request) => {
+          document.body.dataset.request = JSON.stringify(request);
           document.body.dataset.applied = request.base;
           return {
             commit: "b".repeat(40),
@@ -1227,11 +1228,56 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.getByRole("heading", { name: "api-server" }).waitFor();
+  await click("Host settings");
+  assert.equal(await page.getByText(/acme\/sandbox-config/).count(), 0);
   await click("Configuration");
+  await page.getByText("development, research").waitFor();
+  await page.getByText("claude, codex").waitFor();
+  await page.getByText("dsh", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Filter configuration files").count(), 0);
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/config-overview.png" });
+  const fitsWindow = () =>
+    page
+      .locator("article:visible")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth);
+  await page.setViewportSize({ width: 820, height: 600 });
+  assert.ok(await fitsWindow());
+  await click("Change repository");
+  await page.getByLabel("Configuration repository").waitFor();
+  await click("Cancel");
+  await click("Pull & apply");
+  await click("Cancel");
+  assert.equal(
+    await page.evaluate(() => document.body.dataset.applied),
+    undefined,
+  );
+  await click("Pull & apply");
+  await click("Pull and apply");
+  await page.getByText(/Gateway offline/).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(document.body.dataset.request!)),
+    { repository: "acme/sandbox-config", base: "" },
+  );
+  await click("Dismiss refresh results");
+  await click("Edit configuration");
   await page.getByRole("checkbox", { name: "injectGitCredentials" }).uncheck();
+  assert.ok(await fitsWindow());
+  await page.setViewportSize({ width: 1260, height: 820 });
   await page.getByLabel("codex", { exact: true }).fill("local-codex");
+  await click("Back to configuration");
+  for (const name of [
+    "Pull",
+    "Pull & apply",
+    "Change repository",
+    "Disconnect",
+  ])
+    assert.ok(
+      await page.getByRole("button", { name, exact: true }).isDisabled(),
+    );
   await click("Host settings");
   await click("Configuration");
+  await click("Edit configuration");
   assert.equal(
     await page.getByLabel("codex", { exact: true }).inputValue(),
     "local-codex",
@@ -1246,6 +1292,12 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   assert.ok(
     await page.getByRole("button", { name: /Review changes/ }).isDisabled(),
   );
+  const search = page.getByLabel("Filter configuration files");
+  await search.fill("codex");
+  await page.getByTitle("agents/codex/agent.json").click();
+  await click("Fix profiles/development/ports.json");
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await raw.inputValue(), "{");
   await raw.fill(value.replace("example.org", "api.example.org"));
   await click("Review changes · 2");
   await page.getByText(/local-codex/).waitFor();
@@ -1253,8 +1305,15 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
     await page.screenshot({ path: "../bin/config-review.png" });
   await click("Commit and merge");
   await page.getByText(/Merge manually/).waitFor();
+  await click("Back to configuration");
+  assert.ok(
+    await page
+      .getByRole("button", { name: "Pull & apply", exact: true })
+      .isDisabled(),
+  );
+  await click("Edit configuration");
   const state = await page.evaluate(() => ({ ...document.body.dataset }));
-  assert.equal(state.applied, undefined);
+  assert.equal(state.applied, "");
   const sent = JSON.parse(state.published!);
   assert.equal(sent.merge, true);
   const profile = JSON.parse(sent.files["profiles/development/profile.json"]);
@@ -1276,6 +1335,7 @@ test("configuration fields, raw edits, access checks, manual merge and rollout",
   await click("Host settings");
   await page.evaluate(() => (document.body.dataset.readonly = "1"));
   await click("Configuration");
+  await click("Edit configuration");
   await page.getByText(/writable repository/).waitFor();
   assert.ok(await raw.evaluate((el) => (el as HTMLTextAreaElement).readOnly));
   await click("Fields");
@@ -1343,6 +1403,12 @@ test("first run connects, retries the selected image pair, and resumes at projec
   assert.ok(await button("New sandbox").isDisabled());
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: "../bin/first-run.png" });
+  await button("Configuration").click();
+  assert.equal(await button("Edit configuration").count(), 0);
+  await button("Connect").click();
+  await page.getByLabel("Configuration repository").waitFor();
+  await button("Cancel").click();
+  await button("Get started").click();
   await button("Use my repository…").click();
   await button("Choose folder").click();
   await button("Connect").click();
