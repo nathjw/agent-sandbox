@@ -16,16 +16,16 @@ import (
 
 func TestTmuxSessionName(t *testing.T) {
 	cases := map[string]string{
-		"default": "asb-default",
-		"x_y-z":   "asb-x_y-z",
+		"default": "asb2-default",
+		"x_y-z":   "asb2-x_5fy_2dz",
 	}
 	for in, want := range cases {
 		if got := tmuxSessionName(in, ""); got != want {
 			t.Errorf("tmuxSessionName(%q, \"\") = %q, want %q", in, got, want)
 		}
 	}
-	// Sanitized names ('.' and ':' are tmux target syntax) get a stable hash
-	// suffix: the mapping alone would collide "a.b" with "a-b".
+	// Escaped names ('.' and ':' are tmux target syntax) stay stable and do
+	// not collide with literal names.
 	for _, in := range []string{"feature.x", "a:b"} {
 		got := tmuxSessionName(in, "")
 		if strings.ContainsAny(got, ":. ") {
@@ -36,13 +36,13 @@ func TestTmuxSessionName(t *testing.T) {
 		}
 	}
 	if tmuxSessionName("feature.x", "") == tmuxSessionName("feature-x", "") {
-		t.Error("sanitized and literal names collide")
+		t.Error("escaped and literal names collide")
 	}
 
 	// An EXTRA session id rides the workspace name: distinct ids are distinct
-	// sessions, and the default (no id) stays byte-identical to before.
-	if got := tmuxSessionName("default", "review"); got != "asb-default-review" {
-		t.Errorf("named session = %q, want asb-default-review", got)
+	// sessions.
+	if got := tmuxSessionName("default", "review"); got != "asb2-default-review" {
+		t.Errorf("named session = %q, want asb2-default-review", got)
 	}
 	if tmuxSessionName("default", "") == tmuxSessionName("default", "review") {
 		t.Error("named session must differ from the shared default")
@@ -53,9 +53,52 @@ func TestTmuxSessionName(t *testing.T) {
 	if got := tmuxSessionName("default", "two"); got != tmuxSessionName("default", "two") {
 		t.Errorf("named session not stable: %q", got)
 	}
-	// a session id with tmux-reserved characters is sanitised, not passed through
+	// a session id with tmux-reserved characters is escaped, not passed through
 	if got := tmuxSessionName("default", "a:b.c"); strings.ContainsAny(got, ":.") {
 		t.Errorf("session id carried reserved characters: %q", got)
+	}
+
+	// An agent scopes the session so different agents never share a tmux
+	// session, and the extra session id still rides after it.
+	if got := tmuxSessionName("default", "", "claude"); got != "asb2-default-claude" {
+		t.Errorf("agent session = %q, want asb2-default-claude", got)
+	}
+	if got := tmuxSessionName("default", "review", "codex"); got != "asb2-default-codex-review" {
+		t.Errorf("named agent session = %q, want asb2-default-codex-review", got)
+	}
+	if tmuxSessionName("default", "", "claude") == tmuxSessionName("default", "", "codex") {
+		t.Error("distinct agents must not share a tmux session")
+	}
+	if got := tmuxSessionName("default", "a:b.c", "codex"); strings.ContainsAny(got, ":. ") {
+		t.Errorf("agent session carried reserved characters: %q", got)
+	}
+}
+
+// Hyphens inside components are escaped, so splitting the same joined name
+// differently cannot collide across workspace, agent and session id.
+func TestTmuxSessionNameDistinguishesComponents(t *testing.T) {
+	first := tmuxSessionName("alpha-codex", "review", "claude")
+	second := tmuxSessionName("alpha", "claude-review", "codex")
+	if first == second {
+		t.Fatalf("component collision: both %q", first)
+	}
+	if first != "asb2-alpha_2dcodex-claude-review" {
+		t.Errorf("first = %q, want asb2-alpha_2dcodex-claude-review", first)
+	}
+	if second != "asb2-alpha-codex-claude_2dreview" {
+		t.Errorf("second = %q, want asb2-alpha-codex-claude_2dreview", second)
+	}
+}
+
+// New agent-scoped names live in a namespace that cannot overlap legacy
+// workspace-only session names.
+func TestTmuxSessionNamePreservesLegacySessions(t *testing.T) {
+	legacy := "asb-default-codex" // old workspace default + --tmux codex, or old workspace default-codex
+	if got := tmuxSessionName("default", "", "codex"); got == legacy {
+		t.Errorf("new session name %q collides with legacy session", got)
+	}
+	if got := tmuxSessionName("default-codex", "", "claude"); got == legacy {
+		t.Errorf("new workspace session name %q collides with legacy session", got)
 	}
 }
 
@@ -72,9 +115,21 @@ func TestShellInnerCommand(t *testing.T) {
 	}
 }
 
+func TestAgentNameFromInner(t *testing.T) {
+	inner := "export CLAUDE_USER_DIR='/h' ASB_AGENT_HOME='/h' ASB_AGENT_NAME='codex' && cd '/w' && codex"
+	if got := agentNameFromInner(inner); got != "codex" {
+		t.Errorf("agentNameFromInner = %q, want codex", got)
+	}
+	if got := agentNameFromInner("agent-cmd"); got != "" {
+		t.Errorf("agentNameFromInner without ASB_AGENT_NAME = %q, want empty", got)
+	}
+}
+
 // fakeTmux installs a `tmux` that records its argv (one CALL|arg|arg line per
-// invocation) and answers has-session/list-windows from env. Returns the log
-// path. Linux-only (a /bin/sh script).
+// invocation) and answers has-session/list-windows from env. FAKE_SESSIONS,
+// when set, lists the existing session names; otherwise FAKE_HAS_SESSION
+// answers every has-session. Returns the log path. Linux-only (a /bin/sh
+// script).
 func fakeTmux(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -90,8 +145,16 @@ func fakeTmux(t *testing.T) string {
   printf '\n'
 } >> "$FAKE_TMUX_LOG"
 case "$1" in
-  has-session) exit "${FAKE_HAS_SESSION:-1}" ;;
+  has-session)
+    if [ -n "${FAKE_SESSIONS:-}" ]; then
+      for s in $FAKE_SESSIONS; do
+        [ "$s" = "$3" ] && exit 0
+      done
+      exit 1
+    fi
+    exit "${FAKE_HAS_SESSION:-1}" ;;
   list-windows) printf '%s\n' "${FAKE_WINDOWS:-}" ;;
+  show-options) printf '%s\n' "${FAKE_AGENT:-}" ;;
 esac
 exit 0
 `
@@ -217,6 +280,150 @@ func TestTmuxTabsScriptRepairsMissingAgentWindow(t *testing.T) {
 	}
 	if strings.Contains(log, "new-window|-t|asb-default|-n|shell") {
 		t.Errorf("recreated a live shell window:\n%s", log)
+	}
+}
+
+// A fresh agent session records the agent in the @asb_agent session option so
+// a later run can tell which agent the session belongs to.
+func TestTmuxTabsScriptRecordsAgentOnCreate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux is a /bin/sh script")
+	}
+	logPath := fakeTmux(t)
+	agentInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && codex`
+	shellInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && exec bash -l`
+	runTabsScript(t, tmuxTabsScript("asb-default-codex", "/data/workspace/default", agentInner, shellInner, "codex"))
+
+	agentArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(agentInner) +
+		"; tmux kill-session -t 'asb-default-codex' 2>/dev/null || true"
+	shellArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(shellInner)
+	want := []string{
+		"CALL|has-session|-t|asb-default-codex",
+		"CALL|new-session|-d|-s|asb-default-codex|-n|agent|-c|/data/workspace/default|" + agentArg,
+		"CALL|set-option|-t|asb-default-codex|@asb_agent|codex",
+	}
+	want = append(want, tmuxSetupCalls()...)
+	want = append(want,
+		"CALL|new-window|-t|asb-default-codex|-n|shell|-c|/data/workspace/default|"+shellArg,
+		"CALL|select-window|-t|asb-default-codex:agent",
+		"CALL|attach-session|-t|asb-default-codex",
+	)
+	got := readLog(t, logPath)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("tmux calls:\n got %s\nwant %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An existing session for the same agent is reattached without recreating
+// live windows.
+func TestTmuxTabsScriptReattachesSameAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux is a /bin/sh script")
+	}
+	logPath := fakeTmux(t)
+	t.Setenv("FAKE_HAS_SESSION", "0")
+	t.Setenv("FAKE_WINDOWS", "agent\nshell")
+	t.Setenv("FAKE_AGENT", "codex")
+	runTabsScript(t, tmuxTabsScript("asb-default-codex", "/data/workspace/default", "agent-cmd", "shell-cmd", "codex"))
+	got := readLog(t, logPath)
+	want := []string{
+		"CALL|has-session|-t|asb-default-codex",
+		"CALL|show-options|-t|asb-default-codex|-qv|@asb_agent",
+	}
+	want = append(want, tmuxSetupCalls()...)
+	want = append(want,
+		"CALL|list-windows|-t|asb-default-codex|-F|#{window_name}",
+		"CALL|list-windows|-t|asb-default-codex|-F|#{window_name}",
+		"CALL|select-window|-t|asb-default-codex:agent",
+		"CALL|attach-session|-t|asb-default-codex",
+	)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("tmux calls:\n got %s\nwant %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An existing session recorded for a different agent (or with no recorded
+// agent) is killed and recreated instead of attaching to the old agent.
+func TestTmuxTabsScriptReplacesSessionForDifferentAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux is a /bin/sh script")
+	}
+	for _, tc := range []struct {
+		name    string
+		current string
+	}{
+		{"different agent", "claude"},
+		{"missing agent option", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := fakeTmux(t)
+			t.Setenv("FAKE_HAS_SESSION", "0")
+			t.Setenv("FAKE_WINDOWS", "agent\nshell")
+			t.Setenv("FAKE_AGENT", tc.current)
+			agentInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && codex`
+			shellInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && exec bash -l`
+			runTabsScript(t, tmuxTabsScript("asb-default-codex", "/data/workspace/default", agentInner, shellInner, "codex"))
+
+			agentArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(agentInner) +
+				"; tmux kill-session -t 'asb-default-codex' 2>/dev/null || true"
+			shellArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(shellInner)
+			want := []string{
+				"CALL|has-session|-t|asb-default-codex",
+				"CALL|show-options|-t|asb-default-codex|-qv|@asb_agent",
+				"CALL|kill-session|-t|asb-default-codex",
+				"CALL|new-session|-d|-s|asb-default-codex|-n|agent|-c|/data/workspace/default|" + agentArg,
+				"CALL|set-option|-t|asb-default-codex|@asb_agent|codex",
+			}
+			want = append(want, tmuxSetupCalls()...)
+			want = append(want,
+				"CALL|new-window|-t|asb-default-codex|-n|shell|-c|/data/workspace/default|"+shellArg,
+				"CALL|select-window|-t|asb-default-codex:agent",
+				"CALL|attach-session|-t|asb-default-codex",
+			)
+			got := readLog(t, logPath)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Errorf("tmux calls:\n got %s\nwant %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}
+
+// A legacy workspace-only session that shares the new name's suffix is left
+// alone: the asb2- namespace cannot overlap it.
+func TestTmuxTabsScriptPreservesLegacySessionOnUpgrade(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux is a /bin/sh script")
+	}
+	logPath := fakeTmux(t)
+	t.Setenv("FAKE_SESSIONS", "asb-default-codex")
+	agentInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && codex`
+	shellInner := `export ASB_AGENT_NAME='codex' && cd '/data/workspace/default' && exec bash -l`
+	session := tmuxSessionName("default", "", "codex")
+	if session == "asb-default-codex" {
+		t.Fatalf("new session name collides with legacy session: %q", session)
+	}
+	runTabsScript(t, tmuxTabsScript(session, "/data/workspace/default", agentInner, shellInner, "codex"))
+
+	agentArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(agentInner) +
+		"; tmux kill-session -t '" + session + "' 2>/dev/null || true"
+	shellArg := "export COLORTERM=truecolor; " + "bash -lc " + guest.POSIXSingleQuote(shellInner)
+	want := []string{
+		"CALL|has-session|-t|" + session,
+		"CALL|new-session|-d|-s|" + session + "|-n|agent|-c|/data/workspace/default|" + agentArg,
+		"CALL|set-option|-t|" + session + "|@asb_agent|codex",
+	}
+	want = append(want, tmuxSetupCalls()...)
+	want = append(want,
+		"CALL|new-window|-t|"+session+"|-n|shell|-c|/data/workspace/default|"+shellArg,
+		"CALL|select-window|-t|"+session+":agent",
+		"CALL|attach-session|-t|"+session,
+	)
+	got := readLog(t, logPath)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("tmux calls:\n got %s\nwant %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(strings.Join(got, "\n"), "asb-default-codex") {
+		t.Errorf("legacy session was touched:\n%s", strings.Join(got, "\n"))
 	}
 }
 

@@ -202,18 +202,22 @@ it). Everything after -- is forwarded verbatim to the agent, e.g.:
 
 By default the run attaches a tmux session with the agent in the first
 tab and a workspace shell in the second, so one terminal serves both.
-Detach with Ctrl-b d; the next run reattaches to the live session.
+Sessions are scoped to the workspace and agent, so changing the agent
+starts or reattaches that agent's session instead of the previous one.
+Detach with Ctrl-b d; the next run for the same agent reattaches to the
+live session.
 --no-tabs launches the agent alone (non-TTY runs do the same).
---tmux [id] attaches an EXTRA tmux session for the same workspace, so
-several agent+shell pairs can run side by side; without an id it is the
-shared default session every plain run attaches to.`,
+--tmux [id] attaches an EXTRA tmux session for the same workspace and
+agent, so several agent+shell pairs can run side by side; without an id
+it is the shared default session every plain run for that agent attaches
+to.`,
 		Args: cobra.ArbitraryArgs,
 	}
 	c.Flags().StringP("workspace", "w", "", "workspace to launch (default: default)")
 	c.Flags().String("agent", "", "agent to launch (default: the workspace's agent)")
 	c.Flags().Bool("force-agent-install", false, "re-run agent install + health even if already verified (stamped) on this VM")
 	c.Flags().Bool("no-tabs", false, "launch the agent alone (no tmux tabs; tabs are the default)")
-	c.Flags().String("tmux", "", "attach an extra named tmux session for this workspace (empty = the shared default session)")
+	c.Flags().String("tmux", "", "attach an extra named tmux session for this workspace and agent (empty = the shared default session)")
 	_ = c.Flags().Lookup("tmux").NoOptDefVal // --tmux may be given with no value
 	_ = c.RegisterFlagCompletionFunc("agent", agentNameCompletion)
 	c.RunE = runVerb(verbRun)

@@ -6,7 +6,6 @@ import (
 	"asb/internal/agents"
 	"asb/internal/guest"
 	"asb/internal/state"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -79,20 +78,24 @@ func agentInnerFor(env *Env, ws *state.Workspace, agent string, args []string) (
 // LaunchAgentTabs attaches a tmux session inside the sandbox with two
 // windows: "agent" (the effective agent's TUI) and "shell" (a login shell in
 // the workspace). It is the single-terminal answer to "run the agent and also
-// shell in": one ssh PTY, two tabs, no second terminal. An existing session is
-// reattached (and any missing window recreated), so detaching with Ctrl-b d
-// keeps the pair alive for the next `asb run`. `session` names an EXTRA session
-// for the same workspace ("" = the shared default one every plain run attaches
-// to), so several independent agent+shell pairs can run side by side. A sandbox
-// whose template
-// predates tmux falls back to the plain single-session launch with a warning.
+// shell in": one ssh PTY, two tabs, no second terminal. Sessions are scoped to
+// the workspace and agent, so switching agents starts or reattaches that
+// agent's session instead of attaching to a different agent's live session.
+// An existing session for the same agent is reattached (and any missing window
+// recreated), so detaching with Ctrl-b d keeps the pair alive for the next
+// `asb run`. `session` names an EXTRA session for the same workspace and agent
+// ("" = the shared default one every plain run for that agent attaches to), so
+// several independent agent+shell pairs can run side by side. A session whose
+// recorded agent differs from the requested one is replaced. A sandbox whose
+// template predates tmux falls back to the plain single-session launch with a
+// warning.
 func LaunchAgentTabs(env *Env, st *state.State, ws *state.Workspace, agent string, args []string, snap *VMSnapshot, session string) int {
 	agentInner, err := agentInnerFor(env, ws, agent, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	script := tmuxTabsScript(tmuxSessionName(ws.Name, session), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent))
+	script := tmuxTabsScript(tmuxSessionName(ws.Name, session, agent), ws.InVmPath, agentInner, ShellInnerCommand(ws, agent), agent)
 	return launchOverSSH(env, st, snap, script)
 }
 
@@ -107,31 +110,38 @@ func ShellInnerCommand(ws *state.Workspace, agent string) string {
 		agentEnvPrefix(agent, agentHome), guest.POSIXSingleQuote(ws.InVmPath))
 }
 
-// tmuxSessionName maps a workspace name to a tmux session name. tmux target
-// syntax treats ':' and '.' specially, so everything outside [A-Za-z0-9_-]
-// becomes '-'. A name that needed sanitizing gets a short hash suffix: the
-// mapping alone could otherwise collide (workspace "a.b" and "a-b" both
-// become "asb-a-b") and put two workspaces in one session.
-func tmuxSessionName(workspace, session string) string {
-	name := workspace
-	if session != "" {
-		name = workspace + "-" + session
+// tmuxSessionName maps a workspace, agent and optional extra session id to a
+// tmux session name in the asb2- namespace. The prefix cannot overlap the
+// legacy asb-<workspace>[-<session>] names, so an upgrade never reuses or
+// replaces a pre-agent session. An empty agent keeps the workspace-only name.
+// Each component is escaped so '-' separates components unambiguously: ASCII
+// alphanumerics stay as-is and every other byte becomes _xx. tmux target
+// syntax treats ':' and '.' specially, and escaping also keeps those out of
+// the name.
+func tmuxSessionName(workspace, session string, agent ...string) string {
+	parts := []string{"asb2", encodeTmuxComponent(workspace)}
+	if len(agent) > 0 && agent[0] != "" {
+		parts = append(parts, encodeTmuxComponent(agent[0]))
 	}
+	if session != "" {
+		parts = append(parts, encodeTmuxComponent(session))
+	}
+	return strings.Join(parts, "-")
+}
+
+// encodeTmuxComponent escapes one session-name component into ASCII
+// alphanumerics and _xx byte escapes. Because '_' itself is escaped, the
+// encoding is reversible and never contains the '-' component separator.
+func encodeTmuxComponent(s string) string {
 	var b strings.Builder
-	b.WriteString("asb-")
-	sanitized := false
-	for _, r := range name {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') {
+			b.WriteByte(c)
 			continue
 		}
-		sanitized = true
-		b.WriteByte('-')
-	}
-	if sanitized {
-		sum := sha256.Sum256([]byte(name))
-		fmt.Fprintf(&b, "-%x", sum[:2])
+		fmt.Fprintf(&b, "_%02x", c)
 	}
 	return b.String()
 }
@@ -152,12 +162,46 @@ func tmuxSessionName(workspace, session string) string {
 // run, so Ctrl-C/quit in the agent returns straight to the host instead of
 // leaving the client parked in the shell tab. Ctrl-b X asks first, for
 // quitting from either tab without switching back.
-func tmuxTabsScript(session, workspace, agentInner, shellInner string) string {
+//
+// When the agent is known (passed explicitly or read from agentInner's
+// ASB_AGENT_NAME), the session records it in the @asb_agent user option. An
+// existing session with a different recorded agent is killed and recreated so
+// a run never attaches to a previous agent's session.
+func tmuxTabsScript(session, workspace, agentInner, shellInner string, agent ...string) string {
 	q := guest.POSIXSingleQuote
 	agentCmd := "bash -lc " + q(agentInner)
 	agentPaneCmd := "export COLORTERM=truecolor; " + agentCmd +
 		"; tmux kill-session -t " + q(session) + " 2>/dev/null || true"
 	shellPaneCmd := "export COLORTERM=truecolor; " + "bash -lc " + q(shellInner)
+	agentName := ""
+	if len(agent) > 0 {
+		agentName = agent[0]
+	}
+	if agentName == "" {
+		agentName = agentNameFromInner(agentInner)
+	}
+	reattach := fmt.Sprintf(`if tmux has-session -t %[1]s 2>/dev/null; then
+  asb_tmux
+  tmux list-windows -t %[1]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[1]s -n agent -c %[2]s %[3]s
+  tmux list-windows -t %[1]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[1]s -n shell -c %[2]s %[4]s
+  tmux select-window -t %[1]s:agent 2>/dev/null || true
+  exec tmux attach-session -t %[1]s
+fi`, q(session), q(workspace), q(agentPaneCmd), q(shellPaneCmd))
+	mark := ""
+	if agentName != "" {
+		reattach = fmt.Sprintf(`if tmux has-session -t %[1]s 2>/dev/null; then
+  current=$(tmux show-options -t %[1]s -qv @asb_agent 2>/dev/null || true)
+  if [ "$current" = %[2]s ]; then
+    asb_tmux
+    tmux list-windows -t %[1]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[1]s -n agent -c %[3]s %[4]s
+    tmux list-windows -t %[1]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[1]s -n shell -c %[3]s %[5]s
+    tmux select-window -t %[1]s:agent 2>/dev/null || true
+    exec tmux attach-session -t %[1]s
+  fi
+  tmux kill-session -t %[1]s 2>/dev/null || true
+fi`, q(session), q(agentName), q(workspace), q(agentPaneCmd), q(shellPaneCmd))
+		mark = fmt.Sprintf("tmux set-option -t %s @asb_agent %s\n", q(session), q(agentName))
+	}
 	return fmt.Sprintf(`case "${TERM:-}" in
   ""|dumb|unknown|cygwin|msys) export TERM=xterm-256color ;;
 esac
@@ -186,19 +230,29 @@ asb_tmux() {
   tmux set-option -g window-status-current-style 'bg=#4D4D4D,fg=#FFFFFF,bold'
   tmux bind-key X confirm-before -p 'exit asb workspace? (y/n)' kill-session
 }
-if tmux has-session -t %[2]s 2>/dev/null; then
-  asb_tmux
-  tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx agent || tmux new-window -t %[2]s -n agent -c %[3]s %[4]s
-  tmux list-windows -t %[2]s -F '#{window_name}' | grep -qx shell || tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
-  tmux select-window -t %[2]s:agent 2>/dev/null || true
-  exec tmux attach-session -t %[2]s
-fi
+%[6]s
 tmux new-session -d -s %[2]s -n agent -c %[3]s %[4]s
-asb_tmux
+%[7]sasb_tmux
 tmux new-window -t %[2]s -n shell -c %[3]s %[5]s
 tmux select-window -t %[2]s:agent
 exec tmux attach-session -t %[2]s
-`, agentCmd, q(session), q(workspace), q(agentPaneCmd), q(shellPaneCmd))
+`, agentCmd, q(session), q(workspace), q(agentPaneCmd), q(shellPaneCmd), reattach, mark)
+}
+
+// agentNameFromInner reads ASB_AGENT_NAME from a rendered agent inner command
+// when the caller did not pass the agent explicitly.
+func agentNameFromInner(inner string) string {
+	const key = "ASB_AGENT_NAME='"
+	i := strings.Index(inner, key)
+	if i < 0 {
+		return ""
+	}
+	rest := inner[i+len(key):]
+	j := strings.IndexByte(rest, '\'')
+	if j < 0 {
+		return ""
+	}
+	return rest[:j]
 }
 
 // launchInnerCommand renders the inner bash -lc string for the TTY launch:
