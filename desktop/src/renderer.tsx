@@ -892,7 +892,14 @@ function App() {
           dismissFailure={dismissFailure}
         />
       )}
-      {report && <Report {...report} close={() => setReport(undefined)} />}
+      {report && (
+        <Report
+          {...report}
+          close={() => setReport(undefined)}
+          run={run}
+          busy={busy}
+        />
+      )}
       {modal && (
         <Modal spec={modal} close={() => prompt(undefined)} run={run} />
       )}
