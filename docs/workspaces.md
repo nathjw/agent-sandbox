@@ -121,12 +121,13 @@ and the guest for unsaved changes before deleting any files.
 
 `asb run` attaches a tmux session inside the sandbox: the first window is the
 agent, the second is a login shell in the same workspace. Sessions are scoped
-to the workspace and agent (`asb-<workspace>-<agent>`), so changing the
+to the workspace and agent (`asb2-<workspace>-<agent>`), so changing the
 workspace's agent starts or reattaches that agent's session instead of the
-previous agent's. Non-alphanumeric characters in a component are escaped as
-`_xx`, so hyphens inside names cannot be confused with the separators.
-`asb run --tmux <id>` attaches an extra one
-(`asb-<workspace>-<agent>-<id>`) so you can keep several independent
+previous agent's. The `asb2-` namespace keeps these names distinct from legacy
+workspace-only sessions (`asb-<workspace>`). Non-alphanumeric characters in a
+component are escaped as `_xx`, so hyphens inside names cannot be confused
+with the separators. `asb run --tmux <id>` attaches an extra one
+(`asb2-<workspace>-<agent>-<id>`) so you can keep several independent
 agent+shell pairs going. Switch by clicking
 the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0` /
 `Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,

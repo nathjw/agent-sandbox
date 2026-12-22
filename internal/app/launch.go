@@ -111,13 +111,15 @@ func ShellInnerCommand(ws *state.Workspace, agent string) string {
 }
 
 // tmuxSessionName maps a workspace, agent and optional extra session id to a
-// tmux session name. An empty agent keeps the workspace-only name. Each
-// component is escaped so '-' separates components unambiguously: ASCII
+// tmux session name in the asb2- namespace. The prefix cannot overlap the
+// legacy asb-<workspace>[-<session>] names, so an upgrade never reuses or
+// replaces a pre-agent session. An empty agent keeps the workspace-only name.
+// Each component is escaped so '-' separates components unambiguously: ASCII
 // alphanumerics stay as-is and every other byte becomes _xx. tmux target
 // syntax treats ':' and '.' specially, and escaping also keeps those out of
 // the name.
 func tmuxSessionName(workspace, session string, agent ...string) string {
-	parts := []string{"asb", encodeTmuxComponent(workspace)}
+	parts := []string{"asb2", encodeTmuxComponent(workspace)}
 	if len(agent) > 0 && agent[0] != "" {
 		parts = append(parts, encodeTmuxComponent(agent[0]))
 	}
