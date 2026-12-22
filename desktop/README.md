@@ -89,6 +89,21 @@ CPU count (minimum one) and half its RAM rounded down to whole GiB. Enter a
 size such as `8G` or `7680M` to override it. When recreating a sandbox, blank
 fields keep saved sizes.
 
+### Disk size and live resources
+
+**Overview** shows how much space each system and workspace disk file
+occupies on the host alongside its maximum size when the two differ.
+Shared base images are excluded. Deleting files inside a VM may leave the
+disk file at its current size.
+
+Open **Resources** to see used and available space on the host volume
+containing the disk root and inside each running VM. The sandbox workspace
+appears separately when mounted at `/data`. Each VM also reports CPU usage,
+memory, one-minute load average and uptime. Desktop reads the guests over
+SSH without starting them. It samples immediately and waits five seconds
+after each result before sampling again. Switching tabs or sandboxes,
+hiding the window or closing it stops the live checks.
+
 ### Updates
 
 Managed installations check for a newer stable release on startup and every

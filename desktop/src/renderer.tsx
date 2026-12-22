@@ -42,6 +42,7 @@ import {
   type Prompt,
 } from "./ui.tsx";
 import { configure, create, destroy, resize } from "./forms.tsx";
+import { Resources } from "./resources.tsx";
 import { Network, Overview, type PageProps } from "./overview.tsx";
 
 import {
@@ -64,6 +65,7 @@ import { HostTools } from "./settings.tsx";
 import { usePaneSize } from "./panes.tsx";
 const tabs = [
   "Overview",
+  "Resources",
   "Workspaces",
   "Harnesses",
   "Network",
@@ -204,6 +206,8 @@ function Inspector(props: PageProps & { pushingSecrets: boolean }) {
     busy,
   };
   const [tab, setTab] = useState<(typeof tabs)[number]>("Overview");
+  const [allocated, setAllocated] = useState(box.allocated);
+  useEffect(() => setAllocated(box.allocated), [box]);
   const state = pair(vms.sandbox.state, vms.gateway.state);
   return (
     <>
@@ -300,7 +304,10 @@ function Inspector(props: PageProps & { pushingSecrets: boolean }) {
           </button>
         ))}
       </nav>
-      {tab === "Overview" && <Overview {...props} />}
+      {tab === "Overview" && (
+        <Overview {...props} box={{ ...box, allocated }} />
+      )}
+      {tab === "Resources" && <Resources id={id} onAllocation={setAllocated} />}
       {tab === "Workspaces" && <Workspaces {...props} />}
       {tab === "Harnesses" && <Harnesses {...harnessProps} />}
       {tab === "Network" && <Network {...props} />}

@@ -1,5 +1,6 @@
 import {
   InspectRequest,
+  ResourcesRequest,
   CatalogRequest,
   ListRequest,
   DocumentsRequest,
@@ -98,6 +99,21 @@ function openDesktop(service: SandboxService, install?: Installation) {
   handle("inspect", (request) =>
     service.inspect(InspectRequest.parse(request)),
   );
+  let sampling: AbortController | undefined;
+  const cancelSample = () => sampling?.abort();
+  handle("cancelResources", cancelSample);
+  win.on("closed", cancelSample);
+  handle("resources", async (input) => {
+    const request = ResourcesRequest.parse(input);
+    cancelSample();
+    const controller = new AbortController();
+    sampling = controller;
+    try {
+      return await service.resources(request, controller.signal);
+    } finally {
+      if (sampling === controller) sampling = undefined;
+    }
+  });
   handle("copyText", (text) => {
     if (typeof text !== "string") throw Error("Expected text to copy.");
     clipboard.writeText(text);

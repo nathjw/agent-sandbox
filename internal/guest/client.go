@@ -365,3 +365,31 @@ func (c *Client) Reachable(ctx context.Context) error {
 	}
 	return nil
 }
+
+// RunProbe reads a small response on a dedicated connection. Closing the
+// connection on cancellation also interrupts a blocked SSH channel open.
+func (c *Client) RunProbe(ctx context.Context, argv []string) ([]byte, error) {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	sess, err := c.conn.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer sess.Close()
+	out, err := sess.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := sess.Start(joinSSHCommand(argv)); err != nil {
+		return nil, err
+	}
+	const limit = 8192
+	data, err := io.ReadAll(io.LimitReader(out, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errors.New("guest probe response exceeds limit")
+	}
+	return data, sess.Wait()
+}

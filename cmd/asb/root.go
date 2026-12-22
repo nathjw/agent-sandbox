@@ -197,6 +197,12 @@ Common flow:
 					}
 				}()
 			}
+			// Live samples read existing state without prompting, syncing config,
+			// initializing files or opening an invocation log on each refresh.
+			if cmd.Name() == "resources" {
+				armSignals()
+				return nil
+			}
 			// Desktop startup can precede setup. Renewal uses existing state
 			// only, without an upgrade prompt, config pull or VM probe.
 			if top.Name() == "auth" && cmd.Name() == "ensure-renewal" {

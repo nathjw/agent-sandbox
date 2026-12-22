@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  ResourceBridge,
   SecretBridge,
   Desktop,
   HarnessBridge,
@@ -26,6 +27,11 @@ const api: Desktop = {
   },
 };
 contextBridge.exposeInMainWorld("sandbox", api);
+const resources: ResourceBridge = {
+  sample: (request) => ipcRenderer.invoke("resources", request),
+  cancel: () => ipcRenderer.invoke("cancelResources"),
+};
+contextBridge.exposeInMainWorld("resources", resources);
 const secrets: SecretBridge = {
   store: (target, value) =>
     ipcRenderer.invoke("storeSecret", { target, value }),

@@ -6,6 +6,12 @@ export { configURL, sandboxId } from "./validation.ts";
 export type Action = z.infer<typeof schema.action>;
 export type InspectRequest = z.infer<typeof schema.InspectRequest>;
 export type Summary = z.infer<typeof schema.ListResponse>["sandboxes"][number];
+export type ResourcesRequest = z.infer<typeof schema.ResourcesRequest>;
+export type ResourceSample = z.infer<typeof schema.ResourcesResponse>;
+export interface ResourceBridge {
+  sample(request: ResourcesRequest): Promise<ResourceSample>;
+  cancel(): Promise<void>;
+}
 export type Sandbox = z.infer<typeof schema.InspectResponse>;
 export type Catalog = z.infer<typeof schema.CatalogResponse>;
 export type BaseImage = NonNullable<Catalog["baseImages"]>[number];
@@ -94,6 +100,10 @@ export interface SandboxService extends ConfigurationService {
   list(
     request: z.infer<typeof schema.ListRequest>,
   ): Promise<z.infer<typeof schema.ListResponse>>;
+  resources(
+    request: ResourcesRequest,
+    signal: AbortSignal,
+  ): Promise<ResourceSample>;
   inspect(request: InspectRequest): Promise<Sandbox>;
   perform(
     action: Action,
@@ -103,6 +113,7 @@ export interface SandboxService extends ConfigurationService {
 }
 export interface Desktop extends Omit<
   SandboxService,
+  | "resources"
   | "perform"
   | "ensureGatewayRenewal"
   | "harnesses"

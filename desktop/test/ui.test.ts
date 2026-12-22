@@ -53,6 +53,7 @@ const sample: Sandbox = {
     diskBytes: 80 * 2 ** 30,
     workspaceDiskBytes: 60 * 2 ** 30,
   },
+  allocated: { system: 2 * 2 ** 30, workspace: 60 * 2 ** 30 },
   workspaceDisk: {
     path: "/home/dev/.asb/sandboxes/api-server/workspace.qcow2",
     sizeBytes: 60 * 2 ** 30,
@@ -2669,4 +2670,104 @@ test("a changed template offers a one-click update and refreshes the pair", asyn
     await page.evaluate(() => window.calls),
     Array(2).fill({ kind: "updateTemplate", id: "docs-site" }),
   );
+});
+
+test("disk allocation and live resources refresh only while visible", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.invocations = [];
+    let count = 0;
+    const gib = 2 ** 30;
+    const storage = { total: 20 * gib, used: 8 * gib, available: 11 * gib };
+    const usage = {
+      cpus: 4,
+      cpuPercent: 26.5,
+      load: 0.4,
+      uptimeSeconds: 3700,
+      memory: { total: 8 * gib, used: 2 * gib, available: 6 * gib },
+      system: storage,
+    };
+    window.resources = {
+      sample: async ({ id }) => {
+        window.invocations.push(id);
+        count++;
+        if (count === 3) return new Promise(() => {});
+        return {
+          id,
+          diskRoot: "/var/lib/libvirt/asb",
+          host: { total: 500 * gib, used: 205 * gib, available: 275 * gib },
+          allocated: {
+            system: 3 * gib,
+            workspace: gib,
+            gateway: 488 * 2 ** 20,
+          },
+          sandbox: {
+            state: "Running",
+            usage: {
+              ...usage,
+              workspace: { total: 60 * gib, used: 0, available: 58 * gib },
+            },
+          },
+          gateway:
+            count === 1
+              ? {
+                  state: "Running",
+                  usage: { ...usage, cpus: 2, cpuPercent: 2 },
+                }
+              : { state: "Running", error: "SSH connection failed" },
+        };
+      },
+      cancel: async () => {
+        window.invocations.push("cancel");
+      },
+    };
+  });
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const calls = () => page.evaluate(() => window.invocations);
+  const metrics = page.locator(".metrics");
+  await metrics.waitFor();
+  assert.match(await metrics.innerText(), /2 GiB on host/);
+  assert.match(await metrics.innerText(), /80 GiB max/);
+  assert.doesNotMatch(await metrics.innerText(), /60 GiB max/);
+  await page.clock.fastForward(15000);
+  assert.deepEqual(await calls(), []);
+  await button("Resources").click();
+  await page.getByText("26.5%").waitFor();
+  await page.getByText("2.0%", { exact: true }).waitFor();
+  await page.getByText("0 B of 60 GiB used · 58 GiB available").waitFor();
+  await page.getByText("205 GiB of 500 GiB used · 275 GiB available").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/resources.png" });
+  await page.clock.fastForward(5100);
+  await page.getByText("SSH connection failed").waitFor();
+  await page.getByText("26.5%").waitFor();
+  assert.deepEqual(await calls(), ["api-server", "api-server"]);
+  const visibility = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", {
+        value: hidden,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await visibility(true);
+  await page.clock.fastForward(15000);
+  assert.equal((await calls()).length, 2);
+  await visibility(false);
+  await page.clock.fastForward(15000);
+  assert.equal((await calls()).length, 3);
+  await button("Overview").click();
+  await metrics.waitFor();
+  assert.match(await metrics.innerText(), /3 GiB on host/);
+  await page.clock.fastForward(15000);
+  assert.deepEqual(await calls(), [
+    "api-server",
+    "api-server",
+    "api-server",
+    "cancel",
+  ]);
+  assert.deepEqual(errors, []);
 });

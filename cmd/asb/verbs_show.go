@@ -99,6 +99,7 @@ func handleInspectRequest(req contract.InspectRequest, asJSON bool) int {
 func buildShowView(id string, st *state.State) showView {
 	builds, _ := state.NewBuildInfoStore(env.StateRoot).Load()
 	v := showView{
+		Allocated:             diskAllocation(id, st),
 		TemplatesChanged:      app.TemplatesChanged(st, builds),
 		TemplateUpdatePending: st.VMS != nil && st.VMS.TemplateUpdatePending,
 
