@@ -123,7 +123,9 @@ and the guest for unsaved changes before deleting any files.
 agent, the second is a login shell in the same workspace. Sessions are scoped
 to the workspace and agent (`asb-<workspace>-<agent>`), so changing the
 workspace's agent starts or reattaches that agent's session instead of the
-previous agent's. `asb run --tmux <id>` attaches an extra one
+previous agent's. Non-alphanumeric characters in a component are escaped as
+`_xx`, so hyphens inside names cannot be confused with the separators.
+`asb run --tmux <id>` attaches an extra one
 (`asb-<workspace>-<agent>-<id>`) so you can keep several independent
 agent+shell pairs going. Switch by clicking
 the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0` /

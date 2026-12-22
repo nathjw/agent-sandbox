@@ -17,15 +17,15 @@ import (
 func TestTmuxSessionName(t *testing.T) {
 	cases := map[string]string{
 		"default": "asb-default",
-		"x_y-z":   "asb-x_y-z",
+		"x_y-z":   "asb-x_5fy_2dz",
 	}
 	for in, want := range cases {
 		if got := tmuxSessionName(in, ""); got != want {
 			t.Errorf("tmuxSessionName(%q, \"\") = %q, want %q", in, got, want)
 		}
 	}
-	// Sanitized names ('.' and ':' are tmux target syntax) get a stable hash
-	// suffix: the mapping alone would collide "a.b" with "a-b".
+	// Escaped names ('.' and ':' are tmux target syntax) stay stable and do
+	// not collide with literal names.
 	for _, in := range []string{"feature.x", "a:b"} {
 		got := tmuxSessionName(in, "")
 		if strings.ContainsAny(got, ":. ") {
@@ -36,7 +36,7 @@ func TestTmuxSessionName(t *testing.T) {
 		}
 	}
 	if tmuxSessionName("feature.x", "") == tmuxSessionName("feature-x", "") {
-		t.Error("sanitized and literal names collide")
+		t.Error("escaped and literal names collide")
 	}
 
 	// An EXTRA session id rides the workspace name: distinct ids are distinct
@@ -53,7 +53,7 @@ func TestTmuxSessionName(t *testing.T) {
 	if got := tmuxSessionName("default", "two"); got != tmuxSessionName("default", "two") {
 		t.Errorf("named session not stable: %q", got)
 	}
-	// a session id with tmux-reserved characters is sanitised, not passed through
+	// a session id with tmux-reserved characters is escaped, not passed through
 	if got := tmuxSessionName("default", "a:b.c"); strings.ContainsAny(got, ":.") {
 		t.Errorf("session id carried reserved characters: %q", got)
 	}
@@ -71,6 +71,22 @@ func TestTmuxSessionName(t *testing.T) {
 	}
 	if got := tmuxSessionName("default", "a:b.c", "codex"); strings.ContainsAny(got, ":. ") {
 		t.Errorf("agent session carried reserved characters: %q", got)
+	}
+}
+
+// Hyphens inside components are escaped, so splitting the same joined name
+// differently cannot collide across workspace, agent and session id.
+func TestTmuxSessionNameDistinguishesComponents(t *testing.T) {
+	first := tmuxSessionName("alpha-codex", "review", "claude")
+	second := tmuxSessionName("alpha", "claude-review", "codex")
+	if first == second {
+		t.Fatalf("component collision: both %q", first)
+	}
+	if first != "asb-alpha_2dcodex-claude-review" {
+		t.Errorf("first = %q, want asb-alpha_2dcodex-claude-review", first)
+	}
+	if second != "asb-alpha-codex-claude_2dreview" {
+		t.Errorf("second = %q, want asb-alpha-codex-claude_2dreview", second)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"asb/internal/agents"
 	"asb/internal/guest"
 	"asb/internal/state"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,34 +111,35 @@ func ShellInnerCommand(ws *state.Workspace, agent string) string {
 }
 
 // tmuxSessionName maps a workspace, agent and optional extra session id to a
-// tmux session name. An empty agent keeps the workspace-only name. tmux target
-// syntax treats ':' and '.' specially, so everything outside [A-Za-z0-9_-]
-// becomes '-'. A name that needed sanitizing gets a short hash suffix: the
-// mapping alone could otherwise collide (workspace "a.b" and "a-b" both
-// become "asb-a-b") and put two workspaces in one session.
+// tmux session name. An empty agent keeps the workspace-only name. Each
+// component is escaped so '-' separates components unambiguously: ASCII
+// alphanumerics stay as-is and every other byte becomes _xx. tmux target
+// syntax treats ':' and '.' specially, and escaping also keeps those out of
+// the name.
 func tmuxSessionName(workspace, session string, agent ...string) string {
-	name := workspace
+	parts := []string{"asb", encodeTmuxComponent(workspace)}
 	if len(agent) > 0 && agent[0] != "" {
-		name += "-" + agent[0]
+		parts = append(parts, encodeTmuxComponent(agent[0]))
 	}
 	if session != "" {
-		name += "-" + session
+		parts = append(parts, encodeTmuxComponent(session))
 	}
+	return strings.Join(parts, "-")
+}
+
+// encodeTmuxComponent escapes one session-name component into ASCII
+// alphanumerics and _xx byte escapes. Because '_' itself is escaped, the
+// encoding is reversible and never contains the '-' component separator.
+func encodeTmuxComponent(s string) string {
 	var b strings.Builder
-	b.WriteString("asb-")
-	sanitized := false
-	for _, r := range name {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') {
+			b.WriteByte(c)
 			continue
 		}
-		sanitized = true
-		b.WriteByte('-')
-	}
-	if sanitized {
-		sum := sha256.Sum256([]byte(name))
-		fmt.Fprintf(&b, "-%x", sum[:2])
+		fmt.Fprintf(&b, "_%02x", c)
 	}
 	return b.String()
 }
