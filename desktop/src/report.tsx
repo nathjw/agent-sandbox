@@ -7,7 +7,14 @@ import {
   X,
 } from "lucide-react";
 import type { Action, Result, SoftwareReport, LogEntry } from "./service.ts";
-import { api, CopyButton, errorMessage, IconButton, Row } from "./ui.tsx";
+import {
+  api,
+  CopyButton,
+  errorMessage,
+  IconButton,
+  Row,
+  type Controls,
+} from "./ui.tsx";
 
 function Software({
   report,
@@ -262,10 +269,14 @@ export function Report({
   label,
   action,
   close,
+  run,
+  busy,
 }: {
   label: string;
   action: Action;
   close: () => void;
+  run: Controls["run"];
+  busy: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Result>();
@@ -274,6 +285,7 @@ export function Report({
   const [loading, setLoading] = useState(true);
   const [applied, setApplied] = useState(false);
   const logs = action.kind === "gatewayLogs";
+  const ssh = action.kind === "ssh" || action.kind === "gatewaySSH";
   const applying = loading && applied;
   async function load(request: Action) {
     setLoading(true);
@@ -312,6 +324,19 @@ export function Report({
     "id" in action && !label.endsWith(" · " + action.id)
       ? label + " · " + action.id
       : label;
+  const sshResult = result && "command" in result ? result : undefined;
+  function connect() {
+    if (busy || !sshResult) return;
+    if (action.kind === "ssh")
+      run("Connect · " + action.id, {
+        kind: "shell",
+        id: action.id,
+        workspace: "default",
+      });
+    else if (action.kind === "gatewaySSH")
+      run("Connect · " + action.id, { kind: "gatewayShell", id: action.id });
+    close();
+  }
   return (
     <dialog
       className={logs ? "report wide" : "report"}
@@ -373,6 +398,11 @@ export function Report({
               }
             >
               Apply {count} {count === 1 ? "change" : "changes"}
+            </button>
+          )}
+          {ssh && sshResult && (
+            <button className="primary" disabled={busy} onClick={connect}>
+              Connect ↗
             </button>
           )}
           <button onClick={dismiss}>Done</button>

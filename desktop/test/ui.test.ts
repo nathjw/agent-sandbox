@@ -285,6 +285,53 @@ test("SSH dialogs copy only the chosen section through the desktop", async (t) =
   assert.deepEqual(errors, []);
 });
 
+test("SSH dialogs connect through a terminal", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.evaluate(() => {
+    window.calls = [];
+    window.sandbox.perform = async (action) => {
+      window.calls.push(action);
+      if (action.kind === "shell" || action.kind === "gatewayShell")
+        return { launched: true };
+      return {
+        command: "ssh -i key agent@192.168.122.77",
+        configuration:
+          action.kind === "ssh"
+            ? "Host api-server\n  HostName 192.168.122.77\n  User agent"
+            : undefined,
+      };
+    };
+  });
+  const ssh = page.getByRole("button", { name: "SSH", exact: true });
+  const dialog = page.getByRole("dialog");
+  await ssh.first().click();
+  await dialog.getByText("SSH command").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/ssh-connect.png" });
+  await dialog.getByRole("button", { name: "Connect ↗" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "ssh", id: "api-server" },
+    { kind: "shell", id: "api-server", workspace: "default" },
+  ]);
+  await page.locator("#operation-log").getByText("Terminal launched").waitFor();
+
+  await ssh.last().click();
+  await dialog.getByText("SSH command").waitFor();
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: "../bin/ssh-connect-gateway.png" });
+  await dialog.getByRole("button", { name: "Connect ↗" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: "ssh", id: "api-server" },
+    { kind: "shell", id: "api-server", workspace: "default" },
+    { kind: "gatewaySSH", id: "api-server" },
+    { kind: "gatewayShell", id: "api-server" },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
 test("inventory, selection, theme, dialogs and operation output", async (t) => {
   const { page, errors } = await inventoryPage(t);
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
