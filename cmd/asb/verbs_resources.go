@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/contract"
 	"asb/internal/guest"
@@ -55,36 +56,41 @@ func handleResourcesRequest(req contract.ResourcesRequest) int {
 		Allocated: *diskAllocation(id, st), Sandbox: unknown, Gateway: unknown,
 	}
 	if st.VMS != nil {
-		ctx, cancel := context.WithTimeout(ctxOf(), 10*time.Second)
-		defer cancel()
-		provider := env.VMRuntime()
-		sandbox, gateway := st.VMS.Sandbox.Name, st.VMS.Gateway.Name
-		// Only dial a currently running VM at its live management address.
-		if facts, err := provider.SnapshotVMs(ctx, []string{sandbox, gateway}); err == nil {
-			key, _ := os.ReadFile(keyPathOf(env))
-			var wg sync.WaitGroup
-			wg.Go(func() { result.Sandbox = sampleVM(ctx, provider, facts[sandbox], key, "sandbox") })
-			wg.Go(func() { result.Gateway = sampleVM(ctx, provider, facts[gateway], key, "gateway") })
-			wg.Wait()
-		}
+		key, _ := os.ReadFile(keyPathOf(env))
+		result.Sandbox, result.Gateway = samplePair(ctxOf(), env.VMRuntime(), st.VMS, key)
 	}
 	respond(result)
 	return cli.ExitOK
 }
 
-func sampleVM(ctx context.Context, provider virt.Provider, vm virt.VMInfo, key []byte, role string) contract.VMResources {
-	if !vm.Found {
-		return contract.VMResources{State: string(virt.StateUnknown), Error: "VM not found"}
+func samplePair(ctx context.Context, provider virt.Provider, vms *state.VMS, key []byte) (contract.VMResources, contract.VMResources) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	sandbox, gateway := vms.Sandbox.Name, vms.Gateway.Name
+	// Reserve time for independent live lookups if the batch stalls. The
+	// snapshot caches successful results and falls back per VM on failure.
+	batch, stop := context.WithTimeout(ctx, 5*time.Second)
+	snap := app.NewVMSnapshot(batch, provider, sandbox, gateway)
+	stop()
+
+	var sb, gw contract.VMResources
+	var wg sync.WaitGroup
+	wg.Go(func() { sb = sampleVM(ctx, snap, sandbox, key, "sandbox") })
+	wg.Go(func() { gw = sampleVM(ctx, snap, gateway, key, "gateway") })
+	wg.Wait()
+	return sb, gw
+}
+
+func sampleVM(ctx context.Context, snap *app.VMSnapshot, name string, key []byte, role string) contract.VMResources {
+	power, err := snap.State(ctx, name)
+	if err != nil {
+		return contract.VMResources{State: string(virt.StateUnknown), Error: "VM state unavailable"}
 	}
-	result := contract.VMResources{State: string(vm.State)}
-	if vm.State != virt.StateRunning {
+	result := contract.VMResources{State: string(power)}
+	if power != virt.StateRunning {
 		return result
 	}
-	address, err := virt.SSHAddress(provider, vm.Name, vm.IP)
-	// A batch snapshot can miss a lease that a direct provider lookup resolves.
-	if vm.IP == "" && !vm.IPChecked {
-		address, err = virt.ResolveSSH(ctx, provider, vm.Name)
-	}
+	address, err := snap.IP(ctx, name)
 	if err != nil || address == "" {
 		result.Error = "Management address unavailable"
 		return result

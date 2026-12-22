@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -87,15 +88,45 @@ func TestResourceProbe(t *testing.T) {
 }
 
 func TestResourcesOnlyDialRunningVMs(t *testing.T) {
-	vm := virt.VMInfo{State: virt.StateStopped, Found: true}
-	if r := sampleVM(t.Context(), nil, vm, nil, "sandbox"); r.Error != "" || r.State != "Stopped" || r.Usage != nil {
-		t.Fatalf("stopped: %+v", r)
+	vms := &state.VMS{Sandbox: state.VMRef{Name: "sb"}, Gateway: state.VMRef{Name: "gw"}}
+	provider := resourceProvider{facts: map[string]virt.VMInfo{
+		"sb": {State: virt.StateStopped, Found: true},
+		"gw": {State: virt.StateRunning, Found: true, IPChecked: true},
+	}}
+	sb, gw := samplePair(t.Context(), provider, vms, nil)
+	if sb.Error != "" || sb.State != "Stopped" || sb.Usage != nil {
+		t.Fatalf("stopped: %+v", sb)
 	}
-	vm.State = virt.StateRunning
-	vm.IPChecked = true
-	if r := sampleVM(t.Context(), nil, vm, nil, "sandbox"); r.Error != "Management address unavailable" || r.Usage != nil {
-		t.Fatalf("missing address: %+v", r)
+	if gw.Error != "Management address unavailable" || gw.Usage != nil {
+		t.Fatalf("missing address: %+v", gw)
 	}
+}
+
+type resourceProvider struct {
+	virt.Provider
+	address string
+	facts   map[string]virt.VMInfo
+}
+
+func (p resourceProvider) SnapshotVMs(ctx context.Context, names []string) (map[string]virt.VMInfo, error) {
+	if p.facts == nil {
+		return nil, fmt.Errorf("invalid gateway monitor reply")
+	}
+	return p.facts, nil
+}
+
+func (p resourceProvider) GetVMState(ctx context.Context, name string) (virt.VMState, error) {
+	if _, ok := ctx.Deadline(); !ok || name != "sb" || p.facts != nil {
+		return virt.StateUnknown, fmt.Errorf("cannot query %s", name)
+	}
+	return virt.StateRunning, nil
+}
+
+func (p resourceProvider) GetVMIP(ctx context.Context, name string) (string, error) {
+	if _, ok := ctx.Deadline(); !ok || name != "sb" || p.facts != nil {
+		return "", fmt.Errorf("cannot resolve %s", name)
+	}
+	return p.address, nil
 }
 
 func TestResourcesOverSSH(t *testing.T) {
@@ -126,13 +157,25 @@ func TestResourcesOverSSH(t *testing.T) {
 	}}
 	go server.Serve(listener)
 	defer server.Close()
-	vm := virt.VMInfo{State: virt.StateRunning, Found: true, IP: listener.Addr().String()}
-	if r := sampleVM(t.Context(), nil, vm, key, "sandbox"); r.Usage == nil || r.Usage.Workspace == nil || r.Usage.Workspace.Available != 105 || r.Usage.CPUPercent != 33.5 {
-		t.Fatalf("sandbox: %+v", r)
-	}
-	if r := sampleVM(t.Context(), nil, vm, key, "gateway"); r.Usage != nil || r.Error == "" {
-		t.Fatalf("oversized sample: %+v", r)
-	}
+	vms := &state.VMS{Sandbox: state.VMRef{Name: "sb"}, Gateway: state.VMRef{Name: "gw"}}
+	provider := resourceProvider{address: listener.Addr().String()}
+	t.Run("failed pair lookup", func(t *testing.T) {
+		sb, gw := samplePair(t.Context(), provider, vms, key)
+		if sb.Usage == nil || sb.Usage.CPUPercent != 33.5 || sb.State != "Running" || gw.Usage != nil || gw.Error != "VM state unavailable" {
+			t.Fatalf("sandbox: %+v, gateway: %+v", sb, gw)
+		}
+	})
+	t.Run("successful pair lookup", func(t *testing.T) {
+		vm := virt.VMInfo{State: virt.StateRunning, Found: true, IP: provider.address}
+		provider.facts = map[string]virt.VMInfo{"sb": vm, "gw": vm}
+		sb, gw := samplePair(t.Context(), provider, vms, key)
+		if sb.Usage == nil || sb.Usage.Workspace == nil || sb.Usage.Workspace.Available != 105 || sb.Usage.CPUPercent != 33.5 {
+			t.Fatalf("sandbox: %+v", sb)
+		}
+		if gw.Usage != nil || gw.Error != "Could not read usage over SSH" {
+			t.Fatalf("oversized sample: %+v", gw)
+		}
+	})
 	for _, raw := range []string{"{}", strings.Replace(data, "33.5", "101", 1), strings.Replace(data, "105", "-1", 1)} {
 		if parseUsage([]byte(raw)) != nil {
 			t.Errorf("accepted %s", raw)
