@@ -182,6 +182,9 @@ func TestOAuthWorkerDesktopFirstProviderPath(t *testing.T) {
 	}
 	// Dedicated Claude login can renew even when the desktop lacks Codex.
 	before := ensure(desktop)
+	if before.CLIs == nil || len(before.CLIs) != 0 {
+		t.Fatalf("worker without tools should report an explicit empty list, got %#v", before.CLIs)
+	}
 	claude := oauthWorkerToolDir(t, "claude")
 	if ensure(claude).InstanceID != before.InstanceID {
 		t.Fatal("dedicated Claude login does not require the Claude CLI")
@@ -210,6 +213,59 @@ func TestOAuthWorkerDesktopFirstProviderPath(t *testing.T) {
 	both := ensure(claude + string(os.PathListSeparator) + shell)
 	if both.InstanceID == after.InstanceID || ensure(shell).InstanceID != both.InstanceID || h.starts.Load() != 3 {
 		t.Fatal("worker with both tools does not take over and stay active")
+	}
+}
+
+func TestOAuthWorkerDefersDesktopUpgradeWithoutCodex(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		preUpgrade bool
+	}{
+		{"unreported tools", true},
+		{"reported Codex", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOAuthWorkerHarness(t)
+			codex := oauth.Manager{Root: h.env.StateRoot, Provider: oauth.Codex()}
+			if err := codex.Save(oauth.Token{AccessToken: "access", RefreshToken: "refresh"}); err != nil {
+				t.Fatal(err)
+			}
+			shell := oauthWorkerToolDir(t, "codex")
+			ensure := func(build string) OAuthWorkerStatus {
+				t.Helper()
+				if err := ensureOAuthWorker(h.ctx, h.env, build, true, h.launch(build, noOAuthWorkerCycle), rejectLegacyWorkerStop); err != nil {
+					t.Fatal(err)
+				}
+				return ReadOAuthWorkerStatus(h.env.StateRoot)
+			}
+			t.Setenv("PATH", shell)
+			before := ensure("shell-build")
+			if tc.preUpgrade {
+				// Keep the lifetime lock and control loop live, but publish the
+				// status format from before workers reported their tools.
+				body, err := json.Marshal(map[string]any{
+					"pid": before.PID, "instanceId": before.InstanceID,
+					"buildHash": before.BuildHash, "heartbeat": before.Heartbeat,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(h.env.StateRoot, "oauth", "worker.json"), body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", t.TempDir())
+			// Desktop startup and a subsequent foreground harness launch.
+			for range 2 {
+				if got := ensure("desktop-build"); got.InstanceID != before.InstanceID || h.starts.Load() != 1 {
+					t.Fatal("desktop without Codex replaces the live shell worker")
+				}
+			}
+			t.Setenv("PATH", shell)
+			if got := ensure("desktop-build"); got.BuildHash != "desktop-build" || h.starts.Load() != 2 {
+				t.Fatal("capable caller cannot complete the deferred upgrade")
+			}
+		})
 	}
 }
 

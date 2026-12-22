@@ -40,12 +40,15 @@ func reuseOAuthWorker(root string, status OAuthWorkerStatus, buildHash string) (
 	if !oauthWorkerLive(status) {
 		return false, nil
 	}
-	replace := status.BuildHash != buildHash
+	gainsTool := false
 	var missing string
 	for _, p := range oauth.Providers() {
 		_, err := exec.LookPath(p.Name)
 		available := err == nil
-		if available == slices.Contains(status.CLIs, p.Name) {
+		// An older worker may have any required tool. Only a caller with
+		// all of them can safely replace it.
+		workerMayHave := status.CLIs == nil || slices.Contains(status.CLIs, p.Name)
+		if available == workerMayHave {
 			continue
 		}
 		m := oauth.Manager{Root: root, Provider: p}
@@ -53,15 +56,20 @@ func reuseOAuthWorker(root string, status OAuthWorkerStatus, buildHash string) (
 			continue
 		}
 		if available {
-			replace = true
+			gainsTool = true
 		} else {
 			missing = p.Name
 		}
 	}
-	if replace && missing != "" {
-		return false, fmt.Errorf("keeping the existing gateway renewal worker: add %s to PATH and run asb auth ensure-renewal", missing)
+	if missing != "" {
+		if gainsTool {
+			return false, fmt.Errorf("keeping the existing gateway renewal worker: add %s to PATH and run asb auth ensure-renewal", missing)
+		}
+		// A build change alone can wait for a capable caller. Foreground
+		// commands can continue using the live worker.
+		return true, nil
 	}
-	return !replace, nil
+	return status.BuildHash == buildHash && !gainsTool, nil
 }
 
 // ensureOAuthWorker serializes startup and upgrades independently of the

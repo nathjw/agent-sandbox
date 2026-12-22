@@ -24,7 +24,7 @@ import (
 type OAuthWorkerStatus struct {
 	PID        int       `json:"pid"`
 	BuildHash  string    `json:"buildHash,omitempty"`
-	CLIs       []string  `json:"clis,omitempty"`
+	CLIs       []string  `json:"clis"`
 	InstanceID string    `json:"instanceId,omitempty"`
 	Stopping   bool      `json:"stopping,omitempty"`
 	Heartbeat  time.Time `json:"heartbeat"`
@@ -53,7 +53,7 @@ func EnsureGatewayRenewal(ctx context.Context, env *Env) (running bool, err erro
 	return true, nil
 }
 
-// EnsureOAuthWorker keeps one renewal worker running the invoking CLI build.
+// EnsureOAuthWorker upgrades the shared worker when the caller can preserve renewal.
 func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if env.testOAuthWorker != nil {
 		return env.testOAuthWorker(ctx)
@@ -160,7 +160,8 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 		return err
 	}
 	status := OAuthWorkerStatus{PID: os.Getpid(), BuildHash: buildHash, InstanceID: fmt.Sprintf("%x", nonce)}
-	// Report names only. A replacement always uses its own trusted PATH.
+	// An empty list reports no tools. Older workers omit the field entirely.
+	status.CLIs = []string{}
 	for _, p := range oauth.Providers() {
 		if _, err := exec.LookPath(p.Name); err == nil {
 			status.CLIs = append(status.CLIs, p.Name)

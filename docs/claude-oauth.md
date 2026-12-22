@@ -74,7 +74,10 @@ Hyper-V Administrators, run `asb auth ensure-renewal` as administrator.
 If the desktop cannot find Codex or the CLI for a linked Claude login,
 run `asb auth ensure-renewal` in a shell with the required tools on `PATH`.
 That shell can replace a worker missing a required CLI even on the same build.
-A caller that would lose a required tool leaves the healthy worker running.
+When the desktop lacks a required tool, it keeps a working shell worker and
+defers the upgrade without blocking sandbox or harness launches. For older
+workers that do not report their tools, run the updated CLI from a shell with
+all required tools to complete the upgrade.
 
 Each renewal startup compares the worker's binary fingerprint with the
 invoking CLI. When replacing the worker, asb requests shutdown,
