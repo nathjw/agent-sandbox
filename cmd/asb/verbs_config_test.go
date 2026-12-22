@@ -255,6 +255,10 @@ func TestConfigRequired(t *testing.T) {
 	run(0, "completion", "bash")
 	blocked("new")
 	blocked("list")
+	if out := run(0, "auth", "ensure-renewal"); !strings.Contains(out, "no OAuth login configured") {
+		t.Fatalf("unexpected first-run renewal result: %s", out)
+	}
+	run(cli.ExitUsage, "auth", "ensure-renewal", "claude")
 	blocked("auth", "status")
 	blocked("update")
 	run(0, "config", "show")
@@ -275,6 +279,9 @@ func TestConfigRequired(t *testing.T) {
 	// A configured repo remains usable offline.
 	if err := os.Rename(remote, remote+"-offline"); err != nil {
 		t.Fatal(err)
+	}
+	if out := run(0, "auth", "ensure-renewal"); strings.Contains(out, "unreachable") {
+		t.Fatalf("renewal attempts a config pull: %s", out)
 	}
 	if out := run(0, "list"); !strings.Contains(out, "unreachable") {
 		t.Fatalf("missing offline warning: %s", out)

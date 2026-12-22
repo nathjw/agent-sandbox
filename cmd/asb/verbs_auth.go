@@ -53,7 +53,7 @@ func newAuthCmd() *cobra.Command {
 		if !force {
 			_, err = m.Check(ctxOf())
 			if err == nil {
-				env.Console.WriteLine("%s OAuth login is ready. Gateways receive it on the next asb start or run.", p.DisplayName)
+				env.Console.WriteLine("%s OAuth login is ready. Gateways receive it on the next asb start, run or harness launch.", p.DisplayName)
 				return cli.ExitOK
 			}
 			if !errors.Is(err, oauth.ErrReauthRequired) {
@@ -66,7 +66,7 @@ func newAuthCmd() *cobra.Command {
 			env.Console.WriteError("%v", err)
 			return cli.ExitFailure
 		}
-		env.Console.WriteLine("%s OAuth login saved. Gateways receive it on the next asb start or run.", p.DisplayName)
+		env.Console.WriteLine("%s OAuth login saved. Gateways receive it on the next asb start, run or harness launch.", p.DisplayName)
 		return cli.ExitOK
 	})
 	status := &cobra.Command{Use: "status [claude|codex]", Short: "show OAuth session and renewal status without credentials", Args: cobra.MaximumNArgs(1)}
@@ -113,7 +113,7 @@ func newAuthCmd() *cobra.Command {
 				env.Console.WriteLine("Worker build: %.12s", s.BuildHash)
 			}
 		} else {
-			env.Console.WriteLine("Gateway renewal: starts with asb start or run")
+			env.Console.WriteLine("Gateway renewal: stopped (run asb auth ensure-renewal)")
 		}
 		if s.LastError != "" {
 			env.Console.WriteLine("Renewal: %s", s.LastError)
@@ -138,6 +138,24 @@ func newAuthCmd() *cobra.Command {
 		env.Console.WriteLine("%s OAuth login removed. Stopped gateways converge on their next start.", p.DisplayName)
 		return cli.ExitOK
 	})
-	c.AddCommand(login, status, logout)
+	renewal := &cobra.Command{
+		Use:   "ensure-renewal",
+		Short: "start or reuse the background gateway renewal worker for existing logins",
+		Args:  cobra.NoArgs,
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int {
+			running, err := app.EnsureGatewayRenewal(ctxOf(), env)
+			if err != nil {
+				env.Console.WriteError("Gateway renewal: %v", err)
+				return cli.ExitFailure
+			}
+			if running {
+				env.Console.WriteLine("Gateway renewal: running")
+			} else {
+				env.Console.WriteLine("Gateway renewal: no OAuth login configured")
+			}
+			return cli.ExitOK
+		}),
+	}
+	c.AddCommand(login, status, logout, renewal)
 	return c
 }

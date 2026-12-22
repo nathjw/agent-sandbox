@@ -30,7 +30,6 @@ import {
   configPublished,
   secretTarget,
   sandboxId,
-  type SandboxService,
 } from "./service.ts";
 
 import { Updater, type Update } from "./update/controller.ts";
@@ -57,7 +56,7 @@ if (monitorId) {
   app.setPath("sessionData", join(root, "monitor"));
 }
 const page = pathToFileURL(join(__dirname, "index.html")).href;
-function openDesktop(service: SandboxService, install?: Installation) {
+function openDesktop(service: CliService, install?: Installation) {
   const win = new BrowserWindow({
     width: 1240,
     height: 830,
@@ -220,6 +219,15 @@ function openDesktop(service: SandboxService, install?: Installation) {
       ready = true;
       clearTimeout(timeout);
       win.show();
+      // Only the mounted desktop starts renewal, after update activation.
+      // Worker handoff can take minutes and must not block the window.
+      void service
+        .ensureGatewayRenewal()
+        .catch(() =>
+          console.warn(
+            "Could not start gateway renewal. Run asb auth ensure-renewal for details.",
+          ),
+        );
     }
     return (
       updater?.state || {

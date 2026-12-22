@@ -38,6 +38,17 @@ func (m Manager) nativeDirectory() (string, error) {
 	return source.Directory, nil
 }
 
+// NeedsRenewalCLI reports whether a configured login relies on the native
+// CLI for refresh. Dedicated Claude logins refresh directly over HTTP.
+func (m Manager) NeedsRenewalCLI() bool {
+	if m.Provider.Name == "codex" {
+		t, err := m.Load()
+		return t != nil || errors.Is(err, ErrReauthRequired)
+	}
+	dir, _ := m.nativeDirectory()
+	return dir != ""
+}
+
 func ReadClaudeCredentials(dir string) (*Token, error) {
 	body, err := os.ReadFile(filepath.Join(dir, ".credentials.json"))
 	if os.IsNotExist(err) {

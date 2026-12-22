@@ -1,8 +1,8 @@
 # Command reference
 
 Start with `asb config set <repo>` to [select your configuration](configuration.md).
-Help, shell completion, version, upgrade and config management remain available
-before setup.
+Help, shell completion, version, upgrade, config management and
+`asb auth ensure-renewal` remain available before setup.
 
 Most commands infer the sandbox ID from the current directory when omitted.
 `asb config refresh` requires an explicit ID or `--all`.
@@ -23,6 +23,7 @@ Most commands infer the sandbox ID from the current directory when omitted.
 | `asb sync push\|pull [-w ws] [--full]` | Git-bundle repo sync host↔sandbox, with dirty/divergence gates (`--force` overrides) |
 | `asb workspace new\|delete\|list\|set-agent` | Workspaces: one repo/dir per workspace with per-agent homes on its disk; `set-agent` switches the workspace's default agent |
 | `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox, `add gh:<owner>` = one GitHub account/org; `list` shows the effective view with each binding's source |
+| `asb auth ensure-renewal` | Start or reuse the background renewal worker for existing Claude and Codex logins. Does nothing when neither login is configured. |
 | `asb auth login\|status\|logout` | Host OAuth login and gateway renewal for [Claude Code](claude-oauth.md) and [Codex](authentication.md#codex-login). Use `login <provider> --import-local` to share the host login. |
 | `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
 | `asb resize` | Resize a stopped sandbox and grow its guest filesystems; disks are grow-only; cpus/memory move freely |

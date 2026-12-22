@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 type OAuthWorkerStatus struct {
 	PID        int       `json:"pid"`
 	BuildHash  string    `json:"buildHash,omitempty"`
+	CLIs       []string  `json:"clis"`
 	InstanceID string    `json:"instanceId,omitempty"`
 	Stopping   bool      `json:"stopping,omitempty"`
 	Heartbeat  time.Time `json:"heartbeat"`
@@ -38,7 +40,20 @@ func ReadOAuthWorkerStatus(root string) OAuthWorkerStatus {
 	return s
 }
 
-// EnsureOAuthWorker keeps one renewal worker running the invoking CLI build.
+// EnsureGatewayRenewal starts or reuses the worker for existing logins without
+// prompting for authorization or enrolling any new gateways.
+func EnsureGatewayRenewal(ctx context.Context, env *Env) (running bool, err error) {
+	active, err := oauthConfigured(env.StateRoot)
+	if err != nil || !active {
+		return false, err
+	}
+	if err := EnsureOAuthWorker(ctx, env); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// EnsureOAuthWorker upgrades the shared worker when the caller can preserve renewal.
 func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if env.testOAuthWorker != nil {
 		return env.testOAuthWorker(ctx)
@@ -56,7 +71,8 @@ func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if err != nil {
 		return err
 	}
-	return ensureOAuthWorker(ctx, env, digest, func() error {
+	hasVMAccess := runtime.GOOS != "windows" || Elevated()
+	return ensureOAuthWorker(ctx, env, digest, hasVMAccess, func() error {
 		return startOAuthWorker(env, workerExe)
 	}, stopLegacyOAuthWorker)
 }
@@ -144,6 +160,13 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 		return err
 	}
 	status := OAuthWorkerStatus{PID: os.Getpid(), BuildHash: buildHash, InstanceID: fmt.Sprintf("%x", nonce)}
+	// An empty list reports no tools. Older workers omit the field entirely.
+	status.CLIs = []string{}
+	for _, p := range oauth.Providers() {
+		if _, err := exec.LookPath(p.Name); err == nil {
+			status.CLIs = append(status.CLIs, p.Name)
+		}
+	}
 	stopPath, _ := oauthWorkerStopPath(env.StateRoot, status.InstanceID)
 	defer os.Remove(stopPath)
 	stopRequested := make(chan struct{})

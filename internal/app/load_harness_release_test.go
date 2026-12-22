@@ -20,8 +20,36 @@ import (
 	"time"
 
 	"asb/internal/harnesses"
+	"asb/internal/oauth"
+	"asb/internal/secrets"
 	"asb/internal/state"
 )
+
+func TestHarnessResumeEnsuresGatewayRenewalWithoutWarmRefresh(t *testing.T) {
+	env := startFixture(t, "sbx")
+	env.testProvider = &startOrderProvider{running: map[string]bool{
+		"asb-sbx-sbx-abc123": true, "asb-gw-sbx-abc123": true,
+	}}
+	if _, err := secrets.EnsureAgeKey(env.StateRoot); err != nil {
+		t.Fatal(err)
+	}
+	m := oauth.Manager{Root: env.StateRoot, Provider: oauth.Codex()}
+	if err := m.Save(oauth.Token{AccessToken: "access", RefreshToken: "refresh", Scopes: m.Provider.Scopes}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	env.testOAuthWorker = func(context.Context) error {
+		calls++
+		return errors.New("unavailable")
+	}
+	// Stop at pattern compilation before any guest operations. Recovery
+	// continues past a worker failure without attempting interactive login.
+	manifest := &harnesses.Manifest{Name: orchestrator, URLPattern: "["}
+	_, err := startFlow(env, env.testProvider).loadHarnessLocked(t.Context(), "sbx", manifest, LoadOptions{resume: true})
+	if calls != 1 || err == nil || !strings.Contains(err.Error(), "urlPattern") {
+		t.Fatalf("worker calls=%d, resume error=%v", calls, err)
+	}
+}
 
 func daemonFixture(t *testing.T, broken string) (string, state.HarnessRelease) {
 	t.Helper()

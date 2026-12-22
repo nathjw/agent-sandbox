@@ -242,9 +242,13 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		return LoadResult{}, err
 	}
 	if profile != nil {
+		// Warm refresh ensures renewal after registering this gateway.
 		if err := r.WarmRefresh(ctx, st, profile); err != nil {
 			return LoadResult{}, err
 		}
+	} else if _, err := EnsureGatewayRenewal(ctx, r.Env); err != nil {
+		// Resume skips refresh. Keep recovery available if renewal fails.
+		r.cons().warn("gateway renewal unavailable: %v", err)
 	}
 	// The launch-URL capture pattern is manifest data — compile it once for
 	// the first-boot poll, the post-start capture, and the inactive diag.
