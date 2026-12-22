@@ -118,7 +118,7 @@ export function invocation(request: Action): Invocation {
       return { args: ["workspace", "delete", ...ws, "--force"] };
     case "push":
     case "pull":
-      return { args: ["sync", a.kind, ...ws] };
+      return { args: ["sync", a.kind, ...ws, ...(a.force ? ["--force"] : [])] };
     case "shell":
     case "code":
       return { args: [a.kind, ...ws], terminal: a.kind === "shell" };

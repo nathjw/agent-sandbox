@@ -268,8 +268,11 @@ the `code` command and Remote - SSH.
    profile defaults. Monitor provisioning in **Output**.
 4. Choose **Run agent**. Use **Workspaces** to open a shell, run a guest
    command, change agents, launch harnesses, or sync commits. Push goes to
-   the sandbox. Pull brings commits back to the host. Normal CLI safety
-   checks apply.
+   the sandbox. Pull brings commits back to the host. If the destination
+   has uncommitted changes, choose **Cancel** to save them yourself.
+   To retry, choose **Force push** or **Force pull**. A forced sync tries to stash
+   the changes but continues if the stash fails. It can overwrite changes
+   and commits that exist only at the destination.
 5. Use **Check health** for live readiness checks. **Network** shows the
    recorded network, direct egress, host services and WebSocket grants.
    **Live logs** streams gateway traffic. Filter by host or status, show only

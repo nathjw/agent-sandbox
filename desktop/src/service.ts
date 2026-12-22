@@ -196,8 +196,13 @@ export const action = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("setAgent"), ...workspace, agent: name }),
   z.object({
-    kind: z.enum(["removeWorkspace", "push", "pull", "code", "shell"]),
+    kind: z.enum(["removeWorkspace", "code", "shell"]),
     ...workspace,
+  }),
+  z.object({
+    kind: z.enum(["push", "pull"]),
+    ...workspace,
+    force: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("run"), ...workspace, agent: name.optional() }),
   z.object({
@@ -260,7 +265,8 @@ export const softwareReport = z.object({
 });
 export type BindingReport = z.infer<typeof bindingReport>;
 export type SoftwareReport = z.infer<typeof softwareReport>;
-export type Result = string | BindingReport | SoftwareReport;
+export type Result =
+  string | BindingReport | SoftwareReport | { dirtyDestination: string };
 export function isReport(action: Action) {
   return [
     "status",

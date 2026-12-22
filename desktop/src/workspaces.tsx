@@ -7,7 +7,33 @@ import {
   Terminal,
 } from "lucide-react";
 import type { PageProps } from "./overview.tsx";
-import { Choice, Folder, Row, Section, api } from "./ui.tsx";
+import type { Action, Sandbox } from "./service.ts";
+import { Choice, Folder, Row, Section, api, type Prompt } from "./ui.tsx";
+
+export function forceSyncPrompt(
+  action: Extract<Action, { kind: "push" | "pull" }>,
+  box: Sandbox | undefined,
+): Prompt {
+  const push = action.kind === "push";
+  const hostPath = box?.workspaces.find(
+    (w) => w.name === action.workspace,
+  )?.hostPath;
+  const destination = push
+    ? `The workspace in sandbox “${action.id}”`
+    : `The host repository${hostPath ? " at " + hostPath : ""}`;
+  const submit = "Force " + action.kind;
+  return {
+    title: push
+      ? `Force push “${action.workspace}”?`
+      : `Force pull “${action.workspace}” from ${action.id}?`,
+    description:
+      `${destination} has uncommitted changes. A forced sync tries to stash them first, but continues even if the stash fails. ` +
+      "You could lose changes or commits that exist only there.",
+    danger: true,
+    submit,
+    action: () => ({ ...action, force: true }),
+  };
+}
 
 export function Workspaces({ box, catalog, prompt, run, busy }: PageProps) {
   const { id } = box;

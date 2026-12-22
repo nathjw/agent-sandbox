@@ -50,7 +50,7 @@ import {
   LaunchHarness,
   useHarnesses,
 } from "./harnesses.tsx";
-import { Workspaces } from "./workspaces.tsx";
+import { Workspaces, forceSyncPrompt } from "./workspaces.tsx";
 import {
   useUpdate,
   UpdateControls,
@@ -534,6 +534,11 @@ function App() {
       const result = await api.perform(action, (chunk) =>
         change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
       );
+      if (typeof result === "object" && "dirtyDestination" in result) {
+        if ((action.kind === "push" || action.kind === "pull") && !action.force)
+          prompt(forceSyncPrompt(action, box));
+        throw Error(result.dirtyDestination);
+      }
       if (typeof result !== "string")
         throw Error("Unexpected operation result.");
       change((t) => ({

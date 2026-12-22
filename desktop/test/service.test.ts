@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { CliService, terminalCommand } from "../src/cli.ts";
+import { cliFailure, CliService, terminalCommand } from "../src/cli.ts";
 import { invocation } from "../src/commands.ts";
 import type { Action } from "../src/service.ts";
 
@@ -87,15 +87,63 @@ test("use project cwd, preserve resource defaults, keep delete conservative", ()
   );
   assert.throws(() => invocation({ kind: "resize", id: "dev" }));
 });
+test("workspace sync only adds --force on an explicit retry", () => {
+  const ws = { id: "box", workspace: "docs" };
+  for (const kind of ["push", "pull"] as const) {
+    const args = ["sync", kind, "box", "--workspace", "docs"];
+    assert.deepEqual(invocation({ kind, ...ws }).args, args);
+    assert.deepEqual(invocation({ kind, ...ws, force: true }).args, [
+      ...args,
+      "--force",
+    ]);
+  }
+});
+test("only a top-level dirty destination refusal signals a sync retry", async () => {
+  for (const kind of ["push", "pull"] as const) {
+    const action = { kind, id: "box", workspace: "docs" };
+    const refusal = `error: sync ${kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`;
+    const warning =
+      "warning: config repo check skipped (unreachable): config repo unreachable: git ls-remote: fatal: offline";
+    const debug =
+      "[syncdebug] host: repo=true dirty=false | guest: repo=true dirty=true";
+    const perform = (
+      stderr: string,
+      code = 1,
+      stdout = "Syncing sandbox 'box'",
+    ) =>
+      new CliService(async ({ args }) => {
+        throw cliFailure(args, code, stderr, `${stdout}\n${stderr}`.trimEnd());
+      }).perform(action, () => {});
+    for (const prefix of [
+      "",
+      warning + "\r\n",
+      debug + "\n",
+      warning + "\n" + debug + "\n",
+    ]) {
+      assert.deepEqual(await perform(prefix + refusal + "\r\n"), {
+        dirtyDestination: `Syncing sandbox 'box'\n${prefix}${refusal}`,
+      });
+    }
+    await assert.rejects(
+      perform(`${warning}\nerror: inspect-repo exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(
+      perform(
+        `${warning}\n${refusal}\nerror: sync ${kind} refused: origin mismatch\n`,
+      ),
+    );
+    await assert.rejects(
+      perform(`error: inspect-repo exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(
+      perform(`error: export-repo-bundle exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(perform("", 1, refusal));
+    await assert.rejects(perform(refusal, 2));
+  }
+});
 test("workspace routing keeps the command in one non-login shell argument", () => {
   const ws = { id: "box", workspace: "docs" };
-  assert.deepEqual(invocation({ kind: "pull", ...ws }).args, [
-    "sync",
-    "pull",
-    "box",
-    "--workspace",
-    "docs",
-  ]);
   const command = 'echo "$HOME" && pwd';
   assert.deepEqual(invocation({ kind: "execute", command, ...ws }).args, [
     "exec",

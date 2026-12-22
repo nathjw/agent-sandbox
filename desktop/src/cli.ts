@@ -78,6 +78,31 @@ export type Run = (
   input?: string,
 ) => Promise<string>;
 const limit = 256 * 1024;
+class DirtyDestinationError extends Error {}
+
+export function cliFailure(
+  args: string[],
+  code: number | null,
+  stderr: string,
+  message: string,
+) {
+  // Warnings and sync debug output can precede the CLI error. Check the
+  // complete error from its first line so a guest's quoted refusal never
+  // qualifies, even when it is the last line of stderr.
+  const start = stderr.search(/^error: /m);
+  if (
+    code === 1 &&
+    args[0] === "sync" &&
+    (args[1] === "push" || args[1] === "pull") &&
+    start !== -1 &&
+    stderr.length < limit &&
+    stderr.slice(start).replace(/\r?\n$/, "") ===
+      `error: sync ${args[1]} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`
+  )
+    return new DirtyDestinationError(message);
+  return Error(message);
+}
+
 export const run: Run = async (
   { args, cwd, terminal },
   progress,
@@ -135,7 +160,12 @@ export const run: Run = async (
       if (json) stdout += chunk;
       append(chunk);
     });
-    child.stderr!.setEncoding("utf8").on("data", append);
+    let stderr = "";
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      // Preserve the beginning even when the combined output rolls over.
+      if (args[0] === "sync") stderr = (stderr + chunk).slice(0, limit);
+      append(chunk);
+    });
     child.once("error", (e) =>
       reject(
         Error(terminal ? "Could not open a terminal. " + e.message : e.message),
@@ -155,7 +185,10 @@ export const run: Run = async (
         return resolve(stdout.trim());
       if (code !== 0)
         reject(
-          Error(
+          cliFailure(
+            args,
+            code,
+            stderr,
             plain(output.trim()) || `${file} exited with ${signal || code}.`,
           ),
         );
@@ -323,6 +356,12 @@ export class CliService implements SandboxService {
         parse(await this.run(command, undefined, signal)),
       );
     }
-    return this.run(command, progress, signal);
+    try {
+      return await this.run(command, progress, signal);
+    } catch (error) {
+      if (error instanceof DirtyDestinationError)
+        return { dirtyDestination: error.message };
+      throw error;
+    }
   }
 }
