@@ -33,6 +33,12 @@ func verbCommands() []*cobra.Command {
 		newDeleteCmd(),
 		newStatusCmd(),
 		newShowCmd(),
+		&cobra.Command{
+			Use:    "resources <id>",
+			Hidden: true,
+			Args:   cobra.ExactArgs(1),
+			RunE:   runVerb(verbResources),
+		},
 		newRunCmd(),
 		newHarnessCmd(),
 		newUpdateCmd(),

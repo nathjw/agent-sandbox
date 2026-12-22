@@ -83,6 +83,7 @@ import * as v from "./validation.ts";
 	fmt.Fprintf(&out, "\nexport const action = z.discriminatedUnion(\"kind\", [\n  %s,\n]);\n\n", strings.Join(variants, ",\n  "))
 	for _, op := range []any{
 		contract.InspectRequest{},
+		contract.ResourcesRequest{},
 		contract.ListRequest{},
 		contract.CatalogRequest{},
 		contract.DocumentsRequest{},
@@ -106,6 +107,7 @@ import * as v from "./validation.ts";
 		contract.HarnessResponse{},
 		contract.ListResponse{},
 		contract.InspectResponse{},
+		contract.ResourcesResponse{},
 		contract.CatalogResponse{},
 		contract.BindingsResponse{},
 		contract.SoftwareResponse{},

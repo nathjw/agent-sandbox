@@ -229,6 +229,9 @@ export const action = z.discriminatedUnion("kind", [
 export const InspectRequest = z.object({
   id: v.sandboxId,
 });
+export const ResourcesRequest = z.object({
+  id: v.sandboxId,
+});
 export const ListRequest = z.object({
 });
 export const CatalogRequest = z.object({
@@ -377,6 +380,11 @@ export const ListResponse = z.object({
   })),
 });
 export const InspectResponse = z.object({
+  allocated: z.object({
+    system: z.number().int().optional(),
+    workspace: z.number().int().optional(),
+    gateway: z.number().int().optional(),
+  }).optional(),
   templatesChanged: z.boolean().optional(),
   templateUpdatePending: z.boolean().optional(),
   secretsUnavailable: z.boolean().optional(),
@@ -442,6 +450,70 @@ export const InspectResponse = z.object({
     subprotocols: z.array(z.string()).optional(),
   })),
   harnesses: z.array(z.string()),
+});
+export const ResourcesResponse = z.object({
+  id: z.string(),
+  diskRoot: z.string(),
+  host: z.object({
+    total: z.number().int(),
+    used: z.number().int(),
+    available: z.number().int(),
+  }).optional(),
+  allocated: z.object({
+    system: z.number().int().optional(),
+    workspace: z.number().int().optional(),
+    gateway: z.number().int().optional(),
+  }),
+  sandbox: z.object({
+    state: z.string(),
+    error: z.string().optional(),
+    usage: z.object({
+      cpuPercent: z.number(),
+      cpus: z.number().int(),
+      load: z.number(),
+      uptimeSeconds: z.number().int(),
+      memory: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }),
+      system: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }),
+      workspace: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }).optional(),
+    }).optional(),
+  }),
+  gateway: z.object({
+    state: z.string(),
+    error: z.string().optional(),
+    usage: z.object({
+      cpuPercent: z.number(),
+      cpus: z.number().int(),
+      load: z.number(),
+      uptimeSeconds: z.number().int(),
+      memory: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }),
+      system: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }),
+      workspace: z.object({
+        total: z.number().int(),
+        used: z.number().int(),
+        available: z.number().int(),
+      }).optional(),
+    }).optional(),
+  }),
 });
 export const CatalogResponse = z.object({
   repository: z.object({

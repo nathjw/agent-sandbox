@@ -151,10 +151,49 @@ type ListWorkspace struct {
 	Agents []string `json:"agents" nullable:"true"`
 }
 
+// DiskAllocation counts blocks belonging to each VM image, excluding shared base images.
+type DiskAllocation struct {
+	System    *int64 `json:"system,omitempty"`
+	Workspace *int64 `json:"workspace,omitempty"`
+	Gateway   *int64 `json:"gateway,omitempty"`
+}
+
+type ResourcesResponse struct {
+	ID        string         `json:"id"`
+	DiskRoot  string         `json:"diskRoot"`
+	Host      *StorageUsage  `json:"host,omitempty"`
+	Allocated DiskAllocation `json:"allocated"`
+	Sandbox   VMResources    `json:"sandbox"`
+	Gateway   VMResources    `json:"gateway"`
+}
+
+type VMResources struct {
+	State string      `json:"state"`
+	Error string      `json:"error,omitempty"`
+	Usage *GuestUsage `json:"usage,omitempty"`
+}
+
+type GuestUsage struct {
+	CPUPercent    float64       `json:"cpuPercent"`
+	CPUs          int           `json:"cpus"`
+	Load          float64       `json:"load"`
+	UptimeSeconds int64         `json:"uptimeSeconds"`
+	Memory        StorageUsage  `json:"memory"`
+	System        StorageUsage  `json:"system"`
+	Workspace     *StorageUsage `json:"workspace,omitempty"`
+}
+
+type StorageUsage struct {
+	Total     int64 `json:"total"`
+	Used      int64 `json:"used"`
+	Available int64 `json:"available"`
+}
+
 type InspectResponse struct {
-	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
-	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
-	SecretsUnavailable    bool `json:"secretsUnavailable,omitempty"`
+	Allocated             *DiskAllocation `json:"allocated,omitempty"`
+	TemplatesChanged      bool            `json:"templatesChanged,omitempty"`
+	TemplateUpdatePending bool            `json:"templateUpdatePending,omitempty"`
+	SecretsUnavailable    bool            `json:"secretsUnavailable,omitempty"`
 
 	ID              string                 `json:"id"`
 	Status          string                 `json:"status"`

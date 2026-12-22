@@ -37,6 +37,7 @@ type Sandbox struct {
 	ID string `json:"id" validate:"sandboxId"`
 }
 type InspectRequest Sandbox
+type ResourcesRequest Sandbox
 type StatusRequest Sandbox
 type SSHRequest Sandbox
 type GatewaySSHRequest Sandbox
