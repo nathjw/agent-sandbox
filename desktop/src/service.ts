@@ -265,7 +265,8 @@ export const softwareReport = z.object({
 });
 export type BindingReport = z.infer<typeof bindingReport>;
 export type SoftwareReport = z.infer<typeof softwareReport>;
-export type Result = string | BindingReport | SoftwareReport;
+export type Result =
+  string | BindingReport | SoftwareReport | { dirtyDestination: string };
 export function isReport(action: Action) {
   return [
     "status",

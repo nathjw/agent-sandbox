@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { CliService, terminalCommand } from "../src/cli.ts";
+import { cliFailure, CliService, terminalCommand } from "../src/cli.ts";
 import { invocation } from "../src/commands.ts";
 import type { Action } from "../src/service.ts";
 
@@ -86,6 +86,32 @@ test("workspace sync only adds --force on an explicit retry", () => {
       ...args,
       "--force",
     ]);
+  }
+});
+test("only a top-level dirty destination refusal signals a sync retry", async () => {
+  for (const kind of ["push", "pull"] as const) {
+    const action = { kind, id: "box", workspace: "docs" };
+    const refusal = `error: sync ${kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`;
+    const perform = (stderr: string, code = 1) =>
+      new CliService(async ({ args }) => {
+        throw cliFailure(
+          args,
+          code,
+          stderr,
+          `Syncing sandbox 'box'\n${refusal}`,
+        );
+      }).perform(action, () => {});
+    assert.deepEqual(await perform(refusal + "\r\n"), {
+      dirtyDestination: `Syncing sandbox 'box'\n${refusal}`,
+    });
+    await assert.rejects(
+      perform(`error: inspect-repo exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(
+      perform(`error: export-repo-bundle exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(perform(""));
+    await assert.rejects(perform(refusal, 2));
   }
 });
 test("workspace routing keeps the command in one non-login shell argument", () => {

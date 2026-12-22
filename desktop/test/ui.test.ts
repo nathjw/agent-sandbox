@@ -144,10 +144,9 @@ test("dirty workspace sync offers a single, optional force retry for the same ta
     window.sandbox.perform = async (action) => {
       window.calls.push(action);
       if (action.kind === "push" && action.force) return "Push complete";
-      throw Error(
-        "Error invoking remote method 'perform': Error: Syncing sandbox 'api-server'\r\n" +
-          `error: sync ${action.kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`,
-      );
+      return {
+        dirtyDestination: `error: sync ${action.kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`,
+      };
     };
   });
   const button = (name: string) =>
@@ -184,6 +183,28 @@ test("dirty workspace sync offers a single, optional force retry for the same ta
       assert.deepEqual(await page.evaluate(() => window.calls), expected);
     }
   }
+  assert.deepEqual(errors, []);
+});
+
+test("guest stderr quoting a sync refusal stays in Output without offering force", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.evaluate(() => {
+    window.sandbox.perform = async () => {
+      throw Error(
+        "Syncing sandbox 'api-server'\nerror: inspect-repo exit 1: failed\n" +
+          "error: sync pull refused: destination has uncommitted changes (use --force to stash the destination, or --full)",
+      );
+    };
+  });
+  await page.getByRole("button", { name: "Workspaces", exact: true }).click();
+  await page.getByRole("button", { name: "Pull", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Pull" }).click();
+  await page
+    .locator("#operation-log")
+    .getByText(/inspect-repo exit/)
+    .waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
   assert.deepEqual(errors, []);
 });
 

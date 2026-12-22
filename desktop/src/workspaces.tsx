@@ -11,16 +11,9 @@ import type { Action, Sandbox } from "./service.ts";
 import { Choice, Folder, Row, Section, api, type Prompt } from "./ui.tsx";
 
 export function forceSyncPrompt(
-  action: Action,
-  message: string,
+  action: Extract<Action, { kind: "push" | "pull" }>,
   box: Sandbox | undefined,
-): Prompt | undefined {
-  if ((action.kind !== "push" && action.kind !== "pull") || action.force)
-    return;
-  // Other sync refusals (divergence and origin mismatch) also mention --force.
-  const refusal = `error: sync ${action.kind} refused: destination has uncommitted changes`;
-  if (!message.split(/\r?\n/).some((line) => line.startsWith(refusal))) return;
-
+): Prompt {
   const push = action.kind === "push";
   const hostPath = box?.workspaces.find(
     (w) => w.name === action.workspace,

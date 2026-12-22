@@ -534,6 +534,11 @@ function App() {
       const result = await api.perform(action, (chunk) =>
         change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
       );
+      if (typeof result === "object" && "dirtyDestination" in result) {
+        if ((action.kind === "push" || action.kind === "pull") && !action.force)
+          prompt(forceSyncPrompt(action, box));
+        throw Error(result.dirtyDestination);
+      }
       if (typeof result !== "string")
         throw Error("Unexpected operation result.");
       change((t) => ({
@@ -548,14 +553,11 @@ function App() {
       }
       if (action.kind === "configure" && !configuring) setHost(undefined);
     } catch (e) {
-      const message = errorMessage(e).slice(-262144);
       change((t) => ({
         ...t,
         state: "Failed",
-        text: message,
+        text: errorMessage(e).slice(-262144),
       }));
-      const retry = forceSyncPrompt(action, message, box);
-      if (retry) prompt(retry);
     }
     if (
       [
