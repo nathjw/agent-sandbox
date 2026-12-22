@@ -169,13 +169,14 @@ func TestReleaseDownload(t *testing.T) {
 			script := ""
 			args := []string{}
 			if shell == "bash" {
-				script = installerFunction(t, "install.sh", "download_release() {") + `
+				script = installerFunction(t, "install.sh", "github_digest() {") + installerFunction(t, "install.sh", "download_release() {") + `
 set -euo pipefail
 die() { echo "$*" >&2; exit 1; }
 step() { :; }
 BIN_SRC="$PWD/download"
 curl() {
     case "$*" in
+        *"/releases/tags/v1.2.3") printf '{"immutable":true,"draft":false,"prerelease":false,"tag_name":"v1.2.3","assets":[{"name":"asb-linux-amd64","state":"uploaded","digest":"sha256:%s"}]}' "$GITHUB_HASH";;
         *"/latest/download/VERSION") echo "$TAG";;
         *"/download/v1.2.3/asb-linux-amd64.sha256") echo "$HASH  asb-linux-amd64";;
         *"/download/v1.2.3/asb-linux-amd64 -o $BIN_SRC") printf binary > "$BIN_SRC";;
@@ -188,14 +189,18 @@ download_release
 					if _, err := exec.LookPath("shasum"); err != nil {
 						t.Skip(err)
 					}
+					script = strings.ReplaceAll(script, `"name":"asb-linux-amd64"`, `"name":"asb-darwin-arm64"`)
 					script = strings.ReplaceAll(script, "/v1.2.3/asb-linux-amd64", "/v1.2.3/asb-darwin-arm64")
 					script = strings.ReplaceAll(script, "$HASH  asb-linux-amd64", "$HASH  asb-darwin-arm64")
 					script = strings.TrimSuffix(script, "download_release\n") + "download_release asb-darwin-arm64\n"
 				}
 				args = []string{"-c", script}
 			} else {
-				script = installerFunction(t, "install.ps1", "function Get-AsbRelease {") + `
+				script = installerFunction(t, "install.ps1", "function Get-GitHubDigest($Tag, $Name) {") + installerFunction(t, "install.ps1", "function Get-AsbRelease {") + `
 $ErrorActionPreference = 'Stop'
+function Invoke-RestMethod($Uri) {
+    return @{immutable=$true;draft=$false;prerelease=$false;tag_name=$env:TAG;assets=@(@{name='asb-windows-amd64.exe';state='uploaded';digest="sha256:$env:GITHUB_HASH"})}
+}
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $OutFile)
     $data = switch -Wildcard ($Uri) {
@@ -211,14 +216,15 @@ Get-AsbRelease (Join-Path $PWD 'download')
 				args = []string{"-NoProfile", "-NonInteractive", "-Command", script}
 			}
 			hash := fmt.Sprintf("%x", sha256.Sum256([]byte("binary")))
-			for _, tc := range []struct{ tag, hash, want string }{
-				{"v1.2.3", hash, ""},
-				{"v1.2.3", "invalid", "SHA-256 mismatch"},
-				{"v1.2.3-rc.1", hash, "invalid release tag"},
+			for _, tc := range []struct{ tag, hash, githubHash, want string }{
+				{"v1.2.3", hash, hash, ""},
+				{"v1.2.3", hash, strings.Repeat("0", 64), "SHA-256 mismatch"},
+				{"v1.2.3", "invalid", hash, "SHA-256 mismatch"},
+				{"v1.2.3-rc.1", hash, hash, "invalid release tag"},
 			} {
 				cmd := exec.Command(shell, args...)
 				cmd.Dir = t.TempDir()
-				cmd.Env = append(os.Environ(), "TAG="+tc.tag, "HASH="+tc.hash)
+				cmd.Env = append(os.Environ(), "TAG="+tc.tag, "HASH="+tc.hash, "GITHUB_HASH="+tc.githubHash)
 				out, err := cmd.CombinedOutput()
 				if (err == nil) != (tc.want == "") || !strings.Contains(strings.ToLower(string(out)), strings.ToLower(tc.want)) {
 					t.Fatalf("%s: %v %s", tc.tag, err, out)

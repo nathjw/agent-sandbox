@@ -84,11 +84,28 @@ test("dismissal suppresses a repeated offer until manual check, stale approval i
   );
 });
 
+function inventory(data: Buffer, immutable = true) {
+  return Response.json({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    immutable,
+    assets: [
+      {
+        name: asset,
+        state: "uploaded",
+        digest: "sha256:" + createHash("sha256").update(data).digest("hex"),
+      },
+    ],
+  });
+}
+
 test("checksum and pinned asset name are both required before extraction", async (t) => {
   const { root } = await fixture(t);
   let checksum = "0".repeat(64) + "  " + asset;
   const data = Buffer.from("invalid");
   t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.startsWith("https://api.github.com/")) return inventory(data);
     assert.ok(
       url.startsWith(
         "https://github.com/nathjw/agent-sandbox/releases/download/" +
@@ -102,6 +119,22 @@ test("checksum and pinned asset name are both required before extraction", async
   await assert.rejects(download(tag, join(root, "a"), () => {}));
   checksum = createHash("sha256").update(data).digest("hex") + "  wrong";
   await assert.rejects(download(tag, join(root, "b"), () => {}));
+});
+
+test("an archive matching its checksum still needs the immutable GitHub digest", async (t) => {
+  const { root } = await fixture(t);
+  const data = Buffer.from("candidate");
+  const checksum =
+    createHash("sha256").update(data).digest("hex") + "  " + asset;
+  let immutable = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.startsWith("https://api.github.com/"))
+      return inventory(immutable ? Buffer.from("other") : data, immutable);
+    return new Response(url.endsWith(".sha256") ? checksum : data);
+  });
+  await assert.rejects(download(tag, join(root, "mutable"), () => {}));
+  immutable = true;
+  await assert.rejects(download(tag, join(root, "changed"), () => {}));
 });
 
 test("a verified package also has to match the selected platform and tag", async (t) => {
@@ -118,11 +151,10 @@ test("a verified package also has to match the selected platform and tag", async
   const data = await readFile(archive);
   const checksum =
     createHash("sha256").update(data).digest("hex") + "  " + asset + "\n";
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: string) =>
-      new Response(url.endsWith(".sha256") ? checksum : data),
+  t.mock.method(globalThis, "fetch", async (url: string) =>
+    url.startsWith("https://api.github.com/")
+      ? inventory(data)
+      : new Response(url.endsWith(".sha256") ? checksum : data),
   );
   const folder = await stage(tag, root, () => {});
   assert.equal(await readFile(executable(folder), "utf8"), "desktop");

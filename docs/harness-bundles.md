@@ -49,7 +49,7 @@ verify the application's adoption behavior. Launching a pinned local bundle rest
 
 ## Orchestrator releases
 
-Use a matching Orchestrator release and harness config with `guestService`
+Use an immutable Orchestrator release and matching harness config with `guestService`
 enabled. Run `asb harness orchestrator dev` on Windows, Linux or Apple Silicon.
 The guest installer selects Linux x64 on x86 guests and Linux ARM64 on
 Apple Silicon guests. The ARM64 release must include `ao-daemon-linux-arm64.json`.

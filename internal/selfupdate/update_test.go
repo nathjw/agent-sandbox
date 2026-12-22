@@ -25,6 +25,9 @@ func fixture(t *testing.T, version string) (updater, *atomic.Int32) {
 		count.Add(1)
 		fmt.Fprintln(w, version)
 	})
+	mux.HandleFunc("/tags/v1.10.0", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":"v1.10.0","draft":false,"prerelease":false,"immutable":true,"assets":[{"name":"asb","state":"uploaded","digest":"sha256:%x"}]}`, sha256.Sum256([]byte(payload)))
+	})
 	mux.HandleFunc("/download/v1.10.0/asb.sha256", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%x  asb\n", sha256.Sum256([]byte(payload)))
 	})
@@ -39,7 +42,7 @@ func fixture(t *testing.T, version string) (updater, *atomic.Int32) {
 		t.Fatal(err)
 	}
 	return updater{
-		current: "v1.9.0", executable: path, asset: "asb", baseURL: server.URL,
+		current: "v1.9.0", executable: path, asset: "asb", baseURL: server.URL, apiURL: server.URL,
 		prefsPath: filepath.Join(root, "prefs"), now: time.Now,
 		out: io.Discard, in: strings.NewReader("1\n"),
 	}, count
@@ -136,6 +139,21 @@ func TestCheckFailureIsThrottled(t *testing.T) {
 	}
 	if err := u.run(t.Context(), false, true); err == nil {
 		t.Fatal("manual check ignored invalid tag")
+	}
+}
+
+func TestRequiresImmutableReleaseDigest(t *testing.T) {
+	for _, immutable := range []bool{false, true} {
+		u, _ := fixture(t, "v1.10.0")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"tag_name":"v1.10.0","draft":false,"prerelease":false,"immutable":%t,"assets":[{"name":"asb","state":"uploaded","digest":"sha256:wrong"}]}`, immutable)
+		}))
+		defer server.Close()
+		u.apiURL = server.URL
+		if err := u.install(t.Context(), "v1.10.0"); err == nil {
+			t.Fatal("accepted unverified CLI")
+		}
+		assertBinary(t, u.executable, "old")
 	}
 }
 

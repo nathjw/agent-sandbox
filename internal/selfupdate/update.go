@@ -19,6 +19,7 @@ import (
 )
 
 const releases = "https://github.com/nathjw/agent-sandbox/releases"
+const releaseAPI = "https://api.github.com/repos/nathjw/agent-sandbox/releases"
 
 type preferences struct {
 	NextCheck time.Time
@@ -26,10 +27,10 @@ type preferences struct {
 }
 
 type updater struct {
-	current, executable, baseURL, asset, prefsPath string
-	now                                            func() time.Time
-	in                                             io.Reader
-	out                                            io.Writer
+	current, executable, baseURL, apiURL, asset, prefsPath string
+	now                                                    func() time.Time
+	in                                                     io.Reader
+	out                                                    io.Writer
 }
 
 func stable(tag string) bool {
@@ -55,7 +56,7 @@ func Run(ctx context.Context, root, version string, automatic, checkOnly bool) e
 		asset += ".exe"
 	}
 	u := updater{
-		current: "v" + current, executable: exe, baseURL: releases, asset: asset,
+		current: "v" + current, executable: exe, baseURL: releases, apiURL: releaseAPI, asset: asset,
 		prefsPath: filepath.Join(root, "cli-update.json"),
 		now:       time.Now, in: os.Stdin, out: os.Stderr,
 	}

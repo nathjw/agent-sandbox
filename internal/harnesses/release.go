@@ -3,6 +3,7 @@ package harnesses
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -129,11 +130,12 @@ type githubRelease struct {
 	ID                int64
 	Tag               string `json:"tag_name"`
 	Draft, Prerelease *bool
+	Immutable         bool
 }
 type githubAsset struct {
-	ID          int64
-	Name, State string
-	Size        int64
+	ID                  int64
+	Name, State, Digest string
+	Size                int64
 }
 
 func listPages[T any](ctx context.Context, fetch assetFetch, path string) ([]T, error) {
@@ -190,12 +192,16 @@ type Offer struct {
 func (o Offer) Download(ctx context.Context, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	w := limitedWriter{out, o.Release.Size}
+	hash := sha256.New()
+	w := limitedWriter{io.MultiWriter(out, hash), o.Release.Size}
 	if err := o.fetch(ctx, fmt.Sprintf("/assets/%d", o.assetID), true, &w); err != nil {
 		return err
 	}
 	if w.left != 0 {
 		return fmt.Errorf("truncated daemon archive")
+	}
+	if fmt.Sprintf("%x", hash.Sum(nil)) != o.Release.SHA256 {
+		return fmt.Errorf("daemon archive digest mismatch")
 	}
 	return nil
 }
@@ -217,7 +223,7 @@ func (s ReleaseSource) resolve(ctx context.Context, fetch assetFetch) (*Offer, e
 	}
 	slices.SortFunc(releases, func(a, b githubRelease) int { return semver.Compare(b.Tag, a.Tag) })
 	for i, r := range releases {
-		if !validTag(r.Tag) || r.Draft == nil || *r.Draft || r.Prerelease == nil || r.ID <= 0 {
+		if !r.Immutable || !validTag(r.Tag) || r.Draft == nil || *r.Draft || r.Prerelease == nil || r.ID <= 0 {
 			continue
 		}
 		preview := semver.Prerelease(r.Tag) != ""
@@ -259,6 +265,9 @@ func (s ReleaseSource) selectOffer(ctx context.Context, fetch assetFetch, tag st
 		if err := fetch(ctx, fmt.Sprintf("/assets/%d", a.ID), true, &limitedWriter{&b, a.Size}); err != nil {
 			return nil, err
 		}
+		if a.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(b.Bytes())) {
+			return nil, fmt.Errorf("GitHub digest mismatch for %s", name)
+		}
 		if int64(b.Len()) != a.Size {
 			return nil, fmt.Errorf("truncated %s", name)
 		}
@@ -279,7 +288,7 @@ func (s ReleaseSource) selectOffer(ctx context.Context, fetch assetFetch, tag st
 	}
 	t := f.Targets[0]
 	stem := "ao-daemon-" + tag + "-" + strings.TrimPrefix(s.Target, "daemon-")
-	if t.Target != s.Target || t.Archive != stem+".tar.gz" || t.Size <= 0 || t.Size > 1<<30 || t.Size != files[t.Archive].Size || !digestPattern.MatchString(t.SHA256) {
+	if t.Target != s.Target || t.Archive != stem+".tar.gz" || t.Size <= 0 || t.Size > 1<<30 || t.Size != files[t.Archive].Size || !digestPattern.MatchString(t.SHA256) || files[t.Archive].Digest != "sha256:"+t.SHA256 {
 		return nil, fmt.Errorf("invalid %s archive metadata", s.Target)
 	}
 	manifest, err := read(stem + ".manifest.json")

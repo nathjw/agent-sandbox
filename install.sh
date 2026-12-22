@@ -44,6 +44,19 @@ die()  { echo "install.sh: error: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
 step() { echo; echo "==> $*"; }
 
+github_digest() {
+    curl -q -fsS --proto '=https' "https://api.github.com/repos/nathjw/agent-sandbox/releases/tags/$1" |
+        python3 -I -c '
+import json, sys
+release = json.load(sys.stdin)
+if (release.get("immutable") is not True or release["draft"] is not False
+        or release["prerelease"] is not False or release["tag_name"] != sys.argv[1]):
+    sys.exit("Expected an immutable stable GitHub release")
+asset, = [a for a in release["assets"] if a["name"] == sys.argv[2] and a["state"] == "uploaded"]
+print(asset["digest"])
+' "$1" "$2"
+}
+
 install_macos_launcher() {
   local bundle contents resources icon command_link register
   mkdir -p "$HOME/Applications"
@@ -128,6 +141,7 @@ cleanup() {
 trap cleanup EXIT
 url="$base/download/$tag/$asset"
 echo "Downloading Agent Sandbox $tag for $target"
+digest=$(github_digest "$tag" "$asset")
 expected=$("${fetch[@]}" "$url.sha256")
 "${fetch[@]}" "$url" -o "$scratch/archive"
 if [[ "$target" == darwin-arm64 ]]; then
@@ -135,7 +149,7 @@ if [[ "$target" == darwin-arm64 ]]; then
 else
   actual=$(sha256sum < "$scratch/archive")
 fi
-[[ "$expected" == "${actual%% *}  $asset" ]] || fail 'SHA-256 mismatch.'
+[[ "$digest" == "sha256:${actual%% *}" && "$expected" == "${actual%% *}  $asset" ]] || fail 'SHA-256 mismatch.'
 mkdir "$scratch/package"
 tar -xzf "$scratch/archive" -C "$scratch/package"
 verify() {
@@ -236,11 +250,12 @@ first_setup() {
 
 download_release() {
     local base=https://github.com/nathjw/agent-sandbox/releases
-    local asset="${1:-asb-linux-amd64}" tag url expected actual
+    local asset="${1:-asb-linux-amd64}" tag url expected actual digest
     local -a fetch=(curl -q -fsSL --proto '=https' --proto-redir '=https')
     tag="$("${fetch[@]}" "$base/latest/download/VERSION")" || die "cannot find the latest stable asb release"
     [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "invalid release tag"
     url="$base/download/$tag/$asset"
+    digest=$(github_digest "$tag" "$asset") || die "cannot verify GitHub release"
     step "downloading asb $tag"
     expected="$("${fetch[@]}" "$url.sha256")" || die "cannot download checksum"
     "${fetch[@]}" "$url" -o "$BIN_SRC" || die "cannot download $asset"
@@ -249,7 +264,7 @@ download_release() {
     else
         actual="$(sha256sum < "$BIN_SRC")"
     fi
-    [ "$expected" = "${actual%% *}  $asset" ] || die "SHA-256 mismatch for $asset"
+    [ "$digest" = "sha256:${actual%% *}" ] && [ "$expected" = "${actual%% *}  $asset" ] || die "SHA-256 mismatch for $asset"
 }
 
 # QEMU runs as the login user. No bridge, system daemon or host firewall

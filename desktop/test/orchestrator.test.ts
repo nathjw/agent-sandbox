@@ -1,13 +1,11 @@
+import { clientInstaller } from "../src/update/releases.ts";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import {
-  installer,
-  openOrchestrator,
-  orchestratorLauncher,
-} from "../src/orchestrator.ts";
+import { openOrchestrator, orchestratorLauncher } from "../src/orchestrator.ts";
 
 const target = { id: "blue", harness: "orchestrator" };
 const endpoint = {
@@ -39,15 +37,46 @@ test("the managed installer receipt and stable launcher must both be present", a
     }),
   );
   assert.equal(await orchestratorLauncher(folder), file);
-  for (const platform of ["darwin", "win32", "linux"] as const) {
-    const [file, args] = installer(platform);
-    assert.equal(file, platform === "win32" ? "pwsh.exe" : "/bin/bash");
-    assert.match(
-      args.at(-1)!,
-      /nathjw\/agent-orchestrator\/main\/install-client\.(ps1|sh).*public$/,
-    );
-  }
 });
+
+for (const windows of [true, false]) {
+  const name = windows ? "install-client.ps1" : "install-client.sh";
+  test(
+    "only accepts the immutable Orchestrator release installer " + name,
+    async (t) => {
+      const script = "verified";
+      const digest =
+        "sha256:" + createHash("sha256").update(script).digest("hex");
+      const release = {
+        tag_name: "v1.2.3",
+        draft: false,
+        prerelease: false,
+        immutable: true,
+        assets: [{ name, state: "uploaded", digest }],
+      };
+      let content = script;
+      t.mock.method(globalThis, "fetch", async (url: string) => {
+        if (
+          url ===
+          "https://api.github.com/repos/nathjw/agent-orchestrator/releases/latest"
+        )
+          return Response.json(release);
+        assert.equal(
+          url,
+          "https://github.com/nathjw/agent-orchestrator/releases/download/v1.2.3/" +
+            name,
+        );
+        return new Response(content);
+      });
+      assert.equal((await clientInstaller(windows)).toString(), script);
+      content = "tampered";
+      await assert.rejects(clientInstaller(windows));
+      content = script;
+      release.immutable = false;
+      await assert.rejects(clientInstaller(windows));
+    },
+  );
+}
 
 function client(link: string) {
   assert.match(link, /^ao:\/\/sandbox\/\d+\/[a-f0-9]{64}$/);
