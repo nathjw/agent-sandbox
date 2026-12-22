@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"asb/internal/app"
+	"asb/internal/contract"
 	"asb/internal/guest"
 )
 
@@ -38,6 +39,10 @@ func desktopHarness(ctx context.Context, res app.LoadResult, target, keyPath str
 	return client.ServeHarness(ctx, res.HostPort, res.GuestPort, func(addr net.Addr) error {
 		// Route only to our actual listener. The guest supplies the path and token.
 		endpoint.Host = addr.String()
-		return json.NewEncoder(out).Encode(map[string]any{"url": endpoint.String(), "credential": res.Credential, "guestPort": res.GuestPort})
+		return json.NewEncoder(out).Encode(contract.HarnessResponse{
+			URL:        endpoint.String(),
+			Credential: res.Credential,
+			GuestPort:  res.GuestPort,
+		})
 	})
 }

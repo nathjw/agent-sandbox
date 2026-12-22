@@ -16,6 +16,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/config"
+	"asb/internal/contract"
 	"asb/internal/gateway"
 	"asb/internal/network"
 	"asb/internal/secrets"
@@ -28,69 +29,31 @@ import (
 
 // showView is the JSON shape AND the single source the text renderer reads:
 // one struct, so `--json` cannot drift from the human output.
-type showView struct {
-	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
-	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
-	SecretsUnavailable    bool `json:"secretsUnavailable,omitempty"`
-
-	ID              string                 `json:"id"`
-	Status          string                 `json:"status"`
-	CreatedAt       time.Time              `json:"createdAt"`
-	UpdatedAt       time.Time              `json:"updatedAt"`
-	Profile         string                 `json:"profile"`
-	Distro          string                 `json:"distro"`
-	Agent           string                 `json:"agent"`
-	Nested          bool                   `json:"nested"`
-	AllowedHosts    showAllowedHosts       `json:"allowedHosts"`
-	Network         showNetwork            `json:"network"`
-	VMs             showVMs                `json:"vms"`
-	Sizing          state.Sizing           `json:"sizing"`
-	WorkspaceDisk   *showWorkspaceDisk     `json:"workspaceDisk,omitempty"`
-	CAFingerprint   string                 `json:"caFingerprint"`
-	Secrets         []string               `json:"secrets"`
-	Workspaces      []listWorkspace        `json:"workspaces"`
-	HostServices    []state.HostService    `json:"hostServices"`
-	DirectRules     []state.DirectRule     `json:"directRules"`
-	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
-	Harnesses       []string               `json:"harnesses"`
-}
+type showView = contract.InspectResponse
 
 // A null list is unknown, distinct from a known empty policy. Never infer
 // the deployed list from a profile that may have changed since the last run.
-type showAllowedHosts struct {
-	Applied []string `json:"applied"`
-	Profile []string `json:"profile"`
-}
+type showAllowedHosts = contract.ShowAllowedHosts
 
 // showNetwork is the private-network wiring: the subnet is derived from the
 // persisted CIDR octet, so it is the record's own view of the network.
-type showNetwork struct {
-	Subnet string `json:"subnet"`
-	Switch string `json:"switch"`
-	Egress string `json:"egress"`
-}
+type showNetwork = contract.ShowNetwork
 
-type showVMs struct {
-	Sandbox showVM `json:"sandbox"`
-	Gateway showVM `json:"gateway"`
-}
+type showVMs = contract.ShowVMs
 
 // showVM is one VM row: the name + dial address from the record, the power
 // state from the live snapshot (Unknown when nothing resolves).
-type showVM struct {
-	Name  string `json:"name"`
-	IP    string `json:"ip"`
-	State string `json:"state"`
-}
+type showVM = contract.ShowVM
 
-type showWorkspaceDisk struct {
-	Path      string `json:"path"`
-	SizeBytes int64  `json:"sizeBytes"`
-}
+type showWorkspaceDisk = contract.ShowWorkspaceDisk
 
 func verbShow(cmd *cobra.Command, args []string) int {
+	return handleInspectRequest(contract.InspectRequest{ID: idOf(args)}, flagBoolOf(cmd, "json"))
+}
+
+func handleInspectRequest(req contract.InspectRequest, asJSON bool) int {
 	c := env.Console
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -119,8 +82,8 @@ func verbShow(cmd *cobra.Command, args []string) int {
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
-	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
-		fmt.Fprintln(c.Out, jsonOut(view))
+	if asJSON {
+		respond(view)
 		return cli.ExitOK
 	}
 	fmt.Fprint(c.Out, renderShow(view, c.NoColor || !cli.IsTTY(c.Out)))
@@ -368,7 +331,7 @@ func renderShow(v showView, plain bool) string {
 
 	section("SECURITY")
 	kv("ca", orDash(v.CAFingerprint))
-	kv("secrets", v.secretLabels())
+	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
@@ -427,7 +390,7 @@ func renderShowPlain(v showView) string {
 
 	b.WriteString("\n")
 	kv("ca", orDash(v.CAFingerprint))
-	kv("secrets", v.secretLabels())
+	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
@@ -558,7 +521,7 @@ func orDash(s string) string {
 	return s
 }
 
-func (v showView) secretLabels() string {
+func secretLabels(v showView) string {
 	if v.SecretsUnavailable {
 		return "unavailable"
 	}

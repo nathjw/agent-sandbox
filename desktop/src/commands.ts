@@ -4,7 +4,6 @@ import { action, type Action } from "./service.ts";
 export interface Invocation {
   args: string[];
   cwd?: string;
-  terminal?: boolean;
 }
 function sizing(a: Extract<Action, { kind: "resize" | "create" }>) {
   const args: string[] = [];
@@ -19,6 +18,13 @@ function sizing(a: Extract<Action, { kind: "resize" | "create" }>) {
   return args;
 }
 export function invocation(request: Action): Invocation {
+  const command = argumentsFor(request);
+  const dash = command.args.indexOf("--");
+  command.args.splice(dash < 0 ? command.args.length : dash, 0, "--json");
+  return command;
+}
+
+function argumentsFor(request: Action): Invocation {
   const result = action.safeParse(request);
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -51,12 +57,12 @@ export function invocation(request: Action): Invocation {
     case "gatewayLogs":
       return { args: ["gateway", "logs", a.id] };
     case "gatewayShell":
-      return { args: ["gateway", "shell", a.id], terminal: true };
+      return { args: ["gateway", "shell", a.id] };
     case "checkUpdates":
-      return { args: ["update", a.id, "--check", "--json"] };
+      return { args: ["update", a.id, "--check"] };
     case "applyUpdates":
       return {
-        args: ["update", a.id, "--all", "--confirm-plan", a.plan, "--json"],
+        args: ["update", a.id, "--all", "--confirm-plan", a.plan],
       };
     case "configure":
       if (/^https?:\/\/[^/\s]+@/i.test(a.repository))
@@ -121,26 +127,24 @@ export function invocation(request: Action): Invocation {
       return { args: ["sync", a.kind, ...ws, ...(a.force ? ["--force"] : [])] };
     case "shell":
     case "code":
-      return { args: [a.kind, ...ws], terminal: a.kind === "shell" };
+      return { args: [a.kind, ...ws] };
     case "run":
       return {
         args: ["run", ...ws, ...(a.agent ? ["--agent", a.agent] : [])],
-        terminal: true,
       };
     case "execute":
       // asb exec already loads the guest login environment. A second login
       // runs the Bash profile hooks under sh and leaks Docker diagnostics.
       return { args: ["exec", ...ws, "--", "sh", "-c", a.command] };
     case "authStatus":
-      return { args: ["auth", "status"] };
+      return { args: ["auth", "status", ...(a.provider ? [a.provider] : [])] };
     case "login":
     case "logout":
       return {
         args: ["auth", a.kind, a.provider],
-        terminal: a.kind === "login",
       };
     case "bindings":
-      return { args: ["secret", "list", a.scope, "--json"] };
+      return { args: ["secret", "list", a.scope] };
     case "pushSecrets":
       return {
         args: ["config", "refresh", a.scope === "global" ? "--all" : a.scope],

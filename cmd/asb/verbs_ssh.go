@@ -2,7 +2,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +10,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/guest"
 	"asb/internal/state"
 
@@ -20,31 +20,51 @@ import (
 // ---- asb ssh / code / shell / exec ----
 
 func verbSSH(cmd *cobra.Command, args []string) int {
-	return verbInteractive(cmd, "ssh", args)
+	req := contract.SSHRequest{ID: idOf(args)}
+	return interactive("ssh", contract.Workspace{Sandbox: contract.Sandbox(req)}, nil, flagBoolOf(cmd, "write"))
 }
 
 func verbCode(cmd *cobra.Command, args []string) int {
-	return verbInteractive(cmd, "code", args)
+	req := contract.CodeCommand(workspace(cmd, idOf(args)))
+	return interactive("code", contract.Workspace(req), nil, false)
 }
 
 func verbShell(cmd *cobra.Command, args []string) int {
-	return verbInteractive(cmd, "shell", args)
+	req := contract.ShellCommand(workspace(cmd, idOf(args)))
+	if jsonMode() {
+		return launchSandboxTerminal([]string{"shell"}, req.ID, "--workspace", req.Workspace)
+	}
+	return interactive("shell", contract.Workspace(req), nil, false)
 }
 
 func verbExec(cmd *cobra.Command, args []string) int {
-	return verbInteractive(cmd, "exec", args)
+	id, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
+	if len(fwd) == 0 {
+		env.Console.WriteError("asb exec requires a command after '--'")
+		return cli.ExitUsage
+	}
+	req := contract.ExecuteCommand{Workspace: workspace(cmd, id), Argv: fwd}
+	if len(fwd) == 3 && fwd[0] == "sh" && fwd[1] == "-c" {
+		req.Command, req.Argv = fwd[2], nil
+	}
+	return handleExecuteCommand(req)
 }
 
-func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
+func handleExecuteCommand(req contract.ExecuteCommand) int {
+	argv := req.Argv
+	if argv == nil {
+		argv = []string{"sh", "-c", req.Command}
+	}
+	return interactive("exec", req.Workspace, argv, false)
+}
+
+func interactive(verb string, req contract.Workspace, fwd []string, write bool) int {
 	c := env.Console
-	wsName, _ := cmd.Flags().GetString("workspace")
+	wsName := req.Workspace
 	if wsName == "" {
 		wsName = "default"
 	}
-	// dash-aware id extraction: post-`--` args are forwarded command args
-	// (exec), NEVER the sandbox id — `asb exec -- ls` infers the
-	// id from the cwd basename.
-	idArg, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
+	idArg := req.ID
 	id, err := resolveExistingID(env, idArg)
 	if err != nil {
 		c.WriteError("%v", err)
@@ -74,13 +94,17 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		// fails the verb.
 		dialHost := app.SSHDialHost(env, st.VMS.Sandbox.Name)
 		block := guest.RenderSSHBlock(alias, dialHost, keyPath)
-		if write, _ := cmd.Flags().GetBool("write"); write {
+		if write {
 			cfgPath := sshConfigPath()
 			if err := guest.UpsertSSHBlock(cfgPath, block); err != nil {
 				c.WriteError("%v", err)
 				return cli.ExitFailure
 			}
 			c.Success("ssh config block written to %s", cfgPath)
+			return cli.ExitOK
+		}
+		if jsonMode() {
+			respond(contract.SSHResponse{Configuration: block, Command: guest.SSHOneLiner(dialHost, keyPath)})
 			return cli.ExitOK
 		}
 		fmt.Fprintln(c.Out, block)
@@ -127,10 +151,6 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 	case "exec":
 		// captured exec as agent (shape 2); the command rides AFTER a literal
 		// `--` — `asb exec <id>` alone is a usage error (exit 2)
-		if len(fwd) == 0 {
-			c.WriteError("asb exec requires a command after '--'")
-			return cli.ExitUsage
-		}
 		var exit int
 		var stdout, stderr string
 		err := c.TaskQuiet(fmt.Sprintf("Running on sandbox '%s'", id), func(t *cli.TaskHandle) error {
@@ -143,6 +163,10 @@ func verbInteractive(cmd *cobra.Command, verb string, args []string) int {
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
+		}
+		if jsonMode() {
+			respond(contract.ExecuteResponse{Stdout: stdout, Stderr: stderr, ExitCode: exit})
+			return exit
 		}
 		fmt.Fprint(os.Stdout, stdout)
 		fmt.Fprint(os.Stderr, stderr)
@@ -184,7 +208,7 @@ func runSSHInteractiveTarget(keyPath, target, inner string) int {
 	args := append([]string{"-t", "-i", keyPath}, app.SSHInteractiveOpts()...)
 	cmd := execCmd(ssh, append(append(args, guest.SSHDestination(target)...), "bash -lc "+guest.POSIXSingleQuote(inner))...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
+	cmd.Stdout = env.Console.Out
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(interface{ ExitCode() int }); ok {
@@ -199,7 +223,7 @@ func runSSHInteractiveTarget(keyPath, target, inner string) int {
 func runTTY(name string, args ...string) int {
 	cmd := execCmd(name, args...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
+	cmd.Stdout = env.Console.Out
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(interface{ ExitCode() int }); ok {
@@ -210,15 +234,10 @@ func runTTY(name string, args ...string) int {
 	return cli.ExitOK
 }
 
-// findSSH / execCmd / jsonOut helpers (ssh.exe locator).
+// findSSH / execCmd helpers (ssh.exe locator).
 func findSSH() string { return app.FindSSH() }
 
 func execCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
-
-func jsonOut(v any) string {
-	raw, _ := json.MarshalIndent(v, "", "  ")
-	return string(raw)
-}
 
 // driveTaken reports whether a drive letter is in use (WMI-free check via
 // GetDriveType on candidate letters).

@@ -9,6 +9,7 @@ import (
 	"asb/internal/cli"
 	"asb/internal/config"
 	"asb/internal/configrepo"
+	"asb/internal/contract"
 	"asb/internal/distro"
 	"asb/internal/state"
 	"asb/internal/vmfactory"
@@ -93,6 +94,15 @@ func verbConfigRefresh(cmd *cobra.Command, args []string) int {
 		c.WriteError("specify one sandbox id or --all")
 		return cli.ExitUsage
 	}
+	scope := idOf(args)
+	if all {
+		scope = "global"
+	}
+	return handlePushSecretsCommand(contract.PushSecretsCommand{Scope: scope}, all)
+}
+
+func handlePushSecretsCommand(req contract.PushSecretsCommand, all bool) int {
+	c := env.Console
 	var ids []string
 	if all {
 		var err error
@@ -102,7 +112,7 @@ func verbConfigRefresh(cmd *cobra.Command, args []string) int {
 			return cli.ExitFailure
 		}
 	} else {
-		id, err := resolveExistingID(env, args[0])
+		id, err := resolveExistingID(env, req.Scope)
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitUsage
@@ -138,8 +148,12 @@ func verbConfigRefresh(cmd *cobra.Command, args []string) int {
 // verbConfigSet validates access BEFORE persisting: ls-remote (auth +
 // main-branch probe), then a forced pull so the tree lands immediately.
 func verbConfigSet(cmd *cobra.Command, args []string) int {
+	return handleConfigureCommand(contract.ConfigureCommand{Repository: args[0]})
+}
+
+func handleConfigureCommand(req contract.ConfigureCommand) int {
 	c := env.Console
-	url := configrepo.ExpandURL(args[0])
+	url := configrepo.ExpandURL(req.Repository)
 	head, err := configrepo.HeadSHA(url)
 	if err != nil {
 		c.WriteError("cannot read %s (via git): %v", url, err)
@@ -164,13 +178,7 @@ func verbConfigSet(cmd *cobra.Command, args []string) int {
 
 // Each template has its own build record, even when the Ubuntu sandbox
 // and gateway share a single upstream observation.
-type baseImageView struct {
-	Role     string                   `json:"role"`
-	Distro   string                   `json:"distro"`
-	Name     string                   `json:"name"`
-	Build    *state.TemplateBuildInfo `json:"build,omitempty"`
-	Upstream *state.RemoteImageInfo   `json:"upstream,omitempty"`
-}
+type baseImageView = contract.BaseImage
 
 func recordedBuild(info *state.BuildInfo, key string) *state.TemplateBuildInfo {
 	image := info.Get(key)
@@ -203,14 +211,18 @@ func baseImages(info *state.BuildInfo, arch string) []baseImageView {
 }
 
 func verbConfigShow(cmd *cobra.Command, args []string) int {
+	return handleCatalogRequest(contract.CatalogRequest{}, flagBoolOf(cmd, "json"))
+}
+
+func handleCatalogRequest(req contract.CatalogRequest, asJSON bool) int {
 	c := env.Console
 	cfg, err := configrepo.Load(env.StateRoot)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
-		view := map[string]any{"repository": cfg, "defaultSizing": state.Sizing(vmfactory.DefaultSizing())}
+	if asJSON {
+		view := contract.CatalogResponse{Repository: cfg, DefaultSizing: state.Sizing(vmfactory.DefaultSizing())}
 		for _, kind := range []string{"agents", "profiles", "harnesses"} {
 			names, err := cli.ListSubdirs(env.StateRoot, kind)
 			if err != nil {
@@ -220,7 +232,14 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 			if names == nil {
 				names = []string{}
 			}
-			view[kind] = names
+			switch kind {
+			case "agents":
+				view.Agents = names
+			case "profiles":
+				view.Profiles = names
+			case "harnesses":
+				view.Harnesses = names
+			}
 			if kind == "profiles" {
 				profiles := map[string]string{}
 				for _, name := range names {
@@ -228,14 +247,14 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 						profiles[name] = p.Distro.ID
 					}
 				}
-				view["profileDistros"] = profiles
+				view.ProfileDistros = profiles
 			}
 		}
 		// Report recorded builds without starting a VM runtime. The build
 		// gate still checks the actual disks and freshness before cloning.
 		built := []string{}
 		if info, err := state.NewBuildInfoStore(env.StateRoot).Load(); err == nil {
-			view["baseImages"] = baseImages(info, app.GuestArch())
+			view.BaseImages = baseImages(info, app.GuestArch())
 			if recordedBuild(info, state.ImageKeyGateway) != nil {
 				for _, id := range distro.IDs() {
 					if recordedBuild(info, state.SandboxImageKeyFor(id)) != nil {
@@ -244,8 +263,8 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 				}
 			}
 		}
-		view["builtDistros"] = built
-		fmt.Fprintln(c.Out, jsonOut(view))
+		view.BuiltDistros = built
+		respond(view)
 		return cli.ExitOK
 	}
 	if cfg == nil {
@@ -258,6 +277,10 @@ func verbConfigShow(cmd *cobra.Command, args []string) int {
 }
 
 func verbConfigPull(cmd *cobra.Command, args []string) int {
+	return handlePullConfigCommand(contract.PullConfigCommand{})
+}
+
+func handlePullConfigCommand(req contract.PullConfigCommand) int {
 	c := env.Console
 	cfg, err := configrepo.Load(env.StateRoot)
 	if err != nil {
@@ -285,6 +308,10 @@ func verbConfigPull(cmd *cobra.Command, args []string) int {
 }
 
 func verbConfigRemove(cmd *cobra.Command, args []string) int {
+	return handleRemoveConfigCommand(contract.RemoveConfigCommand{})
+}
+
+func handleRemoveConfigCommand(req contract.RemoveConfigCommand) int {
 	c := env.Console
 	cfg, err := configrepo.Load(env.StateRoot)
 	if err != nil {

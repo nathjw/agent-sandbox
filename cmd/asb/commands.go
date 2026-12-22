@@ -18,6 +18,7 @@ import (
 	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 
 	"github.com/spf13/cobra"
 )
@@ -450,7 +451,7 @@ KVP channel (empty on a running VM = no lease or a dead hv-kvp-daemon), the
 per-VM Key-Value Pair Exchange status ("No Contact" = dead guest daemon), and
 the hns/WinNat service states.`,
 		Args: cobra.NoArgs,
-		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(cmd) }),
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostDiag(contract.HostDiagnosticsRequest{}) }),
 	}))
 	c.AddCommand(diag)
 	natfix := hostOSWindows(&cobra.Command{
@@ -462,7 +463,7 @@ steals it on multi-vSwitch hosts), removes colliding NetNat entries, and
 re-binds the NAT prefix. Run this when egress is dead and 'asb host diag'
 shows the vNIC IP or NAT drifted. Elevation is required.`,
 		Args: cobra.NoArgs,
-		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNATFix(cmd) }),
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNATFix(contract.HostNATFixCommand{}) }),
 	})
 	c.AddCommand(natfix)
 	// netreset repairs the MGMT plane after host churn (the other half of
@@ -483,7 +484,9 @@ Exchange: No Contact") is NOT fixed here (repair it in-guest) — this repairs
 the HOST side. Elevation is required (Restart-NetAdapter / Restart-Service
 are admin-only).`,
 		Args: cobra.NoArgs,
-		RunE: runVerb(func(cmd *cobra.Command, args []string) int { return verbHostNetReset(cmd) }),
+		RunE: runVerb(func(cmd *cobra.Command, args []string) int {
+			return verbHostNetReset(contract.HostNetResetCommand{Heavy: flagBoolOf(cmd, "heavy")})
+		}),
 	})
 	netreset.Flags().Bool("heavy", false, "restart the hns service (re-creates ALL HNS networks) instead of bouncing the Default Switch vNIC")
 	c.AddCommand(netreset)
@@ -495,7 +498,7 @@ are admin-only).`,
 // re-bind the NAT prefix. Elevated (NetNat/Set-NetIPAddress need it) — the
 // same surface `asb host diag` reads. A host-churn repair is not a per-run
 // hot-path step; create still reconciles at its network step.
-func verbHostNATFix(cmd *cobra.Command) int {
+func verbHostNATFix(req contract.HostNATFixCommand) int {
 	c := env.Console
 	err := c.Task("Repairing host egress stack (vNIC IP, NAT, prefix)", func(t *cli.TaskHandle) error {
 		return app.RunHostNATFix(ctxOf(), env)
@@ -508,8 +511,12 @@ func verbHostNATFix(cmd *cobra.Command) int {
 	return cli.ExitOK
 }
 
-func verbHostDiag(cmd *cobra.Command) int {
+func verbHostDiag(req contract.HostDiagnosticsRequest) int {
 	c := env.Console
+	var output strings.Builder
+	if jsonMode() {
+		c = &cli.Console{Out: &output}
+	}
 	c.WriteLine("%s", "=== vEthernet (asb-egress) vNIC ===")
 	c.WriteLine("%s", runPS("Get-NetIPAddress -InterfaceAlias 'vEthernet (asb-egress)' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object IPAddress,PrefixLength,InterfaceAlias | Format-Table -AutoSize | Out-String"))
 	c.WriteLine("%s", "=== NetNat entries ===")
@@ -539,6 +546,9 @@ func verbHostDiag(cmd *cobra.Command) int {
 	c.WriteLine("%s", runPS("if (Get-Command Get-VMIntegrationService -ErrorAction SilentlyContinue) { Get-VM -ErrorAction SilentlyContinue | Get-VMIntegrationService -ErrorAction SilentlyContinue | Where-Object Name -eq 'Key-Value Pair Exchange' | Select-Object VMName,Enabled,@{n='Status';e={ $_.Status, $_.PrimaryStatusDescription, $_.StatusDescription | Where-Object { $_ } | Select-Object -First 1 }} | Format-Table -AutoSize | Out-String } else { '(Hyper-V module not available)' }"))
 	c.WriteLine("%s", "=== HNS / WinNAT / Hyper-V host services (hns serves the Default Switch - stopped after a reboot = guests cannot lease) ===")
 	c.WriteLine("%s", runPS("Get-Service hns,WinNat,vmcompute,vmms -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType | Format-Table -AutoSize | Out-String"))
+	if jsonMode() {
+		respond(contract.DiagnosticsResponse{Output: output.String()})
+	}
 	return cli.ExitOK
 }
 
@@ -651,9 +661,9 @@ func runPSChecked(script string, timeout time.Duration) (string, error) {
 // Restart-NetAdapter/Restart-Service are admin-only (Hyper-V-Admins without
 // an elevated token gets a native access-denied from pwsh and the same
 // failure exit).
-func verbHostNetReset(cmd *cobra.Command) int {
+func verbHostNetReset(req contract.HostNetResetCommand) int {
 	c := env.Console
-	heavy, _ := cmd.Flags().GetBool("heavy")
+	heavy := req.Heavy
 	if !app.Elevated() {
 		c.WriteError("netreset must run from an elevated terminal (Restart-NetAdapter / Restart-Service are admin-only)")
 		return cli.ExitNotElevated
@@ -773,4 +783,39 @@ github-token-example-user, claude → anthropic-auth-token).`,
 	rm.RunE = runVerb(verbSecretRemove)
 	c.AddCommand(add, list, rm)
 	return gateFree(c)
+}
+
+func resources(cmd *cobra.Command) contract.Resources {
+	cpus, _ := cmd.Flags().GetInt64("cpus")
+	return contract.Resources{
+		CPUs:          cpus,
+		Memory:        flagString(cmd, "memory"),
+		Disk:          flagString(cmd, "disk"),
+		WorkspaceDisk: flagString(cmd, "workspace-disk"),
+	}
+}
+
+func workspace(cmd *cobra.Command, id string) contract.Workspace {
+	return contract.Workspace{Sandbox: contract.Sandbox{ID: id}, Workspace: flagString(cmd, "workspace")}
+}
+
+func verbMount(cmd *cobra.Command, verb string, args []string) int {
+	req := contract.MountCommand{
+		Sandbox:   contract.Sandbox{ID: idOf(args)},
+		Drive:     flagString(cmd, "drive"),
+		Workspace: flagString(cmd, "workspace"),
+		Path:      flagString(cmd, "path"),
+	}
+	if cmd.Flags().Changed("workspace") && req.Workspace == "" {
+		env.Console.WriteError("a workspace name is required with -w")
+		return cli.ExitUsage
+	}
+	if verb == "unmount" {
+		return handleUnmountCommand(cmd.Context(), contract.UnmountCommand(req))
+	}
+	return handleMount(cmd.Context(), req, false)
+}
+
+func handleUnmountCommand(ctx context.Context, req contract.UnmountCommand) int {
+	return handleMount(ctx, contract.MountCommand(req), true)
 }

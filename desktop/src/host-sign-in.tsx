@@ -1,3 +1,4 @@
+import type { AuthStatus } from "./service.ts";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, Row, Section, type Controls } from "./ui.tsx";
 
@@ -10,58 +11,47 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-// Expiry lines belong to the preceding provider. Renewal is shared.
-function parseStatus(text: string) {
+function signInView(status: AuthStatus) {
   const details: Record<string, string[]> = {};
   const connected = new Set<string>();
   const renewal: string[] = [];
   const now = Date.now();
-  let current: string | undefined;
-  let accessExpired = false;
-  let loginExpired = false;
-  const lines = text.trim().split(/\r?\n/);
-  for (const [index, line] of lines.entries()) {
-    // The CLI prints joined worker errors as one final multiline field.
-    if (line.startsWith("Renewal: ")) {
-      renewal.push(...lines.slice(index));
-      break;
-    }
-    const header = line.match(/^(Claude|Codex) OAuth: (.+)$/);
-    if (header) {
-      current = header[1];
-      accessExpired = loginExpired = false;
-      if (header[2] === "configured") connected.add(current);
-      details[current] = [
-        header[2] === "configured"
-          ? "Configured"
-          : header[2].startsWith("not configured")
-            ? "Not configured"
-            : header[2],
-      ];
-      continue;
-    }
-    const expiry = line.match(/^(Access expires|Login ends): (.+)$/);
-    if (expiry && current) {
-      const date = new Date(expiry[2]);
-      // Expired access can renew unless the login has also ended.
-      if (expiry[1] === "Access expires") accessExpired = date.getTime() <= now;
-      else loginExpired = date.getTime() <= now;
-      if (accessExpired && loginExpired) connected.delete(current);
-      details[current].push(
-        isNaN(date.getTime()) ? line : expiry[1] + " " + dateTime.format(date),
-      );
-    } else if (/^(Gateway renewal|Worker build): /.test(line)) {
-      renewal.push(line.replace(/^Gateway renewal: /, ""));
-    }
+  for (const [id, name] of providers) {
+    const provider = status.providers.find((p) => p.provider === id);
+    if (!provider) throw Error("Unexpected sign-in status from asb.");
+    details[name] = [provider.configured ? "Configured" : "Not configured"];
+    const access = provider.accessExpires && new Date(provider.accessExpires);
+    const login = provider.loginEnds && new Date(provider.loginEnds);
+    if (access) details[name].push("Access expires " + dateTime.format(access));
+    if (login) details[name].push("Login ends " + dateTime.format(login));
+    if (
+      provider.configured &&
+      !(access && login && access.getTime() <= now && login.getTime() <= now)
+    )
+      connected.add(name);
   }
-  if (!details.Claude || !details.Codex)
-    throw Error("Unexpected sign-in status from asb.");
-  return { details, renewal, connected };
+  const worker = status.renewal;
+  if (worker) {
+    renewal.push(
+      worker.running
+        ? (worker.stopping
+            ? "finishing its current cycle before an upgrade"
+            : "running") +
+            " (PID " +
+            worker.pid +
+            ")"
+        : "stopped (run asb auth ensure-renewal)",
+    );
+    if (worker.running && worker.build)
+      renewal.push("Worker build: " + worker.build);
+    if (worker.error) renewal.push("Renewal: " + worker.error);
+  }
+  return { details, connected, renewal };
 }
 
 export function useHostSignIn(busy: boolean, deferReads = busy) {
   const pending = useRef(new Map<string, number>());
-  const [status, setStatus] = useState<ReturnType<typeof parseStatus>>();
+  const [status, setStatus] = useState<ReturnType<typeof signInView>>();
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   useEffect(() => {
@@ -74,9 +64,9 @@ export function useHostSignIn(busy: boolean, deferReads = busy) {
       .perform({ kind: "authStatus" }, () => {})
       .then((result) => {
         if (stale) return;
-        if (typeof result !== "string")
+        if (!("providers" in result))
           throw Error("Unexpected sign-in status from asb.");
-        const next = parseStatus(result);
+        const next = signInView(result);
         setStatus(next);
         // The terminal can return before browser authorization finishes.
         for (const [name, until] of pending.current) {

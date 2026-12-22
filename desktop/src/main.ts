@@ -1,4 +1,10 @@
 import {
+  InspectRequest,
+  CatalogRequest,
+  ListRequest,
+  DocumentsRequest,
+} from "./contracts.generated.ts";
+import {
   app,
   clipboard,
   BrowserWindow,
@@ -21,6 +27,7 @@ import {
 } from "./orchestrator.ts";
 import { CliService } from "./cli.ts";
 import {
+  type SandboxService,
   action as actionSchema,
   isReport,
   harnessCommand,
@@ -29,7 +36,6 @@ import {
   configPull,
   configPublished,
   secretTarget,
-  sandboxId,
 } from "./service.ts";
 
 import { Updater, type Update } from "./update/controller.ts";
@@ -56,7 +62,7 @@ if (monitorId) {
   app.setPath("sessionData", join(root, "monitor"));
 }
 const page = pathToFileURL(join(__dirname, "index.html")).href;
-function openDesktop(service: CliService, install?: Installation) {
+function openDesktop(service: SandboxService, install?: Installation) {
   const win = new BrowserWindow({
     width: 1240,
     height: 830,
@@ -87,9 +93,11 @@ function openDesktop(service: CliService, install?: Installation) {
         throw Error("Invalid sender");
       return fn(value);
     });
-  handle("catalog", () => service.catalog());
-  handle("list", () => service.list());
-  handle("inspect", (id) => service.inspect(sandboxId.parse(id)));
+  handle("catalog", (input) => service.catalog(CatalogRequest.parse(input)));
+  handle("list", (input) => service.list(ListRequest.parse(input)));
+  handle("inspect", (request) =>
+    service.inspect(InspectRequest.parse(request)),
+  );
   handle("copyText", (text) => {
     if (typeof text !== "string") throw Error("Expected text to copy.");
     clipboard.writeText(text);
@@ -222,7 +230,7 @@ function openDesktop(service: CliService, install?: Installation) {
       // Only the mounted desktop starts renewal, after update activation.
       // Worker handoff can take minutes and must not block the window.
       void service
-        .ensureGatewayRenewal()
+        .ensureGatewayRenewal({})
         .catch(() =>
           console.warn(
             "Could not start gateway renewal. Run asb auth ensure-renewal for details.",
@@ -242,7 +250,9 @@ function openDesktop(service: CliService, install?: Installation) {
   handle("applyUpdate", (tag) => {
     if (!busy && confirmDisconnect()) return updater?.apply(tag);
   });
-  handle("configDocuments", () => service.documents());
+  handle("configDocuments", (input) =>
+    service.documents(DocumentsRequest.parse(input)),
+  );
   handle("configOpen", (url) => shell.openExternal(configURL.parse(url)));
   async function changeConfig<T>(fn: () => Promise<T>) {
     if (

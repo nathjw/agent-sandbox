@@ -226,8 +226,7 @@ Use **Harnesses** in the toolbar to manage sessions across sandboxes. Choose
 sandbox. **Reconnect** starts a fresh tunnel. Closing the app or restarting
 for an update disconnects all local sessions.
 
-The packaged desktop includes the matching CLI. Source builds need a CLI
-that supports `asb harness --desktop`.
+The packaged desktop includes the matching CLI.
 
 ## Run from source
 
@@ -243,9 +242,8 @@ The app looks for `asb` on PATH and then in the standard installation directory
 (`~/.local/bin` or `%LOCALAPPDATA%\asb\bin`). For a development build, run
 `go build -o bin/asb ./cmd/asb` from the repository root (use `bin/asb.exe` on
 Windows). Set `ASB_DESKTOP_CLI` to the **absolute path** of that executable
-before launching the app. This checkout adds `asb config show --json` for local
-profile, agent and harness suggestions. With older CLIs that lack this flag,
-type the names manually.
+before launching the app. Build both from the same checkout. The desktop requires
+structured responses from every operation, including interactive launches.
 
 Run with the same account and VM permissions as your CLI. The app doesn't install
 a hypervisor or elevate privileges. Interactive actions marked ↗ open Windows
@@ -338,3 +336,26 @@ a way to map host paths and hand off interactive sessions.
 The theme tokens and updater activation logic are adapted from Agent Orchestrator
 under the [Apache 2.0 license](LICENSE-AO). The build includes notices for
 the bundled fonts, icons and libraries.
+
+## Shared service contracts
+
+[Go service types](../internal/contract) define commands for actions, requests
+for reads, and response objects. After changing a type or operation mapping,
+run `go generate ./internal/contract` from the repository root. Commit the
+[generated Zod validators](src/contracts.generated.ts) with the Go change.
+`go test ./internal/contract/...` checks that they agree. Desktop-specific
+input restrictions live in [validation.ts](src/validation.ts).
+
+The CLI adapter sends flags and positional arguments with `--json` before
+any forwarded `--` arguments. Secret values and config editor bodies travel
+on stdin. Stdout carries the response. Stderr carries progress and diagnostics.
+A successful action with no data returns `{"ok":true}`. Interactive launches
+return `{"launched":true}` when the terminal opens. The command running in
+that terminal owns its own lifetime.
+
+Gateway logs use newline-delimited JSON with a final completion or failure
+record. A managed harness emits a single private connection record and stays
+alive until stdin closes. Failed operations return a code and message.
+Software plans and captured guest executions can return their typed results
+on nonzero exit. Only the sync refusal code `dirtyDestination` permits the
+desktop to offer a forced retry.

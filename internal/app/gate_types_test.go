@@ -38,7 +38,7 @@ var (
 func TestSyncGatesInSync(t *testing.T) {
 	allow, inSync, reason := SyncGates(inSync, inSync, false, false, false)
 	if !allow || !inSync {
-		t.Fatalf("identical clean repos must be in-sync: allow=%v inSync=%v reason=%q", allow, inSync, reason)
+		t.Fatalf("identical clean repos must be in-sync: allow=%v inSync=%v reason=%v", allow, inSync, reason)
 	}
 }
 
@@ -55,9 +55,9 @@ func TestSyncGatesSourceWIPNotInSync(t *testing.T) {
 func TestSyncGatesDirtyDestinationRefused(t *testing.T) {
 	allow, inSync, reason := SyncGates(inSync, dstWIP, false, false, false)
 	if allow || inSync {
-		t.Fatalf("dirty destination must refuse without --force: allow=%v reason=%q", allow, reason)
+		t.Fatalf("dirty destination must refuse without --force: allow=%v reason=%v", allow, reason)
 	}
-	if !strings.Contains(reason, "uncommitted") {
+	if reason != ErrDirtyDestination || !strings.Contains(reason.Error(), "uncommitted") {
 		t.Fatalf("refusal reason must mention uncommitted changes, got %q", reason)
 	}
 }
@@ -68,9 +68,9 @@ func TestSyncGatesDivergenceRefused(t *testing.T) {
 	// equal heads would be the in-sync case (ancestor ⇒ not diverged).
 	allow, _, reason := SyncGates(inSync, diverged, false, false, true)
 	if allow {
-		t.Fatalf("dst-ahead divergence must refuse without --force, got reason=%q", reason)
+		t.Fatalf("dst-ahead divergence must refuse without --force, got reason=%v", reason)
 	}
-	if !strings.Contains(reason, "commits") {
+	if !strings.Contains(reason.Error(), "commits") {
 		t.Fatalf("refusal reason must mention destination commits, got %q", reason)
 	}
 }
