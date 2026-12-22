@@ -25,6 +25,26 @@ export function bytes(n: number) {
     ? (n / 2 ** 30).toLocaleString() + " GiB"
     : (n / 2 ** 20).toLocaleString() + " MiB";
 }
+export function usageBytes(n: number) {
+  const unit =
+    n >= 2 ** 40 ? 4 : n >= 2 ** 30 ? 3 : n >= 2 ** 20 ? 2 : n >= 1024 ? 1 : 0;
+  return (
+    (n / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+    " " +
+    ["B", "KiB", "MiB", "GiB", "TiB"][unit]
+  );
+}
+
+function disk(max: number, allocated?: number) {
+  if (allocated === undefined || allocated === max) return <b>{bytes(max)}</b>;
+  return (
+    <>
+      <b>{usageBytes(allocated)}</b> on host
+      {max > 0 && <p>{bytes(max)} max</p>}
+    </>
+  );
+}
+
 export type PageProps = Controls & { box: Sandbox; sessions: HarnessSession[] };
 export function Overview({ box, run, busy }: PageProps) {
   const { id, sizing, vms } = box;
@@ -33,13 +53,20 @@ export function Overview({ box, run, busy }: PageProps) {
       <div className="metrics panel">
         {(
           [
-            [Cpu, "vCPUs", sizing.cpus || "—"],
-            [MemoryStick, "Memory", bytes(sizing.memoryBytes)],
-            [HardDrive, "System disk", bytes(sizing.diskBytes)],
+            [Cpu, "vCPUs", <b>{sizing.cpus || "—"}</b>],
+            [MemoryStick, "Memory", <b>{bytes(sizing.memoryBytes)}</b>],
+            [
+              HardDrive,
+              "System disk",
+              disk(sizing.diskBytes, box.allocated?.system),
+            ],
             [
               Database,
               "Workspace",
-              bytes(box.workspaceDisk?.sizeBytes || sizing.workspaceDiskBytes),
+              disk(
+                box.workspaceDisk?.sizeBytes || sizing.workspaceDiskBytes,
+                box.allocated?.workspace,
+              ),
             ],
           ] as const
         ).map(([Icon, label, value]) => (
@@ -48,7 +75,7 @@ export function Overview({ box, run, busy }: PageProps) {
               <Icon />
               {label}
             </p>
-            <b>{value}</b>
+            {value}
           </div>
         ))}
       </div>

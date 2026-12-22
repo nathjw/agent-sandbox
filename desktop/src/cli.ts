@@ -15,6 +15,7 @@ import {
   type ConfigChange,
   type ConfigPull,
   type InspectRequest,
+  type ResourcesRequest,
   type Progress,
   type Result,
   secretTarget,
@@ -285,6 +286,21 @@ export class CliService implements SandboxService {
     return schema.ListResponse.parse(
       parse(await this.run({ args: ["list", "--json"] })),
     );
+  }
+  async resources(request: ResourcesRequest, signal: AbortSignal) {
+    const { id } = schema.ResourcesRequest.parse(request);
+    const sample = schema.ResourcesResponse.parse(
+      parse(
+        await this.run(
+          { args: ["resources", id, "--json"] },
+          undefined,
+          signal,
+        ),
+      ),
+    );
+    if (sample.id !== id)
+      throw Error("Sandbox identity changed. Refresh the inventory.");
+    return sample;
   }
   async inspect(request: InspectRequest) {
     const { id } = schema.InspectRequest.parse(request);

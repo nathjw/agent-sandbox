@@ -531,3 +531,32 @@ for (const exitCode of [0, 1]) {
     );
   });
 }
+
+test("live resources bind cancellation, sandbox ID and response to one CLI call", async () => {
+  const signal = new AbortController().signal;
+  const sample = {
+    id: "demo",
+    diskRoot: "/pool",
+    allocated: { system: 0 },
+    sandbox: { state: "Stopped" },
+    gateway: { state: "Running", error: "SSH connection failed" },
+  };
+  const cli = new CliService(async ({ args }, _, actual) => {
+    assert.deepEqual(args, ["resources", "demo", "--json"]);
+    assert.equal(actual, signal);
+    return JSON.stringify(sample);
+  });
+  assert.deepEqual(await cli.resources({ id: "demo" }, signal), sample);
+  sample.id = "another";
+  await assert.rejects(
+    cli.resources({ id: "demo" }, signal),
+    /identity changed/,
+  );
+  await assert.rejects(
+    new CliService(async () => assert.fail()).resources(
+      { id: "--all" },
+      signal,
+    ),
+    /invalid/i,
+  );
+});
