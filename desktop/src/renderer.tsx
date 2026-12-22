@@ -454,13 +454,16 @@ function App() {
     setLoading(true);
     setError("");
     async function load() {
-      const c = await api.catalog();
+      const c = await api.catalog({});
       if (stale) return;
       const list = c.repository
-        ? await api.list().catch((error) => {
-            if (!stale) setCatalog(c);
-            throw error;
-          })
+        ? await api
+            .list({})
+            .then((r) => r.sandboxes)
+            .catch((error) => {
+              if (!stale) setCatalog(c);
+              throw error;
+            })
         : [];
       if (stale) return;
       setCatalog(c);
@@ -469,7 +472,7 @@ function App() {
         list.some((s) => s.id === old) ? old : list[0]?.id || "",
       );
       if (c.repository) {
-        const updated = await api.catalog();
+        const updated = await api.catalog({});
         if (!stale) setCatalog(updated);
       }
     }
@@ -494,7 +497,7 @@ function App() {
     localStorage.selected = selected;
     inspectFailed("");
     api
-      .inspect(selected)
+      .inspect({ id: selected })
       .then((s) => {
         if (!stale) setBox(s);
       })
@@ -531,20 +534,32 @@ function App() {
     const change = (edit: (t: Task) => Task) =>
       setTasks((old) => old.map((t) => (t.key === key ? edit(t) : t)));
     try {
-      const result = await api.perform(action, (chunk) =>
-        change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
+      const result = await api.perform(
+        action,
+        (chunk) =>
+          typeof chunk === "string" &&
+          change((t) => ({ ...t, text: (t.text + chunk).slice(-262144) })),
       );
-      if (typeof result === "object" && "dirtyDestination" in result) {
-        if ((action.kind === "push" || action.kind === "pull") && !action.force)
+      if ("code" in result) {
+        if (
+          result.code === "dirtyDestination" &&
+          (action.kind === "push" || action.kind === "pull") &&
+          !action.force
+        )
           prompt(forceSyncPrompt(action, box));
-        throw Error(result.dirtyDestination);
+        throw Error(result.message);
       }
-      if (typeof result !== "string")
+      if (!("ok" in result || "launched" in result || "stdout" in result))
         throw Error("Unexpected operation result.");
       change((t) => ({
         ...t,
         state: "Done",
-        text: (result || t.text || "Completed.").slice(-262144),
+        text: ("launched" in result
+          ? "Terminal launched. Follow the command there and refresh when finished."
+          : "stdout" in result
+            ? result.stdout + result.stderr
+            : t.text || "Completed."
+        ).slice(-262144),
       }));
       if (action.kind === "create") {
         select(action.id);

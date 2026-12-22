@@ -6,7 +6,7 @@ import {
   LoaderCircle,
   X,
 } from "lucide-react";
-import type { Action, Result, SoftwareReport } from "./service.ts";
+import type { Action, Result, SoftwareReport, LogEntry } from "./service.ts";
 import { api, CopyButton, errorMessage, IconButton, Row } from "./ui.tsx";
 
 function Software({
@@ -83,23 +83,17 @@ function Software({
   );
 }
 
-function Logs({ text, live }: { text: string; live: boolean }) {
+function Logs({ text, live }: { text: LogEntry[]; live: boolean }) {
   const [query, filter] = useState("");
-  const [paused, pause] = useState<string>();
+  const [paused, pause] = useState<LogEntry[]>();
   const [denied, onlyDenied] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  // Match the verdict field of the ASB gateway's Squid access format.
-  const blocked = /^\s*\S+\s+\S+\s+(TCP_DENIED\/|NONE_NONE\/[45])/;
-  const lines = (paused ?? text)
-    .split(/\r?\n/)
-    .slice(-1500)
-    .filter(
-      (line) =>
-        line &&
-        (!denied || blocked.test(line)) &&
-        line.toLowerCase().includes(query.toLowerCase()),
-    );
+  const lines = (paused ?? text).filter(
+    ({ line, traffic }) =>
+      (!denied || traffic?.denied) &&
+      line.toLowerCase().includes(query.toLowerCase()),
+  );
   useEffect(() => {
     if (follow.current && paused === undefined)
       log.current!.scrollTop = log.current!.scrollHeight;
@@ -121,7 +115,7 @@ function Logs({ text, live }: { text: string; live: boolean }) {
         <button onClick={() => pause(paused === undefined ? text : undefined)}>
           {paused === undefined ? "Pause" : "Resume"}
         </button>
-        <CopyButton value={lines.join("\n")} />
+        <CopyButton value={lines.map((entry) => entry.line).join("\n")} />
       </div>
       <div
         className="log-stream"
@@ -141,20 +135,21 @@ function Logs({ text, live }: { text: string; live: boolean }) {
           <span>Client</span>
         </div>
         {lines.length
-          ? lines.map((line, i) => {
-              const [ts, ip, code, bytes, method, destination] = line
-                .trim()
-                .split(/\s+/);
-              if (
-                !destination ||
-                !/^\d+(\.\d+)?$/.test(ts) ||
-                !code.includes("/")
-              )
+          ? lines.map(({ line, traffic }, i) => {
+              if (!traffic)
                 return (
                   <div className="log-note" key={i}>
                     {line}
                   </div>
                 );
+              const {
+                timestamp: ts,
+                client: ip,
+                result: code,
+                bytes,
+                method,
+                destination,
+              } = traffic;
               return (
                 <div className="traffic" key={i} title={line}>
                   <time>
@@ -162,11 +157,7 @@ function Logs({ text, live }: { text: string; live: boolean }) {
                   </time>
                   <span
                     data-state={
-                      blocked.test(line)
-                        ? "Failed"
-                        : /\/[23]\d\d$/.test(code)
-                          ? "Done"
-                          : ""
+                      traffic.denied ? "Failed" : traffic.success ? "Done" : ""
                     }
                   >
                     {code}
@@ -178,7 +169,7 @@ function Logs({ text, live }: { text: string; live: boolean }) {
                 </div>
               );
             })
-          : text
+          : text.length
             ? "No matching entries."
             : "Waiting for gateway traffic…"}
       </div>
@@ -207,62 +198,64 @@ function Logs({ text, live }: { text: string; live: boolean }) {
   );
 }
 
-function isSSH(kind: Action["kind"]) {
-  return kind === "ssh" || kind === "gatewaySSH";
+function reportText(result: Result) {
+  if ("version" in result) return result.version;
+  if ("output" in result) return result.output;
+  if ("checks" in result)
+    return [
+      ...result.vms.map((vm) => [vm.role, vm.name, vm.state].join(" ")),
+      ...result.checks.map(
+        (c) =>
+          (c.pass ? "[ok] " : "[FAIL] ") +
+          c.name +
+          (c.detail ? " (" + c.detail + ")" : ""),
+      ),
+      ...result.warnings,
+    ].join("\n");
 }
-
-function Details({ text, kind }: { text: string; kind: Action["kind"] }) {
-  if (isSSH(kind)) {
-    const lines = text.split(/\r?\n/);
-    const command = lines.findIndex((line) => line.startsWith("ssh "));
-    const parts =
-      command > 0
-        ? [
-            lines.slice(0, command).join("\n").trim(),
-            lines.slice(command).join("\n"),
-          ]
-        : [text];
-    return parts.map((part, i) => {
-      const title =
-        i === parts.length - 1 ? "SSH command" : "SSH configuration";
-      return (
-        <div key={i}>
-          <div className="line">
-            <h2>{title}</h2>
-            <CopyButton label={"Copy " + title} value={part} />
+function Details({ result }: { result: Result }) {
+  if ("command" in result)
+    return [
+      ["SSH configuration", result.configuration],
+      ["SSH command", result.command],
+    ].map(
+      ([title, part]) =>
+        part && (
+          <div key={title}>
+            <div className="line">
+              <h2>{title}</h2>
+              <CopyButton label={"Copy " + title} value={part} />
+            </div>
+            <pre>{part}</pre>
           </div>
-          <pre>{part}</pre>
-        </div>
-      );
-    });
-  }
-  if (kind === "status")
+        ),
+    );
+  if ("checks" in result)
     return (
       <div className="panel">
-        {text
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .map((line, i) => {
-            const mark = line.match(/^\s*\[(ok|FAIL)\]\s*/);
-            const fields = line.match(/^([^:]+): (.+)$/);
-            return (
-              <Row
-                key={i}
-                title={fields ? fields[1] : line.slice(mark?.[0].length ?? 0)}
-                description={fields?.[2]}
-              >
-                {mark &&
-                  (mark[1] === "ok" ? (
-                    <CheckCircle2 data-state="Done" aria-label="Passed" />
-                  ) : (
-                    <CircleAlert data-state="Failed" aria-label="Failed" />
-                  ))}
-              </Row>
-            );
-          })}
+        {result.vms.map((vm) => (
+          <Row
+            key={vm.role}
+            title={vm.role + " " + vm.name}
+            description={vm.state}
+          />
+        ))}
+        {!!result.checks.length && <h2>Gateway readiness</h2>}
+        {result.checks.map((check) => (
+          <Row key={check.name} title={check.name} description={check.detail}>
+            {check.pass ? (
+              <CheckCircle2 data-state="Done" aria-label="Passed" />
+            ) : (
+              <CircleAlert data-state="Failed" aria-label="Failed" />
+            )}
+          </Row>
+        ))}
+        {result.warnings.map((w, i) => (
+          <p key={i}>{w}</p>
+        ))}
       </div>
     );
-  return <pre>{text}</pre>;
+  return <pre>{reportText(result) || "No results."}</pre>;
 }
 
 export function Report({
@@ -277,7 +270,7 @@ export function Report({
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
-  const [stream, setStream] = useState("");
+  const [stream, setStream] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [applied, setApplied] = useState(false);
   const logs = action.kind === "gatewayLogs";
@@ -285,13 +278,16 @@ export function Report({
   async function load(request: Action) {
     setLoading(true);
     setError("");
-    setStream("");
+    setStream([]);
     setApplied(request.kind === "applyUpdates");
     if (request.kind !== "applyUpdates") setResult(undefined);
     try {
       setResult(
-        await api.perform(request, (chunk) =>
-          setStream((previous) => (previous + chunk).slice(-262144)),
+        await api.perform(
+          request,
+          (chunk) =>
+            typeof chunk !== "string" &&
+            setStream((previous) => [...previous, chunk].slice(-1500)),
         ),
       );
     } catch (error) {
@@ -329,8 +325,8 @@ export function Report({
       <div className="line">
         <h2 id="report-title">{title}</h2>
         <div className="actions">
-          {typeof result === "string" && !logs && !isSSH(action.kind) && (
-            <CopyButton value={result} />
+          {result && reportText(result) && (
+            <CopyButton value={reportText(result)!} />
           )}
           <IconButton label="Close" disabled={applying} onClick={dismiss}>
             <X />
@@ -339,10 +335,7 @@ export function Report({
       </div>
       <div className="report-body">
         {logs ? (
-          <Logs
-            text={stream || (typeof result === "string" ? result : "")}
-            live={loading}
-          />
+          <Logs text={stream} live={loading} />
         ) : loading ? (
           <div className="actions">
             <LoaderCircle className="spin" />
@@ -351,10 +344,10 @@ export function Report({
         ) : (
           !error &&
           result !== undefined &&
-          (typeof result === "string" ? (
-            <Details text={result || "No results."} kind={action.kind} />
+          ("tools" in result ? (
+            <Software report={result} applied={applied} />
           ) : (
-            "tools" in result && <Software report={result} applied={applied} />
+            <Details result={result} />
           ))
         )}
         {error && <p role="alert">{error}</p>}

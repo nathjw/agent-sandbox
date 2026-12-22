@@ -19,6 +19,12 @@ const items: Summary[] = ["api-server", "docs-site", "playground"].map(
       profile: i === 2 ? "research" : "development",
       distro: "ubuntu",
       vms: { sandbox: power, gateway: power },
+      ips: {},
+      network: "nat",
+      workspaces: [],
+      hostServices: [],
+      directRules: [],
+      sizing: { cpus: 4, memoryBytes: 0, diskBytes: 0, workspaceDiskBytes: 0 },
     };
   },
 );
@@ -111,6 +117,8 @@ async function inventoryPage(t: TestContext) {
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "owner/config", lastCommit: "af25" },
           defaultSizing: {
             cpus: 11,
@@ -122,12 +130,13 @@ async function inventoryPage(t: TestContext) {
           agents: ["claude", "codex"],
           harnesses: ["dsh"],
         }),
-        list: async () => items,
-        inspect: async (id) => ({ ...sample, id }),
+        list: async () => ({ sandboxes: items }),
+        inspect: async ({ id }) => ({ ...sample, id }),
         chooseDirectory: async () => "/repo",
-        perform: async (action) => {
+        perform: async (action, progress) => {
           window.calls.push(action);
-          return "All checks passed";
+          progress("All checks passed");
+          return { ok: true };
         },
       };
       window.sandbox = api;
@@ -143,9 +152,10 @@ test("dirty workspace sync offers a single, optional force retry for the same ta
   await page.evaluate(() => {
     window.sandbox.perform = async (action) => {
       window.calls.push(action);
-      if (action.kind === "push" && action.force) return "Push complete";
+      if (action.kind === "push" && action.force) return { ok: true };
       return {
-        dirtyDestination: `error: sync ${action.kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`,
+        code: "dirtyDestination",
+        message: `error: sync ${action.kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`,
       };
     };
   });
@@ -237,8 +247,10 @@ test("SSH dialogs copy only the chosen section through the desktop", async (t) =
   await page.evaluate(
     ({ config, command }) => {
       window.invocations = [];
-      window.sandbox.perform = async (action) =>
-        action.kind === "ssh" ? config + "\n\n" + command : command;
+      window.sandbox.perform = async (action) => ({
+        command,
+        configuration: action.kind === "ssh" ? config : undefined,
+      });
       window.sandbox.copyText = async (text) => {
         window.invocations.push(text);
       };
@@ -460,8 +472,8 @@ test("periodic desktop updates wait for active work and only install the confirm
   });
   await page.evaluate(() => {
     window.sandbox.perform = () =>
-      new Promise<string>((resolve) => {
-        window.addEventListener("finish", () => resolve("Stopped"), {
+      new Promise<{ ok: true }>((resolve) => {
+        window.addEventListener("finish", () => resolve({ ok: true }), {
           once: true,
         });
       });
@@ -558,7 +570,7 @@ test("a desktop update waits for a pending secret save and the editor to close",
     window.sandbox.perform = async (action) =>
       action.kind === "bindings"
         ? { scope: action.scope, effective: true, secrets: [] }
-        : "";
+        : { ok: true };
     window.secrets = {
       store: () =>
         new Promise<void>((resolve) => {
@@ -655,6 +667,14 @@ test("host shows independent template builds and refreshes them after a build", 
       window.sandbox = {
         platform: "win32",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "repo", lastCommit: "abc" },
           agents: [],
           profiles: [],
@@ -675,11 +695,12 @@ test("host shows independent template builds and refreshes them after a build", 
             { distro: "kali", name: "Kali Linux (current)", role: "sandbox" },
           ],
         }),
-        list: async () => items,
+        list: async () => ({ sandboxes: items }),
         inspect: async () => sample,
-        perform: async (action) => {
+        perform: async (action, progress) => {
           window.calls.push(action);
-          return "Built templates";
+          progress("Built templates");
+          return { ok: true };
         },
         chooseDirectory: async () => undefined,
         copyText: async () => {},
@@ -731,6 +752,14 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "repo", lastCommit: "abc" },
           profiles: [],
           agents: [],
@@ -741,9 +770,9 @@ test("retry, stale selection and failed actions preserve the current sandbox", a
             first = false;
             throw Error("Connection lost");
           }
-          return items;
+          return { sandboxes: items };
         },
-        inspect: async (id) => {
+        inspect: async ({ id }) => {
           if (id === items[0].id)
             await new Promise((resolve) =>
               window.addEventListener("finish", resolve, { once: true }),
@@ -784,12 +813,20 @@ test("resizing panes, streaming logs, collapse, and saved layout", async (t) => 
         cancelReport: async () => {},
         platform: "win32",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "repo", lastCommit: "abc" },
           profiles: [],
           agents: [],
           harnesses: [],
         }),
-        list: async () => items,
+        list: async () => ({ sandboxes: items }),
         inspect: async () => sample,
         chooseDirectory: async () => undefined,
         perform: async (_action, progress) => {
@@ -888,13 +925,21 @@ test("output follows the selected sandbox and host without losing earlier runs",
         cancelReport: async () => {},
         platform: "linux",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "example", lastCommit: "123" },
           profiles: [],
           agents: [],
           harnesses: [],
         }),
-        list: async () => items,
-        inspect: async (id) => ({
+        list: async () => ({ sandboxes: items }),
+        inspect: async ({ id }) => ({
           ...sample,
           id,
           vms: {
@@ -903,8 +948,12 @@ test("output follows the selected sandbox and host without losing earlier runs",
           },
         }),
         chooseDirectory: async () => undefined,
-        perform: async (action) =>
-          "Run " + ++count + " for " + ("id" in action ? action.id : "host"),
+        perform: async (action, progress) => {
+          progress(
+            "Run " + ++count + " for " + ("id" in action ? action.id : "host"),
+          );
+          return { ok: true };
+        },
       };
     },
     { items, sample },
@@ -963,12 +1012,20 @@ test("gateway traffic, effective bindings and software review stay inside the de
       window.sandbox = {
         platform: "win32",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "local", lastCommit: "abc" },
           profiles: [],
           agents: [],
           harnesses: [],
         }),
-        list: async () => items,
+        list: async () => ({ sandboxes: items }),
         inspect: async () => sample,
         chooseDirectory: async () => undefined,
         copyText: async () => {},
@@ -979,24 +1036,54 @@ test("gateway traffic, effective bindings and software review stay inside the de
         perform: async (action, progress) => {
           window.calls.push(action);
           if (action.kind === "gatewayLogs") {
-            progress(
-              "1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -\n",
-            );
-            progress(
-              "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -\n",
-            );
+            progress({
+              line: "1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -",
+              traffic: {
+                timestamp: 1697779200.123,
+                client: "10.42.5.10",
+                result: "TCP_TUNNEL/200",
+                bytes: "403",
+                method: "CONNECT",
+                destination: "allowed.example:443",
+                denied: false,
+                success: true,
+              },
+            });
+            progress({
+              line: "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -",
+              traffic: {
+                timestamp: 1697779200.124,
+                client: "10.42.5.10",
+                result: "TCP_DENIED/403",
+                bytes: "0",
+                method: "CONNECT",
+                destination: "blocked.example:443",
+                denied: true,
+                success: false,
+              },
+            });
             window.addEventListener(
               "traffic",
               () =>
-                progress(
-                  "1697779200.125 10.42.5.10 NONE_NONE/500 0 GET next.example -\n",
-                ),
+                progress({
+                  line: "1697779200.125 10.42.5.10 NONE_NONE/500 0 GET next.example -",
+                  traffic: {
+                    timestamp: 1697779200.125,
+                    client: "10.42.5.10",
+                    result: "NONE_NONE/500",
+                    bytes: "0",
+                    method: "GET",
+                    destination: "next.example",
+                    denied: true,
+                    success: false,
+                  },
+                }),
               { once: true },
             );
             await new Promise<void>((done) => {
               stop = done;
             });
-            return "";
+            return { ok: true };
           }
           if (action.kind === "bindings")
             return {
@@ -1035,7 +1122,14 @@ test("gateway traffic, effective bindings and software review stay inside the de
                 },
               ],
             };
-          return "gateway readiness:\n [ok] Connected\n [FAIL] Timeout";
+          return {
+            vms: [],
+            checks: [
+              { name: "Connected", pass: true, detail: "" },
+              { name: "Timeout", pass: false, detail: "" },
+            ],
+            warnings: [],
+          };
         },
       };
     },
@@ -1124,6 +1218,14 @@ test("prefilled choices show all options on each open and filter only new typing
     window.sandbox = {
       platform: "win32",
       catalog: async () => ({
+        defaultSizing: {
+          cpus: 4,
+          memoryBytes: 0,
+          diskBytes: 0,
+          workspaceDiskBytes: 0,
+        },
+        profileDistros: {},
+        builtDistros: ["ubuntu"],
         repository: { url: "local", lastCommit: "abc" },
         profiles: ["agent", "development"],
         agents: [
@@ -1137,11 +1239,11 @@ test("prefilled choices show all options on each open and filter only new typing
         ],
         harnesses: [],
       }),
-      list: async () => [],
+      list: async () => ({ sandboxes: [] }),
       inspect: async () => {
         throw Error("no sandbox");
       },
-      perform: async () => "",
+      perform: async () => ({ ok: true }),
       chooseDirectory: async () => undefined,
       copyText: async () => {},
       cancelReport: async () => {},
@@ -1195,13 +1297,21 @@ test("launch, monitor, open and disconnect harnesses across sandboxes", async (t
       window.sandbox = {
         platform: "win32",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "local", lastCommit: "abc" },
           profiles: [],
           agents: [],
           harnesses: ["dsh", "orchestrator"],
         }),
-        list: async () => items,
-        inspect: async (id) => ({ ...sample, id }),
+        list: async () => ({ sandboxes: items }),
+        inspect: async ({ id }) => ({ ...sample, id }),
         chooseDirectory: async () => undefined,
         copyText: async () => {},
         cancelReport: async () => {},
@@ -1395,17 +1505,17 @@ for (const scope of ["global", "api-server"]) {
       const { catalog, list, inspect } = api;
       api.catalog = () => {
         window.invocations.push("catalog");
-        return catalog();
+        return catalog({});
       };
       api.list = () => {
         window.invocations.push("list");
-        return list();
+        return list({});
       };
       api.inspect = (id) => {
         window.invocations.push("inspect");
         return inspect(id);
       };
-      api.perform = async (action) => {
+      api.perform = async (action, progress) => {
         window.invocations.push(action.kind);
         if (action.kind === "bindings")
           return {
@@ -1414,13 +1524,19 @@ for (const scope of ["global", "api-server"]) {
             secrets: [],
           };
         if (action.kind === "authStatus")
-          return "Claude OAuth: not configured\nCodex OAuth: not configured";
+          return {
+            providers: [
+              { provider: "claude", configured: false },
+              { provider: "codex", configured: false },
+            ],
+          };
         if (action.kind !== "pushSecrets") throw Error("Unexpected action");
         await new Promise((resolve) =>
           window.addEventListener("finishPush", resolve, { once: true }),
         );
         if (action.scope !== "global") throw Error("Sandbox push failed");
-        return "Global push succeeded";
+        progress("Global push succeeded");
+        return { ok: true };
       };
     });
     const global = scope === "global";
@@ -1471,31 +1587,50 @@ test("manage global and sandbox secrets without logging values or removing inher
       window.sandbox = {
         platform: "linux",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "owner/config", lastCommit: "test" },
           profiles: [],
           agents: [],
           harnesses: [],
         }),
-        list: async () => items,
-        inspect: async (id) => ({ ...sample, id }),
+        list: async () => ({ sandboxes: items }),
+        inspect: async ({ id }) => ({ ...sample, id }),
         copyText: async () => {},
         cancelReport: async () => {},
         chooseDirectory: async () => undefined,
-        perform: async (action) => {
+        perform: async (action, progress) => {
           window.calls.push(action);
           if (action.kind === "authStatus")
-            return [
-              "Claude OAuth: configured",
-              "Access expires: 2027-01-01T10:00:00Z",
-              "Login ends: 2027-02-01T10:00:00Z",
-              "Codex OAuth: not configured (asb auth login codex)",
-              "Gateway renewal: starts with asb start or run",
-              "Renewal: Claude: login expired",
-              "Codex: refresh failed",
-              "OAuth access-token deployment to docs-site failed",
-            ].join("\r\n");
-          if (action.kind === "pushSecrets") return "Refreshed " + action.scope;
-          if (action.kind !== "bindings") return "Done";
+            return {
+              providers: [
+                {
+                  provider: "claude",
+                  configured: true,
+                  accessExpires: "2027-01-01T10:00:00Z",
+                  loginEnds: "2027-02-01T10:00:00Z",
+                },
+                { provider: "codex", configured: false },
+              ],
+              renewal: {
+                running: false,
+                pid: 0,
+                stopping: false,
+                error:
+                  "Claude: login expired\r\nCodex: refresh failed\r\nOAuth access-token deployment to docs-site failed",
+              },
+            };
+          if (action.kind === "pushSecrets") {
+            progress("Refreshed " + action.scope);
+            return { ok: true };
+          }
+          if (action.kind !== "bindings") return { ok: true };
           const global = action.scope === "global";
           return {
             scope: action.scope,
@@ -1549,7 +1684,7 @@ test("manage global and sandbox secrets without logging values or removing inher
     .waitFor();
   await row("Codex").getByText("Not configured").waitFor();
   await row("Gateway renewal")
-    .getByText("starts with asb start or run")
+    .getByText("stopped (run asb auth ensure-renewal)")
     .waitFor();
   const renewal = await row("Gateway renewal").innerText();
   assert.match(renewal, /Renewal: Claude: login expired/);
@@ -1643,19 +1778,27 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
     window.sandbox = {
       platform: "linux",
       catalog: async () => ({
+        defaultSizing: {
+          cpus: 4,
+          memoryBytes: 0,
+          diskBytes: 0,
+          workspaceDiskBytes: 0,
+        },
+        profileDistros: {},
+        builtDistros: ["ubuntu"],
         repository: null,
         profiles: [],
         agents: [],
         harnesses: [],
       }),
-      list: async () => [],
+      list: async () => ({ sandboxes: [] }),
       inspect: async () => {
         throw Error("No sandbox");
       },
       copyText: async () => {},
       cancelReport: async () => {},
       chooseDirectory: async () => undefined,
-      perform: async (action) => {
+      perform: async (action, progress) => {
         window.calls.push(action);
         if (action.kind === "bindings")
           return { scope: action.scope, effective: false, secrets: [] };
@@ -1667,22 +1810,29 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
             },
             { once: true },
           );
-          return "Terminal opened";
+          return { launched: true };
         }
         if (action.kind === "logout") {
           configured = false;
-          return "Login removed";
+          return { ok: true };
         }
         if (first) {
           first = false;
           throw Error("Cannot read host login");
         }
-        return (
-          "Claude OAuth: not configured (asb auth login claude)\nCodex OAuth: " +
-          (configured
-            ? "configured\nAccess expires: 2027-01-01T10:00:00Z\nGateway renewal: running (PID 42)"
-            : "not configured (asb auth login codex)")
-        );
+        return {
+          providers: [
+            { provider: "claude", configured: false },
+            {
+              provider: "codex",
+              configured,
+              accessExpires: configured ? "2027-01-01T10:00:00Z" : undefined,
+            },
+          ],
+          renewal: configured
+            ? { running: true, stopping: false, pid: 42 }
+            : undefined,
+        };
       },
     };
   });
@@ -1702,7 +1852,7 @@ test("host sign-in retries inline and refreshes after terminal login and confirm
     .filter({ has: page.getByText("Codex", { exact: true }) });
   await codex.getByText("Not configured").waitFor();
   await codex.getByText("Sign in ↗").click();
-  await page.getByText("Terminal opened").waitFor();
+  await page.getByText("Terminal launched.").waitFor();
   await page.evaluate(() => {
     window.dispatchEvent(new Event("authorized"));
     window.dispatchEvent(new Event("focus"));
@@ -1744,16 +1894,24 @@ async function configurationPage(t: TestContext, sandboxes = items) {
       window.sandbox = {
         platform: "linux",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository,
           profiles: ["development", "research"],
           agents: ["claude", "codex"],
           harnesses: ["dsh"],
         }),
-        list: async () => items,
-        inspect: async (id) => ({ ...sample, id }),
-        perform: async (action) => {
+        list: async () => ({ sandboxes: items }),
+        inspect: async ({ id }) => ({ ...sample, id }),
+        perform: async (action, progress) => {
           window.calls.push(action);
-          return "";
+          return { ok: true };
         },
         chooseDirectory: async () => undefined,
         copyText: async () => {},
@@ -2036,6 +2194,12 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
       cancelReport: async () => {},
       platform: "win32",
       catalog: async () => ({
+        defaultSizing: {
+          cpus: 4,
+          memoryBytes: 0,
+          diskBytes: 0,
+          workspaceDiskBytes: 0,
+        },
         repository: localStorage.repo
           ? { url: localStorage.repo, lastCommit: "abc" }
           : null,
@@ -2045,7 +2209,7 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
         agents,
         harnesses: [],
       }),
-      list: async () => [],
+      list: async () => ({ sandboxes: [] }),
       inspect: async () => {
         throw Error("unexpected inspection");
       },
@@ -2056,12 +2220,16 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
           return { scope: action.scope, effective: false, secrets: [] };
         if (action.kind === "authStatus") {
           if (localStorage.statusError) throw Error("Unavailable");
-          return (
-            "Claude OAuth: " +
-            (localStorage.claude || "not configured") +
-            "\nCodex OAuth: " +
-            (localStorage.codex || "not configured")
-          );
+          return {
+            providers: (["claude", "codex"] as const).map((provider) => ({
+              provider,
+              configured: !!localStorage[provider],
+              ...(localStorage[provider + "Ends"] && {
+                accessExpires: "2001-01-01T00:00:00Z",
+                loginEnds: localStorage[provider + "Ends"],
+              }),
+            })),
+          };
         }
         if (action.kind === "configure") {
           if (action.repository === "/repo")
@@ -2084,7 +2252,7 @@ async function firstRunPage(t: TestContext, agents = ["claude", "codex"]) {
           );
           throw Error("Sandbox creation failed");
         }
-        return "Completed";
+        return { ok: true };
       },
     };
   }, agents);
@@ -2243,10 +2411,9 @@ async function signInPage(
 test("first run allows reauthorization for expired logins and recognizes renewable access", async (t) => {
   const page = await signInPage(t, ["claude", "codex"]);
   await page.evaluate(() => {
-    const expiredAccess =
-      "configured\nAccess expires: 2001-01-01T00:00:00Z\nLogin ends: ";
-    localStorage.claude = expiredAccess + "2001-01-02T00:00:00Z";
-    localStorage.codex = expiredAccess + "2099-01-01T00:00:00Z";
+    localStorage.claude = localStorage.codex = "configured";
+    localStorage.claudeEnds = "2001-01-02T00:00:00Z";
+    localStorage.codexEnds = "2099-01-01T00:00:00Z";
     window.dispatchEvent(new Event("focus"));
   });
   await page.getByText("Codex connected").waitFor();
@@ -2316,20 +2483,27 @@ test("first run saves a masked global GitHub token and recognizes it on reload",
     window.sandbox = {
       platform: "linux",
       catalog: async () => ({
+        defaultSizing: {
+          cpus: 4,
+          memoryBytes: 0,
+          diskBytes: 0,
+          workspaceDiskBytes: 0,
+        },
+        profileDistros: { development: "ubuntu" },
         repository: { url: "/config", lastCommit: "abc" },
         profiles: ["development"],
         builtDistros: ["ubuntu"],
         agents: [],
         harnesses: [],
       }),
-      list: async () => [],
+      list: async () => ({ sandboxes: [] }),
       copyText: async () => {},
       cancelReport: async () => {},
       chooseDirectory: async () => "/repo",
       inspect: async () => {
         throw Error("unexpected inspection");
       },
-      perform: async (action) => {
+      perform: async (action, progress) => {
         window.calls.push(action);
         return {
           scope: "global",
@@ -2432,13 +2606,23 @@ test("a changed template offers a one-click update and refreshes the pair", asyn
       const api: Desktop = {
         platform: "linux",
         catalog: async () => ({
+          defaultSizing: {
+            cpus: 4,
+            memoryBytes: 0,
+            diskBytes: 0,
+            workspaceDiskBytes: 0,
+          },
+          profileDistros: {},
+          builtDistros: ["ubuntu"],
           repository: { url: "repo", lastCommit: "abc" },
           profiles: [],
           agents: [],
           harnesses: [],
         }),
-        list: async () => items.map((s) => ({ ...s, ...warning(s.id) })),
-        inspect: async (id) => ({
+        list: async () => ({
+          sandboxes: items.map((s) => ({ ...s, ...warning(s.id) })),
+        }),
+        inspect: async ({ id }) => ({
           ...sample,
           id,
           ...warning(id),
@@ -2446,13 +2630,14 @@ test("a changed template offers a one-click update and refreshes the pair", asyn
         chooseDirectory: async () => undefined,
         copyText: async () => {},
         cancelReport: async () => {},
-        perform: async (action) => {
+        perform: async (action, progress) => {
           window.calls.push(action);
           if (window.calls.length === 1) throw Error("Provisioning failed");
           await new Promise((resolve) =>
             window.addEventListener("finish", resolve, { once: true }),
           );
-          return "Sandbox updated";
+          progress("Sandbox updated");
+          return { ok: true };
         },
       };
       window.sandbox = api;

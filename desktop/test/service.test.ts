@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { cliFailure, CliService, terminalCommand } from "../src/cli.ts";
+import { cliFailure, CliService } from "../src/cli.ts";
 import { invocation } from "../src/commands.ts";
 import type { Action } from "../src/service.ts";
 
@@ -9,18 +9,18 @@ test("gateway renewal uses a non-interactive CLI command", async () => {
   const calls: unknown[] = [];
   const cli = new CliService(async (command) => {
     calls.push(command);
-    return "Gateway renewal: running";
+    return JSON.stringify({ running: true });
   });
   await cli.ensureGatewayRenewal();
-  assert.deepEqual(calls, [{ args: ["auth", "ensure-renewal"] }]);
+  assert.deepEqual(calls, [{ args: ["auth", "ensure-renewal", "--json"] }]);
 });
 
 test("empty and updated inventory, malformed JSON, nonzero exit", async () => {
   const cli = new CliService(async ({ args }) => {
     assert.deepEqual(args, ["list", "--json"]);
-    return 'config repo updated: 3 files from local (main @ abc)\n{"sandboxes":[]}';
+    return '{"sandboxes":[]}';
   });
-  assert.deepEqual(await cli.list(), []);
+  assert.deepEqual(await cli.list(), { sandboxes: [] });
   await assert.rejects(
     new CliService(async () => "<html>").list(),
     /Unexpected/,
@@ -36,7 +36,9 @@ test("no raw verbs, path traversal or injected flags", async () => {
   for (const id of ["--all", "..", "x/y", "a;echo", ""]) {
     assert.throws(() => invocation({ kind: "stop", id }));
     assert.throws(() => invocation({ kind: "pushSecrets", scope: id }));
-    await assert.rejects(new CliService(async () => assert.fail()).inspect(id));
+    await assert.rejects(
+      new CliService(async () => assert.fail()).inspect({ id }),
+    );
   }
   assert.throws(() => invocation({ kind: "spawn" } as unknown as Action));
   assert.throws(() => invocation({ kind: "configure", repository: "--help" }));
@@ -46,10 +48,10 @@ test("no raw verbs, path traversal or injected flags", async () => {
 });
 test("secret pushes use local configuration with an explicit scope", () => {
   assert.deepEqual(invocation({ kind: "pushSecrets", scope: "global" }), {
-    args: ["config", "refresh", "--all"],
+    args: ["config", "refresh", "--all", "--json"],
   });
   assert.deepEqual(invocation({ kind: "pushSecrets", scope: "demo" }), {
-    args: ["config", "refresh", "demo"],
+    args: ["config", "refresh", "demo", "--json"],
   });
 });
 test("use project cwd, preserve resource defaults, keep delete conservative", () => {
@@ -77,13 +79,14 @@ test("use project cwd, preserve resource defaults, keep delete conservative", ()
         "claude",
         "--cpus",
         "2",
+        "--json",
       ],
     },
   );
   assert.deepEqual(
     invocation({ kind: "delete", id: "dev", forget: false, deleteDisk: false })
       .args,
-    ["delete", "dev"],
+    ["delete", "dev", "--json"],
   );
   assert.throws(() => invocation({ kind: "resize", id: "dev" }));
 });
@@ -91,55 +94,41 @@ test("workspace sync only adds --force on an explicit retry", () => {
   const ws = { id: "box", workspace: "docs" };
   for (const kind of ["push", "pull"] as const) {
     const args = ["sync", kind, "box", "--workspace", "docs"];
-    assert.deepEqual(invocation({ kind, ...ws }).args, args);
+    assert.deepEqual(invocation({ kind, ...ws }).args, [...args, "--json"]);
     assert.deepEqual(invocation({ kind, ...ws, force: true }).args, [
       ...args,
       "--force",
+      "--json",
     ]);
   }
 });
-test("only a top-level dirty destination refusal signals a sync retry", async () => {
+test("only a structured dirty destination refusal signals a sync retry", async () => {
   for (const kind of ["push", "pull"] as const) {
     const action = { kind, id: "box", workspace: "docs" };
-    const refusal = `error: sync ${kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`;
-    const warning =
-      "warning: config repo check skipped (unreachable): config repo unreachable: git ls-remote: fatal: offline";
-    const debug =
-      "[syncdebug] host: repo=true dirty=false | guest: repo=true dirty=true";
-    const perform = (
-      stderr: string,
-      code = 1,
-      stdout = "Syncing sandbox 'box'",
-    ) =>
+    const refusal =
+      "error: sync " +
+      kind +
+      " refused: destination has uncommitted changes (use --force to stash the destination, or --full)";
+    const perform = (stdout: string, code = 1) =>
       new CliService(async ({ args }) => {
-        throw cliFailure(args, code, stderr, `${stdout}\n${stderr}`.trimEnd());
+        throw cliFailure(args, code, stdout, refusal);
       }).perform(action, () => {});
-    for (const prefix of [
+    const dirty = JSON.stringify({
+      code: "dirtyDestination",
+      message: "Changes in destination",
+    });
+    assert.deepEqual(await perform(dirty), {
+      code: "dirtyDestination",
+      message: "Changes in destination",
+    });
+    for (const output of [
+      refusal,
       "",
-      warning + "\r\n",
-      debug + "\n",
-      warning + "\n" + debug + "\n",
-    ]) {
-      assert.deepEqual(await perform(prefix + refusal + "\r\n"), {
-        dirtyDestination: `Syncing sandbox 'box'\n${prefix}${refusal}`,
-      });
-    }
-    await assert.rejects(
-      perform(`${warning}\nerror: inspect-repo exit 1: failed\n${refusal}\n`),
-    );
-    await assert.rejects(
-      perform(
-        `${warning}\n${refusal}\nerror: sync ${kind} refused: origin mismatch\n`,
-      ),
-    );
-    await assert.rejects(
-      perform(`error: inspect-repo exit 1: failed\n${refusal}\n`),
-    );
-    await assert.rejects(
-      perform(`error: export-repo-bundle exit 1: failed\n${refusal}\n`),
-    );
-    await assert.rejects(perform("", 1, refusal));
-    await assert.rejects(perform(refusal, 2));
+      dirty + "\n" + dirty,
+      JSON.stringify({ code: "failed", message: refusal }),
+    ])
+      await assert.rejects(perform(output));
+    await assert.rejects(perform(dirty, 2));
   }
 });
 test("workspace routing keeps the command in one non-login shell argument", () => {
@@ -150,28 +139,38 @@ test("workspace routing keeps the command in one non-login shell argument", () =
     "box",
     "--workspace",
     "docs",
+    "--json",
     "--",
     "sh",
     "-c",
     command,
   ]);
   const run = invocation({ kind: "run", ...ws, agent: "codex" });
-  assert.ok(run.terminal);
-  for (const platform of ["win32", "linux", "darwin"]) {
-    const [, argv] = terminalCommand(platform, "a b", run.args);
-    assert.deepEqual(argv.slice(-7), [
-      "a b",
-      "run",
-      "box",
-      "--workspace",
-      "docs",
-      "--agent",
-      "codex",
-    ]);
-  }
+  assert.deepEqual(run.args, [
+    "run",
+    "box",
+    "--workspace",
+    "docs",
+    "--agent",
+    "codex",
+    "--json",
+  ]);
 });
-test("config choices and old version fallback", async () => {
-  const empty = { repository: null, profiles: [], agents: [], harnesses: [] };
+test("config choices require the JSON protocol", async () => {
+  const empty = {
+    repository: null,
+    profiles: [],
+    agents: [],
+    harnesses: [],
+    profileDistros: {},
+    builtDistros: [],
+    defaultSizing: {
+      cpus: 1,
+      memoryBytes: 0,
+      diskBytes: 0,
+      workspaceDiskBytes: 0,
+    },
+  };
   assert.deepEqual(
     await new CliService(async () => JSON.stringify(empty)).catalog(),
     empty,
@@ -203,10 +202,7 @@ test("config choices and old version fallback", async () => {
     if (args.includes("--json")) throw Error("unknown flag: --json");
     return "url:         owner/repo\nlast commit: abc";
   });
-  assert.deepEqual((await legacy.catalog()).repository, {
-    url: "owner/repo",
-    lastCommit: "abc",
-  });
+  await assert.rejects(legacy.catalog(), /unknown flag/);
 });
 test("credentials stay out of config URLs and removal uses exact stored names", async () => {
   assert.throws(
@@ -219,6 +215,14 @@ test("credentials stay out of config URLs and removal uses exact stored names", 
   );
   const c = new CliService(async () =>
     JSON.stringify({
+      profileDistros: {},
+      builtDistros: [],
+      defaultSizing: {
+        cpus: 1,
+        memoryBytes: 0,
+        diskBytes: 0,
+        workspaceDiskBytes: 0,
+      },
       repository: { url: "https://token@host/repo", lastCommit: "commit" },
       profiles: [],
       agents: [],
@@ -228,13 +232,18 @@ test("credentials stay out of config URLs and removal uses exact stored names", 
   assert.equal((await c.catalog()).repository?.url, "https://host/repo");
   assert.deepEqual(
     invocation({ kind: "removeSecret", scope: "demo", name: "gh" }),
-    { args: ["secret", "remove", "--literal", "demo", "gh"] },
+    { args: ["secret", "remove", "--literal", "demo", "gh", "--json"] },
   );
 });
 test("interactive shells use terminals and updates require a reviewed plan", () => {
-  assert.ok(invocation({ kind: "gatewayShell", id: "demo" }).terminal);
+  assert.deepEqual(invocation({ kind: "gatewayShell", id: "demo" }).args, [
+    "gateway",
+    "shell",
+    "demo",
+    "--json",
+  ]);
   assert.deepEqual(invocation({ kind: "gatewayLogs", id: "demo" }), {
-    args: ["gateway", "logs", "demo"],
+    args: ["gateway", "logs", "demo", "--json"],
   });
   assert.deepEqual(invocation({ kind: "checkUpdates", id: "demo" }).args, [
     "update",
@@ -252,11 +261,11 @@ test("interactive shells use terminals and updates require a reviewed plan", () 
   assert.deepEqual(
     invocation({ kind: "build", distro: "ubuntu", nested: true, force: false })
       .args,
-    ["build", "--distro", "ubuntu", "--nested"],
+    ["build", "--distro", "ubuntu", "--nested", "--json"],
   );
   assert.deepEqual(
     invocation({ kind: "resize", id: "demo", workspaceDisk: "80G" }).args,
-    ["resize", "demo", "--workspace-disk", "80G"],
+    ["resize", "demo", "--workspace-disk", "80G", "--json"],
   );
 });
 
@@ -303,8 +312,10 @@ test("secret writes use stdin only and never relay CLI output, even on failure",
     calls++;
     assert.equal(progress, undefined);
     assert.equal(input, value);
-    assert.deepEqual(command, { args: ["secret", "add", "demo", "gh:org"] });
-    return value;
+    assert.deepEqual(command, {
+      args: ["secret", "add", "demo", "gh:org", "--json"],
+    });
+    return JSON.stringify({ ok: true });
   });
   assert.equal(await cli.storeSecret(target, value), undefined);
   await assert.rejects(cli.storeSecret(target, "bad\nline"));
@@ -334,9 +345,10 @@ test("secret writes use stdin only and never relay CLI output, even on failure",
       "basic",
       "--username",
       "bot",
+      "--json",
     ]);
     assert.equal(input, value);
-    return "";
+    return JSON.stringify({ ok: true });
   });
   await custom.storeSecret(
     {
@@ -385,12 +397,62 @@ test("configuration transport keeps document contents out of argv and progress",
 
 test("template updates target one validated sandbox in a single operation", async () => {
   const cli = new CliService(async ({ args }) => {
-    assert.deepEqual(args, ["update-template", "api-server"]);
-    return "Updated";
+    assert.deepEqual(args, ["update-template", "api-server", "--json"]);
+    return JSON.stringify({ ok: true });
   });
-  assert.equal(
+  assert.deepEqual(
     await cli.perform({ kind: "updateTemplate", id: "api-server" }, () => {}),
-    "Updated",
+    { ok: true },
   );
   assert.throws(() => invocation({ kind: "updateTemplate", id: "--all" }));
+});
+
+test("reports use operation-specific response schemas and reject human output", async () => {
+  const fixtures: [Action, object][] = [
+    [{ kind: "version" }, { version: "v1" }],
+    [
+      { kind: "authStatus" },
+      { providers: [{ provider: "claude", configured: false }] },
+    ],
+    [
+      { kind: "status", id: "demo" },
+      {
+        vms: [],
+        checks: [{ name: "gateway: ready", pass: false, detail: "[ok]" }],
+        warnings: [],
+      },
+    ],
+    [
+      { kind: "ssh", id: "demo" },
+      { configuration: "ssh config", command: "custom command" },
+    ],
+    [{ kind: "gatewayDiagnostics", id: "demo" }, { output: "multi\nline" }],
+    [{ kind: "shell", id: "demo", workspace: "docs" }, { launched: true }],
+    [
+      {
+        kind: "execute",
+        id: "demo",
+        workspace: "docs",
+        command: "echo --json",
+      },
+      { stdout: "out", stderr: "err", exitCode: 0 },
+    ],
+    [{ kind: "stop", id: "demo" }, { ok: true }],
+  ];
+  for (const [action, result] of fixtures) {
+    const cli = new CliService(async ({ args }) => {
+      assert.equal(args.filter((v) => v === "--json").length, 1);
+      return JSON.stringify(result);
+    });
+    assert.deepEqual(await cli.perform(action, () => {}), result);
+    for (const invalid of [
+      "configured",
+      "{}",
+      '{"ok":false}',
+      "config repo updated: test\n" + JSON.stringify(result),
+    ])
+      await assert.rejects(
+        new CliService(async () => invalid).perform(action, () => {}),
+      );
+  }
 });

@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import * as schema from "./contracts.generated.ts";
 import { CliHarnesses } from "./harness.ts";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -12,14 +14,11 @@ import {
   configPublished,
   type ConfigChange,
   type ConfigPull,
-  sandboxId,
+  type InspectRequest,
+  type Progress,
+  type Result,
   secretTarget,
   type SecretTarget,
-  catalog,
-  bindingReport,
-  softwareReport,
-  inventory,
-  detail,
   type Action,
   type SandboxService,
 } from "./service.ts";
@@ -48,168 +47,134 @@ function executable() {
   return binary;
 }
 
-export function terminalCommand(
-  platform: string,
-  binary: string,
-  args: string[],
-): [string, string[]] {
-  if (platform === "win32") return ["wt.exe", ["new-tab", binary, ...args]];
-  if (platform === "darwin") {
-    // AppleScript quotes each argument for Terminal, including the executable path.
-    const script = `on run argv
- set cmd to ""
- repeat with arg in argv
- set cmd to cmd & " " & quoted form of (contents of arg)
- end repeat
- tell application "Terminal"
- activate
- do script cmd
- end tell
- end run`;
-    return ["/usr/bin/osascript", ["-e", script, binary, ...args]];
-  }
-  return ["x-terminal-emulator", ["-e", binary, ...args]];
-}
-
 export type Run = (
   command: Invocation,
-  progress?: (chunk: string) => void,
+  progress?: (chunk: Progress) => void,
   signal?: AbortSignal,
   input?: string,
 ) => Promise<string>;
 const limit = 256 * 1024;
 class DirtyDestinationError extends Error {}
 
+function parse(raw: string) {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw Error("Unexpected asb output. Check the installed CLI version.");
+  }
+}
+
 export function cliFailure(
   args: string[],
   code: number | null,
-  stderr: string,
+  stdout: string,
   message: string,
 ) {
-  // Warnings and sync debug output can precede the CLI error. Check the
-  // complete error from its first line so a guest's quoted refusal never
-  // qualifies, even when it is the last line of stderr.
-  const start = stderr.search(/^error: /m);
-  if (
-    code === 1 &&
-    args[0] === "sync" &&
-    (args[1] === "push" || args[1] === "pull") &&
-    start !== -1 &&
-    stderr.length < limit &&
-    stderr.slice(start).replace(/\r?\n$/, "") ===
-      `error: sync ${args[1]} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`
-  )
-    return new DirtyDestinationError(message);
+  try {
+    const failure = schema.FailureResponse.parse(parse(stdout));
+    if (
+      code === 1 &&
+      args[0] === "sync" &&
+      ["push", "pull"].includes(args[1]) &&
+      failure.code === "dirtyDestination"
+    )
+      return new DirtyDestinationError(plain(failure.message));
+    return Error(plain(failure.message));
+  } catch {
+    /* A malformed response never authorizes retry. */
+  }
   return Error(message);
 }
 
-export const run: Run = async (
-  { args, cwd, terminal },
-  progress,
-  signal,
-  input,
-) => {
+export const run: Run = async ({ args, cwd }, progress, signal, input) => {
   if (cwd && !existsSync(join(cwd, ".git")))
     throw Error(
       "Choose the root of a Git repository. This folder has no .git entry.",
     );
-  const binary = executable();
-  const [file, argv] = terminal
-    ? terminalCommand(process.platform, binary, args)
-    : [binary, args];
+  const file = executable();
+  const stream = args[0] === "gateway" && args[1] === "logs";
   return new Promise((resolve, reject) => {
-    const child = spawn(file, argv, {
+    const child = spawn(file, args, {
       signal,
       cwd: cwd || homedir(),
-      windowsHide: !terminal,
-      stdio:
-        terminal && process.platform === "linux"
-          ? "ignore"
-          : [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        ...(!terminal && { NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" }),
-      },
+      windowsHide: true,
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      env: { ...process.env, NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" },
     });
-    if (terminal && process.platform === "linux") {
-      child.once("error", reject);
-      child.once("spawn", () => {
-        child.unref();
-        resolve(
-          "Terminal launched. Follow the command there and refresh when finished.",
-        );
-      });
-      return;
-    }
     if (input !== undefined) {
       child.stdin!.on("error", () =>
         reject(Error("Could not send input to the CLI.")),
       );
       child.stdin!.end(input);
     }
-    let truncated = false;
-    let output = "",
-      stdout = "";
-    const json = args.at(-1) === "--json" && !args.includes("--");
-    function append(chunk: string) {
-      if (output.length + chunk.length > limit) truncated = true;
-      output = (output + chunk).slice(-limit);
-      progress?.(plain(chunk));
-    }
+    let finalRecord: string | undefined;
+    let stdout = "",
+      stderr = "";
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-      if (json) stdout += chunk;
-      append(chunk);
+      stdout += chunk;
+      if (!stream) return;
+      try {
+        let end;
+        while ((end = stdout.indexOf("\n")) >= 0) {
+          const line = stdout.slice(0, end);
+          stdout = stdout.slice(end + 1);
+          if (finalRecord !== undefined || line.length > limit)
+            throw Error("Invalid gateway log record.");
+          const record = parse(line);
+          if (
+            schema.CompletionResponse.safeParse(record).success ||
+            schema.FailureResponse.safeParse(record).success
+          )
+            finalRecord = line;
+          else progress?.(schema.GatewayLogResponse.parse(record));
+        }
+        if (stdout.length > limit) throw Error("Invalid gateway log record.");
+      } catch (error) {
+        child.kill();
+        reject(error);
+      }
     });
-    let stderr = "";
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
-      // Preserve the beginning even when the combined output rolls over.
-      if (args[0] === "sync") stderr = (stderr + chunk).slice(0, limit);
-      append(chunk);
+      stderr = (stderr + chunk).slice(-limit);
+      if (!stream) progress?.(plain(chunk));
     });
-    child.once("error", (e) =>
-      reject(
-        Error(terminal ? "Could not open a terminal. " + e.message : e.message),
-      ),
-    );
+    child.once("error", reject);
     child.once("close", (code, signal) => {
-      if (truncated)
-        output = "[Showing the end of a long command log]\n" + output;
-      // An update can succeed for some tools and fail for others. Its
-      // structured result contains all per-tool errors even on exit 1.
-      if (
-        code === 1 &&
-        json &&
-        args[0] === "update" &&
-        stdout.trim().endsWith("}")
-      )
-        return resolve(stdout.trim());
-      if (code !== 0)
-        reject(
-          cliFailure(
-            args,
-            code,
-            stderr,
-            plain(output.trim()) || `${file} exited with ${signal || code}.`,
-          ),
-        );
-      else
-        resolve(
-          terminal
-            ? "Terminal opened. Follow the command there and refresh when finished."
-            : plain(json ? stdout : output).trim(),
-        );
+      const message =
+        plain(stderr.trim()) || file + " exited with " + (signal || code) + ".";
+      if (stream) {
+        if (stdout.trim() || !finalRecord) return reject(Error(message));
+        stdout = finalRecord;
+      }
+      if (code !== 0) {
+        try {
+          const data = parse(stdout);
+          if (
+            code === 1 &&
+            args[0] === "update" &&
+            schema.SoftwareResponse.safeParse(data).success
+          )
+            return resolve(stdout);
+          if (args[0] === "exec") {
+            const execution = schema.ExecuteResponse.safeParse(data);
+            if (execution.success)
+              return reject(
+                Error(
+                  plain(execution.data.stdout + execution.data.stderr) ||
+                    message,
+                ),
+              );
+          }
+          return reject(cliFailure(args, code, stdout, message));
+        } catch {
+          /* Missing JSON on process or CLI version failures. */
+        }
+        return reject(Error(message));
+      }
+      resolve(stdout);
     });
   });
 };
-
-// A config auto-pull can print a one-line notice before the JSON document.
-function parse(raw: string) {
-  try {
-    return JSON.parse(raw.replace(/^config repo updated: .*\r?\n/, ""));
-  } catch {
-    throw Error("Unexpected asb output. Check the installed CLI version.");
-  }
-}
 
 function displayUrl(url: string) {
   return url.replace(/(https?:\/\/)[^/\s]+@/gi, "$1");
@@ -221,10 +186,16 @@ export class CliService implements SandboxService {
   constructor(runner: Run = run) {
     this.run = runner;
   }
-  async ensureGatewayRenewal() {
-    await this.run({ args: ["auth", "ensure-renewal"] });
+  async ensureGatewayRenewal(
+    request: z.infer<typeof schema.EnsureRenewalCommand> = {},
+  ) {
+    schema.EnsureRenewalCommand.parse(request);
+    return schema.RenewalResponse.parse(
+      parse(await this.run({ args: ["auth", "ensure-renewal", "--json"] })),
+    );
   }
-  async documents() {
+  async documents(request: z.infer<typeof schema.DocumentsRequest> = {}) {
+    schema.DocumentsRequest.parse(request);
     return configDocuments.parse(
       parse(await this.run({ args: ["config", "documents", "--json"] })),
     );
@@ -242,8 +213,8 @@ export class CliService implements SandboxService {
       ),
     );
   }
-  async mergeStatus(request: import("./service.ts").Published) {
-    const input = JSON.stringify(configPublished.parse(request));
+  async mergeStatus(request: z.infer<typeof schema.MergeStatusRequest>) {
+    const input = JSON.stringify(schema.MergeStatusRequest.parse(request));
     return configPublished.parse(
       parse(
         await this.run(
@@ -268,38 +239,24 @@ export class CliService implements SandboxService {
       ),
     );
   }
-  async catalog() {
-    try {
-      const choices = catalog.parse(
-        parse(await this.run({ args: ["config", "show", "--json"] })),
-      );
-      if (choices.repository)
-        choices.repository.url = displayUrl(choices.repository.url);
-      return choices;
-    } catch (error) {
-      if (!String(error).includes("unknown flag: --json")) throw error;
-      const legacy = await this.run({ args: ["config", "show"] });
-      const url = legacy.match(/^url:\s+(.+)$/m)?.[1];
-      return {
-        repository: url
-          ? {
-              url: displayUrl(url),
-              lastCommit: legacy.match(/^last commit:\s+(.+)$/m)?.[1] || "",
-            }
-          : null,
-        profiles: [],
-        agents: [],
-        harnesses: [],
-      };
-    }
+  async catalog(request: z.infer<typeof schema.CatalogRequest> = {}) {
+    schema.CatalogRequest.parse(request);
+    const choices = schema.CatalogResponse.parse(
+      parse(await this.run({ args: ["config", "show", "--json"] })),
+    );
+    if (choices.repository)
+      choices.repository.url = displayUrl(choices.repository.url);
+    return choices;
   }
-  async list() {
-    return inventory.parse(parse(await this.run({ args: ["list", "--json"] })))
-      .sandboxes;
+  async list(request: z.infer<typeof schema.ListRequest> = {}) {
+    schema.ListRequest.parse(request);
+    return schema.ListResponse.parse(
+      parse(await this.run({ args: ["list", "--json"] })),
+    );
   }
-  async inspect(id: string) {
-    sandboxId.parse(id);
-    const record = detail.parse(
+  async inspect(request: InspectRequest) {
+    const { id } = schema.InspectRequest.parse(request);
+    const record = schema.InspectResponse.parse(
       parse(await this.run({ args: ["show", id, "--json"] })),
     );
     if (record.id !== id)
@@ -330,7 +287,16 @@ export class CliService implements SandboxService {
     }
     // Input travels only on stdin. Never forward subprocess text to the UI.
     try {
-      await this.run({ args }, undefined, undefined, value);
+      schema.CompletionResponse.parse(
+        parse(
+          await this.run(
+            { args: [...args, "--json"] },
+            undefined,
+            undefined,
+            value,
+          ),
+        ),
+      );
     } catch {
       throw Error(
         "Could not store this secret. Check the binding details and local secret store.",
@@ -339,28 +305,30 @@ export class CliService implements SandboxService {
   }
   async perform(
     action: Action,
-    progress: (text: string) => void,
+    progress: (text: Progress) => void,
     signal?: AbortSignal,
-  ) {
+  ): Promise<Result> {
     const command = invocation(action);
-    if (action.kind === "bindings") {
-      const report = bindingReport.parse(
-        parse(await this.run(command, undefined, signal)),
-      );
-      if (report.scope !== action.scope)
-        throw Error("Binding scope changed. Check again.");
-      return report;
-    }
-    if (action.kind === "checkUpdates" || action.kind === "applyUpdates") {
-      return softwareReport.parse(
-        parse(await this.run(command, undefined, signal)),
-      );
-    }
+    const quiet = [
+      "bindings",
+      "checkUpdates",
+      "applyUpdates",
+      "authStatus",
+    ].includes(action.kind);
     try {
-      return await this.run(command, progress, signal);
+      const data = parse(
+        await this.run(command, quiet ? undefined : progress, signal),
+      );
+      const response = schema.responses[action.kind].parse(data);
+      if (
+        action.kind === "bindings" &&
+        (!("scope" in response) || response.scope !== action.scope)
+      )
+        throw Error("Binding scope changed. Check again.");
+      return response;
     } catch (error) {
       if (error instanceof DirtyDestinationError)
-        return { dirtyDestination: error.message };
+        return { code: "dirtyDestination", message: error.message };
       throw error;
     }
   }

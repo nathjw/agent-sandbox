@@ -208,7 +208,7 @@ export function Configuration({
     if (dirty || phase) return;
     let stale = false;
     api
-      .documents()
+      .documents({})
       .then((next) => {
         if (stale) return;
         setDocs(next);

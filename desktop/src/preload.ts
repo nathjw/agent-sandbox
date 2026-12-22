@@ -4,18 +4,19 @@ import type {
   Desktop,
   HarnessBridge,
   HarnessSession,
+  Progress,
 } from "./service.ts";
 
 const api: Desktop = {
   platform: process.platform,
   chooseDirectory: () => ipcRenderer.invoke("chooseDirectory"),
-  catalog: () => ipcRenderer.invoke("catalog"),
-  list: () => ipcRenderer.invoke("list"),
-  inspect: (id) => ipcRenderer.invoke("inspect", id),
+  catalog: (request) => ipcRenderer.invoke("catalog", request),
+  list: (request) => ipcRenderer.invoke("list", request),
+  inspect: (request) => ipcRenderer.invoke("inspect", request),
   copyText: (text) => ipcRenderer.invoke("copyText", text),
   cancelReport: () => ipcRenderer.invoke("cancelReport"),
   async perform(action, progress) {
-    const listener = (_: unknown, text: string) => progress(text);
+    const listener = (_: unknown, text: Progress) => progress(text);
     ipcRenderer.on("progress", listener);
     try {
       return await ipcRenderer.invoke("perform", action);
@@ -58,7 +59,7 @@ contextBridge.exposeInMainWorld("harnesses", harnesses);
 
 import type { ConfigurationBridge } from "./service.ts";
 const configuration: ConfigurationBridge = {
-  documents: () => ipcRenderer.invoke("configDocuments"),
+  documents: (request) => ipcRenderer.invoke("configDocuments", request),
   publish: (change) => ipcRenderer.invoke("configPublish", change),
   mergeStatus: (request) => ipcRenderer.invoke("configMergeStatus", request),
   apply: (request) => ipcRenderer.invoke("configApply", request),

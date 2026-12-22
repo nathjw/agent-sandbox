@@ -90,7 +90,7 @@ try {
       "development",
     );
     const defaults = await page.evaluate(
-      async () => (await window.sandbox.catalog()).defaultSizing,
+      async () => (await window.sandbox.catalog({})).defaultSizing,
     );
     assert.ok(defaults.cpus >= 1 && defaults.memoryBytes > 0);
     await page.getByRole("button", { name: "New sandbox" }).first().click();

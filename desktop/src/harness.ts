@@ -2,17 +2,17 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { homedir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
+import {
+  HarnessResponse as endpoint,
+  HarnessCommand,
+  FailureResponse,
+} from "./contracts.generated.ts";
 import type {
   HarnessSession,
   HarnessService,
   HarnessTarget,
 } from "./service.ts";
 
-const endpoint = z.object({
-  url: z.string().max(8192),
-  guestPort: z.number().int().min(1).max(65535),
-  credential: z.string().max(8192),
-});
 type Endpoint = z.infer<typeof endpoint>;
 type Entry = {
   state: HarnessSession;
@@ -25,8 +25,8 @@ function key(t: HarnessTarget) {
 
 // stdout is reserved for the credential-bearing response. Only a validated
 // loopback origin and the presence of a code are exposed in renderer state.
-function connection(line: string): Endpoint {
-  const data = endpoint.parse(JSON.parse(line));
+function connection(record: unknown): Endpoint {
+  const data = endpoint.parse(record);
   const url = new URL(data.url);
   if (
     !/^https?:\/\/127\.0\.0\.1:\d+(?:[/?#]|$)/.test(data.url) ||
@@ -93,9 +93,14 @@ export class CliHarnesses implements HarnessService {
       while ((end = pending.indexOf("\n")) >= 0) {
         const line = pending.slice(0, end).trim();
         pending = pending.slice(end + 1);
-        if (!line || line.startsWith("config repo updated:")) continue;
+        if (!line) continue;
         try {
-          const endpoint = connection(line);
+          const record: unknown = JSON.parse(line);
+          if (FailureResponse.safeParse(record).success)
+            return fail(
+              "Unable to start the harness. Check the session progress.",
+            );
+          const endpoint = connection(record);
           pending = "";
           entry.endpoint = endpoint;
           publish({
@@ -190,8 +195,9 @@ export class CliHarnesses implements HarnessService {
     }
   }
 }
-function spawnCli(binary: string, { id, harness }: HarnessTarget) {
-  return spawn(binary, ["harness", harness, id, "--desktop"], {
+function spawnCli(binary: string, request: HarnessTarget) {
+  const { id, harness } = HarnessCommand.parse(request);
+  return spawn(binary, ["harness", harness, id, "--desktop", "--json"], {
     windowsHide: true,
     cwd: homedir(),
     stdio: "pipe",
