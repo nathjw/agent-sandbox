@@ -195,4 +195,31 @@ jobs:
             jq -r '.[] | select(.state == "uploaded") | [.digest, .name] | @tsv' | sort > ../uploaded
           sha256sum * | awk '{print "sha256:" $1 "\t" $2}' | sort | diff - ../uploaded
           gh release edit "$RELEASE_TAG" --draft=false --latest
-          gh release verify "$RELEASE_TAG"
+
+  verify:
+    name: Verify published release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Verify the immutable release attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub can take time to make the release attestation available after publication.
+          for delay in 0 5 10 20 30 60; do
+            sleep "$delay"
+            if result=$(gh release verify "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" 2>&1); then
+              printf '%s\n' "$result"
+              exit 0
+            fi
+            printf '%s\n' "$result" >&2
+            if [[ "$result" != *"no attestations for tag $RELEASE_TAG ("* ]]; then
+              exit 1
+            fi
+          done
+          echo "::error::Release published but its attestation is still unavailable. Re-run only the failed verification job."
+          exit 1
