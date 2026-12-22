@@ -50,7 +50,7 @@ import {
   LaunchHarness,
   useHarnesses,
 } from "./harnesses.tsx";
-import { Workspaces } from "./workspaces.tsx";
+import { Workspaces, forceSyncPrompt } from "./workspaces.tsx";
 import {
   useUpdate,
   UpdateControls,
@@ -548,11 +548,14 @@ function App() {
       }
       if (action.kind === "configure" && !configuring) setHost(undefined);
     } catch (e) {
+      const message = errorMessage(e).slice(-262144);
       change((t) => ({
         ...t,
         state: "Failed",
-        text: errorMessage(e).slice(-262144),
+        text: message,
       }));
+      const retry = forceSyncPrompt(action, message, box);
+      if (retry) prompt(retry);
     }
     if (
       [

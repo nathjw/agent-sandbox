@@ -137,6 +137,77 @@ async function inventoryPage(t: TestContext) {
   return { page, errors };
 }
 
+test("dirty workspace sync offers a single, optional force retry for the same target", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.evaluate(() => {
+    window.sandbox.perform = async (action) => {
+      window.calls.push(action);
+      if (action.kind === "push" && action.force) return "Push complete";
+      throw Error(
+        "Error invoking remote method 'perform': Error: Syncing sandbox 'api-server'\r\n" +
+          `error: sync ${action.kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`,
+      );
+    };
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  await button("Workspaces").click();
+  const expected: Action[] = [];
+  for (const kind of ["push", "pull"] as const) {
+    const label = kind === "push" ? "Push" : "Pull";
+    const target = { kind, id: "api-server", workspace: "default" };
+    for (const confirm of [false, true]) {
+      await button(label).click();
+      await dialog.getByRole("button", { name: label, exact: true }).click();
+      await dialog.getByText(/uncommitted changes/).waitFor();
+      const warning = await dialog.innerText();
+      assert.ok(
+        warning.includes(
+          kind === "push" ? "sandbox “api-server”" : "/home/dev/api-server",
+        ),
+      );
+      assert.match(warning, /stash/);
+      expected.push(target);
+      assert.deepEqual(await page.evaluate(() => window.calls), expected);
+      await button(confirm ? "Force " + kind : "Cancel").click();
+      await dialog.waitFor({ state: "hidden" });
+      if (confirm) {
+        expected.push({ ...target, force: true });
+        await page
+          .locator(".output .status")
+          .getByText(kind === "push" ? "Done" : "Failed")
+          .waitFor();
+        assert.equal(await dialog.count(), 0);
+      }
+      assert.deepEqual(await page.evaluate(() => window.calls), expected);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("other sync refusals stay in Output without offering force", async (t) => {
+  const { page, errors } = await inventoryPage(t);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.evaluate(() => {
+    window.sandbox.perform = async () => {
+      throw Error(
+        "error: sync pull refused: origin mismatch (use --force to stash the destination, or --full)",
+      );
+    };
+  });
+  await page.getByRole("button", { name: "Workspaces", exact: true }).click();
+  await page.getByRole("button", { name: "Pull", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Pull" }).click();
+  await page
+    .locator("#operation-log")
+    .getByText(/origin mismatch/)
+    .waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("SSH dialogs copy only the chosen section through the desktop", async (t) => {
   const { page, errors } = await inventoryPage(t);
   await page.goto(new URL("../dist/index.html", import.meta.url).href);

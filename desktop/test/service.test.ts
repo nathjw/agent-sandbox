@@ -77,15 +77,19 @@ test("use project cwd, preserve resource defaults, keep delete conservative", ()
   );
   assert.throws(() => invocation({ kind: "resize", id: "dev" }));
 });
+test("workspace sync only adds --force on an explicit retry", () => {
+  const ws = { id: "box", workspace: "docs" };
+  for (const kind of ["push", "pull"] as const) {
+    const args = ["sync", kind, "box", "--workspace", "docs"];
+    assert.deepEqual(invocation({ kind, ...ws }).args, args);
+    assert.deepEqual(invocation({ kind, ...ws, force: true }).args, [
+      ...args,
+      "--force",
+    ]);
+  }
+});
 test("workspace routing keeps the command in one non-login shell argument", () => {
   const ws = { id: "box", workspace: "docs" };
-  assert.deepEqual(invocation({ kind: "pull", ...ws }).args, [
-    "sync",
-    "pull",
-    "box",
-    "--workspace",
-    "docs",
-  ]);
   const command = 'echo "$HOME" && pwd';
   assert.deepEqual(invocation({ kind: "execute", command, ...ws }).args, [
     "exec",

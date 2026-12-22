@@ -196,8 +196,13 @@ export const action = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("setAgent"), ...workspace, agent: name }),
   z.object({
-    kind: z.enum(["removeWorkspace", "push", "pull", "code", "shell"]),
+    kind: z.enum(["removeWorkspace", "code", "shell"]),
     ...workspace,
+  }),
+  z.object({
+    kind: z.enum(["push", "pull"]),
+    ...workspace,
+    force: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("run"), ...workspace, agent: name.optional() }),
   z.object({
