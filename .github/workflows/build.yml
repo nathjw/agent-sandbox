@@ -69,6 +69,9 @@ jobs:
           python-version: '3.13'
       - run: go build ./...
       - run: go vet ./...
+      - name: Test release attestation lookup
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p 'test_release_attestation.py'
       - name: Run unit tests
         if: runner.os != 'Windows'
         run: go test ./... -count=1
@@ -195,4 +198,24 @@ jobs:
             jq -r '.[] | select(.state == "uploaded") | [.digest, .name] | @tsv' | sort > ../uploaded
           sha256sum * | awk '{print "sha256:" $1 "\t" $2}' | sort | diff - ../uploaded
           gh release edit "$RELEASE_TAG" --draft=false --latest
-          gh release verify "$RELEASE_TAG"
+
+  verify:
+    name: Verify published release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/wait_for_release_attestation.py
+          sparse-checkout-cone-mode: false
+      - name: Verify the immutable release attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/wait_for_release_attestation.py
+          gh release verify "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"

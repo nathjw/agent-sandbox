@@ -45,9 +45,13 @@ after checking the commit and builds.
 Only the publisher has signing and release permissions. It attests the three
 binaries, three desktop archives, checksums, `VERSION`, `install.sh` and
 `install.ps1` before publishing. It verifies each signed digest against the workflow, ref and
-source commit, compares draft digests and checks the
-signed release after publication. A failed final check can mean the release
-is already public. Check GitHub before retrying and use a fresh tag for corrections.
+source commit and compares draft digests before publication.
+
+The read-only **Verify published release** job retries for about two minutes if
+GitHub hasn't made the release attestation available yet. Other errors fail
+immediately. If the attestation is still pending, use **Re-run failed jobs**
+on the original run to repeat verification without publishing again.
+Use a fresh tag for corrections.
 
 The README command needs a new immutable stable release with the installers.
 Publish Orchestrator first for Sandbox’s Orchestrator install and update paths.
