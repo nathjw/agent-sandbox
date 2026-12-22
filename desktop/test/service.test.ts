@@ -1,7 +1,9 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import { cliFailure, CliService } from "../src/cli.ts";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { cliFailure, CliService, run } from "../src/cli.ts";
 import { invocation } from "../src/commands.ts";
 import type { Action } from "../src/service.ts";
 
@@ -456,3 +458,76 @@ test("reports use operation-specific response schemas and reject human output", 
       );
   }
 });
+
+// Node runs the verb as a script in cwd, exercising the real pipe and exit handling.
+function fixtureCLI(t: TestContext, verb: string, script: string) {
+  const cwd = mkdtempSync(join(tmpdir(), "asb-cli-"));
+  const previous = process.env.ASB_DESKTOP_CLI;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ASB_DESKTOP_CLI;
+    else process.env.ASB_DESKTOP_CLI = previous;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  mkdirSync(join(cwd, ".git"));
+  writeFileSync(join(cwd, verb), script);
+  process.env.ASB_DESKTOP_CLI = process.execPath;
+  return new CliService((command, ...rest) =>
+    run({ ...command, cwd }, ...rest),
+  );
+}
+
+test("partial stop failure keeps bounded diagnostics and the structured error", async (t) => {
+  const cli = fixtureCLI(
+    t,
+    "stop",
+    `
+    console.error("stopped first");
+    console.error(".".repeat(300000));
+    console.error("warning: could not stop second");
+    console.log(JSON.stringify({code: "failed", message: "asb exited with code 1"}));
+    process.exitCode = 1;
+  `,
+  );
+  await assert.rejects(
+    cli.perform({ kind: "stopAll" }, () => {}),
+    (error: Error) => {
+      assert.ok(error.message.length <= 256 * 1024);
+      assert.match(
+        error.message,
+        /warning: could not stop second\nasb exited with code 1$/,
+      );
+      return true;
+    },
+  );
+});
+
+for (const exitCode of [0, 1]) {
+  test(`oversized exec response with exit ${exitCode} stays out of IPC`, async (t) => {
+    const cli = fixtureCLI(
+      t,
+      "exec",
+      `
+      const output = "中".repeat(100000);
+      const exitCode = ${exitCode};
+      console.log(JSON.stringify({
+        stdout: exitCode ? "" : output, stderr: exitCode ? output : "", exitCode
+      }));
+      process.exitCode = exitCode;
+    `,
+    );
+    await assert.rejects(
+      cli.perform(
+        { kind: "execute", id: "box", workspace: "docs", command: "large" },
+        () => {},
+      ),
+      (error: Error) => {
+        assert.ok(
+          error.message.length < 256,
+          "large output leaked into the error",
+        );
+        assert.match(error.message, /256 KiB/);
+        return true;
+      },
+    );
+  });
+}

@@ -68,22 +68,29 @@ export function cliFailure(
   args: string[],
   code: number | null,
   stdout: string,
-  message: string,
+  fallback: string,
+  diagnostics = "",
 ) {
   try {
     const failure = schema.FailureResponse.parse(parse(stdout));
+    const message = plain(failure.message);
+    const detail = (
+      diagnostics && !diagnostics.endsWith(message)
+        ? diagnostics + "\n" + message
+        : diagnostics || message
+    ).slice(-limit);
     if (
       code === 1 &&
       args[0] === "sync" &&
       ["push", "pull"].includes(args[1]) &&
       failure.code === "dirtyDestination"
     )
-      return new DirtyDestinationError(plain(failure.message));
-    return Error(plain(failure.message));
+      return new DirtyDestinationError(detail);
+    return Error(detail);
   } catch {
     /* A malformed response never authorizes retry. */
   }
-  return Error(message);
+  return Error(fallback);
 }
 
 export const run: Run = async ({ args, cwd }, progress, signal, input) => {
@@ -108,9 +115,19 @@ export const run: Run = async ({ args, cwd }, progress, signal, input) => {
       child.stdin!.end(input);
     }
     let finalRecord: string | undefined;
+    let execBytes = 0;
     let stdout = "",
       stderr = "";
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      if (args[0] === "exec") {
+        // Keep draining oversized responses without retaining or parsing partial JSON.
+        if (execBytes > limit) return;
+        execBytes += Buffer.byteLength(chunk);
+        if (execBytes > limit) {
+          stdout = "";
+          return;
+        }
+      }
       stdout += chunk;
       if (!stream) return;
       try {
@@ -140,8 +157,15 @@ export const run: Run = async ({ args, cwd }, progress, signal, input) => {
     });
     child.once("error", reject);
     child.once("close", (code, signal) => {
+      if (execBytes > limit)
+        return reject(
+          Error(
+            `Guest execution response exceeds the 256 KiB limit (asb exited with ${signal || code}).`,
+          ),
+        );
+      const diagnostics = plain(stderr.trim());
       const message =
-        plain(stderr.trim()) || file + " exited with " + (signal || code) + ".";
+        diagnostics || file + " exited with " + (signal || code) + ".";
       if (stream) {
         if (stdout.trim() || !finalRecord) return reject(Error(message));
         stdout = finalRecord;
@@ -165,7 +189,15 @@ export const run: Run = async ({ args, cwd }, progress, signal, input) => {
                 ),
               );
           }
-          return reject(cliFailure(args, code, stdout, message));
+          return reject(
+            cliFailure(
+              args,
+              code,
+              stdout,
+              message,
+              progress ? diagnostics : "",
+            ),
+          );
         } catch {
           /* Missing JSON on process or CLI version failures. */
         }
