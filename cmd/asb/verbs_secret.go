@@ -23,6 +23,7 @@ import (
 
 	"asb/internal/cli"
 	"asb/internal/config"
+	"asb/internal/contract"
 	"asb/internal/gateway"
 	"asb/internal/secrets"
 	"asb/internal/state"
@@ -35,7 +36,6 @@ import (
 
 func verbSecretAdd(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	store := secrets.NewStore(env.StateRoot)
 	f := cmd.Flags()
 	if len(args) == 0 {
 		c.WriteError("usage: asb secret add gh | gh:<owner> | claude | add global|id gh[:owner] | add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
@@ -61,7 +61,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 			if !ok {
 				return cli.ExitFailure
 			}
-			return addPreset(c, store, scope, name)
+			return handleStoreSecretCommand(contract.StoreSecretCommand{Scope: scope, Binding: contract.SecretBinding{Preset: name}}, 0, "")
 		}
 		if len(args) == 2 && isPreset(args[1]) {
 			scope := scopeToken(args[0])
@@ -69,7 +69,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 				c.WriteError("%v", err)
 				return cli.ExitUsage
 			}
-			return addPreset(c, store, scope, args[1])
+			return handleStoreSecretCommand(contract.StoreSecretCommand{Scope: scope, Binding: contract.SecretBinding{Preset: args[1]}}, 0, "")
 		}
 	}
 	// generic form: add <scope> <name> --host/--service
@@ -77,8 +77,24 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("usage: asb secret add <scope> <name> --host <h> [--port <n>] [--header <h>] [--scheme <s>] [--username <u>] | add <scope> <name> --service <name>")
 		return cli.ExitUsage
 	}
-	scope := args[0]
-	logical := args[1]
+	port, _ := f.GetInt("port")
+	return handleStoreSecretCommand(contract.StoreSecretCommand{
+		Scope: args[0],
+		Binding: contract.SecretBinding{Name: args[1],
+			Host:     host,
+			Header:   flagString(cmd, "header"),
+			Scheme:   flagString(cmd, "scheme"),
+			Username: flagString(cmd, "username")},
+	}, port, svcName)
+}
+
+func handleStoreSecretCommand(req contract.StoreSecretCommand, port int, svcName string) int {
+	c := env.Console
+	store := secrets.NewStore(env.StateRoot)
+	scope, logical, host := req.Scope, req.Binding.Name, req.Binding.Host
+	if req.Binding.Preset != "" {
+		return addPreset(c, store, scope, req.Binding.Preset)
+	}
 	// Fail early with a good CLI error (the store would reject these too —
 	// the scope becomes <stateRoot>/secrets/<scope> and the name the blob
 	// filename; a hostile one is a filesystem-write primitive).
@@ -94,7 +110,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("--host or --service is required (or use the claude/gh presets)")
 		return cli.ExitUsage
 	}
-	port, _ := f.GetInt("port")
+
 	if svcName != "" {
 		// Resolve the profile-declared service → host.agent-sbx.internal:<port>.
 		// The scope IS the sandbox id; its profile's ports.json owns the port.
@@ -146,7 +162,7 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		port = entry.Port
 	}
 	host = entry.Host
-	header, _ := f.GetString("header")
+	header := req.Binding.Header
 	if header == "" {
 		header = "Authorization"
 	}
@@ -156,11 +172,11 @@ func verbSecretAdd(cmd *cobra.Command, args []string) int {
 		c.WriteError("invalid --header %q: must be an HTTP header name (RFC 7230 token: letters, digits, -._!#$%%&'*+^`|~)", header)
 		return cli.ExitUsage
 	}
-	scheme, _ := f.GetString("scheme")
+	scheme := req.Binding.Scheme
 	if scheme == "" {
 		scheme = "bearer"
 	}
-	username, _ := f.GetString("username")
+	username := req.Binding.Username
 	binding := state.BindingRecord{
 		LogicalName: logical, HeaderName: header,
 		TargetHostPattern: host, TargetPort: port, Scheme: scheme,
@@ -235,12 +251,19 @@ func describeScope(scope string) string {
 
 func verbSecretList(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	store := secrets.NewStore(env.StateRoot)
 	scope, effective, err := listScope(args)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
+	return handleBindingsRequest(contract.BindingsRequest{Scope: scope}, effective, flagBoolOf(cmd, "json"))
+}
+
+func handleBindingsRequest(req contract.BindingsRequest, effective, asJSON bool) int {
+	c := env.Console
+	store := secrets.NewStore(env.StateRoot)
+	scope := req.Scope
+	var err error
 	var bindings []state.BindingRecord
 	sources := map[string]string{}
 	if effective {
@@ -252,21 +275,10 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
-		type jsonBinding struct {
-			TargetHostPattern string `json:"targetHostPattern"`
-			TargetPort        int    `json:"targetPort,omitempty"`
-			HeaderName        string `json:"headerName"`
-			Scheme            string `json:"scheme"`
-			BasicUsername     string `json:"basicUsername,omitempty"`
-			GitHubOwner       string `json:"githubOwner,omitempty"`
-			Source            string `json:"source,omitempty"`
-		}
-		type jsonSecret struct {
-			LogicalName string        `json:"logicalName"`
-			Bindings    []jsonBinding `json:"bindings"`
-		}
-		out := map[string]any{"scope": displayScope(scope, effective), "effective": effective, "secrets": []jsonSecret{}}
+	if asJSON {
+		type jsonBinding = contract.Binding
+		type jsonSecret = contract.Secret
+		out := contract.BindingsResponse{Scope: displayScope(scope, effective), Effective: effective}
 		// pointers SLICE: build the full list first, then store the deref'd
 		// values — appending *js before Bindings is filled produced
 		// `bindings: null` for every secret (the e2e
@@ -293,8 +305,8 @@ func verbSecretList(cmd *cobra.Command, args []string) int {
 		for _, js := range order {
 			secretList = append(secretList, *js)
 		}
-		out["secrets"] = secretList
-		fmt.Fprintln(c.Out, jsonOut(out))
+		out.Secrets = secretList
+		respond(out)
 		return cli.ExitOK
 	}
 	byLogical := map[string][]state.BindingRecord{}
@@ -366,7 +378,6 @@ func displayScope(scope string, effective bool) string {
 
 func verbSecretRemove(cmd *cobra.Command, args []string) int {
 	c := env.Console
-	store := secrets.NewStore(env.StateRoot)
 	// A gh:<owner> preset with an invalid owner must fail loudly (same rule
 	// as add), not be treated as a generic scope/name pair.
 	for _, a := range args {
@@ -409,6 +420,13 @@ func verbSecretRemove(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
+	return handleRemoveSecretCommand(contract.RemoveSecretCommand{Scope: scope, Name: name})
+}
+
+func handleRemoveSecretCommand(req contract.RemoveSecretCommand) int {
+	c := env.Console
+	store := secrets.NewStore(env.StateRoot)
+	scope, name := req.Scope, req.Name
 	if err := store.Remove(scope, name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure

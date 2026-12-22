@@ -15,6 +15,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/config"
+	"asb/internal/contract"
 	"asb/internal/create"
 	"asb/internal/guest"
 	"asb/internal/state"
@@ -25,12 +26,24 @@ import (
 )
 
 func verbNew(cmd *cobra.Command, args []string) int {
+	return handleCreateCommand(contract.CreateCommand{
+		ID:          flagString(cmd, "name"),
+		Agent:       flagString(cmd, "agent"),
+		Profile:     flagString(cmd, "profile"),
+		Diagnostics: flagBoolOf(cmd, "diag-capture"),
+		Nested:      flagBoolOf(cmd, "nested"),
+		Resources:   resources(cmd),
+		Directory:   hostPathOf(),
+	})
+}
+
+func handleCreateCommand(req contract.CreateCommand) int {
 	c := env.Console
-	f := cmd.Flags()
+
 	// --profile and --agent REQUIRED (exit 2) — with the available
 	// sets named in the error (discoverability).
-	profileName, _ := f.GetString("profile")
-	agentName, _ := f.GetString("agent")
+	profileName := req.Profile
+	agentName := req.Agent
 	if profileName == "" || agentName == "" {
 		avail, _ := config.List(env.StateRoot)
 		agentAvail, _ := agents.List(env.StateRoot)
@@ -47,7 +60,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("asb new requires VM-runtime administration privileges: run from an elevated shell OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — then re-login). (Read-only verbs need no elevation.)")
 		return cli.ExitNotElevated
 	}
-	name, _ := f.GetString("name")
+	name := req.ID
 	id, err := cli.ResolveID(name)
 	if err != nil {
 		c.WriteError("%v", err)
@@ -62,7 +75,7 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	nested, _ := f.GetBool("nested")
+	nested := req.Nested
 	// templates step pre-work: build-if-changed (elevated)
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
@@ -75,15 +88,15 @@ func verbNew(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	hostPath := hostPathOf()
+	hostPath := req.Directory
 	ident := resolveGitIdentity(env, hostPath, c)
 	keyBytes := loadKey(env)
 	orch := app.NewCreateOrchestrator(env, svc, factory, keyBytes, factoryPubkey(factory), env.Console, nil, nil)
-	cpus, _ := f.GetInt64("cpus")
-	memory, _ := f.GetString("memory")
-	disk, _ := f.GetString("disk")
-	wsd, _ := f.GetString("workspace-disk")
-	diagCapture, _ := f.GetBool("diag-capture")
+	cpus := req.CPUs
+	memory := req.Memory
+	disk := req.Disk
+	wsd := req.WorkspaceDisk
+	diagCapture := req.Diagnostics
 	// the create pipeline rides the task TUI on a tty (spinner + live
 	// [step-id] lines); pipes keep the plain step lines.
 	var st *state.State
@@ -327,8 +340,12 @@ func armSignals() context.CancelFunc {
 }
 
 func verbUpdateTemplate(cmd *cobra.Command, args []string) int {
+	return handleUpdateTemplateCommand(contract.UpdateTemplateCommand{ID: idOf(args)})
+}
+
+func handleUpdateTemplateCommand(req contract.UpdateTemplateCommand) int {
 	c := env.Console
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure

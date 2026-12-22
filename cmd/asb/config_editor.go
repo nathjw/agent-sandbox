@@ -2,12 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/configrepo"
+	"asb/internal/contract"
 
 	"github.com/spf13/cobra"
 )
@@ -28,31 +28,36 @@ func verbConfigEditor(cmd *cobra.Command, _ []string) int {
 	root := env.StateRoot
 	switch cmd.Name() {
 	case "documents":
-		output, err = configrepo.Open(root)
+		output, err = handleDocumentsRequest(contract.DocumentsRequest{})
 	case "merge-status":
-		var input configrepo.Published
+		var input contract.MergeStatusRequest
 		if err := json.NewDecoder(cmd.InOrStdin()).Decode(&input); err != nil {
 			env.Console.WriteError("expected pull request metadata on stdin")
 			return cli.ExitUsage
 		}
 		output, err = configrepo.CheckMerge(root, input)
-	case "publish", "apply":
+	case "publish":
 		body, readErr := io.ReadAll(cmd.InOrStdin())
-		var c configrepo.Change
+		var c contract.PublishCommand
 		if readErr != nil || json.Unmarshal(body, &c) != nil {
 			env.Console.WriteError("expected a JSON change request on stdin")
 			return cli.ExitUsage
 		}
-		if cmd.Name() == "publish" {
-			output, err = configrepo.Publish(root, c)
-		} else {
-			var commit string
-			commit, err = configrepo.PullForApply(root, c.Repository, c.Base)
-			if err == nil {
-				var results []app.ConfigRefresh
-				results, err = app.RefreshRunning(ctxOf(), env)
-				output = map[string]any{"commit": commit, "sandboxes": results}
-			}
+		output, err = configrepo.Publish(root, c)
+	case "apply":
+		var c contract.ApplyCommand
+		body, readErr := io.ReadAll(cmd.InOrStdin())
+		if readErr != nil || json.Unmarshal(body, &c) != nil {
+			env.Console.WriteError("expected a JSON change request on stdin")
+			return cli.ExitUsage
+		}
+
+		var commit string
+		commit, err = configrepo.PullForApply(root, c.Repository, c.Base)
+		if err == nil {
+			var results []app.ConfigRefresh
+			results, err = app.RefreshRunning(ctxOf(), env)
+			output = contract.ApplyResponse{Commit: commit, Sandboxes: results}
 		}
 	}
 	if err != nil {
@@ -60,6 +65,10 @@ func verbConfigEditor(cmd *cobra.Command, _ []string) int {
 		return cli.ExitFailure
 	}
 	// Documents can include private configuration. Bypass the log mirror.
-	fmt.Fprintln(env.Console.Out, jsonOut(output))
+	respond(output)
 	return cli.ExitOK
+}
+
+func handleDocumentsRequest(req contract.DocumentsRequest) (*contract.DocumentsResponse, error) {
+	return configrepo.Open(env.StateRoot)
 }

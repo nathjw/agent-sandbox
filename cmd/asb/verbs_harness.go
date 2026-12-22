@@ -3,13 +3,16 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/guest"
 	"asb/internal/harnesses"
 	"asb/internal/state"
@@ -34,7 +37,7 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	}
 	harness := args[0]
 	ctx := ctxOf()
-	desktop := flagBoolOf(cmd, "desktop")
+	desktop := flagBoolOf(cmd, "desktop") || jsonMode()
 	if desktop {
 		session, cancel := harnessContext(ctx, cmd.InOrStdin())
 		defer cancel()
@@ -44,6 +47,17 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		c.Out = c.Err
 		defer func() { c.Out = output }()
 	}
+	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
+	opts.Desktop = desktop
+	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
+	opts.Rollback = flagBoolOf(cmd, "rollback")
+	return handleHarnessCommand(ctx, contract.HarnessCommand{
+		Sandbox: contract.Sandbox{ID: idOf(args[1:])}, Harness: harness}, opts, flagBoolOf(cmd, "no-tunnel"))
+}
+
+func handleHarnessCommand(ctx context.Context, req contract.HarnessCommand, opts app.LoadOptions, noTunnel bool) int {
+	c := env.Console
+	harness, desktop := req.Harness, opts.Desktop
 	// Early validation: an unknown/invalid harness fails BEFORE any VM
 	// work — the error already names the available set.
 	manifest, _, err := harnesses.Load(env.StateRoot, harness)
@@ -51,10 +65,6 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	opts := harnessOptionsFrom(flagBoolOf(cmd, "force-harness-install"), flagBoolOf(cmd, "reseed"))
-	opts.Desktop = desktop
-	opts.BundlePath, _ = cmd.Flags().GetString("bundle")
-	opts.Rollback = flagBoolOf(cmd, "rollback")
 	// The managed daemon release and its bundle verifier require Linux x64.
 	if app.GuestArch() == "arm64" && (manifest.Release != nil || manifest.Name == "orchestrator" && opts.BundlePath != "") {
 		c.WriteError("the Orchestrator daemon release requires a Linux amd64 guest")
@@ -68,7 +78,7 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	id, err := resolveExistingID(env, idOf(args[1:]))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -112,14 +122,21 @@ func verbHarness(cmd *cobra.Command, args []string) int {
 	// The tokenized URL rides RAW stdout only — console writes mirror into
 	// the per-invocation log, and the token must never land there.
 	if desktop {
-		if err := desktopHarness(ctx, res, target, keyPathOf(env), os.Stdout); err != nil && ctx.Err() == nil {
+		var out io.Writer = os.Stdout
+		if jsonMode() {
+			out = c.JSON.Writer
+		}
+		if err := desktopHarness(ctx, res, target, keyPathOf(env), out); err != nil && ctx.Err() == nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
+		}
+		if jsonMode() {
+			c.JSON.Sent = true
 		}
 		return cli.ExitOK
 	}
 	fmt.Fprint(os.Stdout, harnessResultText(res, id))
-	if flagBoolOf(cmd, "no-tunnel") {
+	if noTunnel {
 		fmt.Fprintf(os.Stdout, "\nTunnel yourself:\n\n  %s\n",
 			sshForwardOneLiner(res.HostPort, res.GuestPort, keyPathOf(env), target))
 		return cli.ExitOK
@@ -236,6 +253,13 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 		c.WriteError("specify --agent NAME, --harness NAME, --all or --check")
 		return cli.ExitUsage
 	}
+	if asJSON {
+		selection := app.SoftwareSelection{Agent: agent, Harness: name, Adopt: adopt}
+		if check {
+			return handleCheckUpdatesRequest(contract.CheckUpdatesRequest{ID: idOf(args)}, selection)
+		}
+		return handleApplyUpdatesCommand(contract.ApplyUpdatesCommand{Sandbox: contract.Sandbox{ID: idOf(args)}, Plan: approval}, selection)
+	}
 	id, err := resolveExistingID(env, idOf(args))
 	if err != nil {
 		c.WriteError("%v", err)
@@ -249,9 +273,7 @@ func verbUpdate(cmd *cobra.Command, args []string) int {
 			return cli.ExitFailure
 		}
 		apply := func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) }
-		if asJSON {
-			return executeJSONPlans(id, plans, approval, apply)
-		}
+
 		return executePlans(cmd, plans, check, all, apply)
 	}
 	flow.Hyperv = env.VMRuntime()
@@ -313,19 +335,7 @@ func executePlans(cmd *cobra.Command, plans []app.SoftwarePlan, check, all bool,
 	return code
 }
 
-type softwareRow struct {
-	Name      string `json:"name"`
-	Installed string `json:"installed"`
-	Available string `json:"available"`
-	Source    string `json:"source"`
-	Pin       string `json:"pin"`
-	Busy      string `json:"busy"`
-	Restart   string `json:"restart"`
-	Action    string `json:"action"`
-	Ready     bool   `json:"ready"`
-	Error     string `json:"error,omitempty"`
-	Result    string `json:"result,omitempty"`
-}
+type softwareRow = contract.SoftwareRow
 
 func executeJSONPlans(id string, plans []app.SoftwarePlan, approval string, apply func(app.SoftwarePlan) (string, error)) int {
 	plan := app.SoftwarePlanID(id, plans)
@@ -347,6 +357,29 @@ func executeJSONPlans(id string, plans []app.SoftwarePlan, approval string, appl
 		}
 		rows = append(rows, row)
 	}
-	fmt.Fprintln(env.Console.Out, jsonOut(map[string]any{"plan": plan, "tools": rows}))
+	respond(contract.SoftwareResponse{Plan: plan, Tools: rows})
 	return code
+}
+
+func handleCheckUpdatesRequest(req contract.CheckUpdatesRequest, selection app.SoftwareSelection) int {
+	return softwareReport(req.ID, selection, "")
+}
+
+func handleApplyUpdatesCommand(req contract.ApplyUpdatesCommand, selection app.SoftwareSelection) int {
+	return softwareReport(req.ID, selection, req.Plan)
+}
+
+func softwareReport(target string, selection app.SoftwareSelection, approval string) int {
+	id, err := resolveExistingID(env, target)
+	if err != nil {
+		env.Console.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	flow := &app.RunFlow{Env: env, Console: env.Console}
+	plans, err := flow.PlanSoftware(ctxOf(), id, selection)
+	if err != nil {
+		env.Console.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	return executeJSONPlans(id, plans, approval, func(p app.SoftwarePlan) (string, error) { return flow.ApplySoftware(ctxOf(), id, p) })
 }

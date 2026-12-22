@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"asb/internal/app"
 	"asb/internal/cli"
 	"asb/internal/configrepo"
+	"asb/internal/contract"
 	"asb/internal/firstrun"
 
 	"github.com/spf13/cobra"
@@ -52,7 +54,7 @@ func mapExit(err error) int {
 // runVerb adapts a verb (int exit codes) to the cobra RunE contract.
 func runVerb(fn func(cmd *cobra.Command, args []string) int) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		if code := fn(cmd, args); code != cli.ExitOK {
+		if code := finishJSON(fn(cmd, args)); code != cli.ExitOK {
 			return fail(code)
 		}
 		return nil
@@ -161,7 +163,7 @@ Common flow:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) (result error) {
 			top := cmd
 			for top.Parent() != nil && top.Parent().Parent() != nil {
 				top = top.Parent()
@@ -182,6 +184,19 @@ Common flow:
 			}
 			env = app.ResolveEnv(debug)
 			c := env.Console
+			if flagBoolOf(cmd, "json") {
+				beginJSON(cmd)
+				// The terminal child runs normal preflight in its own session.
+				switch cmd.CommandPath() {
+				case "asb shell", "asb gateway shell", "asb run", "asb auth login":
+					return nil
+				}
+				defer func() {
+					if result != nil {
+						finishJSON(mapExit(result))
+					}
+				}()
+			}
 			// Desktop startup can precede setup. Renewal uses existing state
 			// only, without an upgrade prompt, config pull or VM probe.
 			if top.Name() == "auth" && cmd.Name() == "ensure-renewal" {
@@ -256,6 +271,7 @@ Common flow:
 			return nil
 		},
 	}
+	root.PersistentFlags().Bool("json", false, "machine-readable output")
 	root.PersistentFlags().Bool("debug", false, "verbose per-step console timing + file-log level")
 	wireCommands(root)
 	return root
@@ -278,7 +294,11 @@ func newVersionCmd() *cobra.Command {
 		Short: "print the asb version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), cli.Version())
+			version := versionInfo(contract.VersionRequest{})
+			if flagBoolOf(cmd, "json") {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(version)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), version.Version)
 			return nil
 		},
 	}
@@ -307,4 +327,8 @@ func idAndForwarded(args []string, dashLen int) (string, []string) {
 		}
 	}
 	return id, fwd
+}
+
+func versionInfo(contract.VersionRequest) contract.VersionResponse {
+	return contract.VersionResponse{Version: cli.Version()}
 }

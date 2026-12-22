@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 
 	"github.com/spf13/cobra"
 )
@@ -21,33 +24,33 @@ func newMountCmd(verb string) *cobra.Command {
 		c.Flags().StringP("workspace", "w", "", "unmount just this workspace (default all)")
 	}
 	c.RunE = runVerb(func(cmd *cobra.Command, args []string) int {
-		id, err := resolveExistingID(env, idOf(args))
-		if err != nil {
-			env.Console.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		name := flagString(cmd, "workspace")
-		if cmd.Flags().Changed("workspace") && name == "" {
-			env.Console.WriteError("a workspace name is required with -w")
-			return cli.ExitUsage
-		}
-		if verb == "mount" {
-			var path string
-			path, err = app.MountWorkspace(cmd.Context(), env, id, name, flagString(cmd, "path"))
-			if err == nil {
-				env.Console.WriteLine("Mounted %s", path)
-			}
-		} else {
-			err = app.UnmountWorkspace(cmd.Context(), env, id, name)
-			if err == nil {
-				env.Console.WriteLine("Unmounted %s", id)
-			}
-		}
-		if err != nil {
-			env.Console.WriteError("%v", err)
-			return cli.ExitFailure
-		}
-		return cli.ExitOK
+		return verbMount(cmd, verb, args)
 	})
 	return c
+}
+
+func handleMount(ctx context.Context, req contract.MountCommand, unmount bool) int {
+	id, err := resolveExistingID(env, req.ID)
+	if err != nil {
+		env.Console.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	name := req.Workspace
+	if !unmount {
+		var path string
+		path, err = app.MountWorkspace(ctx, env, id, name, req.Path)
+		if err == nil {
+			env.Console.WriteLine("Mounted %s", path)
+		}
+	} else {
+		err = app.UnmountWorkspace(ctx, env, id, name)
+		if err == nil {
+			env.Console.WriteLine("Unmounted %s", id)
+		}
+	}
+	if err != nil {
+		env.Console.WriteError("%v", err)
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
 }

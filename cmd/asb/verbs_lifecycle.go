@@ -2,7 +2,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +10,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/distro"
 	"asb/internal/gateway"
 	"asb/internal/state"
@@ -24,6 +24,15 @@ import (
 // ---- asb build (elevated, idempotent by hash) ----
 
 func verbBuild(cmd *cobra.Command, args []string) int {
+	return handleBuildCommand(contract.BuildCommand{
+		Distro: flagString(cmd, "distro"),
+		Images: flagString(cmd, "images"),
+		Force:  flagBoolOf(cmd, "force"),
+		Nested: flagBoolOf(cmd, "nested"),
+	})
+}
+
+func handleBuildCommand(req contract.BuildCommand) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
@@ -33,13 +42,10 @@ func verbBuild(cmd *cobra.Command, args []string) int {
 		c.WriteError("asb build requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
-	f := cmd.Flags()
-	force, _ := f.GetBool("force")
-	images, _ := f.GetString("images")
-	distroID, _ := f.GetString("distro")
+	force, images, distroID := req.Force, req.Images, req.Distro
 	svc := env.VMRuntime()
 	factory := newFactory(env, svc)
-	nested, _ := cmd.Flags().GetBool("nested")
+	nested := req.Nested
 	opts := vmfactory.BuildOptions{Force: force, Nested: nested}
 	switch {
 	case images != "":
@@ -89,37 +95,17 @@ func splitComma(s string) []string {
 
 // ---- asb list ----
 
-type listEntry struct {
-	TemplatesChanged      bool `json:"templatesChanged,omitempty"`
-	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+type listEntry = contract.ListEntry
 
-	ID           string            `json:"id"`
-	Status       string            `json:"status"`
-	VMs          map[string]string `json:"vms"`
-	IPs          map[string]string `json:"ips"`
-	Profile      string            `json:"profile"`
-	Distro       string            `json:"distro"`
-	Network      string            `json:"network"`
-	Workspaces   []listWorkspace   `json:"workspaces"`
-	HostServices []map[string]any  `json:"hostServices"`
-	// DirectRules is the applied direct-egress set (non-proxy ip:port pairs);
-	// empty = proxy-only posture.
-	DirectRules []state.DirectRule `json:"directRules"`
-	Sizing      state.Sizing       `json:"sizing"`
-}
-
-type listWorkspace struct {
-	Name     string  `json:"name"`
-	HostPath *string `json:"hostPath"`
-	// Agent is the workspace's DEFAULT agent (what a plain `asb run` rides).
-	Agent string `json:"agent"`
-	// Agents is the full provisioned set (the default included), sorted.
-	Agents []string `json:"agents"`
-}
+type listWorkspace = contract.ListWorkspace
 
 func verbList(cmd *cobra.Command, args []string) int {
+	return handleListRequest(contract.ListRequest{}, flagBoolOf(cmd, "json"))
+}
+
+func handleListRequest(req contract.ListRequest, asJSON bool) int {
 	c := env.Console
-	asJSON, _ := cmd.Flags().GetBool("json")
+
 	ids, err := env.ListSandboxIDs()
 	if err != nil {
 		c.WriteError("%v", err)
@@ -177,7 +163,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 			e.Workspaces = append(e.Workspaces, listWorkspace{Name: w.Name, HostPath: w.HostPath, Agent: w.Agent, Agents: sortedAgentSet(&w)})
 		}
 		for _, s := range st.HostServices {
-			e.HostServices = append(e.HostServices, map[string]any{"name": s.Name, "port": s.Port})
+			e.HostServices = append(e.HostServices, s)
 		}
 		if st.DirectRules != nil {
 			e.DirectRules = st.DirectRules
@@ -187,8 +173,7 @@ func verbList(cmd *cobra.Command, args []string) int {
 		entries = append(entries, e)
 	}
 	if asJSON {
-		raw, _ := json.MarshalIndent(map[string]any{"sandboxes": entries}, "", "  ")
-		fmt.Fprintln(c.Out, string(raw))
+		respond(contract.ListResponse{Sandboxes: entries})
 		return cli.ExitOK
 	}
 	if len(entries) == 0 {
@@ -211,6 +196,10 @@ func verbList(cmd *cobra.Command, args []string) int {
 // ---- asb start / asb stop ----
 
 func verbStart(cmd *cobra.Command, args []string) int {
+	return handleStartCommand(contract.StartCommand{ID: idOf(args)})
+}
+
+func handleStartCommand(req contract.StartCommand) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
@@ -221,7 +210,7 @@ func verbStart(cmd *cobra.Command, args []string) int {
 		return cli.ExitFailure
 	}
 	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -256,11 +245,16 @@ func verbStop(cmd *cobra.Command, args []string) int {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
-	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: env.Console}
-	if all, _ := cmd.Flags().GetBool("all"); all {
-		return stopAll(env, flow)
+	flow := &app.RunFlow{Env: env, Hyperv: env.VMRuntime(), Console: c}
+	if flagBoolOf(cmd, "all") {
+		return handleStopAllCommand(contract.StopAllCommand{}, flow)
 	}
-	id, err := resolveExistingID(env, idOf(args))
+	return handleStopCommand(contract.StopCommand{ID: idOf(args)}, flow)
+}
+
+func handleStopCommand(req contract.StopCommand, flow *app.RunFlow) int {
+	c := env.Console
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -287,7 +281,7 @@ func verbStop(cmd *cobra.Command, args []string) int {
 	return cli.ExitOK
 }
 
-func stopAll(env *app.Env, flow *app.RunFlow) int {
+func handleStopAllCommand(req contract.StopAllCommand, flow *app.RunFlow) int {
 	c := env.Console
 	ids, err := env.ListSandboxIDs()
 	if err != nil {
@@ -375,6 +369,11 @@ func idOf(args []string) string {
 // ---- asb delete (elevated; preserves state by default) ----
 
 func verbDelete(cmd *cobra.Command, args []string) int {
+	return handleDeleteCommand(contract.DeleteCommand{
+		Sandbox: contract.Sandbox{ID: idOf(args)}, Force: flagBoolOf(cmd, "force"), Forget: flagBoolOf(cmd, "forget"), DeleteDisk: flagBoolOf(cmd, "delete-disk")})
+}
+
+func handleDeleteCommand(req contract.DeleteCommand) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
@@ -384,11 +383,8 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 		c.WriteError("asb delete requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
-	f := cmd.Flags()
-	force, _ := f.GetBool("force")
-	forget, _ := f.GetBool("forget")
-	deleteDisk, _ := f.GetBool("delete-disk")
-	id, err := resolveExistingID(env, idOf(args))
+	force, forget, deleteDisk := req.Force, req.Forget, req.DeleteDisk
+	id, err := resolveExistingID(env, req.ID)
 	// --force tolerates ONLY the valid-id-no-state case (orphan
 	// cleanup); an INVALID id (traversal, reserved, charset) hard-fails even
 	// with --force — proceeding would hand DeleteSandbox an id that resolves
@@ -422,8 +418,12 @@ func verbDelete(cmd *cobra.Command, args []string) int {
 // ---- asb status (read-only health) ----
 
 func verbStatus(cmd *cobra.Command, args []string) int {
+	return handleStatusRequest(contract.StatusRequest{ID: idOf(args)})
+}
+
+func handleStatusRequest(req contract.StatusRequest) int {
 	c := env.Console
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -435,6 +435,13 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
 	}
+	response := contract.StatusResponse{VMs: []contract.VMStatus{}, Checks: []contract.Check{}, Warnings: []string{}}
+	warn := func(format string, args ...any) {
+		response.Warnings = append(response.Warnings, fmt.Sprintf(format, args...))
+		if !jsonMode() {
+			c.WriteWarning(format, args...)
+		}
+	}
 	svc := env.VMRuntime()
 	if st.VMS != nil {
 		// ONE snapshot spawn covers both VM states AND both IPs (three
@@ -445,7 +452,11 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			{"sandbox", st.VMS.Sandbox.Name}, {"gateway", st.VMS.Gateway.Name},
 		} {
 			s, err := snap.State(ctxOf(), ref.name)
-			c.WriteLine("%-8s %s %s", ref.label, ref.name, stateOrUnknown(s, err))
+			vm := contract.VMStatus{Role: ref.label, Name: ref.name, State: stateOrUnknown(s, err)}
+			response.VMs = append(response.VMs, vm)
+			if !jsonMode() {
+				c.WriteLine("%-8s %s %s", vm.Role, vm.Name, vm.State)
+			}
 		}
 		// the SEVEN gateway readiness checks WITHOUT short-circuit — via the
 		// COMBINED readiness script (one dial instead of seven separate 15 s
@@ -454,31 +465,39 @@ func verbStatus(cmd *cobra.Command, args []string) int {
 			Guest:     &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: snap.ResolveIP()},
 			GatewayIP: st.VMS.Gateway.IP,
 		}
-		c.WriteLine("gateway readiness:")
+		if !jsonMode() {
+			c.WriteLine("gateway readiness:")
+		}
 		exit, stdout, _, err := ga.RunReadinessScript(ctxOf(), st.VMS.Gateway.IP)
 		verdicts := parseReadinessLines(stdout, gateway.ReadinessChecklist(st.VMS.Gateway.IP))
-		for _, v := range verdicts {
-			mark := "FAIL"
-			if v.Pass {
-				mark = "ok"
+		response.Checks = verdicts
+		if !jsonMode() {
+			for _, v := range verdicts {
+				mark := "FAIL"
+				if v.Pass {
+					mark = "ok"
+				}
+				line := fmt.Sprintf("  %s %s", statusMark(mark), v.Name)
+				if !v.Pass && v.Detail != "" {
+					line += " (" + v.Detail + ")"
+				}
+				c.WriteLine("%s", line)
 			}
-			line := fmt.Sprintf("  %s %s", statusMark(mark), v.Name)
-			if !v.Pass && v.Detail != "" {
-				line += " (" + v.Detail + ")"
-			}
-			c.WriteLine("%s", line)
 		}
 		if err != nil || exit != 0 {
-			c.WriteWarning("readiness probe failed: exit %d err=%v (results above may be incomplete)", exit, err)
+			warn("readiness probe failed: exit %d err=%v (results above may be incomplete)", exit, err)
 		}
 		// disk health rides the SAME gateway dial family
-		if ok, warn := ga.DiskHealth(ctxOf()); !ok {
-			c.WriteWarning("%s", warn)
+		if ok, warning := ga.DiskHealth(ctxOf()); !ok {
+			warn("%s", warning)
 		}
 	}
 	// drift advisories (read-only, never fatal)
 	for _, w := range app.DriftAdvisories(ctxOf(), env, st) {
-		c.WriteWarning("%s", w)
+		warn("%s", w)
+	}
+	if jsonMode() {
+		respond(response)
 	}
 	return cli.ExitOK
 }
@@ -521,11 +540,7 @@ func parseReadinessLines(out string, checks []gateway.ReadinessCheck) []readines
 }
 
 // readinessVerdictView is one status-verb readiness row.
-type readinessVerdictView struct {
-	Name   string
-	Pass   bool
-	Detail string
-}
+type readinessVerdictView = contract.Check
 
 func statusMark(mark string) string {
 	s := "[" + mark + "]"
@@ -542,6 +557,10 @@ func statusMark(mark string) string {
 // ---- asb resize (stopped-only; grow-only; persist) ----
 
 func verbResize(cmd *cobra.Command, args []string) int {
+	return handleResizeCommand(contract.ResizeCommand{Sandbox: contract.Sandbox{ID: idOf(args)}, Resources: resources(cmd)})
+}
+
+func handleResizeCommand(req contract.ResizeCommand) int {
 	c := env.Console
 	if err := app.GuardPlatform(); err != nil {
 		c.WriteError("%v", err)
@@ -551,14 +570,10 @@ func verbResize(cmd *cobra.Command, args []string) int {
 		c.WriteError("asb resize requires VM-runtime administration privileges: run elevated OR join the VM runtime's admin group (windows: Hyper-V Administrators; linux: libvirt — re-login after).")
 		return cli.ExitNotElevated
 	}
-	f := cmd.Flags()
-	cpus, _ := f.GetInt64("cpus")
-	mem, _ := f.GetString("memory")
-	disk, _ := f.GetString("disk")
-	wsd, _ := f.GetString("workspace-disk")
+	cpus, mem, disk, wsd := req.CPUs, req.Memory, req.Disk, req.WorkspaceDisk
 	if cpus == 0 && mem == "" && disk == "" && wsd == "" {
 		// no flags → print current sizing
-		id, err := resolveExistingID(env, idOf(args))
+		id, err := resolveExistingID(env, req.ID)
 		if err != nil {
 			c.WriteError("%v", err)
 			return cli.ExitFailure
@@ -570,11 +585,15 @@ func verbResize(cmd *cobra.Command, args []string) int {
 			c.WriteError("no state for sandbox '%s': %v", id, err)
 			return cli.ExitFailure
 		}
+		if jsonMode() {
+			respond(st.Config.Sizing)
+			return cli.ExitOK
+		}
 		fmt.Fprintf(c.Out, "cpus=%d memory=%d disk=%d workspace-disk=%d\n",
 			st.Config.Sizing.CPUs, st.Config.Sizing.MemoryBytes, st.Config.Sizing.DiskBytes, st.Config.Sizing.WorkspaceDiskBytes)
 		return cli.ExitOK
 	}
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -615,8 +634,12 @@ func agentSetCell(w *state.Workspace) string {
 }
 
 func verbWorkspaceList(cmd *cobra.Command, args []string) int {
+	return handleWorkspaceListRequest(contract.WorkspaceListRequest{ID: idOf(args)})
+}
+
+func handleWorkspaceListRequest(req contract.WorkspaceListRequest) int {
 	c := env.Console
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -627,6 +650,19 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 		// surface the "no state" contract, not a nil-deref panic
 		c.WriteError("no state for sandbox '%s': %v", id, err)
 		return cli.ExitFailure
+	}
+	if jsonMode() {
+		view := contract.WorkspaceListResponse{Workspaces: []contract.ListWorkspace{}}
+		for _, w := range st.Workspaces {
+			view.Workspaces = append(view.Workspaces, contract.ListWorkspace{
+				Name:     w.Name,
+				HostPath: w.HostPath,
+				Agent:    w.Agent,
+				Agents:   sortedAgentSet(&w),
+			})
+		}
+		respond(view)
+		return cli.ExitOK
 	}
 	plain := c.NoColor || !cli.IsTTY(c.Out)
 	rows := make([][]string, 0, len(st.Workspaces))
@@ -642,23 +678,31 @@ func verbWorkspaceList(cmd *cobra.Command, args []string) int {
 }
 
 func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
+	return handleAddWorkspaceCommand(contract.AddWorkspaceCommand{
+		Workspace: workspace(cmd, idOf(args)),
+		Agent:     flagString(cmd, "agent"),
+		Directory: hostPathOf(),
+	})
+}
+
+func handleAddWorkspaceCommand(req contract.AddWorkspaceCommand) int {
 	c := env.Console
-	f := cmd.Flags()
+
 	// -w/--workspace + --agent are cobra-required (usage error + help before
 	// RunE); only the semantic checks remain here.
-	name, _ := f.GetString("workspace")
-	agent, _ := f.GetString("agent")
+	name := req.Workspace.Workspace
+	agent := req.Agent
 	if err := cli.ValidateWorkspaceName(name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	id, err := cli.ResolveID(idOf(args))
+	id, err := cli.ResolveID(req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
 	err = c.Task(fmt.Sprintf("Provisioning workspace '%s' (bundle push + agent-home seed)", name), func(t *cli.TaskHandle) error {
-		return app.WorkspaceNew(ctxOf(), env, id, name, agent, hostPathOf())
+		return app.WorkspaceNew(ctxOf(), env, id, name, agent, req.Directory)
 	})
 	if err != nil {
 		c.WriteError("%v", err)
@@ -672,18 +716,22 @@ func verbWorkspaceNew(cmd *cobra.Command, args []string) int {
 // cobra-required. The app call is a pure state op (dial-free) — the agent's
 // seed + install converge on the next run.
 func verbWorkspaceSetAgent(cmd *cobra.Command, args []string) int {
+	return handleSetAgentCommand(contract.SetAgentCommand{Workspace: workspace(cmd, idOf(args)), Agent: flagString(cmd, "agent")})
+}
+
+func handleSetAgentCommand(req contract.SetAgentCommand) int {
 	c := env.Console
-	f := cmd.Flags()
-	name, _ := f.GetString("workspace")
+
+	name := req.Workspace.Workspace
 	if name == "" {
 		name = "default"
 	}
-	agent, _ := f.GetString("agent")
+	agent := req.Agent
 	if err := cli.ValidateWorkspaceName(name); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitUsage
 	}
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -697,20 +745,25 @@ func verbWorkspaceSetAgent(cmd *cobra.Command, args []string) int {
 }
 
 func verbWorkspaceDelete(cmd *cobra.Command, args []string) int {
+	return handleRemoveWorkspaceCommand(contract.RemoveWorkspaceCommand{
+		Sandbox: contract.Sandbox{ID: idOf(args)}, Workspace: flagString(cmd, "workspace")}, flagBoolOf(cmd, "force"))
+}
+
+func handleRemoveWorkspaceCommand(req contract.RemoveWorkspaceCommand, force bool) int {
 	c := env.Console
-	f := cmd.Flags()
+
 	// -w/--workspace is cobra-required (usage error + help before RunE).
-	name, _ := f.GetString("workspace")
+	name := req.Workspace
 	if name == "default" {
 		c.WriteError("workspace 'default' cannot be deleted (the sandbox's anchor; 'asb delete' removes everything)")
 		return cli.ExitFailure
 	}
-	force, _ := f.GetBool("force")
+
 	if !force {
 		c.WriteError("refusing to delete workspace '%s' without --force", name)
 		return cli.ExitUsage
 	}
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure

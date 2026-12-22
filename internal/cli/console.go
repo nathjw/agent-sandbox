@@ -16,10 +16,19 @@ import (
 // bubbletea v2 mini-TUI on a tty, plain lines otherwise.
 type Console struct {
 	Out, Err io.Writer
+	JSON     *JSONOutput
 	NoColor  bool
 	debug    bool // --debug: task views echo every line to stdout (full history)
 	activeMu sync.Mutex
 	active   *TaskHandle // set while a Task TUI is on screen
+}
+
+// JSONOutput tracks one invocation's response separately from the task log.
+type JSONOutput struct {
+	Writer    io.Writer
+	Sent      bool
+	Err       error
+	LastError string
 }
 
 // NewConsole wires console writers; NO_COLOR in the env disables color.
@@ -107,7 +116,13 @@ func (c *Console) Warn(format string, args ...any) { c.WriteWarning(format, args
 
 // WriteError writes a red error (stderr).
 func (c *Console) WriteError(format string, args ...any) {
-	fmt.Fprintf(c.Err, "%s\n", c.color(ansiRed, "error: "+fmt.Sprintf(format, args...)))
+	message := fmt.Sprintf(format, args...)
+	if c.JSON != nil {
+		c.activeMu.Lock()
+		c.JSON.LastError = message
+		c.activeMu.Unlock()
+	}
+	fmt.Fprintf(c.Err, "%s\n", c.color(ansiRed, "error: "+message))
 }
 
 // Success writes a plain success line (green when colored).

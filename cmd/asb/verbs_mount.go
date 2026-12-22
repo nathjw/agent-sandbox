@@ -4,10 +4,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/smbmount"
 	"asb/internal/state"
 
@@ -16,9 +18,9 @@ import (
 
 // ---- asb mount / unmount — wired via internal/smbmount ----
 
-func verbMount(cmd *cobra.Command, verb string, args []string) int {
+func handleMount(ctx context.Context, req contract.MountCommand, unmount bool) int {
 	c := env.Console
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -32,19 +34,19 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 		c.WriteError("sandbox '%s' has no VM record", id)
 		return cli.ExitFailure
 	}
-	drive := smbmount.NormalizeDrive(flagString(cmd, "drive"))
+	drive := smbmount.NormalizeDrive(req.Drive)
 	// unmount without --drive needs NO letter resolution
 	// here - the flow sweeps BOTH UNC forms (name + IP) via MPR enumeration
 	// and disconnects every mapping it finds (a Get-SmbMapping name-
 	// keyed lookup missed IP-formed mappings entirely, leaving ghosted
 	// Explorer entries behind).
-	if verb == "mount" {
+	if !unmount {
 		if drive == "" {
 			drive = smbmount.HighestFreeDrive(driveTaken)
 		}
 		var mounted bool
 		err := c.Task(fmt.Sprintf("Mounting sandbox '%s'", id), func(t *cli.TaskHandle) error {
-			if err := app.MountSandbox(ctxOf(), env, st, drive); err != nil {
+			if err := app.MountSandbox(ctx, env, st, drive); err != nil {
 				return err
 			}
 			mounted = true
@@ -60,7 +62,7 @@ func verbMount(cmd *cobra.Command, verb string, args []string) int {
 	}
 	var unmapped bool
 	err = c.Task(fmt.Sprintf("Unmounting sandbox '%s'", id), func(t *cli.TaskHandle) error {
-		if err := app.UnmountSandbox(ctxOf(), env, st, drive); err != nil {
+		if err := app.UnmountSandbox(ctx, env, st, drive); err != nil {
 			return err
 		}
 		unmapped = true

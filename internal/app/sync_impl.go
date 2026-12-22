@@ -276,6 +276,7 @@ func syncStep(debug bool, c ConsoleI, phase, what string, fn func() error) error
 	}
 	return nil
 }
+
 func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspace, hostPath string, force, full bool, sb *GuestAdapter, c ConsoleI) error {
 	debug := env.Debug
 	// inspect BOTH sides
@@ -321,7 +322,7 @@ func syncPush(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	}
 	allow, inSync, reason := SyncGates(hostMeta, guestMeta, force, full, dstAhead)
 	if !allow {
-		return fmt.Errorf("sync push refused: %s (use --force to stash the destination, or --full)", reason)
+		return fmt.Errorf("sync push refused: %w (use --force to stash the destination, or --full)", reason)
 	}
 	if inSync {
 		c.Info("already in sync")
@@ -380,7 +381,7 @@ func syncPull(ctx context.Context, env *Env, st *state.State, ws *state.Workspac
 	}
 	allow, inSync, reason := SyncGates(guestMeta, hostMeta, force, full, dstAhead)
 	if !allow {
-		return fmt.Errorf("sync pull refused: %s (use --force to stash the destination, or --full)", reason)
+		return fmt.Errorf("sync pull refused: %w (use --force to stash the destination, or --full)", reason)
 	}
 	if inSync {
 		c.Info("already in sync")

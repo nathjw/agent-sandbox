@@ -2,12 +2,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"asb/internal/agents"
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/state"
 
 	"github.com/charmbracelet/x/term"
@@ -17,13 +19,37 @@ import (
 // ---- asb run ----
 
 func verbRun(cmd *cobra.Command, args []string) int {
-	c := env.Console
 	id, fwd := idAndForwarded(args, cmd.Flags().ArgsLenAtDash())
-	wsName := flagString(cmd, "workspace")
+	req := contract.RunCommand{Workspace: workspace(cmd, id), Agent: flagString(cmd, "agent")}
+	return handleRunCommand(req, fwd, flagBoolOf(cmd, "force-agent-install"), flagBoolOf(cmd, "no-tabs"), flagString(cmd, "tmux"))
+}
+
+func handleRunCommand(req contract.RunCommand, fwd []string, force, noTabs bool, session string) int {
+	c := env.Console
+	id, wsName, agentOverride := req.ID, req.Workspace.Workspace, req.Agent
+	if jsonMode() {
+		argv := []string{"run", id, "--workspace", wsName}
+		if agentOverride != "" {
+			argv = append(argv, "--agent", agentOverride)
+		}
+		if force {
+			argv = append(argv, "--force-agent-install")
+		}
+		if noTabs {
+			argv = append(argv, "--no-tabs")
+		}
+		if session != "" {
+			argv = append(argv, "--tmux", session)
+		}
+		if len(fwd) > 0 {
+			argv = append(append(argv, "--"), fwd...)
+		}
+		return launchTerminal(argv...)
+	}
 	if wsName == "" {
 		wsName = "default"
 	}
-	agentOverride := flagString(cmd, "agent")
+
 	// --agent validates EARLY: an unknown agent fails before any flow
 	// construction or VM start (the launch path would only surface it
 	// after the pair is already up). agents.Load's error names the
@@ -47,7 +73,7 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// run is the only verb that probes upstream for a newer base image (at
 	// most once a day); start/stop warn from the cached observation only.
 	flow.CheckBaseUpdate = true
-	if force, _ := cmd.Flags().GetBool("force-agent-install"); force {
+	if force {
 		flow.ForceAgentInstall = true
 	}
 	// Pinned order: hostServices pre-check BEFORE any VM start.
@@ -72,12 +98,12 @@ func verbRun(cmd *cobra.Command, args []string) int {
 	// Tabs are the default on an interactive terminal. Pipes (the e2e
 	// harness, redirected output) keep the plain agent launch: tmux needs a
 	// client terminal, and a non-TTY attach would fail after all the setup.
-	noTabs, _ := cmd.Flags().GetBool("no-tabs")
+
 	interactive := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
 	if !noTabs && interactive {
 		// "" = the shared default session (every plain run attaches there);
 		// an id names an extra session for the same workspace.
-		session := flagString(cmd, "tmux")
+
 		if session == "" {
 			c.WriteLine("\nlaunching %s + shell tabs in workspace '%s' …\n", agent, wsName)
 		} else {
@@ -106,15 +132,28 @@ func runInteractiveTask(c *cli.Console, flow *app.RunFlow, id, ws, agent string,
 // ---- asb sync ----
 
 func verbSync(cmd *cobra.Command, direction string, args []string) int {
+	req := contract.SyncCommand{Workspace: workspace(cmd, idOf(args)), Force: flagBoolOf(cmd, "force"), Full: flagBoolOf(cmd, "full")}
+	if direction == "push" {
+		return handlePushCommand(contract.PushCommand(req))
+	}
+	return handlePullCommand(contract.PullCommand(req))
+}
+
+func handlePushCommand(req contract.PushCommand) int {
+	return handleSync("push", contract.SyncCommand(req))
+}
+
+func handlePullCommand(req contract.PullCommand) int {
+	return handleSync("pull", contract.SyncCommand(req))
+}
+
+func handleSync(direction string, req contract.SyncCommand) int {
 	c := env.Console
-	f := cmd.Flags()
-	wsName := flagString(cmd, "workspace")
+	wsName := req.Workspace.Workspace
 	if wsName == "" {
 		wsName = "default"
 	}
-	force, _ := f.GetBool("force")
-	full, _ := f.GetBool("full")
-	id, err := resolveExistingID(env, idOf(args))
+	id, err := resolveExistingID(env, req.ID)
 	if err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
@@ -123,9 +162,12 @@ func verbSync(cmd *cobra.Command, direction string, args []string) int {
 	// --debug / non-TTY degrade to plain lines (Task's own fallback), so the
 	// [sync.*] timing lines stay visible under --debug.
 	err = c.Task(fmt.Sprintf("Syncing sandbox '%s'", id), func(t *cli.TaskHandle) error {
-		return app.SyncRun(ctxOf(), env, id, wsName, direction, force, full, app.TaskConsole(t))
+		return app.SyncRun(ctxOf(), env, id, wsName, direction, req.Force, req.Full, app.TaskConsole(t))
 	})
 	if err != nil {
+		if jsonMode() && errors.Is(err, app.ErrDirtyDestination) {
+			respond(contract.FailureResponse{Code: "dirtyDestination", Message: err.Error()})
+		}
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}

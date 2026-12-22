@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 
 	"asb/internal/gateway"
@@ -67,31 +68,33 @@ type repoMeta interface {
 	Origin() string
 }
 
+var ErrDirtyDestination = errors.New("destination has uncommitted changes")
+
 // SyncGates evaluates the sync gate table: --full implies --force and bypasses
 // the in-sync check; in-sync fires under --force too; dirty destination /
 // divergence / origin mismatch refuse without --force. dstAhead is the
 // divergence probe (dst head is NOT an ancestor of src head — "destination
 // has commits the source lacks").
-func SyncGates(src, dst repoMeta, force, full bool, dstAhead bool) (bool, bool, string) {
+func SyncGates(src, dst repoMeta, force, full bool, dstAhead bool) (bool, bool, error) {
 	if full {
-		return true, false, ""
+		return true, false, nil
 	}
 	if src.IsGitRepo() && dst.IsGitRepo() &&
 		src.Branch() == dst.Branch() && src.Head() == dst.Head() &&
 		!src.IsDirty() && !dst.IsDirty() {
-		return true, true, "already in sync"
+		return true, true, nil
 	}
 	if dst.IsDirty() && !force {
-		return false, false, "destination has uncommitted changes"
+		return false, false, ErrDirtyDestination
 	}
 	if dstAhead && !force {
-		return false, false, "destination has commits the source lacks (diverged); --force resets the destination to the source HEAD"
+		return false, false, errors.New("destination has commits the source lacks (diverged); --force resets the destination to the source HEAD")
 	}
 	if src.IsGitRepo() && dst.IsGitRepo() && src.Origin() != "" &&
 		dst.Origin() != "" && src.Origin() != dst.Origin() && !force {
-		return false, false, "origin mismatch"
+		return false, false, errors.New("origin mismatch")
 	}
-	return true, false, ""
+	return true, false, nil
 }
 
 // dstAheadOf evaluates the divergence probe: dst head is NOT an ancestor

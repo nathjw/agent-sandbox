@@ -6,6 +6,7 @@ import (
 
 	"asb/internal/app"
 	"asb/internal/cli"
+	"asb/internal/contract"
 	"asb/internal/selfupdate"
 
 	"github.com/charmbracelet/x/term"
@@ -18,9 +19,17 @@ func newUpgradeCmd() *cobra.Command {
 		Short: "install the latest stable asb CLI release",
 		Args:  cobra.NoArgs,
 		RunE: runVerb(func(cmd *cobra.Command, args []string) int {
-			check, _ := cmd.Flags().GetBool("check")
-			if err := selfupdate.Run(cmd.Context(), app.ResolveEnv(false).StateRoot, cli.Version(), false, check); err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), err)
+			req := contract.UpgradeCommand{Check: flagBoolOf(cmd, "check")}
+			env = app.ResolveEnv(false)
+			if flagBoolOf(cmd, "json") {
+				beginJSON(cmd)
+			}
+			if err := selfupdate.Run(cmd.Context(), env.StateRoot, cli.Version(), false, req.Check); err != nil {
+				if jsonMode() {
+					env.Console.WriteError("%v", err)
+				} else {
+					fmt.Fprintln(cmd.ErrOrStderr(), err)
+				}
 				return cli.ExitFailure
 			}
 			return cli.ExitOK

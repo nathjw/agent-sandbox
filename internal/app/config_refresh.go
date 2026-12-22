@@ -5,14 +5,11 @@ import (
 	"fmt"
 
 	"asb/internal/config"
+	"asb/internal/contract"
 	"asb/internal/virt"
 )
 
-type ConfigRefresh struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
-}
+type ConfigRefresh = contract.RefreshResult
 
 // RefreshRunning reuses the run gates without starting VMs or launching
 // agents. A failure on one host must not suppress the other results.
