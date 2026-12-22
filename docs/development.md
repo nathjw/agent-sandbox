@@ -31,15 +31,35 @@ To reproduce the extra checks locally, `gofmt -l .` should print nothing and
 
 ## Publish a release
 
-In [Actions → Build and release asb](https://github.com/nathjw/agent-sandbox/actions/workflows/build.yml),
-choose **Run workflow**, select the branch (normally `main`) and enter a new
-stable tag such as `v1.2.3`. Use a version higher than the last stable release.
+Before the first release, enable **Settings → General → Releases → Enable release immutability**.
+Protect `main` and create a `release` environment under **Settings → Environments**.
+Allow only the `main` branch to deploy, require a trusted reviewer and restrict
+who can change release workflows or move version tags. Allow the workflow to
+create new tags. Verify the repository plan supports artifact attestations.
 
-Only a manual run publishes. After all three builds pass, the workflow
-checks the artifacts, tags the selected commit and publishes the draft with
-generated notes, the three binaries, their `.sha256` files and a `VERSION` file.
-The installers and CLI read `VERSION` from the latest release, then fetch assets
-by that tag.
+In [Actions → Build and release asb](https://github.com/nathjw/agent-sandbox/actions/workflows/build.yml),
+choose **Run workflow**, select protected `main` and enter a new stable tag such as
+`v1.2.3`. Use a version higher than the last stable release. Approve deployment
+after checking the commit and builds.
+
+Only the publisher has signing and release permissions. It attests the three
+binaries, three desktop archives, checksums, `VERSION`, `install.sh` and
+`install.ps1` before publishing. It verifies each signed digest against the workflow, ref and
+source commit, compares draft digests and checks the
+signed release after publication. A failed final check can mean the release
+is already public. Check GitHub before retrying and use a fresh tag for corrections.
+
+The README command needs a new immutable stable release with the installers.
+Publish Orchestrator first for Sandbox’s Orchestrator install and update paths.
+Public installs and updates trust GitHub’s HTTPS release API, require immutability
+and compare digests before execution. They do not require GitHub CLI or verify
+the signed provenance locally. For independent verification with a current GitHub
+CLI, substitute the actual tag and downloaded filename.
+
+```sh
+gh release verify-asset v1.2.3 install.sh -R nathjw/agent-sandbox
+gh attestation verify install.sh -R nathjw/agent-sandbox --signer-workflow nathjw/agent-sandbox/.github/workflows/build.yml
+```
 
 ## Repository layout
 

@@ -30,7 +30,11 @@ func main() {
     go build -o "$dir\fixture\asb.exe" "$dir\probe.go"
     if ($LASTEXITCODE) { throw 'Failed to build CLI probe.' }
     Set-Variable HOME $dir -Scope Script -Force
-    function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $OutFile) {
+    function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $OutFile, $Headers) {
+        if ($Uri -eq 'https://api.github.com/repos/nathjw/agent-sandbox/releases/assets/7') {
+            [IO.File]::WriteAllText($OutFile, $source)
+            return
+        }
         Copy-Item -LiteralPath (Join-Path $dir ($Uri.Split('/')[-1])) -Destination $OutFile
     }
     # Exercise real .lnk creation without touching the runner's Start menu.
@@ -51,18 +55,28 @@ func main() {
     $oldLink.Save()
     # Keep the user registry out of the fixture. The process PATH still
     # exercises immediate CLI discovery as in a pasted README command.
-    # ReadAllText strips a leading BOM. Decoding the raw HTTP bytes as
-    # UTF-8 preserves it, matching Invoke-RestMethod on the README path.
+    # Decode the raw bytes to catch an unexpected BOM before serving the fixture.
     $source = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '..\..\install.ps1')))
     if ($source.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { throw 'Unexpected installer BOM.' }
     $source = $source.Replace("[Environment]::GetEnvironmentVariable('Path', 'User')", '$script:testPath')
     $source = $source.Replace("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'User')", '$script:testPath = $newPath')
     if ($source.Contains('::SetEnvironmentVariable')) { throw 'Unexpected registry access.' }
+    [IO.File]::WriteAllText("$dir\install.ps1", $source)
+    $installerHash = (Get-FileHash "$dir\install.ps1").Hash
+    $guide = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\README.md'))
+    $example = [regex]::Match($guide, '(?s)```powershell\r?\n(.*?)\r?\n```').Groups[1].Value
+    if (!$example.Contains('install.ps1')) { throw 'Missing README example' }
+    $bootstrap = [scriptblock]::Create($example)
     function Invoke-RestMethod($Uri) {
-        if ($Uri -ne 'https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1') {
-            throw 'Unexpected installer URL.'
+        if ($Uri -eq 'https://api.github.com/repos/nathjw/agent-sandbox/releases/latest') {
+            return @{immutable=$true;assets=@(@{name='install.ps1';id=7;state='uploaded';digest="sha256:$installerHash"})}
         }
-        return $source
+        $version = [IO.File]::ReadAllText("$dir\VERSION")
+        if ($Uri -ne "https://api.github.com/repos/nathjw/agent-sandbox/releases/tags/$version") {
+            throw 'Unexpected release URL.'
+        }
+        $hash = (Get-FileHash -LiteralPath "$dir\$asset").Hash.ToLowerInvariant()
+        return @{immutable=$true;draft=$false;prerelease=$false;tag_name=$version;assets=@(@{name=$asset;state='uploaded';digest="sha256:$hash"})}
     }
     $script = [scriptblock]::Create($source)
     $cli = "$dir\local\asb\bin\asb.exe"
@@ -83,7 +97,7 @@ func main() {
             & $script -DesktopOnly
             if (Test-Path $cli) { throw 'Unexpected standalone CLI.' }
         } else {
-            & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All
+            & $bootstrap
             if ((Get-Command asb.exe).Source -ne $cli -or $script:testPath -ne (Split-Path $cli)) {
                 throw 'CLI is missing from PATH.'
             }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +20,13 @@ func download(ctx context.Context, url string, dst io.Writer, limit int64) error
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != "https" || len(via) >= 10 {
+			return fmt.Errorf("invalid release redirect")
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -49,8 +56,41 @@ func (u updater) latest(ctx context.Context) (string, error) {
 	return tag, nil
 }
 
+func (u updater) assetDigest(ctx context.Context, tag string) (string, error) {
+	var data strings.Builder
+	if err := download(ctx, u.apiURL+"/tags/"+tag, &data, 1<<20); err != nil {
+		return "", err
+	}
+	var r struct {
+		Tag               string `json:"tag_name"`
+		Immutable         bool
+		Draft, Prerelease *bool
+		Assets            []struct{ Name, State, Digest string }
+	}
+	if json.Unmarshal([]byte(data.String()), &r) != nil || r.Tag != tag || !r.Immutable ||
+		r.Draft == nil || *r.Draft || r.Prerelease == nil || *r.Prerelease {
+		return "", fmt.Errorf("expected an immutable stable release for %s", tag)
+	}
+	var digest string
+	for _, a := range r.Assets {
+		if a.Name == u.asset {
+			if digest != "" || a.State != "uploaded" || a.Digest == "" {
+				return "", fmt.Errorf("invalid release asset for %s", u.asset)
+			}
+			digest = a.Digest
+		}
+	}
+	if digest == "" {
+		return "", fmt.Errorf("missing GitHub digest for %s", u.asset)
+	}
+	return digest, nil
+}
+
 func (u updater) install(ctx context.Context, tag string) error {
-	// Pin both requests to the same tag even if "latest" moves mid-update.
+	digest, err := u.assetDigest(ctx, tag)
+	if err != nil {
+		return err
+	}
 	url := u.baseURL + "/download/" + tag + "/" + u.asset
 	var checksum strings.Builder
 	if err := download(ctx, url+".sha256", &checksum, 256); err != nil {
@@ -70,7 +110,7 @@ func (u updater) install(ctx context.Context, tag string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if strings.TrimSpace(checksum.String()) != fmt.Sprintf("%x  %s", hash.Sum(nil), u.asset) {
+	if digest != fmt.Sprintf("sha256:%x", hash.Sum(nil)) || strings.TrimSpace(checksum.String()) != fmt.Sprintf("%x  %s", hash.Sum(nil), u.asset) {
 		return fmt.Errorf("SHA-256 mismatch for %s", u.asset)
 	}
 	if err := os.Chmod(f.Name(), 0755); err != nil {

@@ -1,8 +1,9 @@
 # Installation and host requirements
 
 Use the [quick start](../README.md#install-agent-sandbox) to install the desktop
-and terminal CLI together. The installer verifies the platform archive against
-its SHA-256 checksum from the same [GitHub release](https://github.com/nathjw/agent-sandbox/releases).
+and terminal CLI together. The command verifies the installer against the latest
+immutable GitHub release. The installer checks the platform archive against both
+the SHA-256 digest from GitHub’s API and the checksum file on the [GitHub release](https://github.com/nathjw/agent-sandbox/releases).
 The terminal CLI is a separate copy so `asb upgrade` and desktop rollbacks
 work independently. For a **CLI-only install**, replace `--all` with `--release`
 or `-All` with `-Release` in the quick start command. The default guest is Ubuntu 24.04.
@@ -49,6 +50,7 @@ cd agent-sandbox
 Run `./install.sh` on Ubuntu or macOS, or `.\install.ps1` on Windows. Without release
 flags, both installers use the checkout and rebuild missing or stale binaries.
 Run `git pull --ff-only` and repeat to update a development build.
+Release downloads require an immutable GitHub release. On Ubuntu and macOS install Python 3 and curl first.
 To install a release instead, run `./install.sh --release` or
 `.\install.ps1 -Release` as your regular user.
 

@@ -6,6 +6,16 @@ if ($args.Count -gt 0 -or $PSBoundParameters.Count -gt 1) {
     throw "usage: install.ps1 [-All | -Release | -DesktopOnly]"
 }
 
+function Get-GitHubDigest($Tag, $Name) {
+    $metadata = Invoke-RestMethod "https://api.github.com/repos/nathjw/agent-sandbox/releases/tags/$Tag"
+    $files = @($metadata.assets | Where-Object { $_.name -ceq $Name -and $_.state -ceq 'uploaded' })
+    if (!$true.Equals($metadata.immutable) -or !$false.Equals($metadata.draft) -or !$false.Equals($metadata.prerelease) -or
+        $metadata.tag_name -cne $Tag -or $files.Count -ne 1 -or $files[0].digest -cnotmatch '^sha256:[a-f0-9]{64}$') {
+        throw 'Expected an immutable stable GitHub release with a SHA-256 digest.'
+    }
+    return $files[0].digest
+}
+
 function Install-AsbDesktop([string]$CliStage) {
     $ErrorActionPreference = 'Stop'
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or
@@ -34,6 +44,7 @@ function Install-AsbDesktop([string]$CliStage) {
         Invoke-WebRequest -UseBasicParsing -Uri "$base/latest/download/VERSION" -OutFile "$scratch\VERSION"
         $tag = [IO.File]::ReadAllText("$scratch\VERSION").Trim()
         if ($tag -cnotmatch $stable) { throw 'Invalid release version.' }
+        $digest = Get-GitHubDigest $tag $asset
         $url = "$base/download/$tag/$asset"
         $release = Join-Path $root "releases\$tag"
         Write-Host "Downloading Agent Sandbox $tag"
@@ -41,7 +52,7 @@ function Install-AsbDesktop([string]$CliStage) {
         $expected = [IO.File]::ReadAllText("$scratch\hash").Trim()
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$scratch\archive"
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$scratch\archive").Hash
-        if ($expected -ne "$hash  $asset") { throw 'SHA-256 mismatch.' }
+        if ($digest -ne "sha256:$hash" -or $expected -ne "$hash  $asset") { throw 'SHA-256 mismatch.' }
         & "$env:SystemRoot\System32\tar.exe" -xzf "$scratch\archive" -C "$scratch\package"
         if ($LASTEXITCODE) { throw 'Cannot extract desktop archive.' }
         Test-DesktopPackage "$scratch\package"
@@ -113,13 +124,14 @@ function Get-AsbRelease {
     if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
         throw "Invalid release tag"
     }
+    $digest = Get-GitHubDigest $tag $asset
     Write-Host "Downloading asb $tag"
     $url = "$base/download/$tag/$asset"
     Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile $Destination
     $expected = [IO.File]::ReadAllText($Destination).Trim()
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash
-    if ($expected -ne "$actual  $asset") { throw "SHA-256 mismatch for $asset" }
+    if ($digest -ne "sha256:$actual" -or $expected -ne "$actual  $asset") { throw "SHA-256 mismatch for $asset" }
 }
 
 $binDir = Join-Path (Join-Path $env:LOCALAPPDATA 'asb') 'bin'

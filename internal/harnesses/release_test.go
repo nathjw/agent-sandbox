@@ -32,7 +32,7 @@ func TestDaemonSource(t *testing.T) {
 }
 
 func TestDaemonFeedAndAssets(t *testing.T) {
-	for _, tc := range []string{"stable", "exact", "arm64", "wrong-arch", "publisher", "component", "version", "tag", "api", "channel", "target", "size", "sha256", "missing", "manifest", "checksum", "truncated", "oversized"} {
+	for _, tc := range []string{"stable", "exact", "arm64", "wrong-arch", "publisher", "component", "version", "tag", "api", "channel", "target", "size", "sha256", "missing", "untrusted", "manifest", "checksum", "truncated", "oversized"} {
 		t.Run(tc, func(t *testing.T) {
 			source := ReleaseSource{Repository: "org/repo", Access: "public", Policy: "stable", Target: DaemonTarget}
 			tag := "v2.12.0"
@@ -92,7 +92,10 @@ func TestDaemonFeedAndAssets(t *testing.T) {
 				if tc == "missing" && i == 1 {
 					continue
 				}
-				inventory = append(inventory, githubAsset{int64(i + 1), n, "uploaded", int64(len(assets[i]))})
+				inventory = append(inventory, githubAsset{int64(i + 1), n, "uploaded", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(assets[i]))), int64(len(assets[i]))})
+			}
+			if tc == "untrusted" {
+				inventory[0].Digest = ""
 			}
 			if tc == "truncated" {
 				assets[3] = "ab"
@@ -105,7 +108,7 @@ func TestDaemonFeedAndAssets(t *testing.T) {
 				var data string
 				switch path {
 				case "?per_page=100&page=1":
-					data = `[{"id":1,"tag_name":"v2.9.0","draft":false,"prerelease":false},{"id":2,"tag_name":"v2.12.0","draft":false,"prerelease":false},{"id":3,"tag_name":"v3.0.0-rc.1","draft":false,"prerelease":true},{"id":4,"tag_name":"v9.0.0","draft":true,"prerelease":false}]`
+					data = `[{"id":1,"tag_name":"v2.9.0","draft":false,"immutable":true,"prerelease":false},{"id":2,"tag_name":"v2.12.0","draft":false,"immutable":true,"prerelease":false},{"id":3,"tag_name":"v3.0.0-rc.1","draft":false,"immutable":true,"prerelease":true},{"id":4,"tag_name":"v9.0.0","draft":true,"prerelease":false}]`
 				case fmt.Sprintf("/%d/assets?per_page=100&page=1", id):
 					data = encode(inventory)
 				default:

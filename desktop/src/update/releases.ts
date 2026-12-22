@@ -50,14 +50,67 @@ async function get(url: string, timeout: number) {
   }
   throw Error("Too many redirects");
 }
-async function metadata(url: string) {
+async function bytes(url: string, limit: number) {
   const response = await get(url, 20000);
-  let text = "";
+  const chunks = [];
+  let length = 0;
   for await (const chunk of response.body!) {
-    check(text.length + chunk.length <= 256);
-    text += Buffer.from(chunk).toString("ascii");
+    length += chunk.length;
+    check(length <= limit);
+    chunks.push(chunk);
   }
-  return text.trim();
+  return Buffer.concat(chunks);
+}
+async function metadata(url: string) {
+  return (await bytes(url, 256)).toString("utf8").trim();
+}
+
+async function releaseAsset(
+  repo: "agent-orchestrator" | "agent-sandbox",
+  name: string,
+  tag?: string,
+) {
+  const endpoint = tag ? "tags/" + tag : "latest";
+  const raw = await bytes(
+    "https://api.github.com/repos/nathjw/" + repo + "/releases/" + endpoint,
+    1024 ** 2,
+  );
+  const release = JSON.parse(raw.toString());
+  check(
+    release.immutable === true &&
+      release.draft === false &&
+      release.prerelease === false &&
+      validTag(release.tag_name) &&
+      (!tag || tag === release.tag_name) &&
+      Array.isArray(release.assets),
+  );
+  const matches = release.assets.filter(
+    (a: { name: string }) => a.name === name,
+  );
+  check(
+    matches.length === 1 &&
+      matches[0].state === "uploaded" &&
+      typeof matches[0].digest === "string" &&
+      /^sha256:[0-9a-f]{64}$/.test(matches[0].digest),
+  );
+  return { tag: release.tag_name, digest: matches[0].digest as string };
+}
+
+export async function clientInstaller(windows: boolean) {
+  const name = windows ? "install-client.ps1" : "install-client.sh";
+  const { tag, digest } = await releaseAsset("agent-orchestrator", name);
+  const script = await bytes(
+    "https://github.com/nathjw/agent-orchestrator/releases/download/" +
+      tag +
+      "/" +
+      name,
+    1024 ** 2,
+  );
+  check(
+    script.length &&
+      digest === "sha256:" + createHash("sha256").update(script).digest("hex"),
+  );
+  return script;
 }
 export async function latest() {
   const tag = await metadata(base + "/latest/download/VERSION");
@@ -71,6 +124,7 @@ export async function download(
 ) {
   check(validTag(tag));
   const url = base + "/download/" + tag + "/" + asset;
+  const { digest } = await releaseAsset("agent-sandbox", asset, tag);
   const expected = await metadata(url + ".sha256");
   const response = await get(url, 600000);
   const size = Number(response.headers.get("content-length"));
@@ -94,10 +148,12 @@ export async function download(
     await file.close();
   }
   progress();
+  const actual = hash.digest("hex");
   check(
     received > 0 &&
       (!size || size === received) &&
-      expected === hash.digest("hex") + "  " + asset,
+      digest === "sha256:" + actual &&
+      expected === actual + "  " + asset,
   );
 }
 

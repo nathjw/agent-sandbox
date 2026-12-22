@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New stable version (v1.2.3) on the selected branch
+        description: New stable version (v1.2.3) from protected main
         required: true
         type: string
 
@@ -24,6 +24,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.ref_protected)
     name: Build and test ${{ matrix.asset }}
     strategy:
       fail-fast: false
@@ -116,22 +117,41 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'nathjw/agent-sandbox'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nathjw/agent-sandbox' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: release
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: publish-asb
     permissions:
       contents: write
+      actions: read
+      id-token: write
+      attestations: write
     steps:
+      - name: Require deployment restrictions on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" |
+            jq -e '.deployment_branch_policy | .custom_branch_policies or .protected_branches' >/dev/null
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            install.sh
+            install.ps1
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          path: release
           merge-multiple: true
-      - name: Verify assets and publish a new stable release
+      - name: Verify assets and prepare a new stable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          cd release
           assets=(asb-linux-amd64 asb-darwin-arm64 asb-windows-amd64.exe
                   asb-desktop-linux-amd64.tar.gz asb-desktop-darwin-arm64.tar.gz asb-desktop-windows-amd64.tar.gz)
           for asset in "${assets[@]}"; do
@@ -143,7 +163,36 @@ jobs:
             exit 1
           fi
           echo "$RELEASE_TAG" > VERSION
+          cp ../install.sh ../install.ps1 .
+          printf '%s\n' VERSION install.sh install.ps1 "${assets[@]}" "${assets[@]/%/.sha256}" | sort > ../expected
+          find . -mindepth 1 -printf '%P\n' | sort | diff - ../expected
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/*
+      - name: Verify signed provenance for every release file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          for file in release/*; do
+            gh attestation verify "$file" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - name: Publish the attested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd release
           gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
           gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --title "$RELEASE_TAG" \
-            VERSION "${assets[@]}" "${assets[@]/%/.sha256}"
+            ./*
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          draft=$(gh release view "$RELEASE_TAG" --json apiUrl --jq .apiUrl)
+          gh api --paginate "$draft/assets?per_page=100" |
+            jq -r '.[] | select(.state == "uploaded") | [.digest, .name] | @tsv' | sort > ../uploaded
+          sha256sum * | awk '{print "sha256:" $1 "\t" $2}' | sort | diff - ../uploaded
           gh release edit "$RELEASE_TAG" --draft=false --latest
+          gh release verify "$RELEASE_TAG"

@@ -21,27 +21,52 @@ by specifying how to install and run it.
 ## Install Agent Sandbox
 
 Enable hardware virtualization, then run the command for your system as your
-regular user. It installs the desktop app and the `asb` command-line tool.
+regular user. Paste the whole block as one command. It verifies the installer
+against GitHub’s latest immutable release and installs the desktop app and the `asb` command-line tool.
 [Full requirements and installation help](docs/installation.md)
 
 ### Windows x64
 
 Enable Hyper-V and install Git, OpenSSH Client, PowerShell 7 and QEMU.
-Run this in PowerShell. Initial network setup needs administrator rights
+Run this in PowerShell 7. Initial network setup needs administrator rights
 on the same account.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.ps1))) -All
+& {
+    $ErrorActionPreference = 'Stop'
+    $api = 'https://api.github.com/repos/nathjw/agent-sandbox/releases'
+    $r = Invoke-RestMethod "$api/latest"
+    $a = @($r.assets | Where-Object { $_.name -ceq 'install.ps1' -and $_.state -ceq 'uploaded' })
+    if (!$true.Equals($r.immutable) -or $a.Count -ne 1) { throw 'Expected an immutable GitHub release' }
+    $file = New-TemporaryFile
+    try {
+        Invoke-WebRequest "$api/assets/$([long]$a[0].id)" -Headers @{Accept='application/octet-stream'} -OutFile $file.FullName
+        if ("sha256:$((Get-FileHash $file.FullName).Hash)" -ne $a[0].digest) { throw 'Installer digest mismatch' }
+        & ([scriptblock]::Create([IO.File]::ReadAllText($file.FullName))) -All
+    } finally { $file.Delete() }
+}
 ```
 
 ### Ubuntu x64 or macOS on Apple silicon
+
+Use Python 3 and curl to verify the installer before running it.
 
 - **Ubuntu 22.04 or 24.04** needs `/dev/kvm`, `curl` and `sudo`. The installer
   adds missing packages. Log out and back in if prompted.
 - **macOS** needs a native arm64 terminal, Git, SSH and either QEMU or Homebrew.
 
 ```sh
-installer=$(curl -q -fsSL https://raw.githubusercontent.com/nathjw/agent-sandbox/main/install.sh) && bash -c "$installer" -- --all && export PATH="$HOME/.local/bin:$PATH"
+python3 -I -c '
+import hashlib, json, os, subprocess, sys
+def get(path, accept):
+    return subprocess.check_output(["curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: "+accept, "https://api.github.com/repos/nathjw/agent-sandbox/releases/"+path])
+r = json.loads(get("latest", "application/vnd.github+json"))
+if r.get("immutable") is not True: sys.exit("Expected an immutable GitHub release")
+a, = [a for a in r["assets"] if a["name"] == "install.sh" and a["state"] == "uploaded"]
+script = get("assets/"+str(int(a["id"])), "application/octet-stream")
+if a["digest"] != "sha256:"+hashlib.sha256(script).hexdigest(): sys.exit("Installer digest mismatch")
+os.execl("/bin/bash", "bash", "-c", script, "--", *sys.argv[1:])
+' --all && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Add the PATH export to your shell profile if prompted.

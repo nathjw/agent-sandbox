@@ -18,6 +18,12 @@ cat > "$tmp/bin/curl" <<'FETCH'
 set -eu
 while [[ "$1" != https:* ]]; do shift; done
 case "$1" in
+  */releases/tags/v*)
+    read -r hash name < "$MIRROR/checksum"
+    printf '{"tag_name":"%s","draft":false,"prerelease":false,"immutable":true,"assets":[{"name":"%s","state":"uploaded","digest":"sha256:%s"}]}' "$(cat "$MIRROR/tag")" "$name" "$hash";;
+  */releases/latest)
+    printf '{"immutable":%s,"assets":[{"name":"install.sh","id":7,"state":"uploaded","digest":"sha256:%s"}]}' "${IMMUTABLE:-true}" "$INSTALL_HASH";;
+  */releases/assets/7) cat "$MIRROR/install.sh"; exit "${INTERRUPTED:-0}";;
   */latest/download/VERSION) cat "$MIRROR/tag";;
   */download/v*/asb-desktop-*.tar.gz.sha256) cat "$MIRROR/checksum";;
   */download/v*/asb-desktop-*.tar.gz) cp "$MIRROR/archive" "$3";;
@@ -71,7 +77,15 @@ release v1.2.3
 bash install.sh --desktop-only
 cli="$HOME/.local/bin/asb"
 test ! -e "$cli"
-bash -c "$(cat "$tmp/install.sh")" -- --all
+command=$(sed -n '/^python3 -I -c /,/^.* --all && export PATH=/p' README.md)
+test -n "$command"
+hash=$(shasum -a 256 < "$tmp/install.sh")
+export INSTALL_HASH="${hash%% *}"
+if IMMUTABLE=false bash -c "$command"; then exit 1; fi
+if INSTALL_HASH=bad bash -c "$command"; then exit 1; fi
+if INTERRUPTED=22 bash -c "$command"; then exit 1; fi
+test ! -e "$cli"
+bash -c "$command"
 test "$("$cli" version)" = v1.2.3
 launch="$HOME/.local/bin/asb-desktop"
 test "$("$launch")" = v1.2.3

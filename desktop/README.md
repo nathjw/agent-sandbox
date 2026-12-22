@@ -34,7 +34,7 @@ The older v0.2.0 archive has no launcher, so its repaired shortcut opens that
 version directly until the first update that includes the launcher.
 
 The installer downloads the platform archive from the latest stable tag,
-checks its SHA-256 against the sidecar from that tag and installs the desktop
+checks its SHA-256 against both the immutable GitHub release and the checksum file, then installs the desktop
 and matching CLI in `~/.asb-desktop/releases/<tag>`. The combined command also installs a separate copy of the CLI on PATH.
 
 ### First launch

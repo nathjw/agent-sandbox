@@ -1,3 +1,4 @@
+import { clientInstaller } from "./update/releases.ts";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -33,44 +34,33 @@ export async function orchestratorLauncher(directory = root) {
   }
 }
 
-export function installer(platform = process.platform): [string, string[]] {
-  const base =
-    "https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client";
-  if (platform === "win32")
-    return [
-      "pwsh.exe",
-      [
+export async function installOrchestrator() {
+  const script = await clientInstaller(windows);
+  const program = windows ? "pwsh.exe" : "/bin/bash";
+  const args = windows
+    ? [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$ErrorActionPreference = 'Stop'; & ([scriptblock]::Create((Invoke-RestMethod '" +
-          base +
-          ".ps1').TrimStart([char]0xFEFF))) public",
-      ],
-    ];
-  return [
-    "/bin/bash",
-    [
-      "-c",
-      "script=$(curl -q -fsSL --proto '=https' " +
-        base +
-        '.sh) && /bin/bash -c "$script" -- public',
-    ],
-  ];
-}
-
-export async function installOrchestrator() {
-  const [program, args] = installer();
+        "$ErrorActionPreference = 'Stop'; & ([scriptblock]::Create([Console]::In.ReadToEnd())) public",
+      ]
+    : ["-s", "--", "public"];
   const hint = windows
     ? "PowerShell 7.4 or newer"
     : "Bash, curl and an up-to-date Python 3.9 or newer";
   const child = spawn(program, args, {
     cwd: homedir(),
     windowsHide: true,
-    stdio: "ignore",
+    stdio: ["pipe", "ignore", "ignore"],
     timeout: 600000,
   });
-  const [status] = await once(child, "close").catch(() => [-1]);
+  const [status] = await Promise.all([
+    once(child, "close").then(([code]) => code),
+    new Promise<void>((resolve, reject) => {
+      child.stdin.on("error", reject);
+      child.stdin.end(script, resolve);
+    }),
+  ]).catch(() => [-1]);
   if (status !== 0 || !(await orchestratorLauncher()))
     throw Error(
       "Desktop installation failed. Check your connection and that you have " +
