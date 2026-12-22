@@ -120,14 +120,18 @@ and the guest for unsaved changes before deleting any files.
 ## Agent and shell tabs
 
 `asb run` attaches a tmux session inside the sandbox: the first window is the
-agent, the second is a login shell in the same workspace. Every plain run in a
-sandbox attaches to the SAME session; `asb run --tmux <id>` attaches an extra
-one (`asb-<workspace>-<id>`) so you can keep several independent agent+shell
-pairs going. Switch by clicking
+agent, the second is a login shell in the same workspace. Sessions are scoped
+to the workspace and agent (`asb-<workspace>-<agent>`), so changing the
+workspace's agent starts or reattaches that agent's session instead of the
+previous agent's. `asb run --tmux <id>` attaches an extra one
+(`asb-<workspace>-<agent>-<id>`) so you can keep several independent
+agent+shell pairs going. Switch by clicking
 the window names in the status bar, or with `Ctrl-b n` (or `Ctrl-b 0` /
 `Ctrl-b 1`); detach with `Ctrl-b d`. The session keeps running after detach,
-and the next `asb run` reattaches. `asb run --no-tabs` launches the agent
-alone; piped/non-TTY runs do the same automatically.
+and the next `asb run` for the same agent reattaches. A session that records a
+different agent is replaced so a run never attaches to the wrong agent.
+`asb run --no-tabs` launches the agent alone; piped/non-TTY runs do the same
+automatically.
 
 Exiting the agent — Ctrl-C or the agent's own quit — closes the whole session
 and returns `asb run` to the host, so there is no second "exit" in the shell

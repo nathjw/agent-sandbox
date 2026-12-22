@@ -9,8 +9,8 @@ asb run sandbox-demo --agent codex
 asb run sandbox-demo --agent opencode
 ```
 
-Each agent gets its own workspace home and sessions. `--agent` applies to one
-run; to change the default use:
+Each agent gets its own workspace home and sessions, including its own tmux
+session for tabs. `--agent` applies to one run; to change the default use:
 
 ```sh
 asb workspace set-agent sandbox-demo --agent codex
