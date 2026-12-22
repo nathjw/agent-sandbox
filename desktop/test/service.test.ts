@@ -92,25 +92,43 @@ test("only a top-level dirty destination refusal signals a sync retry", async ()
   for (const kind of ["push", "pull"] as const) {
     const action = { kind, id: "box", workspace: "docs" };
     const refusal = `error: sync ${kind} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`;
-    const perform = (stderr: string, code = 1) =>
+    const warning =
+      "warning: config repo check skipped (unreachable): config repo unreachable: git ls-remote: fatal: offline";
+    const debug =
+      "[syncdebug] host: repo=true dirty=false | guest: repo=true dirty=true";
+    const perform = (
+      stderr: string,
+      code = 1,
+      stdout = "Syncing sandbox 'box'",
+    ) =>
       new CliService(async ({ args }) => {
-        throw cliFailure(
-          args,
-          code,
-          stderr,
-          `Syncing sandbox 'box'\n${refusal}`,
-        );
+        throw cliFailure(args, code, stderr, `${stdout}\n${stderr}`.trimEnd());
       }).perform(action, () => {});
-    assert.deepEqual(await perform(refusal + "\r\n"), {
-      dirtyDestination: `Syncing sandbox 'box'\n${refusal}`,
-    });
+    for (const prefix of [
+      "",
+      warning + "\r\n",
+      debug + "\n",
+      warning + "\n" + debug + "\n",
+    ]) {
+      assert.deepEqual(await perform(prefix + refusal + "\r\n"), {
+        dirtyDestination: `Syncing sandbox 'box'\n${prefix}${refusal}`,
+      });
+    }
+    await assert.rejects(
+      perform(`${warning}\nerror: inspect-repo exit 1: failed\n${refusal}\n`),
+    );
+    await assert.rejects(
+      perform(
+        `${warning}\n${refusal}\nerror: sync ${kind} refused: origin mismatch\n`,
+      ),
+    );
     await assert.rejects(
       perform(`error: inspect-repo exit 1: failed\n${refusal}\n`),
     );
     await assert.rejects(
       perform(`error: export-repo-bundle exit 1: failed\n${refusal}\n`),
     );
-    await assert.rejects(perform(""));
+    await assert.rejects(perform("", 1, refusal));
     await assert.rejects(perform(refusal, 2));
   }
 });

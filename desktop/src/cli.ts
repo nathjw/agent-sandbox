@@ -86,13 +86,17 @@ export function cliFailure(
   stderr: string,
   message: string,
 ) {
-  // Only the CLI's own refusal qualifies. Guest errors can quote it on a
-  // later line, and stdout progress can arrive after the error.
+  // Warnings and sync debug output can precede the CLI error. Check the
+  // complete error from its first line so a guest's quoted refusal never
+  // qualifies, even when it is the last line of stderr.
+  const start = stderr.search(/^error: /m);
   if (
     code === 1 &&
     args[0] === "sync" &&
     (args[1] === "push" || args[1] === "pull") &&
-    stderr.replace(/\r?\n$/, "") ===
+    start !== -1 &&
+    stderr.length < limit &&
+    stderr.slice(start).replace(/\r?\n$/, "") ===
       `error: sync ${args[1]} refused: destination has uncommitted changes (use --force to stash the destination, or --full)`
   )
     return new DirtyDestinationError(message);
