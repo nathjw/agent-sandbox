@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,10 +87,15 @@ func TestGatewayLogRecords(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
 	beginJSON(cmd)
-	for _, line := range []string{"1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -", "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -", "a note with \"quotes\""} {
-		respond(accessRecord(line))
+	code := streamGatewayLogs(func(_ context.Context, _ string, emit func(string)) (int, error) {
+		for _, line := range []string{"1697779200.123 10.42.5.10 TCP_TUNNEL/200 403 CONNECT allowed.example:443 -", "1697779200.124 10.42.5.10 TCP_DENIED/403 0 CONNECT blocked.example:443 -", "a note with \"quotes\""} {
+			emit(line)
+		}
+		return 0, nil
+	})
+	if finishJSON(code) != cli.ExitOK {
+		t.Fatal(out.String())
 	}
-	finishJSON(cli.ExitOK)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 4 {
 		t.Fatal(out.String())
@@ -117,5 +126,75 @@ func TestTerminalCommandPreservesArguments(t *testing.T) {
 		if got := args[len(args)-7:]; strings.Join(got, "|") != "a b|run|box|--workspace|docs|--agent|codex" {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestGatewayLogRemoteFailure(t *testing.T) {
+	withEnv(t, testEnv(t))
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	beginJSON(cmd)
+	code := finishJSON(streamGatewayLogs(func(_ context.Context, _ string, emit func(string)) (int, error) {
+		emit("last line")
+		return 7, nil
+	}))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var failure contract.FailureResponse
+	if code != cli.ExitFailure || len(lines) != 2 || !strings.Contains(lines[0], "last line") ||
+		json.Unmarshal([]byte(lines[1]), &failure) != nil || failure.Code != "failed" || !strings.Contains(failure.Message, "status 7") {
+		t.Fatalf("exit %d, output %s", code, out.String())
+	}
+}
+
+func TestJSONTerminalSandboxID(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	withEnv(t, testEnv(t))
+	old := openTerminal
+	t.Cleanup(func() { openTerminal = old })
+	for _, tc := range []struct {
+		cmd        *cobra.Command
+		args, want []string
+	}{
+		{newRunCmd(), []string{"--workspace", "docs", "--", "--model", "test"}, []string{"run", "project", "--workspace", "docs", "--", "--model", "test"}},
+		{newShellCmd(), nil, []string{"shell", "project", "--workspace", ""}},
+		{findChild(t, newGatewayCmd(), "shell"), nil, []string{"gateway", "shell", "project"}},
+		{newRunCmd(), []string{"other"}, []string{"run", "other", "--workspace", ""}},
+	} {
+		var got []string
+		openTerminal = func(args []string) error { got = args; return nil }
+		tc.cmd.SetOut(&bytes.Buffer{})
+		beginJSON(tc.cmd)
+		if err := tc.cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if err := runLeaf(t, tc.cmd, tc.cmd.Flags().Args()...); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("terminal args %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestJSONTerminalRejectsFlagAsSandboxID(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "--help")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	withEnv(t, testEnv(t))
+	old := openTerminal
+	t.Cleanup(func() { openTerminal = old })
+	openTerminal = func([]string) error { t.Fatal("unexpected launch"); return nil }
+	cmd := newRunCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	beginJSON(cmd)
+	if code := mapExit(runLeaf(t, cmd)); code != cli.ExitUsage {
+		t.Fatalf("exit %d, want usage error", code)
 	}
 }

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -41,7 +42,7 @@ func verbGatewayShell(cmd *cobra.Command, args []string) int {
 
 func handleGatewayShellCommand(req contract.GatewayShellCommand) int {
 	if jsonMode() {
-		return launchTerminal("gateway", "shell", req.ID)
+		return launchSandboxTerminal([]string{"gateway", "shell"}, req.ID)
 	}
 	c := env.Console
 	id, err := cli.ResolveID(req.ID)
@@ -171,7 +172,6 @@ func handleGatewayLogsRequest(req contract.GatewayLogsRequest) int {
 		return cli.ExitFailure
 	}
 	g := &app.GuestAdapter{VMName: st.VMS.Gateway.Name, Key: loadKey(env), ResolveIP: env.ResolveVMIPSnapshot(st.VMS.Gateway.Name)}
-	color := !c.NoColor
 	// the task covers the CONNECT only — the stream itself is unbounded
 	// (tail -F until Ctrl-C) and must not own the spinner.
 	err = c.Task(fmt.Sprintf("Connecting to gateway logs '%s'", id), func(t *cli.TaskHandle) error {
@@ -181,17 +181,26 @@ func handleGatewayLogsRequest(req contract.GatewayLogsRequest) int {
 		c.WriteError("gateway unreachable: %v", err)
 		return cli.ExitFailure
 	}
-	_, err = g.Stream(ctxOf(),
+	return streamGatewayLogs(g.Stream)
+}
+
+func streamGatewayLogs(stream func(context.Context, string, func(string)) (int, error)) int {
+	c := env.Console
+	status, err := stream(ctxOf(),
 		"sudo tail -F -n 100 /var/log/squid/access.log",
 		func(line string) {
 			if jsonMode() {
 				respond(accessRecord(line))
 			} else {
-				fmt.Fprintln(os.Stdout, app.ColorAccessLine(line, color))
+				fmt.Fprintln(os.Stdout, app.ColorAccessLine(line, !c.NoColor))
 			}
 		})
 	if err != nil {
 		c.WriteError("log stream: %v", err)
+		return cli.ExitFailure
+	}
+	if status != 0 {
+		c.WriteError("log stream: remote tail exited with status %d", status)
 		return cli.ExitFailure
 	}
 	return cli.ExitOK

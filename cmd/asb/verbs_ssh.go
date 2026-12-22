@@ -32,7 +32,7 @@ func verbCode(cmd *cobra.Command, args []string) int {
 func verbShell(cmd *cobra.Command, args []string) int {
 	req := contract.ShellCommand(workspace(cmd, idOf(args)))
 	if jsonMode() {
-		return launchTerminal("shell", req.ID, "--workspace", req.Workspace)
+		return launchSandboxTerminal([]string{"shell"}, req.ID, "--workspace", req.Workspace)
 	}
 	return interactive("shell", contract.Workspace(req), nil, false)
 }

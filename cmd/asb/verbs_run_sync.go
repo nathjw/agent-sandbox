@@ -28,7 +28,7 @@ func handleRunCommand(req contract.RunCommand, fwd []string, force, noTabs bool,
 	c := env.Console
 	id, wsName, agentOverride := req.ID, req.Workspace.Workspace, req.Agent
 	if jsonMode() {
-		argv := []string{"run", id, "--workspace", wsName}
+		argv := []string{"--workspace", wsName}
 		if agentOverride != "" {
 			argv = append(argv, "--agent", agentOverride)
 		}
@@ -44,7 +44,7 @@ func handleRunCommand(req contract.RunCommand, fwd []string, force, noTabs bool,
 		if len(fwd) > 0 {
 			argv = append(append(argv, "--"), fwd...)
 		}
-		return launchTerminal(argv...)
+		return launchSandboxTerminal([]string{"run"}, id, argv...)
 	}
 	if wsName == "" {
 		wsName = "default"
