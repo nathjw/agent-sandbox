@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"asb/internal/oauth"
 	"asb/internal/state"
 )
 
@@ -22,14 +25,53 @@ func oauthWorkerStopPath(root, instance string) (string, error) {
 }
 
 func oauthWorkerReady(status OAuthWorkerStatus, buildHash string) bool {
+	return status.BuildHash == buildHash && oauthWorkerLive(status)
+}
+
+func oauthWorkerLive(status OAuthWorkerStatus) bool {
 	age := time.Since(status.Heartbeat)
 	_, identityErr := oauthWorkerStopPath("", status.InstanceID)
-	return status.PID > 0 && status.BuildHash == buildHash && identityErr == nil && !status.Stopping && age >= 0 && age < 20*time.Second
+	return status.PID > 0 && identityErr == nil && !status.Stopping && age >= 0 && age < 20*time.Second
+}
+
+// A shell can supply tools absent from the desktop PATH. Keep a working
+// provider when a later caller lacks its CLI, including during upgrades.
+func reuseOAuthWorker(root string, status OAuthWorkerStatus, buildHash string) (bool, error) {
+	if !oauthWorkerLive(status) {
+		return false, nil
+	}
+	replace := status.BuildHash != buildHash
+	var missing string
+	for _, p := range oauth.Providers() {
+		_, err := exec.LookPath(p.Name)
+		available := err == nil
+		if available == slices.Contains(status.CLIs, p.Name) {
+			continue
+		}
+		m := oauth.Manager{Root: root, Provider: p}
+		if !m.NeedsRenewalCLI() {
+			continue
+		}
+		if available {
+			replace = true
+		} else {
+			missing = p.Name
+		}
+	}
+	if replace && missing != "" {
+		return false, fmt.Errorf("keeping the existing gateway renewal worker: add %s to PATH and run asb auth ensure-renewal", missing)
+	}
+	return !replace, nil
 }
 
 // ensureOAuthWorker serializes startup and upgrades independently of the
 // lifetime lock. A replacement starts only after the previous owner releases it.
-func ensureOAuthWorker(ctx context.Context, env *Env, buildHash string, start func() error, stopLegacy func(context.Context, *Env, OAuthWorkerStatus) error) error {
+func ensureOAuthWorker(ctx context.Context, env *Env, buildHash string, hasVMAccess bool, start func() error, stopLegacy func(context.Context, *Env, OAuthWorkerStatus) error) error {
+	// The detached process inherits the caller's token. Check access before
+	// taking the startup lock or asking an existing owner to stop.
+	if !hasVMAccess {
+		return fmt.Errorf("gateway renewal requires Hyper-V access: run as administrator or join Hyper-V Administrators")
+	}
 	ctx, cancel := context.WithTimeout(ctx, oauthWorkerHandoffTimeout)
 	defer cancel()
 	release, err := state.AcquireFileLockContext(ctx, filepath.Join(env.StateRoot, "oauth", "worker-start.lock"))
@@ -57,8 +99,8 @@ func ensureOAuthWorker(ctx context.Context, env *Env, buildHash string, start fu
 			return waitOAuthWorkerReady(ctx, env.StateRoot, buildHash)
 		}
 		status := ReadOAuthWorkerStatus(env.StateRoot)
-		if oauthWorkerReady(status, buildHash) {
-			return nil
+		if reuse, err := reuseOAuthWorker(env.StateRoot, status, buildHash); err != nil || reuse {
+			return err
 		}
 		if status.PID <= 0 {
 			select {

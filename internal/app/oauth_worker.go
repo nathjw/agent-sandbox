@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 type OAuthWorkerStatus struct {
 	PID        int       `json:"pid"`
 	BuildHash  string    `json:"buildHash,omitempty"`
+	CLIs       []string  `json:"clis,omitempty"`
 	InstanceID string    `json:"instanceId,omitempty"`
 	Stopping   bool      `json:"stopping,omitempty"`
 	Heartbeat  time.Time `json:"heartbeat"`
@@ -69,7 +71,8 @@ func EnsureOAuthWorker(ctx context.Context, env *Env) error {
 	if err != nil {
 		return err
 	}
-	return ensureOAuthWorker(ctx, env, digest, func() error {
+	hasVMAccess := runtime.GOOS != "windows" || Elevated()
+	return ensureOAuthWorker(ctx, env, digest, hasVMAccess, func() error {
 		return startOAuthWorker(env, workerExe)
 	}, stopLegacyOAuthWorker)
 }
@@ -157,6 +160,12 @@ func runOAuthWorker(ctx context.Context, env *Env, buildHash string, cycle func(
 		return err
 	}
 	status := OAuthWorkerStatus{PID: os.Getpid(), BuildHash: buildHash, InstanceID: fmt.Sprintf("%x", nonce)}
+	// Report names only. A replacement always uses its own trusted PATH.
+	for _, p := range oauth.Providers() {
+		if _, err := exec.LookPath(p.Name); err == nil {
+			status.CLIs = append(status.CLIs, p.Name)
+		}
+	}
 	stopPath, _ := oauthWorkerStopPath(env.StateRoot, status.InstanceID)
 	defer os.Remove(stopPath)
 	stopRequested := make(chan struct{})

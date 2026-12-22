@@ -68,9 +68,16 @@ Worker diagnostics are under `~/.asb/oauth/worker.log`; the heartbeat is
 `worker.json`. The worker uses a versioned copy of the CLI executable so it
 survives `go run` cleanup and does not lock the installed Windows CLI binary.
 
+On Windows, the worker needs Hyper-V access. If your account is outside
+Hyper-V Administrators, run `asb auth ensure-renewal` as administrator.
+
+If the desktop cannot find Codex or the CLI for a linked Claude login,
+run `asb auth ensure-renewal` in a shell with the required tools on `PATH`.
+That shell can replace a worker missing a required CLI even on the same build.
+A caller that would lose a required tool leaves the healthy worker running.
+
 Each renewal startup compares the worker's binary fingerprint with the
-invoking CLI.
-An unchanged build reuses the worker. A changed build requests shutdown,
+invoking CLI. When replacing the worker, asb requests shutdown,
 allows the current refresh and gateway-update cycle to finish, then starts
 the current executable after the old worker releases its lifetime lock.
 Saved credentials and gateway registrations survive the handoff.
