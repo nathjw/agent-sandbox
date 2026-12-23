@@ -11,6 +11,10 @@ on:
         description: New stable version (v1.2.3) from protected main
         required: true
         type: string
+      skip_macos:
+        description: Skip macOS ARM64 CLI and desktop builds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,14 +33,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            asset: asb-linux-amd64
-          - os: macos-26
-            asset: asb-darwin-arm64
-          - os: windows-2025
-            asset: asb-windows-amd64.exe
-    runs-on: ${{ matrix.os }}
+        asset: [asb-linux-amd64, asb-darwin-arm64, asb-windows-amd64.exe]
+        exclude: ${{ fromJSON(inputs.skip_macos && '[{"asset":"asb-darwin-arm64"}]' || '[]') }}
+    runs-on: >-
+      ${{ fromJSON('{
+        "asb-linux-amd64": "ubuntu-24.04",
+        "asb-darwin-arm64": "macos-26",
+        "asb-windows-amd64.exe": "windows-2025"
+      }')[matrix.asset] }}
     timeout-minutes: 30
     defaults:
       run:
@@ -153,10 +157,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SKIP_MACOS: ${{ inputs.skip_macos }}
         run: |
           cd release
-          assets=(asb-linux-amd64 asb-darwin-arm64 asb-windows-amd64.exe
-                  asb-desktop-linux-amd64.tar.gz asb-desktop-darwin-arm64.tar.gz asb-desktop-windows-amd64.tar.gz)
+          assets=(asb-linux-amd64 asb-windows-amd64.exe
+                  asb-desktop-linux-amd64.tar.gz asb-desktop-windows-amd64.tar.gz)
+          if [[ "$SKIP_MACOS" != true ]]; then
+            assets+=(asb-darwin-arm64 asb-desktop-darwin-arm64.tar.gz)
+          fi
           for asset in "${assets[@]}"; do
             test "$(sha256sum "$asset")" = "$(cat "$asset.sha256")"
           done
