@@ -39,13 +39,17 @@ create new tags. Verify the repository plan supports artifact attestations.
 
 In [Actions → Build and release asb](https://github.com/nathjw/agent-sandbox/actions/workflows/build.yml),
 choose **Run workflow**, select protected `main` and enter a new stable tag such as
-`v1.2.3`. Use a version higher than the last stable release. Approve deployment
-after checking the commit and builds.
+`v1.2.3`. Use a version higher than the last stable release. Leave **Skip macOS
+ARM64 CLI and desktop builds** unchecked to release all three platforms. Check it
+to release only Linux and Windows. The release still becomes the latest stable
+version, so macOS installs and updates that use `latest` cannot download a build
+until a later release includes macOS. Approve deployment after checking the
+commit and builds.
 
-Only the publisher has signing and release permissions. It attests the three
-binaries, three desktop archives, checksums, `VERSION`, `install.sh` and
-`install.ps1` before publishing. It verifies each signed digest against the workflow, ref and
-source commit and compares draft digests before publication.
+Only the publisher has signing and release permissions. It attests the CLI binary,
+desktop archive and checksums for each selected platform along with `VERSION`,
+`install.sh` and `install.ps1`. It verifies each signed digest against the workflow,
+ref and source commit and compares draft digests before publication.
 
 The read-only **Verify published release** job retries for about two minutes if
 GitHub hasn't made the release attestation available yet. Other errors fail

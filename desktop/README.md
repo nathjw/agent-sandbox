@@ -331,8 +331,9 @@ The [ASB release workflow](../.github/workflows/build.yml) also runs
 `npm run release` on each native runner. It passes the CLI asset name, stamped
 CLI version and desktop version, then wraps the packaged application and CLI
 in `asb-desktop-<platform>-<arch>.tar.gz` with a matching `.sha256` sidecar.
-Pull requests and main builds upload workflow artifacts. The existing manual
-stable release step verifies all six assets before publishing them together.
+Pull requests and main builds upload workflow artifacts. Manual stable releases
+verify the CLI and desktop archive for each platform before publishing them
+together. They include macOS by default and can [skip it](../docs/development.md#publish-a-release).
 For a workflow artifact, unpack the outer ZIP and then the desktop tarball.
 Keep the app, CLI, BUILD file and Windows launcher (when present) together.
 
