@@ -252,9 +252,12 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	}
 	// The launch-URL capture pattern is manifest data — compile it once for
 	// the first-boot poll, the post-start capture, and the inactive diag.
-	urlRe, err := regexp.Compile(manifest.URLPattern)
-	if err != nil {
-		return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
+	var urlRe *regexp.Regexp
+	if manifest.URLPattern != "" {
+		urlRe, err = regexp.Compile(manifest.URLPattern)
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("harness %q urlPattern: %w", harnessName, err)
+		}
 	}
 	var credRe *regexp.Regexp
 	if manifest.CredentialPattern != "" {
@@ -273,6 +276,29 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	// state writes need it too). Idempotent on every load.
 	if err := r.ensureHarnessHome(ctx, sb, manifest.Home); err != nil {
 		return LoadResult{}, err
+	}
+	freshSeeded := false
+	var seedFiles []string
+	if manifest.SeedBeforeInstall && !opts.resume && harnesses.HasConfig(r.Env.StateRoot, harnessName) {
+		cfgDir := harnesses.ConfigDir(r.Env.StateRoot, harnessName)
+		seedFiles, err = walkHostFiles(cfgDir)
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("walk harness %q seed tree: %w", harnessName, err)
+		}
+		if len(seedFiles) == 0 {
+			return LoadResult{}, fmt.Errorf("harness %q seed dir %s holds no files", harnessName, cfgDir)
+		}
+		marker := manifest.Home + "/" + seedFiles[0]
+		_, out, _, err := sb.execAgent(ctx, fmt.Sprintf("[ -f %s ] && echo present || echo absent", guest.POSIXSingleQuote(marker)), 30*time.Second)
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("harness seed marker check: %w", err)
+		}
+		if strings.TrimSpace(out) != "present" || opts.Reseed {
+			if err := r.pushHarnessSeed(ctx, sb, manifest.Home, cfgDir, seedFiles); err != nil {
+				return LoadResult{}, err
+			}
+			freshSeeded = true
+		}
 	}
 	preferred := preferredHarnessPort(id, harnessName, manifest.Port, opts.Desktop)
 	if manifest.GuestService {
@@ -335,9 +361,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	home := manifest.Home
 	cfgDir := harnesses.ConfigDir(r.Env.StateRoot, harnessName)
 	hasCfg := harnesses.HasConfig(r.Env.StateRoot, harnessName)
-	freshSeeded := false
-	var seedFiles []string
-	if !opts.resume && home != "" && hasCfg {
+	if !opts.resume && home != "" && hasCfg && !manifest.SeedBeforeInstall {
 		seedFiles, err = walkHostFiles(cfgDir)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("walk harness %q seed tree: %w", harnessName, err)
@@ -378,7 +402,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	// may generate/normalize config under its home on first run), then
 	// stop + re-push the pristine seed. URL detection during the dance is
 	// best-effort — the authoritative capture happens after the real start.
-	if freshSeeded && home != "" {
+	if freshSeeded && home != "" && !manifest.SkipFirstBoot {
 		r.stepTimed("harness", "first-boot dance (boot → stop → re-seed)")
 		if err := r.SubStep("harness", "first-boot", "first-boot dance (boot → stop → re-seed)", func() error {
 			return r.harnessFirstBoot(ctx, sb, home, manifest.LogPath(), unitName, cfgDir, seedFiles, urlRe)
@@ -388,12 +412,16 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	}
 
 	// start for real (a fresh log file so the URL capture reads THIS boot).
-	r.stepTimed("harness", "starting "+unitName+" (health poll ≤60 s)")
+	startupSeconds := manifest.StartupTimeoutSeconds
+	if startupSeconds == 0 {
+		startupSeconds = 60
+	}
+	r.stepTimed("harness", fmt.Sprintf("starting %s (health poll ≤%d s)", unitName, startupSeconds))
 	startBody := "systemctl restart " + unitName
 	if lp := manifest.LogPath(); lp != "" {
 		startBody = "rm -f " + guest.POSIXSingleQuote(lp) + "\n" + startBody
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), 60*time.Second); err != nil || exit != 0 {
+	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), time.Duration(startupSeconds)*time.Second); err != nil || exit != 0 {
 		return LoadResult{}, fmt.Errorf("harness start failed (exit %d): %v %s", exit, err, stderr)
 	}
 
@@ -403,7 +431,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	// prefix — loopback (no_proxy covers 127.0.0.1 regardless).
 	healthy := false
 	var lastHealthErr string
-	for i := 0; i < 30; i++ {
+	for i := 0; i < (startupSeconds+1)/2; i++ {
 		if exit, out, _, err := sb.execAgent(ctx, "systemctl is-active "+unitName, 15*time.Second); err == nil && (exit != 0 || strings.TrimSpace(out) != "active") {
 			return LoadResult{}, r.harnessInactiveDiag(ctx, sb, manifest.LogPath(), unitName, urlRe, credRe)
 		}
@@ -424,7 +452,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		}
 	}
 	if !healthy {
-		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within 60s (last: %s)", harnessName, lastHealthErr)
+		return LoadResult{}, fmt.Errorf("harness '%s' did not become healthy within %ds (last: %s)", harnessName, startupSeconds, lastHealthErr)
 	}
 	if bundle != nil {
 		if err := r.verifyRunningHarnessBundle(ctx, sb, manifest, unitName, bundle); err != nil {
@@ -480,7 +508,10 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 
 func (r *RunFlow) harnessConnection(manifest *harnesses.Manifest, captured, urlSrc string, urlRe, credRe *regexp.Regexp, preferred int) (LoadResult, error) {
 	harnessName := manifest.Name
-	raw := extractHarnessURL(captured, urlRe)
+	raw := manifest.URL
+	if urlRe != nil {
+		raw = extractHarnessURL(captured, urlRe)
+	}
 	if raw == "" {
 		return LoadResult{}, fmt.Errorf("harness '%s' URL not found: no urlPattern match in %s", harnessName, urlSrc)
 	}
@@ -524,7 +555,11 @@ func (r *RunFlow) harnessInstall(ctx context.Context, sb *GuestAdapter, st *stat
 	// (harmless while this is the only line, but the wrong shape to spread).
 	installScript := "{ " + pfx + " " + manifest.Install + "; } || exit 41"
 	installScript = recordFreshInstall(installScript, manifest.Software)
-	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), 10*time.Minute)
+	installTimeout := 10 * time.Minute
+	if manifest.InstallTimeoutSeconds > 0 {
+		installTimeout = time.Duration(manifest.InstallTimeoutSeconds) * time.Second
+	}
+	res, _, hErrOut, err := sb.execRoot(ctx, guest.DirectAgentArgs(installScript), installTimeout)
 	if err != nil {
 		return fmt.Errorf("harness install: %w", err)
 	}
@@ -635,6 +670,9 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, home, 
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
+		if urlRe == nil {
+			break
+		}
 		var out string
 		if logPath != "" {
 			_, cOut, _, err := execQuiet(ctx, sb, guest.DirectAgentArgs(
@@ -683,7 +721,9 @@ func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, log
 	if err != nil {
 		return fmt.Errorf("harness unit %s is inactive (diagnostics unavailable: %v)", unitName, err)
 	}
-	diag = redactURLs(diag, urlRe)
+	if urlRe != nil {
+		diag = redactURLs(diag, urlRe)
+	}
 	if credRe != nil {
 		diag = redactURLs(diag, credRe)
 	}

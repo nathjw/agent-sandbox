@@ -72,6 +72,29 @@ func TestLoadAndValidate(t *testing.T) {
 	}
 }
 
+func TestOneShotHarnessWithStaticURL(t *testing.T) {
+	root := t.TempDir()
+	writeHarness(t, root, "artex", `{
+		"name":"artex", "install":"install", "serve":"serve", "health":"health",
+		"port":8787, "url":"http://127.0.0.1:8787/", "serviceType":"oneshot",
+		"skipFirstBoot":true, "seedBeforeInstall":true,
+		"installTimeoutSeconds":3600, "startupTimeoutSeconds":600,
+		"home":"/data/.config/harness/artex"
+	}`)
+	m, _, err := Load(root, "artex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.URL != "http://127.0.0.1:8787/" || !m.SeedBeforeInstall || !m.SkipFirstBoot ||
+		m.InstallTimeoutSeconds != 3600 || m.StartupTimeoutSeconds != 600 {
+		t.Errorf("manifest settings: %+v", m)
+	}
+	unit := m.RenderUnit("asb-harness-artex.service")
+	if !strings.Contains(unit, "Type=oneshot\nRemainAfterExit=yes\n") {
+		t.Errorf("one-shot unit settings missing: %s", unit)
+	}
+}
+
 func TestLoadMissingListsAvailable(t *testing.T) {
 	root := t.TempDir()
 	writeHarness(t, root, "dsh", testconfig.DSH)
