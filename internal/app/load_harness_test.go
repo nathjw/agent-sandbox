@@ -41,11 +41,15 @@ func TestHarnessSeedCheckRetriesPartialPush(t *testing.T) {
 
 func TestEstablishedSeedPreservesEditedFirstFile(t *testing.T) {
 	home := t.TempDir()
-	first := filepath.Join(home, ".env")
+	files := []string{".env", "later.yml"}
+	first := filepath.Join(home, files[0])
 	if err := os.WriteFile(first, []byte("CUSTOM=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("bash", "-c", harnessSeedCheck(home, []string{".env"})).Output()
+	if _, err := os.Stat(filepath.Join(home, files[1])); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("later seed file should be missing: %v", err)
+	}
+	out, err := exec.Command("bash", "-c", harnessSeedCheck(home, files[:1])).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
