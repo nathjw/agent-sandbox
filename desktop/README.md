@@ -209,8 +209,8 @@ The last applied list comes from the last recorded HTTP and DNS refresh.
 If the local profile differs, choose **Profile** to inspect its rules. Older
 sandboxes show the profile alone until the next successful refresh.
 
-To change network settings, open **Configuration → Edit configuration** and
-select `profiles/<profile>/ports.json`. Update `networkAllow` for web
+Select `profiles/<profile>/ports.json` under **Allowed hosts** to open that
+file in the configuration editor. Update `networkAllow` for web
 destinations or `hostServices` for gateway access to host services. Review,
 commit and merge to refresh running sandboxes. The profile is shared by
 every sandbox using it.

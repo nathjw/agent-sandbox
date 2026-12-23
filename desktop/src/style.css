@@ -1024,8 +1024,16 @@ textarea {
   padding: 12px 17px 0;
   overflow-wrap: anywhere;
 }
-.policy-note code {
-  color: var(--foreground);
+button.config-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.config-link code {
   user-select: text;
 }
 .policy-tabs [aria-pressed="true"] {

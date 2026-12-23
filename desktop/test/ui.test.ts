@@ -1956,7 +1956,11 @@ async function configurationPage(t: TestContext, sandboxes = items) {
           harnesses: ["dsh"],
         }),
         list: async () => ({ sandboxes: items }),
-        inspect: async ({ id }) => ({ ...sample, id }),
+        inspect: async ({ id }) => ({
+          ...sample,
+          id,
+          profile: items.find((item) => item.id === id)!.profile,
+        }),
         perform: async (action, progress) => {
           window.calls.push(action);
           return { ok: true };
@@ -2041,6 +2045,93 @@ async function configurationPage(t: TestContext, sandboxes = items) {
     page.getByRole("button", { name, exact: true });
   return { page, click: (name: string) => button(name).click(), button };
 }
+
+test("Network opens the exact ports file and preserves configuration drafts", async (t) => {
+  const { page, click } = await configurationPage(t);
+  const ports = "profiles/development/ports.json";
+  const sandbox = page.getByRole("button", { name: /api-server development/ });
+  const search = page.getByLabel("Filter configuration files");
+  await click("Network");
+  await page.getByRole("button", { name: ports }).press("Enter");
+  await click("Raw JSON");
+  const raw = page.getByRole("textbox", { name: "Raw JSON" });
+  const draft = (await raw.inputValue()).replace(
+    "example.org",
+    "edited.example.org",
+  );
+  assert.match(draft, /edited.example.org/);
+  await raw.fill(draft);
+  await search.fill("codex");
+  await page.getByTitle("agents/codex/agent.json").click();
+  await raw.fill('{"other":true}');
+  await page.getByRole("button", { name: /playground research/ }).click();
+  await click("Network");
+  await click("profiles/research/ports.json");
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await raw.inputValue(), "{}");
+  await sandbox.click();
+  await click("Network");
+  await click(ports);
+  assert.equal(await search.inputValue(), "");
+  assert.equal(
+    await page.getByTitle(ports).getAttribute("aria-current"),
+    "true",
+  );
+  assert.equal(await raw.inputValue(), draft);
+  await click("Review changes · 2");
+  const review = page.getByRole("dialog");
+  await review.getByText(/edited.example.org/).waitFor();
+  await review.getByText(/"other":true/).waitFor();
+});
+
+test("a missing network file never opens a different profile for editing", async (t) => {
+  const { page, click } = await configurationPage(t);
+  await page.evaluate(async () => {
+    const { files } = await window.configuration.documents({});
+    delete files["profiles/development/ports.json"];
+  });
+  await click("Network");
+  await click("profiles/development/ports.json");
+  const alert = page.getByRole("alert");
+  await alert.waitFor();
+  assert.match(
+    await alert.innerText(),
+    /profiles\/development\/ports.json is unavailable/,
+  );
+  assert.equal(await page.locator(".config-document").count(), 0);
+  await page.getByTitle("profiles/research/ports.json").click();
+  await click("Raw JSON");
+});
+
+test("setup links offer matching profiles and open a unique file read-only", async (t) => {
+  const { page, click } = await configurationPage(t, []);
+  await click("profile.json");
+  await page.getByText(/Choose a profile’s/).waitFor();
+  assert.deepEqual(
+    await page
+      .locator(".config-files button")
+      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute("title"))),
+    ["profiles/development/profile.json", "profiles/research/profile.json"],
+  );
+  await click("Get started");
+  await page.evaluate(async () => {
+    document.body.dataset.readonly = "true";
+    const { files } = await window.configuration.documents({});
+    delete files["profiles/development/ports.json"];
+    files["profiles/development/extra/ports.json"] = "{}";
+  });
+  await click("ports.json");
+  await click("Raw JSON");
+  assert.equal(
+    await page
+      .getByTitle("profiles/research/ports.json")
+      .getAttribute("aria-current"),
+    "true",
+  );
+  assert.ok(
+    !(await page.getByRole("textbox", { name: "Raw JSON" }).isEditable()),
+  );
+});
 
 test("a configuration draft blocks repository changes in setup and error recovery", async (t) => {
   const { page, click, button } = await configurationPage(t, []);
