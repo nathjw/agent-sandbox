@@ -2084,6 +2084,53 @@ test("Network opens the exact ports file and preserves configuration drafts", as
   await review.getByText(/"other":true/).waitFor();
 });
 
+test("configuration links stay disabled through repository change and catalog reload", async (t) => {
+  const { page, click, button } = await configurationPage(t);
+  const path = "profiles/development/ports.json";
+  await click("Configuration");
+  await page.evaluate((path) => {
+    const api = window.sandbox;
+    const catalog = api.catalog;
+    const waitFor = (event: string) =>
+      new Promise<void>((resolve) =>
+        window.addEventListener(event, () => resolve(), { once: true }),
+      );
+    api.perform = async (action) => {
+      if (action.kind !== "configure") throw Error("Expected configure");
+      await waitFor("finishClone");
+      const reload = waitFor("finishReload");
+      api.catalog = async () => {
+        await reload;
+        const previous = await catalog({});
+        return {
+          ...previous,
+          repository: { url: action.repository, lastCommit: "b".repeat(40) },
+        };
+      };
+      const { files } = await window.configuration.documents({});
+      delete files[path];
+      return { ok: true };
+    };
+  }, path);
+  await click("Change repository");
+  await page.getByLabel("Configuration repository").fill("acme/other");
+  await click("Connect");
+  await page.getByRole("button", { name: /api-server development/ }).click();
+  await click("Network");
+  const link = button(path);
+  assert.ok(await link.isDisabled());
+  await link.evaluate((element: HTMLButtonElement) => element.click());
+  await page.evaluate(() => window.dispatchEvent(new Event("finishClone")));
+  await page.getByTitle("Connect configuration · Done").waitFor();
+  assert.ok(await link.isDisabled());
+  await page.evaluate(() => window.dispatchEvent(new Event("finishReload")));
+  await page.locator('button[aria-label="Refresh"]:enabled').waitFor();
+  assert.equal(await page.locator(".config-document").count(), 0);
+  assert.ok(await link.isEnabled());
+  await link.click();
+  await page.getByRole("alert").getByText(path).waitFor();
+});
+
 test("a missing network file never opens a different profile for editing", async (t) => {
   const { page, click } = await configurationPage(t);
   await page.evaluate(async () => {

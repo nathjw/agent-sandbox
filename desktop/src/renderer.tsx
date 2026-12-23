@@ -608,6 +608,7 @@ function App() {
     catalog?.repository ? (
       <button
         className="link config-link"
+        disabled={busy || loading}
         onClick={() => {
           focus(undefined);
           openConfig.current?.(path);
