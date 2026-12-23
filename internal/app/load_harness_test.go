@@ -1,10 +1,73 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestHarnessSeedCheckRetriesPartialPush(t *testing.T) {
+	home := t.TempDir()
+	files := []string{"compose.yml", "install.sh", "start.sh"}
+	if err := os.WriteFile(filepath.Join(home, files[0]), []byte("compose"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func() string {
+		out, err := exec.Command("bash", "-c", harnessSeedCheck(home, files)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := check(); got != "absent" {
+		t.Fatalf("partial seed = %q, want absent", got)
+	}
+	for _, file := range files[1:] {
+		if err := os.WriteFile(filepath.Join(home, file), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := check(); got != "present" {
+		t.Errorf("complete seed = %q, want present", got)
+	}
+}
+
+func TestFirstBootWaitsForDelayedHealth(t *testing.T) {
+	probes := 0
+	err := pollHarnessUntil(context.Background(), time.Now().Add(3*time.Second), func(time.Duration) (bool, error) {
+		probes++
+		return probes == 2, nil
+	})
+	if err != nil || probes != 2 {
+		t.Errorf("delayed health: probes=%d error=%v", probes, err)
+	}
+}
+
+func TestPollHarnessUntilRejectsLateProbe(t *testing.T) {
+	err := pollHarnessUntil(context.Background(), time.Now().Add(10*time.Millisecond), func(time.Duration) (bool, error) {
+		time.Sleep(25 * time.Millisecond)
+		return true, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("late successful probe = %v, want deadline exceeded", err)
+	}
+}
+
+func TestRedactHarnessDiagnosticFixedURL(t *testing.T) {
+	fixedURL := "http://127.0.0.1:8787/?token=secret"
+	diag := "startup\n" + fixedURL + "\nexited\n"
+	got := redactHarnessDiagnostic(diag, fixedURL, nil, nil)
+	if strings.Contains(got, "secret") || !strings.Contains(got, "[redacted]") {
+		t.Errorf("fixed URL leaked in diagnostic: %q", got)
+	}
+}
 
 // extractHarnessURL takes the LAST match (restarts append; the newest is
 // the live one): group 1 when the pattern carries a capture group, else
