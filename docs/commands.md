@@ -25,7 +25,7 @@ Most commands infer the sandbox ID from the current directory when omitted.
 | `asb secret add\|list\|remove` | Encrypted credential store + gateway injection bindings (values never on argv, never printed). Presets: bare `add gh` = this sandbox (overrides global), `add global gh` = every sandbox, `add gh:<owner>` = one GitHub account/org; `list` shows the effective view with each binding's source |
 | `asb auth ensure-renewal` | Start or reuse the background renewal worker for existing Claude and Codex logins. Does nothing when neither login is configured. |
 | `asb auth login\|status\|logout` | Host OAuth login and gateway renewal for [Claude Code](claude-oauth.md) and [Codex](authentication.md#codex-login). Use `login <provider> --import-local` to share the host login. |
-| `asb mount` / `asb unmount` | SMB-map the sandbox `/data` share to a host drive letter |
+| `asb mount [<id>]` / `asb unmount [<id>]` | **Windows** maps `/data` over SMB to a free drive letter. Use `--drive Z:` to choose one. **[macOS](workspaces.md#mount-sandbox-data-on-macos)** mounts `/data` with rclone over SFTP. Use `-w <workspace>` to mount or unmount just one workspace. Without `-w`, `asb unmount` disconnects all mounts for that sandbox. On **Linux**, use `asb sync` or `asb shell`. |
 | `asb resize` | Resize a stopped sandbox and grow its guest filesystems; disks are grow-only; cpus/memory move freely |
 | `asb delete [--forget] [--delete-disk]` | Tear down (state, CA, workspace disk preserved by default) |
 | `asb gateway logs\|shell\|ssh\|diag` | Squid access log stream, gateway inspection, DNS/proxy diagnostics |
