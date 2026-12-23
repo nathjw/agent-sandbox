@@ -39,9 +39,76 @@ func TestHarnessSeedCheckRetriesPartialPush(t *testing.T) {
 	}
 }
 
+func TestEstablishedSeedPreservesEditedFirstFile(t *testing.T) {
+	home := t.TempDir()
+	first := filepath.Join(home, ".env")
+	if err := os.WriteFile(first, []byte("CUSTOM=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("bash", "-c", harnessSeedCheck(home, []string{".env"})).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "present" {
+		t.Errorf("established seed with missing later file should be preserved: %q", out)
+	}
+	content, err := os.ReadFile(first)
+	if err != nil || string(content) != "CUSTOM=1\n" {
+		t.Errorf("edited first file changed: %q, %v", content, err)
+	}
+}
+
+func TestFirstBootTimeoutRestoresSeedAndRetries(t *testing.T) {
+	home := t.TempDir()
+	marker := harnessFirstBootMarker(home)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedFile := filepath.Join(home, "compose.yml")
+	if err := os.WriteFile(seedFile, []byte("rewritten"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopped, restored, cleared := false, false, false
+	stop := func(context.Context) error { stopped = true; return nil }
+	restore := func(context.Context) error {
+		restored = true
+		return os.WriteFile(seedFile, []byte("seed"), 0o600)
+	}
+	clear := func(context.Context) error {
+		cleared = true
+		return os.Remove(marker)
+	}
+	if err := finishHarnessFirstBoot(context.Background(), context.DeadlineExceeded, stop, restore, clear); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timed-out first boot = %v", err)
+	}
+	if !stopped || !restored || cleared {
+		t.Fatalf("timeout cleanup: stopped=%v restored=%v cleared=%v", stopped, restored, cleared)
+	}
+	content, err := os.ReadFile(seedFile)
+	if err != nil || string(content) != "seed" {
+		t.Fatalf("config after timeout = %q, %v", content, err)
+	}
+	check := func() string {
+		out, err := exec.Command("bash", "-c", harnessSeedCheck(home, []string{"compose.yml"})).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := check(); got != "absent" {
+		t.Fatalf("retry seed status = %q, want absent", got)
+	}
+	if err := finishHarnessFirstBoot(context.Background(), nil, stop, restore, clear); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(); got != "present" {
+		t.Errorf("completed retry seed status = %q, want present", got)
+	}
+}
+
 func TestFirstBootWaitsForDelayedHealth(t *testing.T) {
 	probes := 0
-	err := pollHarnessUntil(context.Background(), time.Now().Add(3*time.Second), func(time.Duration) (bool, error) {
+	err := pollHarnessUntil(context.Background(), time.Now().Add(3*time.Second), func(context.Context, time.Duration) (bool, error) {
 		probes++
 		return probes == 2, nil
 	})
@@ -51,12 +118,23 @@ func TestFirstBootWaitsForDelayedHealth(t *testing.T) {
 }
 
 func TestPollHarnessUntilRejectsLateProbe(t *testing.T) {
-	err := pollHarnessUntil(context.Background(), time.Now().Add(10*time.Millisecond), func(time.Duration) (bool, error) {
+	err := pollHarnessUntil(context.Background(), time.Now().Add(10*time.Millisecond), func(context.Context, time.Duration) (bool, error) {
 		time.Sleep(25 * time.Millisecond)
 		return true, nil
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("late successful probe = %v, want deadline exceeded", err)
+	}
+}
+
+func TestPollHarnessUntilCancelsStalledConnection(t *testing.T) {
+	start := time.Now()
+	err := pollHarnessUntil(context.Background(), start.Add(30*time.Millisecond), func(probeCtx context.Context, _ time.Duration) (bool, error) {
+		<-probeCtx.Done()
+		return false, probeCtx.Err()
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Errorf("stalled connection exceeded deadline: %v", err)
 	}
 }
 
@@ -66,6 +144,16 @@ func TestRedactHarnessDiagnosticFixedURL(t *testing.T) {
 	got := redactHarnessDiagnostic(diag, fixedURL, nil, nil)
 	if strings.Contains(got, "secret") || !strings.Contains(got, "[redacted]") {
 		t.Errorf("fixed URL leaked in diagnostic: %q", got)
+	}
+}
+
+func TestRedactHarnessDiagnosticOverlappingCredential(t *testing.T) {
+	fixedURL := "http://127.0.0.1:8787/"
+	credential := regexp.MustCompile(`http://127\.0\.0\.1:8787/\?token=(\S+)`)
+	diag := "launch " + fixedURL + "?token=secret\n"
+	got := redactHarnessDiagnostic(diag, fixedURL, nil, credential)
+	if strings.Contains(got, "secret") || !strings.Contains(got, "[redacted]") {
+		t.Errorf("overlapping credential leaked: %q", got)
 	}
 }
 

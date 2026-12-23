@@ -293,7 +293,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 			return LoadResult{}, fmt.Errorf("harness seed marker check: %w", err)
 		}
 		if strings.TrimSpace(out) != "present" || opts.Reseed {
-			if err := r.pushHarnessSeed(ctx, sb, manifest.Home, cfgDir, seedFiles); err != nil {
+			if err := r.pushHarnessSeed(ctx, sb, manifest.Home, cfgDir, seedFiles, !manifest.SkipFirstBoot); err != nil {
 				return LoadResult{}, err
 			}
 			freshSeeded = true
@@ -368,14 +368,14 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if len(seedFiles) == 0 {
 			return LoadResult{}, fmt.Errorf("harness %q seed dir %s holds no files", harnessName, cfgDir)
 		}
-		_, mOut, _, err := sb.execAgent(ctx, harnessSeedCheck(home, seedFiles), 30*time.Second)
+		_, mOut, _, err := sb.execAgent(ctx, harnessSeedCheck(home, seedFiles[:1]), 30*time.Second)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("harness seed marker check: %w", err)
 		}
 		if strings.TrimSpace(mOut) != "present" || opts.Reseed {
 			r.stepTimed("harness", fmt.Sprintf("seeding config (%d files)", len(seedFiles)))
 			if err := r.SubStep("harness", "seed", "config seed push (staged pushes + one root chown/chmod pass)", func() error {
-				return r.pushHarnessSeed(ctx, sb, home, cfgDir, seedFiles)
+				return r.pushHarnessSeed(ctx, sb, home, cfgDir, seedFiles, !manifest.SkipFirstBoot)
 			}); err != nil {
 				return LoadResult{}, err
 			}
@@ -411,18 +411,20 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		startupSeconds = 60
 	}
 	startupDeadline := time.Now().Add(time.Duration(startupSeconds) * time.Second)
+	startupCtx, cancelStartup := context.WithDeadline(ctx, startupDeadline)
+	defer cancelStartup()
 	r.stepTimed("harness", fmt.Sprintf("starting %s (health poll ≤%d s)", unitName, startupSeconds))
 	startBody := "systemctl restart " + unitName
 	if lp := manifest.LogPath(); lp != "" {
 		startBody = "rm -f " + guest.POSIXSingleQuote(lp) + "\n" + startBody
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-start", startBody), time.Until(startupDeadline)); err != nil || exit != 0 {
+	if exit, _, stderr, err := sb.execRoot(startupCtx, guest.RootBashScriptInvocation("harness-start", startBody), time.Until(startupDeadline)); err != nil || exit != 0 {
 		return LoadResult{}, fmt.Errorf("harness start failed (exit %d): %v %s", exit, err, stderr)
 	}
 	// Probe unit liveness before health. Each guest call receives only the
 	// remaining startup budget, including SSH and the health command itself.
-	err = pollHarnessUntil(ctx, startupDeadline, func(remaining time.Duration) (bool, error) {
-		exit, out, _, err := sb.execAgent(ctx, "systemctl is-active "+unitName, min(remaining, 15*time.Second))
+	err = pollHarnessUntil(startupCtx, startupDeadline, func(probeCtx context.Context, remaining time.Duration) (bool, error) {
+		exit, out, _, err := sb.execAgent(probeCtx, "systemctl is-active "+unitName, min(remaining, 15*time.Second))
 		if err != nil {
 			return false, err
 		}
@@ -433,7 +435,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if remaining <= 0 {
 			return false, context.DeadlineExceeded
 		}
-		exit, _, _, err = sb.execAgent(ctx, manifest.RenderHealth(manifest.Port), min(remaining, 30*time.Second))
+		exit, _, _, err = sb.execAgent(probeCtx, manifest.RenderHealth(manifest.Port), min(remaining, 30*time.Second))
 		if err != nil {
 			return false, err
 		}
@@ -582,26 +584,36 @@ func (r *RunFlow) ensureHarnessHome(ctx context.Context, sb *GuestAdapter, home 
 	return nil
 }
 
-// A seed is complete only when every file is present. An interrupted push
-// must be retried before install reads scripts from the seed tree.
+func harnessFirstBootMarker(home string) string {
+	return home + "/.asb-first-boot-pending"
+}
+
+// Pre-install seeds pass every file. Established post-install seeds pass
+// their first file so ordinary launches preserve user edits to the rest.
+// An unfinished first boot always requires another seed and boot dance.
 func harnessSeedCheck(home string, files []string) string {
 	checks := make([]string, 0, len(files))
 	for _, file := range files {
 		checks = append(checks, "[ -f "+guest.POSIXSingleQuote(home+"/"+file)+" ]")
 	}
-	return "if " + strings.Join(checks, " && ") + "; then echo present; else echo absent; fi"
+	return "if [ -f " + guest.POSIXSingleQuote(harnessFirstBootMarker(home)) + " ]; then echo absent; elif " + strings.Join(checks, " && ") + "; then echo present; else echo absent; fi"
 }
 
 var errHarnessInactive = errors.New("harness unit inactive")
 
-func pollHarnessUntil(ctx context.Context, deadline time.Time, probe func(time.Duration) (bool, error)) error {
+func pollHarnessUntil(ctx context.Context, deadline time.Time, probe func(context.Context, time.Duration) (bool, error)) error {
+	probeCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	var lastErr error
 	for {
+		if err := probeCtx.Err(); err != nil {
+			return fmt.Errorf("%w (last: %v)", err, lastErr)
+		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return fmt.Errorf("%w (last: %v)", context.DeadlineExceeded, lastErr)
 		}
-		ready, err := probe(remaining)
+		ready, err := probe(probeCtx, remaining)
 		if time.Until(deadline) <= 0 {
 			return fmt.Errorf("%w (last: %v)", context.DeadlineExceeded, err)
 		}
@@ -615,12 +627,30 @@ func pollHarnessUntil(ctx context.Context, deadline time.Time, probe func(time.D
 		wait := min(2*time.Second, time.Until(deadline))
 		timer := time.NewTimer(wait)
 		select {
-		case <-ctx.Done():
+		case <-probeCtx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return probeCtx.Err()
 		case <-timer.C:
 		}
 	}
+}
+
+// Cleanup runs after a successful first restart even when health fails or
+// the desktop disconnects. Keep the pending marker until health and cleanup
+// both succeed so the next ordinary launch repeats the first-boot dance.
+func finishHarnessFirstBoot(ctx context.Context, bootErr error, stop, restore, clearMarker func(context.Context) error) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if err := stop(cleanupCtx); err != nil {
+		return errors.Join(bootErr, err)
+	}
+	if err := restore(cleanupCtx); err != nil {
+		return errors.Join(bootErr, err)
+	}
+	if bootErr != nil {
+		return bootErr
+	}
+	return clearMarker(cleanupCtx)
 }
 
 // harnessHomeScript creates home's missing directories as user when the
@@ -642,9 +672,14 @@ func harnessHomeScript(home, user string) string {
 // makes the WHOLE harness home agent-owned — dirs AND files — and the agent
 // user can create files anywhere under it; .env rides 600 — credentials ride
 // there).
-func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, cfgDir string, files []string) error {
+func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, cfgDir string, files []string, firstBootPending bool) error {
 	if err := r.ensureHarnessHome(ctx, sb, home); err != nil {
 		return err
+	}
+	if firstBootPending {
+		if exit, _, stderr, err := sb.execAgent(ctx, "touch "+guest.POSIXSingleQuote(harnessFirstBootMarker(home)), 30*time.Second); err != nil || exit != 0 {
+			return fmt.Errorf("harness first-boot marker failed (exit %d): %v %s", exit, err, stderr)
+		}
 	}
 	var envPaths, restPaths []string
 	for _, rel := range files {
@@ -695,23 +730,45 @@ func (r *RunFlow) pushHarnessSeed(ctx context.Context, sb *GuestAdapter, home, c
 // and re-pushes the pristine seed. A fixed-URL harness reaches health
 // before the stop. A URL-pattern harness waits for its launch line as a
 // best-effort signal, reading its log file or journald.
-func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, manifest *harnesses.Manifest, unitName, cfgDir string, files []string, urlRe *regexp.Regexp) error {
+func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, manifest *harnesses.Manifest, unitName, cfgDir string, files []string, urlRe *regexp.Regexp) (resultErr error) {
 	logPath := manifest.LogPath()
 	bootBudget := 60 * time.Second
 	if urlRe == nil && manifest.StartupTimeoutSeconds > 0 {
 		bootBudget = time.Duration(manifest.StartupTimeoutSeconds) * time.Second
 	}
 	bootDeadline := time.Now().Add(bootBudget)
+	bootCtx, cancelBoot := context.WithDeadline(ctx, bootDeadline)
+	defer cancelBoot()
 	bootBody := "systemctl restart " + unitName
 	if logPath != "" {
 		bootBody = "rm -f " + guest.POSIXSingleQuote(logPath) + "\n" + bootBody
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-boot", bootBody), time.Until(bootDeadline)); err != nil || exit != 0 {
+	if exit, _, stderr, err := sb.execRoot(bootCtx, guest.RootBashScriptInvocation("harness-first-boot", bootBody), time.Until(bootDeadline)); err != nil || exit != 0 {
 		return fmt.Errorf("harness first-boot restart failed (exit %d): %v %s", exit, err, stderr)
 	}
+	defer func() {
+		resultErr = finishHarnessFirstBoot(ctx, resultErr,
+			func(cleanupCtx context.Context) error {
+				exit, _, stderr, err := sb.execRoot(cleanupCtx, guest.RootBashScriptInvocation("harness-first-stop", "systemctl stop "+unitName), 60*time.Second)
+				if err != nil || exit != 0 {
+					return fmt.Errorf("harness first-boot stop failed (exit %d): %v %s", exit, err, stderr)
+				}
+				return nil
+			},
+			func(cleanupCtx context.Context) error {
+				return r.pushHarnessSeed(cleanupCtx, sb, manifest.Home, cfgDir, files, false)
+			},
+			func(cleanupCtx context.Context) error {
+				exit, _, stderr, err := sb.execAgent(cleanupCtx, "rm -f "+guest.POSIXSingleQuote(harnessFirstBootMarker(manifest.Home)), 30*time.Second)
+				if err != nil || exit != 0 {
+					return fmt.Errorf("harness first-boot marker cleanup failed (exit %d): %v %s", exit, err, stderr)
+				}
+				return nil
+			})
+	}()
 	if urlRe == nil {
-		err := pollHarnessUntil(ctx, bootDeadline, func(remaining time.Duration) (bool, error) {
-			exit, _, _, err := sb.execAgent(ctx, manifest.RenderHealth(manifest.Port), min(remaining, 30*time.Second))
+		err := pollHarnessUntil(bootCtx, bootDeadline, func(probeCtx context.Context, remaining time.Duration) (bool, error) {
+			exit, _, _, err := sb.execAgent(probeCtx, manifest.RenderHealth(manifest.Port), min(remaining, 30*time.Second))
 			if err != nil {
 				return false, err
 			}
@@ -753,10 +810,7 @@ func (r *RunFlow) harnessFirstBoot(ctx context.Context, sb *GuestAdapter, manife
 			}
 		}
 	}
-	if exit, _, stderr, err := sb.execRoot(ctx, guest.RootBashScriptInvocation("harness-first-stop", "systemctl stop "+unitName), 60*time.Second); err != nil || exit != 0 {
-		return fmt.Errorf("harness first-boot stop failed (exit %d): %v %s", exit, err, stderr)
-	}
-	return r.pushHarnessSeed(ctx, sb, manifest.Home, cfgDir, files)
+	return nil
 }
 
 // harnessInactiveDiag captures the unit's log tail + journal tail and
@@ -780,16 +834,52 @@ func (r *RunFlow) harnessInactiveDiag(ctx context.Context, sb *GuestAdapter, log
 }
 
 func redactHarnessDiagnostic(diag, fixedURL string, urlRe, credRe *regexp.Regexp) string {
+	type span struct{ start, end int }
+	var spans []span
+	for _, re := range []*regexp.Regexp{urlRe, credRe} {
+		if re == nil {
+			continue
+		}
+		for _, match := range re.FindAllStringSubmatchIndex(diag, -1) {
+			start, end := match[0], match[1]
+			if len(match) > 2 && match[2] >= 0 {
+				start, end = match[2], match[3]
+			}
+			spans = append(spans, span{start, end})
+		}
+	}
 	if fixedURL != "" {
-		diag = strings.ReplaceAll(diag, fixedURL, "[redacted]")
+		for offset := 0; offset < len(diag); {
+			index := strings.Index(diag[offset:], fixedURL)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			end := start + len(fixedURL)
+			spans = append(spans, span{start, end})
+			offset = end
+		}
 	}
-	if urlRe != nil {
-		diag = redactURLs(diag, urlRe)
+	if len(spans) == 0 {
+		return diag
 	}
-	if credRe != nil {
-		diag = redactURLs(diag, credRe)
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	var out strings.Builder
+	position := 0
+	for _, part := range spans {
+		if part.end <= position {
+			continue
+		}
+		if part.start > position {
+			out.WriteString(diag[position:part.start])
+			out.WriteString("[redacted]")
+		} else if position == 0 {
+			out.WriteString("[redacted]")
+		}
+		position = part.end
 	}
-	return diag
+	out.WriteString(diag[position:])
+	return out.String()
 }
 
 func pushHarnessUnit(ctx context.Context, sb *GuestAdapter, manifest *harnesses.Manifest, unitName string) error {
