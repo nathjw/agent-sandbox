@@ -38,6 +38,7 @@ import {
   Section,
   Status,
   errorMessage,
+  type ConfigLinks,
   type Controls,
   type Prompt,
 } from "./ui.tsx";
@@ -407,6 +408,7 @@ function App() {
     "settings" | "secrets" | "config" | "edit" | undefined
   >();
   const [setupProfile, selectProfile] = useState("");
+  const openConfig = useRef<(path: string) => void>(null);
   const [configBusy, lockConfig] = useState(false);
   const [repositoryGuard, setRepositoryGuard] = useState<string>();
   const [box, setBox] = useState<Sandbox>();
@@ -602,7 +604,23 @@ function App() {
     )
       reload();
   };
+  const configLink: ConfigLinks["configLink"] = (path) =>
+    catalog?.repository ? (
+      <button
+        className="link config-link"
+        disabled={busy || loading}
+        onClick={() => {
+          focus(undefined);
+          openConfig.current?.(path);
+        }}
+      >
+        <code>{path}</code>
+      </button>
+    ) : (
+      <code>{path}</code>
+    );
   const controls = catalog && {
+    configLink,
     catalog,
     prompt,
     run,
@@ -816,6 +834,7 @@ function App() {
             {controls && (
               <Configuration
                 key={controls.catalog.repository?.url}
+                ref={openConfig}
                 {...controls}
                 active={configuring}
                 editing={host === "edit"}

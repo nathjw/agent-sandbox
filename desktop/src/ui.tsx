@@ -30,6 +30,9 @@ export type Prompt = {
   danger?: boolean;
   action: (get: (key: string) => string) => Action;
 };
+export type ConfigLinks = {
+  configLink: (path: string) => ReactNode;
+};
 export type Controls = {
   catalog: Catalog;
   run: (label: string, action: Action) => void;

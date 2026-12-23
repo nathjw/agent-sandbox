@@ -9,7 +9,7 @@ import { ArrowRight, Check, LoaderCircle, Plus } from "lucide-react";
 import { configure, create } from "./forms.tsx";
 import { providers, useHostSignIn } from "./host-sign-in.tsx";
 import { readBindings } from "./secrets.tsx";
-import { api, type Controls } from "./ui.tsx";
+import { api, type ConfigLinks, type Controls } from "./ui.tsx";
 import type { Action, BindingReport, Catalog } from "./service.ts";
 
 type Operation = {
@@ -277,6 +277,7 @@ export function setupProfiles(
 }
 
 export function Setup({
+  configLink,
   catalog,
   creating,
   run,
@@ -286,13 +287,14 @@ export function Setup({
   repositoryGuard,
   selectProfile,
   choice,
-}: Controls & {
-  creating: boolean;
-  operation?: Operation;
-  repositoryGuard?: string;
-  choice: string;
-  selectProfile: (name: string) => void;
-}) {
+}: Controls &
+  ConfigLinks & {
+    creating: boolean;
+    operation?: Operation;
+    repositoryGuard?: string;
+    choice: string;
+    selectProfile: (name: string) => void;
+  }) {
   const { repository, profileDistros, builtDistros } = catalog;
   const { supported, profile } = setupProfiles(catalog, choice);
   const distro = profileDistros?.[profile] === "kali" ? "kali" : "ubuntu";
@@ -433,8 +435,9 @@ export function Setup({
           {repository &&
             (!profile ? (
               <p role="alert">
-                No compatible profile found. Check profile.json and ports.json
-                in Configuration or change the repository.
+                No compatible profile found. Check {configLink("profile.json")}{" "}
+                and {configLink("ports.json")} in Configuration or change the
+                repository.
                 {api.platform === "darwin" &&
                   " Apple silicon requires an Ubuntu profile."}
               </p>

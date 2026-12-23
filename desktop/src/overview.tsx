@@ -15,6 +15,7 @@ import {
   Row,
   Section,
   Status,
+  type ConfigLinks,
   type Controls,
 } from "./ui.tsx";
 import type { Sandbox, HarnessSession } from "./service.ts";
@@ -45,7 +46,8 @@ function disk(max: number, allocated?: number) {
   );
 }
 
-export type PageProps = Controls & { box: Sandbox; sessions: HarnessSession[] };
+export type PageProps = Controls &
+  ConfigLinks & { box: Sandbox; sessions: HarnessSession[] };
 export function Overview({ box, run, busy }: PageProps) {
   const { id, sizing, vms } = box;
   return (
@@ -142,7 +144,7 @@ export function Overview({ box, run, busy }: PageProps) {
     </>
   );
 }
-export function Network({ box, run, busy }: PageProps) {
+export function Network({ box, run, busy, configLink }: PageProps) {
   const { id, network } = box;
   return (
     <>
@@ -182,7 +184,7 @@ export function Network({ box, run, busy }: PageProps) {
           ]}
         />
       </Section>
-      <AllowedHosts key={id} box={box} />
+      <AllowedHosts key={id} box={box} configLink={configLink} />
       <Section title="Host services">
         {box.hostServices.map((s) => (
           <Row key={s.name} title={s.name}>
@@ -223,7 +225,7 @@ export function Network({ box, run, busy }: PageProps) {
   );
 }
 
-function AllowedHosts({ box }: { box: Sandbox }) {
+function AllowedHosts({ box, configLink }: ConfigLinks & { box: Sandbox }) {
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState(false);
   const { applied, profile } = box.allowedHosts ?? {};
@@ -275,7 +277,7 @@ function AllowedHosts({ box }: { box: Sandbox }) {
       <div className="policy-note">
         <p>
           To change network settings, edit{" "}
-          <code>profiles/{box.profile}/ports.json</code> in your config
+          {configLink(`profiles/${box.profile}/ports.json`)} in your config
           repository.
         </p>
         <p>

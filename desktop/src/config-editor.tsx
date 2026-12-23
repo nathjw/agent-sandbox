@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useImperativeHandle,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { structuredPatch } from "diff";
 import {
   ArrowUpRight,
@@ -43,6 +50,7 @@ function FilePath({ path }: { path: string }) {
 
 type Drafts = Record<string, string>;
 type Props = Controls & {
+  ref: Ref<(path: string) => void>;
   active: boolean;
   editing: boolean;
   edit: () => void;
@@ -169,6 +177,7 @@ function ReviewDialog({
 }
 
 export function Configuration({
+  ref,
   active,
   editing,
   edit,
@@ -184,7 +193,7 @@ export function Configuration({
   const inEditor = active && editing && !!catalog.repository;
   const [docs, setDocs] = useState<Documents>();
   const [drafts, setDrafts] = useState<Drafts>({});
-  const [file, select] = useState("");
+  const [selection, select] = useState("");
   const [query, filter] = useState("");
   const [raw, setRaw] = useState(false);
   const [review, setReview] = useState<Review>();
@@ -197,6 +206,36 @@ export function Configuration({
   const [revision, refresh] = useState(0);
   const changed = Object.keys(drafts);
   const dirty = changed.length > 0;
+  function openEditor(path?: string) {
+    if (!dirty) setDocs(undefined);
+    setError("");
+    if (path) {
+      select(path);
+      filter(path.includes("/") ? "" : path);
+    }
+    edit();
+  }
+  useImperativeHandle(ref, () => openEditor);
+
+  // Setup can name a file before a compatible profile is known.
+  const paths = Object.keys(docs?.files ?? {});
+  const byName = !selection.includes("/");
+  const candidates = byName
+    ? paths.filter((path) => {
+        const parts = path.split("/");
+        return (
+          parts.length === 3 &&
+          parts[0] === "profiles" &&
+          parts[2] === selection
+        );
+      })
+    : paths.filter((path) => path === selection);
+  const file = candidates.length === 1 ? candidates[0] : "";
+  const currentFile = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    currentFile.current?.scrollIntoView({ block: "nearest" });
+  }, [inEditor, file]);
+
   // Only the editor and apply confirmation need the CLI's repository
   // identity. Plain Pull stays available even with a missing snapshot.
   const needsDocuments = inEditor || (active && review === "pull");
@@ -212,14 +251,14 @@ export function Configuration({
       .then((next) => {
         if (stale) return;
         setDocs(next);
-        select((prev) =>
-          Object.hasOwn(next.files, prev)
-            ? prev
-            : Object.keys(next.files).find((path) =>
-                path.endsWith("/profile.json"),
-              ) ||
-              Object.keys(next.files)[0] ||
-              "",
+        select(
+          (prev) =>
+            prev ||
+            Object.keys(next.files).find((path) =>
+              path.endsWith("/profile.json"),
+            ) ||
+            Object.keys(next.files)[0] ||
+            "",
         );
       })
       .catch((err) => {
@@ -425,11 +464,7 @@ export function Configuration({
           busy={busy || !!review}
           repositoryGuard={repositoryGuard}
           stopChecking={stopChecking}
-          edit={() => {
-            if (!dirty) setDocs(undefined);
-            setError("");
-            edit();
-          }}
+          edit={() => openEditor()}
           onPull={() => {
             setApplied(undefined);
             setError("");
@@ -473,9 +508,12 @@ export function Configuration({
   const value = drafts[file] ?? docs.files[file] ?? "";
   const parsed = readJSON(value);
   const invalid = changed.find((path) => readJSON(drafts[path]).error);
-  const matching = Object.keys(docs.files).filter((path) =>
-    path.toLowerCase().includes(query.toLowerCase().trim()),
-  );
+  const matching =
+    byName && query && query === selection
+      ? candidates
+      : paths.filter((path) =>
+          path.toLowerCase().includes(query.toLowerCase().trim()),
+        );
   return (
     <>
       <div className="hero config-hero">
@@ -604,6 +642,7 @@ export function Configuration({
                   {paths.map((path) => (
                     <button
                       key={path}
+                      ref={file === path ? currentFile : undefined}
                       title={path}
                       aria-current={file === path}
                       onClick={() => select(path)}
@@ -664,6 +703,14 @@ export function Configuration({
             )}
             {parsed.error && !invalid && <p role="alert">{parsed.error}</p>}
           </div>
+        ) : candidates.length > 1 ? (
+          <p>
+            Choose a profile’s <code>{selection}</code> from the file list.
+          </p>
+        ) : selection ? (
+          <p role="alert">
+            <code>{selection}</code> is unavailable on main.
+          </p>
         ) : (
           <p>No JSON files on main.</p>
         )}
