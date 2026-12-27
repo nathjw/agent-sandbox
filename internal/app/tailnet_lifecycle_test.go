@@ -110,6 +110,12 @@ func TestPublisherDiskBinding(t *testing.T) {
 			if (err == nil) != want {
 				t.Errorf("preflight err=%v", err)
 			}
+			if scenario == "forgotten" {
+				ordinary := &CreateInput{ID: st.ID, Profile: &config.Profile{Name: "ordinary"}, Agent: "other"}
+				if _, _, _, err := orch.PreFlight(t.Context(), ordinary); err == nil {
+					t.Error("ordinary sandbox can adopt a forgotten publisher disk")
+				}
+			}
 			if b, err := os.ReadFile(disk); err != nil || string(b) != "x" {
 				t.Fatal("modified retained disk")
 			}
@@ -185,6 +191,58 @@ func TestPublisherFailedCreateDeleteRetry(t *testing.T) {
 			adopted.Status = state.StatusReady
 			if CheckTailnetBinding(adopted, m, "original") == nil {
 				t.Fatal("missing new pin accepted for staging")
+			}
+		})
+	}
+}
+
+func TestWorkspaceDiskReservation(t *testing.T) {
+	for _, scenario := range []string{"publisher", "ordinary", "unmarked", "corrupt"} {
+		t.Run(scenario, func(t *testing.T) {
+			flow, _, st, _, provider := publisherPair(t)
+			env := flow.Env
+			path := env.WorkspaceVHDX(st.ID)
+			orch := &CreateOrchestrator{Env: env, Hyperv: provider}
+			ordinary := &CreateInput{ID: st.ID, Profile: &config.Profile{Name: "ordinary"}, Agent: "other"}
+			switch scenario {
+			case "publisher":
+				if err := reserveDiskRole(path, true); err != nil {
+					t.Fatal(err)
+				}
+				if err := reserveDiskRole(path, false); err == nil {
+					t.Fatal("ordinary clone replaced publisher reservation")
+				}
+			case "ordinary":
+				st.Config.Tailnet = nil
+				if err := state.NewStore(env.SandboxDir(st.ID)).Save(st); err != nil {
+					t.Fatal(err)
+				}
+				if err := DeleteSandbox(t.Context(), env, st.ID, DeleteOptions{Forget: true}); err != nil {
+					t.Fatal(err)
+				}
+			case "corrupt":
+				if err := os.WriteFile(path+".asb-role", []byte("unknown"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := DeleteSandbox(t.Context(), env, st.ID, DeleteOptions{Forget: true}); err == nil {
+					t.Fatal("lost binding after reservation failure")
+				}
+				if !state.NewStore(env.SandboxDir(st.ID)).Exists() {
+					t.Fatal("lost original state")
+				}
+			}
+			env.StateRoot = t.TempDir()
+			if _, _, _, err := orch.PreFlight(t.Context(), ordinary); (err == nil) != (scenario == "ordinary") {
+				t.Fatalf("ordinary adoption: %v", err)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != "x" {
+				t.Fatal("modified workspace disk")
+			}
+			if err := DeleteSandbox(t.Context(), env, st.ID, DeleteOptions{Forget: true, DeleteDisk: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := orch.PreFlight(t.Context(), ordinary); err != nil {
+				t.Fatalf("reservation outlived deleted disk: %v", err)
 			}
 		})
 	}

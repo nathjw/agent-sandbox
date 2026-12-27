@@ -155,14 +155,19 @@ func (cx *cloneCtx) cloneSandbox(ctx context.Context) error {
 		return fmt.Errorf("cloneSandbox: orchestrator wiring incomplete (cx=%v o=%v env=%v factory=%v)",
 			cx == nil, cx != nil && cx.o == nil, cx != nil && cx.o != nil && cx.o.Env == nil, cx != nil && cx.o != nil && cx.o.factory == nil)
 	}
+	diskPath := cx.o.Env.WorkspaceVHDX(cx.input.ID)
+	if err := os.MkdirAll(filepath.Dir(diskPath), 0o755); err != nil {
+		return err
+	}
+	if err := reserveDiskRole(diskPath, cx.input.Tailnet != nil); err != nil {
+		return fmt.Errorf("reserve workspace disk: %w", err)
+	}
 	// clone disks are DISK artefacts: the pool's sandboxes/<id>/ on Linux,
 	// the sandbox dir itself on Windows (DiskRoot ==
 	// StateRoot there — ResolveEnv declares both).
 	vhdx := filepath.Join(cx.o.Env.SandboxDiskDir(cx.input.ID), "sandbox.vhdx")
 	_ = os.MkdirAll(filepath.Dir(vhdx), 0o755)
 	_ = cx.o.factory.DeleteCloneVhdx(ctx, vhdx)
-	diskPath := cx.o.Env.WorkspaceVHDX(cx.input.ID)
-	_ = os.MkdirAll(filepath.Dir(diskPath), 0o755)
 	return cx.o.factory.Clone(ctx, vmfactory.CloneSpec{
 		VmName:       cx.names.SandboxVM,
 		TemplateVhdx: cx.sandboxTemplate,

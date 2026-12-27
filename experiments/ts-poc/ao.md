@@ -145,6 +145,10 @@ with that tag. Use different tags for different access groups.
   Keep the same `ASB_DISK_ROOT`. Using `--forget` removes the binding and
   leaves an unbound disk that ASB refuses to adopt. Restore the matching
   ASB state or choose a new hostname for a separate publisher.
+- Keep the `.asb-role` file beside each `ao-*` disk when moving or backing
+  it up. It keeps ordinary sandboxes from attaching private publisher
+  data after `--forget`. If an older `ao-*` disk lacks both its role file
+  and its ASB state, restore its original state before reuse.
 - The [sample profile](../../examples/tailnet/profiles/tailnet/ports.json)
   allows two individually selected Sydney relays. Review reachability
   for your location. For relay changes, close forwarding, stop the guest

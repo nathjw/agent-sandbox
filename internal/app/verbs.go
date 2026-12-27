@@ -154,7 +154,17 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			if st != nil && st.WorkspaceDisk != nil {
 				wsPath = st.WorkspaceDisk.Path
 			}
-			if err := os.Remove(wsPath); err != nil && !os.IsNotExist(err) {
+			if err := removeWorkspaceDisk(wsPath); err != nil {
+				return err
+			}
+		} else if st != nil && st.WorkspaceDisk != nil && needsDiskRole(st.WorkspaceDisk.Path) {
+			// Backfill a retained disk before discarding its only binding.
+			path := st.WorkspaceDisk.Path
+			if _, err := os.Lstat(path); err == nil {
+				if err := reserveDiskRole(path, st.Config.Tailnet != nil); err != nil {
+					return fmt.Errorf("retain workspace disk reservation: %w", err)
+				}
+			} else if !os.IsNotExist(err) {
 				return err
 			}
 		}
@@ -177,7 +187,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			}
 		}
 		if st.WorkspaceDisk != nil {
-			if err := os.Remove(st.WorkspaceDisk.Path); err != nil && !os.IsNotExist(err) {
+			if err := removeWorkspaceDisk(st.WorkspaceDisk.Path); err != nil {
 				return err
 			}
 		}

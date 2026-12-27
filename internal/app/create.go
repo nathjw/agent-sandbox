@@ -133,6 +133,11 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 			return nil, "", vmfactory.Sizing{}, err
 		}
 	}
+	path := o.Env.WorkspaceVHDX(in.ID)
+	bound := st != nil && st.WorkspaceDisk != nil && filepath.Clean(st.WorkspaceDisk.Path) == path
+	if err := checkDiskRole(path, in.Tailnet != nil, bound); err != nil {
+		return nil, "", vmfactory.Sizing{}, err
+	}
 	if st == nil {
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
 		if err != nil {
