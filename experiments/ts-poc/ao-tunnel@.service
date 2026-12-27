@@ -1,0 +1,13 @@
+[Unit]
+Description=SSH forward for AO secondary %i
+
+[Service]
+EnvironmentFile=%h/.config/asb-ao/%i.conf
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:${PORT}:127.0.0.1:${REMOTE_PORT} -- ${REMOTE}
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
