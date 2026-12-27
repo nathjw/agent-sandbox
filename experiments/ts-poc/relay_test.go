@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -102,6 +103,13 @@ func TestLocalRelay(t *testing.T) {
 			t.Errorf("%s reachable over tailnet", path)
 		}
 	}
+	ao, err := pub.Listen("tcp", ":443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testAO(t, ao, func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return peer.Dial(ctx, network, ip.String()+":443")
+	})
 	lc, err := peer.LocalClient()
 	if err != nil {
 		t.Fatal(err)

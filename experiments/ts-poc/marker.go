@@ -165,6 +165,9 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 		}
 	}()
 	defer func() { stop(); <-done }()
+	if s.ao != "" {
+		return s.serveAO(ctx, ln, name)
+	}
 	return serve(ctx, ln, s.handler(false, func(r *http.Request) {
 		kind := "marker"
 		if s.backend != nil {

@@ -1,4 +1,4 @@
-// Command publisher serves loopback health and an opt-in tsnet lab fixture.
+// Command publisher serves loopback health and opt-in tailnet services.
 package main
 
 import (
@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"asb/experiments/ts-poc/internal/aobridge"
 
 	"tailscale.com/feature/buildfeatures"
 )
@@ -58,7 +60,7 @@ func parse(args []string) (config, error) {
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	f.StringVar(&c.health, "health", "127.0.0.1:13881", "loopback IP and port")
-	f.StringVar(&c.mode, "mode", "local", "local, marker or backend")
+	f.StringVar(&c.mode, "mode", "local", "local, marker, backend or ao")
 	f.StringVar(&c.hostname, "hostname", "", "unique lab node name")
 	f.StringVar(&c.keyFile, "key-file", "", "one-use auth key file")
 	f.StringVar(&c.addressFile, "address-file", "", "optional private output for the node IPv4 address")
@@ -66,7 +68,7 @@ func parse(args []string) (config, error) {
 	f.BoolVar(&c.https, "https", false, "serve only managed HTTPS on tailnet TCP 443")
 	f.StringVar(&c.stateDir, "state-dir", "", "private retained tsnet directory for HTTPS")
 	if len(args) == 0 || args[0] != "serve" || f.Parse(args[1:]) != nil || f.NArg() != 0 {
-		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker|backend --hostname NAME --key-file PATH [--address-file PATH | --https --state-dir DIR] [--backend ORIGIN]]")
+		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker|backend|ao --hostname NAME --key-file PATH [--address-file PATH | --https --state-dir DIR] [--backend ORIGIN]]")
 	}
 	addr, err := netip.ParseAddrPort(c.health)
 	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
@@ -88,7 +90,10 @@ func parse(args []string) (config, error) {
 		if c.hostname != "" || c.keyFile != "" || c.addressFile != "" {
 			return c, errors.New("local mode does not accept enrolment options")
 		}
-	case "marker", "backend":
+	case "marker", "backend", "ao":
+		if c.mode == "ao" && (!c.https || addr.Port() == 13882) {
+			return c, errors.New("AO requires managed HTTPS and a separate health port")
+		}
 		if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(c.hostname) || c.keyFile == "" {
 			return c, errors.New("tailnet access requires a DNS label and a key file")
 		}
@@ -108,6 +113,7 @@ type service struct {
 	marker      string
 	ready       atomic.Bool
 	backend     *backend
+	ao          string
 	addressFile string
 	stateDir    string
 }
@@ -119,12 +125,15 @@ func (s *service) handler(local bool, observe func(*http.Request)) http.Handler 
 			io.WriteString(w, "live\n")
 		})
 		mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-			if !s.ready.Load() || s.backend != nil && !s.backend.ready(r.Context()) {
+			if !s.ready.Load() || s.backend != nil && !s.backend.ready(r.Context()) || s.ao != "" && !s.bridgeReady(r.Context()) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			io.WriteString(w, "ready\n")
 		})
+	}
+	if s.ao != "" {
+		return mux
 	}
 	if s.backend != nil {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +193,10 @@ func run(ctx context.Context, cfg config) error {
 		s.backend = newBackend(cfg.target)
 		defer s.backend.transport.CloseIdleConnections()
 	}
-	if cfg.mode == "marker" || cfg.mode == "backend" {
+	if cfg.mode == "ao" {
+		s.ao = aobridge.GuestAddress
+	}
+	if cfg.mode != "local" {
 		done := make(chan struct{})
 		defer func() { cancel(); <-done }()
 		go func() {
