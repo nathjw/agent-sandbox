@@ -32,6 +32,30 @@ jobs:
       - name: Run unit tests with the race detector
         run: go test -race -count=1 -timeout=10m ./...
 
+  publisher:
+    name: Private AO publisher and host bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: experiments/ts-poc
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: experiments/ts-poc/go.mod
+          cache-dependency-path: experiments/ts-poc/go.sum
+      - name: Test the separate module with local coordination and DERP
+        run: |
+          tags=ts_omit_logtail,ts_omit_netlog,ts_omit_udptransport,ts_omit_portmapper
+          go mod download
+          go mod verify
+          CGO_ENABLED=0 go vet -mod=readonly -tags "$tags" ./...
+          go test -mod=readonly -race -count=1 -tags "$tags" -timeout 3m ./...
+          python3 -B -m unittest
+
   desktop:
     name: Desktop service and interface
     runs-on: ubuntu-24.04
