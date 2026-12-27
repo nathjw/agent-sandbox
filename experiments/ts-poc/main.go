@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"sync/atomic"
 	"syscall"
@@ -47,6 +48,8 @@ type config struct {
 	health, mode, hostname, keyFile string
 	addressFile                     string
 	target                          url.URL
+	https                           bool
+	stateDir                        string
 }
 
 func parse(args []string) (config, error) {
@@ -60,8 +63,10 @@ func parse(args []string) (config, error) {
 	f.StringVar(&c.keyFile, "key-file", "", "one-use auth key file")
 	f.StringVar(&c.addressFile, "address-file", "", "optional private output for the node IPv4 address")
 	f.StringVar(&upstream, "backend", "", "fixed lab HTTP or HTTPS origin")
+	f.BoolVar(&c.https, "https", false, "serve only managed HTTPS on tailnet TCP 443")
+	f.StringVar(&c.stateDir, "state-dir", "", "private retained tsnet directory for HTTPS")
 	if len(args) == 0 || args[0] != "serve" || f.Parse(args[1:]) != nil || f.NArg() != 0 {
-		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker|backend --hostname NAME --key-file PATH [--address-file PATH] [--backend ORIGIN]]")
+		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker|backend --hostname NAME --key-file PATH [--address-file PATH | --https --state-dir DIR] [--backend ORIGIN]]")
 	}
 	addr, err := netip.ParseAddrPort(c.health)
 	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
@@ -69,6 +74,14 @@ func parse(args []string) (config, error) {
 	}
 	if c.mode != "backend" && upstream != "" {
 		return c, errors.New("only backend mode accepts an origin")
+	}
+	if c.https {
+		if c.mode == "local" || !filepath.IsAbs(c.stateDir) || filepath.Clean(c.stateDir) != c.stateDir ||
+			c.addressFile != "" || !filepath.IsAbs(c.keyFile) || filepath.Dir(c.keyFile) == c.stateDir {
+			return c, errors.New("managed HTTPS requires a private absolute state directory and separate bootstrap input")
+		}
+	} else if c.stateDir != "" {
+		return c, errors.New("only managed HTTPS uses retained state")
 	}
 	switch c.mode {
 	case "local":
@@ -96,6 +109,7 @@ type service struct {
 	ready       atomic.Bool
 	backend     *backend
 	addressFile string
+	stateDir    string
 }
 
 func (s *service) handler(local bool, observe func(*http.Request)) http.Handler {
@@ -165,7 +179,7 @@ func run(ctx context.Context, cfg config) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &service{marker: rand.Text(), addressFile: cfg.addressFile}
+	s := &service{marker: rand.Text(), addressFile: cfg.addressFile, stateDir: cfg.stateDir}
 	if cfg.mode == "backend" {
 		s.backend = newBackend(cfg.target)
 		defer s.backend.transport.CloseIdleConnections()

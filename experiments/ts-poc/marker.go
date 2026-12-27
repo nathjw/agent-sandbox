@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -49,18 +50,25 @@ func consumeKey(path string) (string, error) {
 
 func (s *service) enrol(ctx context.Context, cfg config) error {
 	if buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasUDPTransport ||
-		buildfeatures.HasPortMapper || !buildfeatures.HasUseProxy {
+		buildfeatures.HasPortMapper || !buildfeatures.HasUseProxy || cfg.https && !buildfeatures.HasACME {
 		return errors.New("tailnet access requires the lab build tags")
 	}
 	req, _ := http.NewRequest(http.MethodGet, ipn.DefaultControlURL, nil)
 	if proxy, err := http.ProxyFromEnvironment(req); err != nil || proxy == nil || proxy.Scheme != "http" || proxy.User != nil {
 		return errors.New("the gateway proxy is required")
 	}
-	dir, err := os.MkdirTemp("", "ts-poc-")
-	if err != nil {
-		return errors.New("private state directory unavailable")
+	node := &tsnet.Server{
+		Hostname: cfg.hostname, ControlURL: ipn.DefaultControlURL,
+		Logf: logger.Discard, UserLogf: logger.Discard,
 	}
-	defer os.RemoveAll(dir)
+	if cfg.https {
+		key, err := retainedInput(cfg.stateDir, cfg.keyFile)
+		if err != nil {
+			return err
+		}
+		node.Dir, node.AuthKey = cfg.stateDir, key
+		return s.publish(ctx, node)
+	}
 	if cfg.addressFile != "" && (filepath.Dir(cfg.keyFile) != filepath.Dir(cfg.addressFile) ||
 		filepath.Clean(cfg.addressFile) == filepath.Clean(cfg.keyFile)) {
 		return errors.New("address output must be separate from and beside the key file")
@@ -69,11 +77,13 @@ func (s *service) enrol(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
-	node := &tsnet.Server{
-		Dir: dir, Hostname: cfg.hostname, Ephemeral: true, Store: new(mem.Store),
-		AuthKey: key, ControlURL: ipn.DefaultControlURL,
-		Logf: logger.Discard, UserLogf: logger.Discard,
+	dir, err := os.MkdirTemp("", "ts-poc-")
+	if err != nil {
+		return errors.New("private state directory unavailable")
 	}
+	defer os.RemoveAll(dir)
+	node.Dir, node.AuthKey = dir, key
+	node.Ephemeral, node.Store = true, new(mem.Store)
 	return s.publish(ctx, node)
 }
 
@@ -100,14 +110,35 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 	// tsnet retries control and relay connections internally. Limit the
 	// entire initial join, including any pending operator approval.
 	start, cancel := context.WithTimeout(ctx, 90*time.Second)
-	_, err := node.Up(start)
+	st, err := node.Up(start)
 	cancel()
 	if err != nil {
 		return errors.New("tailnet startup failed, check proxy, control upgrades and node approval")
 	}
-	ln, err := node.Listen("tcp", ":8443")
+	var ln net.Listener
+	var name string
+	if s.stateDir != "" {
+		name, err = approvedName(st, node.Hostname)
+		if err != nil {
+			return err
+		}
+		if err := primeCertificate(ctx, node, name); err != nil {
+			return err
+		}
+		ln, err = node.ListenTLS("tcp", ":443")
+	} else {
+		ln, err = node.Listen("tcp", ":8443")
+	}
 	if err != nil {
 		return errors.New("tailnet listener unavailable")
+	}
+	if name != "" {
+		ip, _ := node.TailscaleIPs()
+		if err := recordEndpoint(s.stateDir, ip, name); err != nil {
+			ln.Close()
+			return err
+		}
+		defer os.Remove(filepath.Join(s.stateDir, "endpoint"))
 	}
 	if s.addressFile != "" {
 		ip, _ := node.TailscaleIPs()
@@ -125,7 +156,7 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()
 		for {
-			s.ready.Store(relayReady(ctx, node))
+			s.ready.Store(relayReady(ctx, node) && (name == "" || certificateReady(ctx, node, name)))
 			select {
 			case <-ctx.Done():
 				return
