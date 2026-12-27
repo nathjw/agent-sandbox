@@ -268,6 +268,15 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		}
 		newSizing.WorkspaceDiskBytes = wsNew
 	}
+	// Disk growth boots both VMs even when retrying the same size. Check
+	// saved grants before any irreversible host-side resize.
+	resizedAny := disk != "" || wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
+	if resizedAny {
+		flow := &RunFlow{Env: env, Hyperv: svc}
+		if err := flow.checkStartPolicy(ctx, st, nil); err != nil {
+			return err
+		}
+	}
 	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD
 	sbxVhdx := filepath.Join(env.SandboxDiskDir(id), "sandbox.vhdx")
 	if err := svc.ApplySizing(ctx, st.VMS.Sandbox.Name, newSizing.CPUs, newSizing.MemoryBytes, sbxVhdx, newSizing.DiskBytes); err != nil {
@@ -295,7 +304,6 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	// disk after --workspace-disk), then stop again — the verb's stopped-only
 	// contract holds after it returns. A guest grow failure returns an error;
 	// repeating the same command retries growth after the host resize.
-	resizedAny := disk != "" || wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
 	// persist the APPLIED values
 	st.Config.Sizing.CPUs = newSizing.CPUs
 	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes
