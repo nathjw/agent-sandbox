@@ -3,6 +3,21 @@
 A harness runs a sandbox-wide service, such as a browser-based coding agent.
 It is separate from the workspace agent launched by `asb run`.
 
+## AO Android on a tailnet
+
+Copy the [tailnet definitions](../examples/tailnet) into your config repo and
+follow the [one-time setup](../experiments/ts-poc/ao.md#configure-once).
+A tailnet harness manages its own dedicated pair and one authenticated
+AO secondary. It can also manage the SSH tunnel to a remote secondary.
+
+```sh
+asb config pull
+asb harness tailnet
+```
+
+Use the HTTPS address printed by ASB in AO Android. Keep the command in
+the foreground while connected. Ctrl+C closes forwarding.
+
 ## DSH browser interface
 
 The public [example config](https://github.com/nathjw/agent-sandbox-config-example/tree/main/harnesses/dsh)

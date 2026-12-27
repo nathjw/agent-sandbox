@@ -417,3 +417,24 @@ of this file.
 | C containment after B | Approved peer, agent, root | One backend socket only, denial and revocation matrix complete | | | |
 | D recovery after C | Android on mobile data | Private TLS, authentication, availability and performance accepted | | | |
 | Cutoff and cleanup | Host and operator | Both VMs off, access withdrawn, disposable resources gone | | | |
+
+## Managed foreground harness
+
+The [two-command workflow](ao.md) replaces the standalone host bridge,
+configuration generator and user services. The example under
+`examples/tailnet` is the input to the manifest and dedicated-pair tests.
+
+| Check | Observed |
+|---|---|
+| Bootstrap | A missing enrolment file stops before provisioning. Two clones from the same template have identical original SSH keys. With the provisioning step, their active Ed25519 keys differ and each clone rejects its sibling’s pin. |
+| Local and remote access | From an isolated config repo, `asb config pull` and `asb harness tailnet` provision a KVM pair. A compiled guest fixture sends an HTTP request through the reverse listener to a synthetic authenticated secondary on the host. An SSH alias reaches the same protocol fixture on a second VM. |
+| Lifecycle | A concurrent launch is rejected. Ctrl+C closes the listener. Warm and cold launches work without the host auth file. Deleting both VMs while retaining the disk allows automatic recreation with a fresh SSH pin and the existing synthetic node state. |
+| Packaged publisher | The real tagged binary installs and reports an explicit startup error for the synthetic node state. It leaves the state intact and the reverse listener closed. |
+| Gateway rollback | A DNS failure after a live Squid update leaves a pending deployment. Restoring the saved profile still blocks startup. An explicit refresh restores both includes byte for byte. Unit tests also cover disk resize before any disk change or VM boot. |
+| Managed TLS | Local callbacks reject an unapproved SNI before reaching the certificate provider. Simulated expiry and an outage recover without a client handshake or process restart. |
+| Cleanup | The isolated pairs, templates and storage are removed. The original ten domains remain off and all six network names match the initial inventory. |
+
+The VM tests use synthetic identity and protocol data. They issue no new
+public certificate and expose no real AO daemon. Live native Android pairing,
+mobile event delivery, real certificate renewal and Hyper-V operation
+remain unverified.
