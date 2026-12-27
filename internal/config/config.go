@@ -151,14 +151,7 @@ func Load(stateRoot, name string) (*Profile, error) {
 // networkAllow labels arbitrary.
 func (p *Profile) Validate() error {
 	if len(p.TailscaleRelays) > 0 {
-		if len(p.HostServices)+len(p.DirectAllow)+len(p.WebSocketAllow)+len(p.GlobalAgents) != 0 || p.InjectGitCredentials {
-			return fmt.Errorf("tailscaleRelays requires a dedicated profile without host services, direct access, WebSockets, global agents or Git credentials")
-		}
-		entries, err := EffectiveAllowlist(p, "")
-		if err != nil {
-			return err
-		}
-		if err := ValidateTailscaleRelays(p.TailscaleRelays, entries); err != nil {
+		if err := p.ValidatePublisher(nil); err != nil {
 			return err
 		}
 	}

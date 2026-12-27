@@ -3,11 +3,32 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 const TailscaleControl = "controlplane.tailscale.com"
 
 var derpHost = regexp.MustCompile(`^derp[1-9][0-9]{0,3}[a-z]\.tailscale\.com$`)
+
+// ValidatePublisher keeps a bound publisher isolated even when the profile
+// removes all relay upgrades. During revocation the HTTP list may only shrink.
+func (p *Profile) ValidatePublisher(appliedHosts []string) error {
+	if len(p.HostServices)+len(p.DirectAllow)+len(p.WebSocketAllow)+len(p.GlobalAgents) != 0 || p.InjectGitCredentials {
+		return fmt.Errorf("tailscaleRelays requires a dedicated publisher profile without host services, direct access, WebSockets, global agents or Git credentials")
+	}
+	entries, err := EffectiveAllowlist(p, "")
+	if err != nil {
+		return err
+	}
+	if len(p.TailscaleRelays) == 0 {
+		for _, entry := range entries {
+			if !slices.Contains(appliedHosts, entry) {
+				return fmt.Errorf("publisher cannot add networkAllow entry %q while revoking tailscaleRelays", entry)
+			}
+		}
+	}
+	return ValidateTailscaleRelays(p.TailscaleRelays, entries)
+}
 
 // ValidateTailscaleRelays checks both the opt-in and its separate HTTP
 // allowlist. A wider parent domain cannot satisfy an exact grant.

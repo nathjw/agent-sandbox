@@ -163,12 +163,16 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	return r.startVMs(ctx, st)
 }
 
+func tracksPublisherPolicy(st *state.State) bool {
+	return st.Config.Tailnet != nil || len(st.TailscaleRelays) != 0 || st.Refresh.PublisherPolicyPending
+}
+
 // Standalone start and recovery can operate without a profile only if
 // there are no saved grants to revoke. An enabled service may run as
 // soon as the guest boots, before any guest-side refresh.
 func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile *config.Profile) error {
 	if profile == nil {
-		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 && len(st.TailscaleRelays) == 0 && !st.Refresh.PublisherPolicyPending {
+		if !tracksPublisherPolicy(st) && len(st.DirectRules) == 0 && len(st.HostServices) == 0 {
 			return nil
 		}
 		var err error
@@ -189,7 +193,7 @@ func checkPublisherPolicy(st *state.State, p *config.Profile) error {
 	if st.Refresh.PublisherPolicyPending {
 		return fmt.Errorf("publisher policy refresh incomplete for %s — run asb config refresh %s on the running pair or recreate it", st.ID, st.ID)
 	}
-	if len(st.TailscaleRelays) == 0 && len(p.TailscaleRelays) == 0 {
+	if !tracksPublisherPolicy(st) && len(p.TailscaleRelays) == 0 {
 		return nil
 	}
 	entries, err := config.EffectiveAllowlist(p, gateway.HostServicesHostname)
@@ -382,6 +386,11 @@ func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
 // recreate, and a hostServices-only re-apply must not silently drop the
 // direct rules.
 func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if st.Config.Tailnet != nil {
+		if err := profile.ValidatePublisher(st.Refresh.AllowedHosts); err != nil {
+			return err
+		}
+	}
 	resolved := resolveHostServices(profile)
 	resolvedDirect := directRulesSnapshot(profile.DirectAllow)
 	servicesSame := sameServices(resolved, st.HostServices)
@@ -470,6 +479,11 @@ type refreshGateway interface {
 }
 
 func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *config.Profile, enabled oauthProviders, ga refreshGateway) error {
+	if st.Config.Tailnet != nil {
+		if err := profile.ValidatePublisher(st.Refresh.AllowedHosts); err != nil {
+			return err
+		}
+	}
 	registered, err := readOAuthTarget(r.Env, st)
 	if err != nil {
 		return err
@@ -554,7 +568,7 @@ func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *con
 	store := state.NewStore(r.Env.SandboxDir(st.ID))
 	// A joint secret deployment can swap HTTP before the DNS step.
 	// Include transitions into and out of the dedicated publisher profile.
-	if pushPolicy && (st.Refresh.PublisherPolicyPending || len(st.TailscaleRelays) > 0 || len(profile.TailscaleRelays) > 0) {
+	if pushPolicy && (tracksPublisherPolicy(st) || len(profile.TailscaleRelays) > 0) {
 		release, err := store.BeginPublisherRefresh(ctx, st)
 		if err != nil {
 			return err
