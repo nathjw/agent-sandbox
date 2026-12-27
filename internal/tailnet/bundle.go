@@ -2,6 +2,7 @@
 package tailnet
 
 import (
+	"crypto/sha256"
 	"embed"
 	"fmt"
 	"io"
@@ -11,6 +12,21 @@ import (
 //go:generate go run generate.go
 //go:embed payload
 var payload embed.FS
+
+// BundleDigest identifies the trusted archive independently of the temporary
+// file passed to the harness installer and the writable host cache.
+func BundleDigest(arch string) (string, error) {
+	f, err := payload.Open("payload/publisher-" + arch + ".tar.gz")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
 
 // Bundle materializes the embedded archive for the existing harness installer.
 func Bundle(dir, arch string) (string, error) {

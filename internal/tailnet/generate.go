@@ -6,6 +6,8 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"debug/buildinfo"
+	"encoding/json"
 	"io"
 	"log"
 	"os"
@@ -38,6 +40,21 @@ func main() {
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	check(cmd.Run())
+	// Automatic rollback is confined to the same node layout and tsnet
+	// dependency. A new storage layout needs a new compatibility prefix.
+	build, err := buildinfo.ReadFile(bin)
+	check(err)
+	var compatibility string
+	for _, dep := range build.Deps {
+		if dep.Path == "tailscale.com" && dep.Replace == nil && dep.Version != "" {
+			compatibility = "asb-node-v1/tsnet-" + dep.Version
+		}
+	}
+	if compatibility == "" {
+		log.Fatal("missing pinned tsnet dependency")
+	}
+	metadata, err := json.Marshal(map[string]any{"formatVersion": 1, "compatibility": compatibility})
+	check(err)
 	f, err := os.Open(bin)
 	check(err)
 	info, err := f.Stat()
@@ -49,6 +66,9 @@ func main() {
 	for _, d := range []string{"resources/", "resources/bin/"} {
 		check(w.WriteHeader(&tar.Header{Name: d, Typeflag: tar.TypeDir, Mode: 0755}))
 	}
+	check(w.WriteHeader(&tar.Header{Name: "resources/asb-bundle.json", Typeflag: tar.TypeReg, Mode: 0644, Size: int64(len(metadata))}))
+	_, err = w.Write(metadata)
+	check(err)
 	check(w.WriteHeader(&tar.Header{Name: "resources/bin/publisher", Typeflag: tar.TypeReg, Mode: 0755, Size: info.Size()}))
 	_, err = io.Copy(w, f)
 	check(err)

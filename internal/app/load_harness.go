@@ -29,6 +29,7 @@ import (
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
 	tailnetHostID, tailnetAuth string
+	tailnetDigest              string
 	Desktop                    bool
 	resume                     bool
 	offer                      *harnesses.Offer
@@ -211,6 +212,23 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	return r.loadHarnessLocked(ctx, id, manifest, opts)
 }
 
+// Commit the successful receipt, VM stamp and removal of the pending plan
+// together, after verifying the service and its running executable.
+func (r *RunFlow) recordHealthyHarness(st *state.State, harnessName string, bundle *harnessBundleTransaction) error {
+	if bundle != nil {
+		if st.HarnessBundles == nil {
+			st.HarnessBundles = map[string]state.HarnessBundle{}
+		}
+		st.HarnessBundles[harnessName] = bundle.Receipt
+		delete(st.HarnessPending, harnessName)
+	}
+	if st.Harnesses == nil {
+		st.Harnesses = map[string]string{}
+	}
+	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
+	return state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st)
+}
+
 func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *harnesses.Manifest, opts LoadOptions) (result LoadResult, resultErr error) {
 	harnessName := manifest.Name
 	r.stepTimed("preflight", "Loading sandbox state")
@@ -226,11 +244,14 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if opts.tailnetAuth == "" || opts.BundlePath == "" {
 			return LoadResult{}, fmt.Errorf("use asb harness %s without a sandbox id", harnessName)
 		}
+		if err := checkPublisherUpgrade(st, manifest, opts.tailnetDigest); err != nil {
+			return LoadResult{}, err
+		}
 		if err := ValidateTailnet(r.Env.StateRoot, manifest); err != nil {
 			return LoadResult{}, err
 		}
 	}
-	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume {
+	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume && manifest.Tailnet == nil {
 		return LoadResult{}, fmt.Errorf("interrupted deployment; run asb update %s --harness %s --resume (backup %s)", id, harnessName, pending.Backup)
 	}
 	if st.VMS == nil {
@@ -471,23 +492,9 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if err := r.verifyRunningHarnessBundle(ctx, sb, manifest, unitName, bundle); err != nil {
 			return LoadResult{}, err
 		}
-		if st.HarnessBundles == nil {
-			st.HarnessBundles = map[string]state.HarnessBundle{}
-		}
-		st.HarnessBundles[harnessName] = bundle.Receipt
-		delete(st.HarnessPending, harnessName)
 	}
 	r.cons().info("harness %s healthy", harnessName)
-
-	// stamp only now: the stamp means install verified AND the service came
-	// up healthy — a failed poll must not silence the next run's
-	// re-verification (on a fresh sandbox the pre-start install exec could
-	// never prove health: the unit's port only listens after the start).
-	if st.Harnesses == nil {
-		st.Harnesses = map[string]string{}
-	}
-	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
-	if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st); err != nil {
+	if err := r.recordHealthyHarness(st, harnessName, bundle); err != nil {
 		return LoadResult{}, err
 	}
 	activated = true

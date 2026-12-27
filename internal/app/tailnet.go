@@ -178,6 +178,20 @@ func checkTailnetIdentity(st *state.State, m *harnesses.Manifest, hostID string)
 	return nil
 }
 
+// An interrupted publisher always retries from this CLI's embedded bytes.
+// The pending receipt never selects an archive or skips the usual boot gates.
+func checkPublisherUpgrade(st *state.State, m *harnesses.Manifest, digest string) error {
+	if digest == "" {
+		return errors.New("missing embedded publisher digest")
+	}
+	if pending, ok := st.HarnessPending[m.Name]; ok {
+		if pending.SHA256 != digest || pending.Current != m.Bundle.Root+"/releases/fork-"+digest || pending.Release != nil {
+			return fmt.Errorf("interrupted publisher upgrade, retry asb harness %s with the CLI that started the upgrade", m.Name)
+		}
+	}
+	return nil
+}
+
 // LoadTailnet brings up the pair and installs the embedded bundle using
 // the same manifest snapshot that selected the verified secondary.
 func (r *RunFlow) LoadTailnet(ctx context.Context, m *harnesses.Manifest, hostID, authFile, bundle string) (*guest.Client, error) {
@@ -187,7 +201,11 @@ func (r *RunFlow) LoadTailnet(ctx context.Context, m *harnesses.Manifest, hostID
 		return nil, err
 	}
 	defer unlock()
-	opts := LoadOptions{BundlePath: bundle, tailnetHostID: hostID, tailnetAuth: authFile}
+	digest, err := tailnet.BundleDigest(GuestArch())
+	if err != nil {
+		return nil, err
+	}
+	opts := LoadOptions{BundlePath: bundle, tailnetHostID: hostID, tailnetAuth: authFile, tailnetDigest: digest}
 	if _, err := r.loadHarnessLocked(ctx, id, m, opts); err != nil {
 		return nil, err
 	}

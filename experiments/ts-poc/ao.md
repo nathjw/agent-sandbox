@@ -149,6 +149,10 @@ with that tag. Use different tags for different access groups.
   it up. It keeps ordinary sandboxes from attaching private publisher
   data after `--forget`. If an older `ao-*` disk lacks both its role file
   and its ASB state, restore its original state before reuse.
+- If an upgrade stops midway, rerun `asb harness tailnet` with the same
+  CLI build. ASB verifies the embedded publisher and resumes the upgrade
+  with the retained node. On failure ASB restores a verified predecessor
+  only when both builds declare matching node storage compatibility.
 - The [sample profile](../../examples/tailnet/profiles/tailnet/ports.json)
   allows two individually selected Sydney relays. Review reachability
   for your location. For relay changes, close forwarding, stop the guest
