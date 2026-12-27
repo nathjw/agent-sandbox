@@ -90,7 +90,9 @@ inert agent. With `ASB_STATE_ROOT` set, use that directory in place of
   on each connection before passing client bytes. The unauthenticated
   primary fails these checks.
 - ASB creates or starts `ao-<hostname>` with an empty workspace and an
-  inert agent. It installs the bundled publisher and records a fresh,
+  inert agent. The pair is reserved for the publisher. Run other agents
+  and manage workspaces on a separate sandbox.
+  ASB installs the bundled publisher and records a fresh,
   active Ed25519 SSH host key on every clone. The host opens a pinned
   reverse SSH listener at guest loopback port 13882. The guest has no
   destination selector or host SSH private key.

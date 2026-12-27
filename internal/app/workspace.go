@@ -27,6 +27,26 @@ func LockWorkspaceChanges(env *Env, id string) (func(), error) {
 	return unlock, nil
 }
 
+// The publisher owns the agent account, including its private node state
+// and loopback forward. This reservation survives policy and VM changes.
+func checkAgentWorkspace(st *state.State) error {
+	if binding := st.Config.Tailnet; binding != nil {
+		return fmt.Errorf("sandbox %q is a dedicated publisher, use asb harness %s", st.ID, binding.Harness)
+	}
+	return nil
+}
+
+func loadMutableWorkspace(store *state.Store) (*state.State, error) {
+	st, err := store.Load()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentWorkspace(st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
 // WorkspaceNew provisions a workspace (mkdir + agent-home + implicit repo +
 // config seed; install+health deferred to the first vm run) and records it.
 func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPath *string) error {
@@ -36,7 +56,7 @@ func WorkspaceNew(ctx context.Context, env *Env, id, name, agent string, hostPat
 	}
 	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
-	st, err := store.Load()
+	st, err := loadMutableWorkspace(store)
 	if err != nil {
 		return err
 	}
@@ -104,7 +124,7 @@ func WorkspaceSetAgent(ctx context.Context, env *Env, id, name, agent string) er
 	}
 	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
-	st, err := store.Load()
+	st, err := loadMutableWorkspace(store)
 	if err != nil {
 		return err
 	}
@@ -135,7 +155,7 @@ func WorkspaceDelete(ctx context.Context, env *Env, id, name string) error {
 	}
 	defer unlock()
 	store := state.NewStore(env.SandboxDir(id))
-	st, err := store.Load()
+	st, err := loadMutableWorkspace(store)
 	if err != nil {
 		return err
 	}

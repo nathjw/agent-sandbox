@@ -217,7 +217,7 @@ func exitCode(name string, args ...string) (int, error) {
 // invocation file log regardless ("timing sync=<phase> took=…").
 func SyncRun(ctx context.Context, env *Env, id, wsName, direction string, force, full bool, c ConsoleI) error {
 	start := time.Now()
-	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	st, err := loadMutableWorkspace(state.NewStore(env.SandboxDir(id)))
 	if err != nil {
 		return err
 	}

@@ -21,6 +21,10 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		r.endStep()
 		return nil, err
 	}
+	if err := checkAgentWorkspace(st); err != nil {
+		r.endStep()
+		return nil, err
+	}
 	if st.VMS == nil {
 		r.endStep()
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", opts.ID, opts.ID)

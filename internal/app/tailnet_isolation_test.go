@@ -15,17 +15,20 @@ import (
 	"asb/internal/state"
 )
 
-type publisherIsolationProvider struct{ policyStartProvider }
+type publisherIsolationProvider struct {
+	policyStartProvider
+	t *testing.T
+}
 
 func (p *publisherIsolationProvider) GetVMIP(context.Context, string) (string, error) {
-	p.calls = append(p.calls, "guest")
+	p.t.Fatal("attempted to connect to a publisher guest")
 	return "", errors.New("unexpected guest access")
 }
 
 func runningPublisher(t *testing.T) (*RunFlow, *state.Store, *state.State, *publisherIsolationProvider) {
 	t.Helper()
 	flow, _, st, in, _ := publisherPair(t)
-	p := &publisherIsolationProvider{}
+	p := &publisherIsolationProvider{t: t}
 	p.running = map[string]bool{st.VMS.Sandbox.Name: true, st.VMS.Gateway.Name: true}
 	p.netErr, p.fail = errors.New("unexpected start"), errors.New("unexpected firewall change")
 	flow.Hyperv, flow.Env.testProvider = p, p
@@ -121,5 +124,60 @@ func TestBoundPublisherRevokesAllRelays(t *testing.T) {
 	}
 	if len(p.calls) != 0 {
 		t.Errorf("unexpected provider calls: %v", p.calls)
+	}
+}
+
+func TestBoundPublisherRejectsAgentAndWorkspaceChanges(t *testing.T) {
+	for _, name := range []string{"override", "new", "set-agent", "delete", "sync", "software", "agent seed"} {
+		t.Run(name, func(t *testing.T) {
+			flow, store, st, p := runningPublisher(t)
+			env, id := flow.Env, st.ID
+			agent := "other"
+			if name == "agent seed" {
+				agent = "tailnet"
+			}
+			dir := filepath.Join(env.StateRoot, "agents", agent)
+			if err := os.MkdirAll(filepath.Join(dir, "config"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"run":"/usr/bin/true","health":"/usr/bin/true"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "config", "seed"), []byte("must stay on host"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			var err error
+			switch name {
+			case "override":
+				_, err = flow.RunInteractive(ctx, RunOptions{ID: id, Workspace: "default", Agent: agent, Launch: true})
+			case "new":
+				err = WorkspaceNew(ctx, env, id, "second", agent, nil)
+			case "set-agent":
+				err = WorkspaceSetAgent(ctx, env, id, "default", agent)
+			case "delete":
+				err = WorkspaceDelete(ctx, env, id, "default")
+			case "sync":
+				err = SyncRun(ctx, env, id, "default", "push", false, false, nopConsole())
+			case "software":
+				_, err = flow.PlanSoftware(ctx, id, SoftwareSelection{Agent: agent})
+			case "agent seed":
+				err = flow.refreshAgentConfigs(ctx, st)
+			}
+			if name == "agent seed" {
+				if err != nil {
+					t.Errorf("expected refresh to skip agent seeds: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "publisher") {
+				t.Errorf("expected publisher protection: %v", err)
+			}
+			if len(p.calls) != 0 {
+				t.Errorf("unexpected provider calls: %v", p.calls)
+			}
+			saved, loadErr := store.Load()
+			if loadErr != nil || !reflect.DeepEqual(saved, st) {
+				t.Errorf("workspace changed: %v", loadErr)
+			}
+		})
 	}
 }

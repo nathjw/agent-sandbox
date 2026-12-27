@@ -700,6 +700,9 @@ func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *con
 // provisionAgentForRun. A failed push leaves the stamp untouched; the
 // caller (WarmRefresh) saves st after the gates complete.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
+	if st.Config.Tailnet != nil {
+		return nil
+	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	filesByAgent := map[string]map[string][]byte{}
 	hashByAgent := map[string]string{}
