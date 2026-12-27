@@ -4,7 +4,7 @@ The default harness serves health on guest loopback. Marker mode adds an
 ephemeral TCP 8443 listener inside tsnet. Neither mode forwards requests to a
 backend. Keep the publisher in its own disposable pair. The [run record](results.md)
 covers the account-free checks, live Sydney relay trial and Android marker.
-The denied-device test still requires a restricted test tailnet.
+The restricted trial also checks the separate denied device.
 
 ## Build and test
 

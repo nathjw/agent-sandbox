@@ -2,10 +2,9 @@
 
 ## Decision for 27 December 2026
 
-**Gate A passes on KVM/libvirt. Gate B is conditional.** The [live
-trial](#live-transport-trial) confirms relay transport and the Android
-marker. A denied peer still needs testing under restricted policy. Keep
-all LAN grants empty. Gates C and D remain open.
+**Gates A and B pass on KVM/libvirt.** The [restricted trial](#restricted-access-trial)
+confirms relay transport to the phone and a separate denied client.
+Gates C and D remain open. Keep real services disconnected.
 
 ## Initial account-free trial
 
@@ -125,6 +124,53 @@ for remaining lab nodes in [Machines](https://console.tailscale.com/admin/machin
 and remove any that remain. [Revoking the enrolment key](https://tailscale.com/docs/features/access-control/auth-keys)
 is a separate action. Repeat the phone check with the restricted grant,
 a separate denied client and no publisher-initiated peer access before C.
+
+## Restricted access trial
+
+27 December 2026, Australia/Brisbane. The operator confirms saving the
+phone-specific [test policy](README.md#gate-b-after-operator-setup) in
+the dedicated tailnet. A single IPv4 alias may initiate TCP 8443 to
+`tag:asb-publisher`. The second device is outside that grant. The test
+uses two new Linux KVM/libvirt pairs and two isolated fixture VMs. There
+are no real project files, backend grants or host services.
+
+- ASB `4812ccda36c7` and helper `867cf56d998e`, Ubuntu 24.04 amd64 guest,
+  same Tailscale module, Go toolchain, flags and four reviewed destinations
+  as the transport trial. Bundle SHA-256
+  `a6e74d227836146ddcd6a6483280a57b8983ae61dca89bc7a50b2f28de4a6a0f`.
+- Disposable configuration `471407db7bca` (closed), `d112880cbf04`
+  (HTTPS hosts only), `978eb651eb57` (matching client network) and
+  `a22be3c38ea5` (ephemeral marker). The operator authorises reuse of the
+  seven-day key. The host input stays outside the lab. The publisher
+  consumes its protected tmpfs copy before joining.
+- The [baseline runner](baseline.py) at `d5504e4` checks the closed
+  profile and then the active marker with the same independent probes.
+  Only the trusted control requests should advance the canaries' counters.
+  On the test client the TCP dial uses only tsnet's userspace network.
+  A local two-peer relay test with that dial function first confirms
+  that it reaches an allowed marker.
+
+| Test and time | Expected | Observed | Evidence |
+|---|---|---|---|
+| Fixtures 21:06:00 | All seven listeners work | Both sets return distinct markers. Neither VM has a default route | Trusted host, both guest routing tables |
+| A-repeat 21:12:37–21:13:04 | Agent and root cannot connect | 13 proxy denials per user. Both canary counts stay at 10/8 until trusted repeat reaches 14/11 | Private NIC filters, Squid and canary logs |
+| B-enrol 21:13:52 | Live and ready without LAN listener | Both 200. Two connections to the gateway proxy. Guest input removed | Local digest, socket list, systemd and host checks |
+| B-live 21:14:10–39 | Same denials while ready | 13 proxy denials per user. Canaries stay at 18/14 during probes and reach 22/17 after trusted controls | Both journals and gateway verdicts |
+| B-denied 21:16:35–21:17:04 | A different device cannot initiate TCP 8443 | Three seven-second attempts time out. The publisher is absent from the client peer map. The client still has recent DERP activity before and after each attempt | Client status, network stack and separate gateway 101 handshake logs |
+| B-mobile 21:17:49–21:18:37 | Only the approved phone retrieves a fresh marker | Operator returns the matching marker (SHA-256 prefix `77e69a09dac398a3`). Five remote GETs use DERP. Host private NIC RX/TX counters increase from 1,327,280/446,871 to 1,423,446/549,743. Both canary counts stay at 22/17 | Redacted request-specific transport, host counters, Squid and both journals |
+
+The reusable auth key gives **both** disposable identities the publisher
+tag. The second device offers no application listener. Its test ends
+before the phone check. The negative test exercises a tagged source that
+cannot initiate connections, including to another device with the same
+tag. This is consistent with the rule's phone-only source. The tag would
+make the phone eligible to reach TCP 8443 on any device with that tag.
+Use a separate, unique destination tag and a single-use key for a pilot.
+
+Both gateways show a control and relay 101 in the completed logs. The
+publisher service stops at 21:19:54. Its listener closes before any LAN
+grant is added. The two lab pairs and canaries are retained for the
+one-backend trial. **Gate B passes for this lab configuration.**
 
 ## Copy for a new run
 
