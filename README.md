@@ -156,6 +156,7 @@ asb config set "$(pwd)"
 - Define your [agent's install and launch commands](docs/configuration.md) in `agents/<name>/agent.json`.
 - For a service such as a browser-based coding tool, define a [harness](docs/harnesses.md#define-another-harness) in `harnesses/<name>/harness.json`.
 - Set [allowed destinations](docs/networking.md) in `profiles/development/ports.json`.
+- For [AO Android away from home](experiments/ts-poc/ao.md), use a dedicated Tailscale publisher for a local or SSH-forwarded AO daemon.
 
 Commit your changes on `main` and run `asb config pull`. The gateway picks
 up new network rules the next time you run the agent.

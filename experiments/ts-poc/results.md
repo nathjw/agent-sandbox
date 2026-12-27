@@ -8,7 +8,8 @@ The [single-backend trial](#single-backend-trial) passes the tested LAN
 containment checks with qualifications on browser and failure evidence.
 The [managed HTTPS trial](#managed-https-trial) confirms a trusted
 certificate and a successful Android login. Gate D remains conditional.
-Keep real services disconnected.
+The [AO forwarding tests](#ao-forwarding) use synthetic secondary listeners.
+An authenticated session from the native Android app remains unverified.
 
 ## Initial account-free trial
 
@@ -367,6 +368,37 @@ network states match. The operator's reusable host key remains mode
 withdraw the phone grant. Check [Machines](https://console.tailscale.com/admin/machines)
 and [access controls](https://console.tailscale.com/admin/acls) when
 retiring the test tailnet.
+
+## AO forwarding
+
+Linux KVM/libvirt test on 27 December 2026, ASB policy `f413e57`, host
+bridge `9c85770`, publisher `fce7589`, x86-64 bundle SHA-256
+`1f072881bb1d99715e5835bb6b73e71e1e977ec5b34cc053fc337b977a44eef3`.
+The [setup guide](ao.md) uses the built-in gateway renderer and one
+loopback tunnel per daemon.
+
+| Check | Observed |
+|---|---|
+| Local TLS and simulated Tailscale relay | Identity, unauthenticated 401 challenge, synthetic Android registration, binary upload and two events pass on a single upstream socket. The first event arrives before the second is released. |
+| Wrong endpoint | Primary, mismatched identity, wrong API version, invalid challenge, redirect and nonpersistent connection fail before any credential forwarding. |
+| Fresh pair | Live and inactive NIC filters show no direct grant. Squid parses and runs the generated include. The upgrade section matches the previously tested fragment byte for byte for the selected relay names. |
+| Pinned SSH staging | The initial root-owned config parent blocks the agent. The corrected path on the persistent disk works. Node directory 0700, placeholder input 0600, duplicate rejected. The placeholder is removed before launch. |
+| Host secondary fixture | The bridge rejects the primary fixture and wrong host pin. The guest verifies identity, challenge, a 10 MiB binary round trip and four events on one connection. Stopping the host bridge removes the guest listener. |
+| Remote secondary fixture | A separate loopback-only fixture on the disposable gateway is reached through an OpenSSH local forward on the host. The same checks and shutdown pass. |
+| Harness without enrolment input | Liveness 200, readiness 503, marker and identity 404 on guest health. No node state created. |
+| Revocation | With publisher stopped, removing one relay updates the gateway and ASB display. Removing all restores deny-all. Restoring the list reproduces the original bytes. After a cold revocation, startup fails and both VMs remain off. |
+
+The isolated lab pair, its templates, storage and network are removed.
+The original ten domains remain off and the six network names match.
+The standalone Go module passes vet, ordinary tests, tagged tests and
+race checks. Both guest architectures build. All 13 Python tests pass.
+The optional user units pass systemd verification.
+
+This run uses no live tailnet enrolment or real AO credentials. The local
+relay test uses a test TLS certificate. The SSH tests enter at guest
+loopback. The mobile HTTPS results above use a browser and the separate
+login fixture. Native Android pairing, real AO event delivery over mobile
+data and unattended recovery still need an operator pilot.
 
 ## Copy for a new run
 

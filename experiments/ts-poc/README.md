@@ -1,5 +1,10 @@
 # Private access lab
 
+For the Android app, follow [AO Android over private HTTPS](ao.md).
+AO mode connects to a verified secondary via host-initiated SSH. It uses
+the built-in publisher profile rules and its own setup instructions.
+The steps below reproduce the earlier fixture experiments.
+
 The default harness serves health on guest loopback. Marker mode adds an
 ephemeral TCP 8443 listener inside tsnet. Backend mode proxies a small set of
 requests to one disposable fixture. Either lab mode can use managed

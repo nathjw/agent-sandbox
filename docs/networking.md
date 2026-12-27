@@ -173,7 +173,7 @@ enforce peer identity inside it. Review names individually and use a
 restrictive tailnet policy. See the [AO Android setup](../experiments/ts-poc/ao.md).
 
 Check the applied relays with `asb show`. Stop the host bridge and publisher
-before changing grants. Refresh a running pair with `asb config refresh`
+before changing grants. Refresh a running pair with `asb config refresh ID`
 and verify the applied policy. A changed publisher policy blocks VM start
 until the running pair receives the change or the pair is recreated. If
 refresh fails or access needs immediate revocation, stop the pair on the
