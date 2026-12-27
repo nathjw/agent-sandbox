@@ -168,6 +168,7 @@ type CaMaterial struct {
 // StateRecord is the state.json shape the pipeline mutates (converted to the
 // real state.State by the CLI wiring; interface avoids an import cycle).
 type StateRecord struct {
+	PublisherHostKey    string
 	ID                  string
 	Status              string
 	SandboxTemplateHash string // clone stamp (refresh.templateImageHash)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"asb/experiments/ts-poc/internal/aobridge"
+	"github.com/nathjw/agent-sandbox/internal/aobridge"
 )
 
 func (s *service) bridgeReady(ctx context.Context) bool {

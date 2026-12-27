@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"asb/experiments/ts-poc/internal/aobridge"
+	"github.com/nathjw/agent-sandbox/internal/aobridge"
 )
 
 func TestAOOnlyManagedHTTPS(t *testing.T) {

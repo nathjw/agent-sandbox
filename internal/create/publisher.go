@@ -3,6 +3,7 @@ package create
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"asb/internal/guest"
@@ -26,7 +27,7 @@ systemctl reload ssh.service
 expected=$(awk '{print $2}' "$key.pub")
 for attempt in 1 2 3 4 5; do
     active=$(ssh-keyscan -T 2 -t ed25519 127.0.0.1 2>/dev/null | awk '$2=="ssh-ed25519" {print $3}')
-    if [ -n "$active" ] && [ "$active" = "$expected" ]; then exit 0; fi
+    if [ -n "$active" ] && [ "$active" = "$expected" ]; then cat "$key.pub"; exit 0; fi
     sleep 1
 done
 exit 1`
@@ -39,5 +40,10 @@ func provisionPublisherKey(ctx context.Context, c *Context) error {
 	if result.ExitCode != 0 {
 		return fmt.Errorf("publisher SSH host key activation failed (exit %d)", result.ExitCode)
 	}
+	pin := strings.TrimSpace(result.Stdout)
+	if _, err := guest.PublisherKey(pin); err != nil {
+		return err
+	}
+	c.State.PublisherHostKey = pin
 	return nil
 }

@@ -28,13 +28,14 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
-	Desktop      bool
-	resume       bool
-	offer        *harnesses.Offer
-	BundlePath   string
-	Rollback     bool
-	ForceInstall bool // re-run install even when stamped
-	Reseed       bool // re-push the config seed and dance again
+	tailnetHostID, tailnetAuth string
+	Desktop                    bool
+	resume                     bool
+	offer                      *harnesses.Offer
+	BundlePath                 string
+	Rollback                   bool
+	ForceInstall               bool // re-run install even when stamped
+	Reseed                     bool // re-push the config seed and dance again
 }
 
 // LoadResult carries the launched harness's connection details.
@@ -218,6 +219,17 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 	if err != nil {
 		return LoadResult{}, err
 	}
+	if manifest.Tailnet != nil || st.Config.Tailnet != nil {
+		if err := CheckTailnetBinding(st, manifest, opts.tailnetHostID); err != nil {
+			return LoadResult{}, err
+		}
+		if opts.tailnetAuth == "" || opts.BundlePath == "" {
+			return LoadResult{}, fmt.Errorf("use asb harness %s without a sandbox id", harnessName)
+		}
+		if err := ValidateTailnet(r.Env.StateRoot, manifest); err != nil {
+			return LoadResult{}, err
+		}
+	}
 	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume {
 		return LoadResult{}, fmt.Errorf("interrupted deployment; run asb update %s --harness %s --resume (backup %s)", id, harnessName, pending.Backup)
 	}
@@ -266,7 +278,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 			return LoadResult{}, fmt.Errorf("harness %q credentialPattern: %w", harnessName, err)
 		}
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP, PublisherHostKey: st.VMS.PublisherHostKey}
 	unitName := "asb-harness-" + harnessName + ".service"
 
 	// home: the manifest's persistent state dir is agent-owned. A
@@ -405,6 +417,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		}
 	}
 
+	if manifest.Tailnet != nil {
+		if err := prepareTailnet(ctx, sb, opts.tailnetAuth, st.Harnesses[harnessName] != ""); err != nil {
+			return LoadResult{}, err
+		}
+	}
 	// start for real (a fresh log file so the URL capture reads THIS boot).
 	startupSeconds := manifest.StartupTimeoutSeconds
 	if startupSeconds == 0 {
@@ -474,7 +491,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		return LoadResult{}, err
 	}
 	activated = true
-	if opts.resume {
+	if opts.resume || manifest.Tailnet != nil {
 		return LoadResult{Harness: harnessName}, nil
 	}
 

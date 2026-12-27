@@ -1,6 +1,7 @@
 package guest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,9 +18,7 @@ import (
 
 // Client is one SSH/SFTP connection to a guest VM (the guest transports):
 // captured
-// execs, file push/pull, streaming tails. Host-key verification is
-// InsecureIgnoreHostKey scoped to CLI-managed connections (the provider DNS
-// name is reused across recreates with fresh host keys).
+// execs, file push/pull, streaming tails. Dedicated publishers carry an Ed25519 pin in the VM record.
 type Client struct {
 	addr   string // host:port
 	user   string
@@ -29,6 +28,30 @@ type Client struct {
 
 // Dial connects (TCP + SSH handshake) as user with the private key bytes.
 func Dial(ctx context.Context, host string, port int, user string, privKey []byte) (*Client, error) {
+	return dial(ctx, host, port, user, privKey, nil)
+}
+
+// PublisherKey accepts exactly one public host key without SSH options.
+func PublisherKey(pin string) (gossh.PublicKey, error) {
+	host, _, opts, rest, err := gossh.ParseAuthorizedKey([]byte(pin))
+	if err != nil || host.Type() != gossh.KeyAlgoED25519 || len(opts) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("expected a single Ed25519 publisher host key from ASB provisioning")
+	}
+	return host, nil
+}
+
+func DialPublisher(ctx context.Context, host string, port int, privKey []byte, pin string) (*Client, error) {
+	key, err := PublisherKey(pin)
+	if err != nil {
+		return nil, err
+	}
+	return dial(ctx, host, port, "agent", privKey, key)
+}
+
+// SSH exposes the authenticated transport for loopback reverse forwarding.
+func (c *Client) SSH() *gossh.Client { return c.conn }
+
+func dial(ctx context.Context, host string, port int, user string, privKey []byte, key gossh.PublicKey) (*Client, error) {
 	signer, err := gossh.ParsePrivateKey(privKey)
 	if err != nil {
 		return nil, fmt.Errorf("parse host SSH key: %w", err)
@@ -38,6 +61,10 @@ func Dial(ctx context.Context, host string, port int, user string, privKey []byt
 		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
 		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // CLI-managed; name reused across recreates
 		Timeout:         15 * time.Second,
+	}
+	if key != nil {
+		cfg.HostKeyCallback = gossh.FixedHostKey(key)
+		cfg.HostKeyAlgorithms = []string{gossh.KeyAlgoED25519}
 	}
 	d := net.Dialer{Timeout: cfg.Timeout}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)))

@@ -29,7 +29,8 @@ type VMRef struct {
 // VMS holds the two VMs and their wiring — replaced wholesale on the
 // delete→new recreate path.
 type VMS struct {
-	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+	PublisherHostKey      string `json:"publisherHostKey,omitempty"`
+	TemplateUpdatePending bool   `json:"templateUpdatePending,omitempty"`
 
 	Sandbox   VMRef  `json:"sandbox"`
 	Gateway   VMRef  `json:"gateway"`
@@ -45,9 +46,18 @@ type Sizing struct {
 	WorkspaceDiskBytes int64 `json:"workspaceDiskBytes"`
 }
 
+// TailnetBinding binds a retained node to the authenticated AO host chosen
+// during creation. Neither a reused port nor a config pull can retarget it.
+type TailnetBinding struct {
+	Harness  string `json:"harness"`
+	Hostname string `json:"hostname"`
+	HostID   string `json:"hostId"`
+}
+
 // Config is user intent at create/resize — survives the recreate path.
 type Config struct {
-	ProfileName string `json:"profileName"`
+	Tailnet     *TailnetBinding `json:"tailnet,omitempty"`
+	ProfileName string          `json:"profileName"`
 	// Distro is the sandbox guest distribution this sandbox was created with
 	// (distro id: "ubuntu", "kali"). A later profile change never rewrites it:
 	// existing sandboxes keep their template, only new/recreated ones move.

@@ -147,3 +147,19 @@ func TestShutdown(t *testing.T) {
 		t.Fatalf("status %d, shutdown %v", resp.StatusCode, err)
 	}
 }
+
+func TestAOReadinessDistinguishesFailedStartup(t *testing.T) {
+	s := &service{ao: "127.0.0.1:13882"}
+	h := s.handler(true, nil)
+	check := func(path string, want int) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want {
+			t.Fatalf("%s got %d, want %d", path, w.Code, want)
+		}
+	}
+	check("/readyz", 503)
+	s.failed.Store(true)
+	check("/readyz", 500)
+	check("/livez", 200)
+}

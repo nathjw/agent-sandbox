@@ -15,6 +15,13 @@ import (
 // A nil filter selects all providers during foreground configuration only.
 type oauthProviders map[string]bool
 
+func sandboxOAuthProviders(root string, st *state.State) oauthProviders {
+	if st.Config.Tailnet != nil {
+		return nil
+	}
+	return configuredOAuthProviders(root)
+}
+
 func configuredOAuthProviders(root string) oauthProviders {
 	return oauthProviders(nil).configured(root)
 }

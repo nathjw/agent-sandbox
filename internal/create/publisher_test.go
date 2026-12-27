@@ -2,9 +2,12 @@ package create
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 type keyGuest struct {
@@ -19,7 +22,9 @@ func (g *keyGuest) SandboxExec(ctx context.Context, argv []string, timeout time.
 	if len(argv) != 5 || argv[3] != publisherHostKey || timeout <= 0 {
 		return ExecResult{}, errors.New("unexpected publisher SSH command")
 	}
-	return ExecResult{ExitCode: g.exit}, g.err
+	pub, _, _ := ed25519.GenerateKey(nil)
+	key, _ := ssh.NewPublicKey(pub)
+	return ExecResult{ExitCode: g.exit, Stdout: string(ssh.MarshalAuthorizedKey(key))}, g.err
 }
 
 func TestPublisherKeyBootstrap(t *testing.T) {
@@ -47,6 +52,9 @@ func TestPublisherKeyBootstrap(t *testing.T) {
 				want = 1
 			}
 			err := stepBootstrap(t.Context(), c)
+			if (c.State.PublisherHostKey != "") != (tc.publisher && tc.exit == 0 && tc.err == nil) {
+				t.Fatal("unexpected publisher pin")
+			}
 			if (err != nil) != (tc.exit != 0 || tc.err != nil) || g.calls != want {
 				t.Fatalf("key activations=%d, err=%v", g.calls, err)
 			}

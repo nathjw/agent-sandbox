@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"asb/experiments/ts-poc/internal/aobridge"
+	"github.com/nathjw/agent-sandbox/internal/aobridge"
 
 	"tailscale.com/feature/buildfeatures"
 )
@@ -112,6 +112,7 @@ func parse(args []string) (config, error) {
 type service struct {
 	marker      string
 	ready       atomic.Bool
+	failed      atomic.Bool
 	backend     *backend
 	ao          string
 	addressFile string
@@ -125,6 +126,10 @@ func (s *service) handler(local bool, observe func(*http.Request)) http.Handler 
 			io.WriteString(w, "live\n")
 		})
 		mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+			if s.ao != "" && s.failed.Load() {
+				http.Error(w, "publisher startup failed", http.StatusInternalServerError)
+				return
+			}
 			if !s.ready.Load() || s.backend != nil && !s.backend.ready(r.Context()) || s.ao != "" && !s.bridgeReady(r.Context()) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
@@ -204,6 +209,7 @@ func run(ctx context.Context, cfg config) error {
 			if err := s.enrol(ctx, cfg); err != nil && ctx.Err() == nil {
 				// Keep liveness available for diagnosis. Only an explicit restart
 				// with a fresh credential can perform another enrolment.
+				s.failed.Store(true)
 				log.Print(err)
 			}
 		}()

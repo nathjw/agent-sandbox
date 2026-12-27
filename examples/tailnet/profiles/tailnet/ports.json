@@ -1,0 +1,17 @@
+{
+  "hostServices": [],
+  "directAllow": [],
+  "webSocketAllow": [],
+  "networkAllow": {
+    "publisher": [
+      "controlplane.tailscale.com:443",
+      "derp5e.tailscale.com:443",
+      "derp5g.tailscale.com:443",
+      "acme-v02.api.letsencrypt.org:443"
+    ]
+  },
+  "tailscaleRelays": [
+    "derp5e.tailscale.com",
+    "derp5g.tailscale.com"
+  ]
+}

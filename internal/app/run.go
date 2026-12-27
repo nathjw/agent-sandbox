@@ -448,10 +448,12 @@ func networkPlanForState(st *state.State) virt.NetworkPlan {
 // WarmRefresh applies changed host configuration and records the new hashes
 // only after all guest updates succeed.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
-	if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
-		return err
+	if st.Config.Tailnet == nil {
+		if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
+			return err
+		}
 	}
-	enabled := configuredOAuthProviders(r.Env.StateRoot)
+	enabled := sandboxOAuthProviders(r.Env.StateRoot, st)
 	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
 	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
@@ -479,7 +481,7 @@ func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP, PublisherHostKey: st.VMS.PublisherHostKey}
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -777,7 +779,7 @@ func hasOwnerGitHubSecrets(src []gateway.SecretSource) bool {
 
 // mergedSecrets for the warm path (same merge as create).
 func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gateway.SecretSource, string, error) {
-	resolved, warns, hash, err := resolveGatewaySecrets(r.Env.StateRoot, st.ID, profile.InjectGitCredentials)
+	resolved, warns, hash, err := resolveGatewaySecrets(r.Env.StateRoot, st, profile.InjectGitCredentials, nil)
 	for _, w := range warns {
 		r.cons().warn("%s", w)
 	}

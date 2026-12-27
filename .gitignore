@@ -13,3 +13,6 @@ asb-e2e.exe
 
 # Native release bundles
 /dist/
+
+# Generated publisher for the CLI release
+/internal/tailnet/payload/*.tar.gz

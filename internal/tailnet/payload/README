@@ -1,0 +1,2 @@
+go generate ./internal/tailnet builds the Linux guest for the current ASB host.
+Release builds embed this bundle. Ordinary unit tests need no guest binary.

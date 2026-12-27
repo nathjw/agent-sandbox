@@ -1,0 +1,7 @@
+{
+  "tailnet": {
+    "profile": "tailnet",
+    "hostname": "mobile-link",
+    "port": 3011
+  }
+}

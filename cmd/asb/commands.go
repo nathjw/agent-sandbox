@@ -245,6 +245,10 @@ func newHarnessCmd() *cobra.Command {
 		Short: "install/start a global harness (web UI) and tunnel to it",
 		Long: `Install/start a global harness in the sandbox and open it on the host.
 
+A tailnet harness takes one argument (asb harness tailnet). ASB provisions
+its dedicated pair and prints the verified HTTPS address for AO Android.
+Ctrl+C closes forwarding to the configured daemon.
+
 A global harness is a sandbox-wide web service (e.g. dsh): it installs
 once per sandbox VM, runs under systemd on the guest loopback, and is
 reached through a foreground ssh tunnel. The tokenized launch URL prints

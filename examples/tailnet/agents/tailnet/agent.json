@@ -1,0 +1,4 @@
+{
+  "run": "/usr/bin/true",
+  "health": "/usr/bin/true"
+}

@@ -39,6 +39,9 @@ func (a *stateStoreAdapter) Save(r *create.StateRecord) error {
 	}
 	if r != nil {
 		a.live.Status = r.Status
+		if r.PublisherHostKey != "" && a.live.VMS != nil {
+			a.live.VMS.PublisherHostKey = r.PublisherHostKey
+		}
 		if r.SandboxTemplateHash != "" {
 			// refresh.templateImageHash = the sandbox template content
 			// hash at clone time (warm-run drift gate)
@@ -256,7 +259,7 @@ func (o *CreateOrchestrator) allocateOctet(excludeID string) (int, error) {
 
 // mergedSecrets computes the merged binding set + canonical hash.
 func (o *CreateOrchestrator) mergedSecrets(in *CreateInput, st *state.State, sandboxIP string) ([]create.SecretBindingSource, string, error) {
-	resolved, warns, hash, err := resolveGatewaySecrets(o.Env.StateRoot, in.ID, in.Profile.InjectGitCredentials)
+	resolved, warns, hash, err := resolveGatewaySecrets(o.Env.StateRoot, st, in.Profile.InjectGitCredentials, nil)
 	for _, w := range warns {
 		o.Console.Warn("%s", w)
 	}
@@ -363,6 +366,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 			SizeBytes: sizing.WorkspaceDiskBytes,
 		},
 		Config: state.Config{
+			Tailnet:     in.Tailnet,
 			ProfileName: in.Profile.Name,
 			Distro:      in.Profile.Distro.ID,
 			Sizing: state.Sizing{

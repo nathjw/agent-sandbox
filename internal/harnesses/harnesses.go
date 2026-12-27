@@ -29,6 +29,7 @@ import (
 // connection credential from that log, plus optional extra env,
 // working directory, post-start hook, and unit kill mode.
 type Manifest struct {
+	Tailnet               *Tailnet       `json:"tailnet,omitempty"`
 	Software              *software.Spec `json:"software,omitempty"`
 	GuestService          bool           `json:"guestService,omitempty"`
 	Release               *ReleaseSource `json:"release,omitempty"`
@@ -131,6 +132,11 @@ func readManifest(stateRoot, name string) (*Manifest, string, error) {
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, "", fmt.Errorf("parse %s/harness.json: %w", dir, err)
+	}
+	if m.Tailnet != nil {
+		if err := m.configureTailnet(raw, name); err != nil {
+			return nil, "", fmt.Errorf("harness %q: %w", name, err)
+		}
 	}
 	m.Name = name // directory name is authoritative
 	return &m, dir, nil
