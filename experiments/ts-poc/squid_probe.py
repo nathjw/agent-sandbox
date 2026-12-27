@@ -1,9 +1,11 @@
 """Model the two HTTP upgrades in a fresh, loopback-only gateway netns."""
 
+import argparse
 import http.client
 import http.server
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import ssl
@@ -12,30 +14,48 @@ import tempfile
 import threading
 import time
 
-NAME = "ts-poc.test"
+NAME = "control.test"
+RELAY = "relay.test"
 TOKENS = {"/ts2021": "tailscale-control-protocol", "/derp": "DERP"}
 
-# Lab only. The host, TLS scheme and port match both rules. Each protocol
-# also has its own request method, exact path and response token.
-UPGRADES = """
-acl secure proto https
-acl post method POST
-acl get method GET
-acl control_path urlpath_regex ^/ts2021$
-acl relay_path urlpath_regex ^/derp$
-acl control_reply rep_header Upgrade ^tailscale-control-protocol$
-acl relay_reply rep_header Upgrade ^DERP$
-acl switching http_status 101
-http_upgrade_request_protocols tailscale-control-protocol allow lab secure lab_port post control_path
+
+def upgrade_rules(control, relays):
+    """Build only the upgrade checks. The existing HTTP allowlist still applies."""
+    common = f"""
+acl ts_secure proto https
+acl ts_port port 443
+acl ts_coord dstdom_regex -i ^{re.escape(control)}$
+acl ts_post method POST
+acl ts_ctrl_path urlpath_regex ^/ts2021$
+acl ts_ctrl_reply rep_header Upgrade ^tailscale-control-protocol$
+acl ts_switch http_status 101
+http_upgrade_request_protocols tailscale-control-protocol allow ts_coord ts_secure ts_port ts_post ts_ctrl_path
 http_upgrade_request_protocols tailscale-control-protocol deny all
-http_upgrade_request_protocols DERP allow lab secure lab_port get relay_path
+http_reply_access allow ts_switch ts_coord ts_secure ts_port ts_post ts_ctrl_path ts_ctrl_reply
+"""
+    if relays:
+        names = " ".join(f"^{re.escape(host)}$" for host in sorted(set(relays)))
+        common += f"""
+acl ts_relays dstdom_regex -i {names}
+acl ts_get method GET
+acl ts_relay_path urlpath_regex ^/derp$
+acl ts_relay_reply rep_header Upgrade ^DERP$
+http_upgrade_request_protocols DERP allow ts_relays ts_secure ts_port ts_get ts_relay_path
 http_upgrade_request_protocols DERP deny all
+http_reply_access allow ts_switch ts_relays ts_secure ts_port ts_get ts_relay_path ts_relay_reply
+"""
+    return common + """
 http_upgrade_request_protocols OTHER deny all
-http_reply_access allow switching lab secure lab_port post control_path control_reply
-http_reply_access allow switching lab secure lab_port get relay_path relay_reply
-http_reply_access deny switching
+http_reply_access deny ts_switch
 http_reply_access allow all
 """
+
+
+def live_rules(relays):
+    for host in relays:
+        if not re.fullmatch(r"derp[1-9][0-9]{0,3}[a-z]\.tailscale\.com", host):
+            raise ValueError("expected an exact, individually reviewed Tailscale relay hostname")
+    return upgrade_rules("controlplane.tailscale.com", relays)
 
 
 class Origin(http.server.BaseHTTPRequestHandler):
@@ -65,8 +85,9 @@ class Origin(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = reply
 
 
-def request(path, proxied, trust, method=None, token=None, mismatch=False):
-    headers = {"Host": NAME}
+def request(path, proxied, trust, method=None, token=None, mismatch=False, host=None):
+    host = host or (RELAY if path.startswith("/derp") else NAME)
+    headers = {"Host": host}
     if mismatch:
         headers["X-Lab-Reply"] = "unexpected"
     if path in TOKENS or token:
@@ -74,7 +95,7 @@ def request(path, proxied, trust, method=None, token=None, mismatch=False):
     client = http.client.HTTPSConnection("127.0.0.1", 3128 if proxied else 443, context=trust, timeout=8)
     try:
         if proxied:
-            client.set_tunnel(NAME, 443)
+            client.set_tunnel(host, 443)
         method = method or ("POST" if path == "/ts2021" else "GET")
         client.request(method, path, headers=headers)
         res = http.client.HTTPResponse(client.sock)
@@ -94,7 +115,7 @@ def request(path, proxied, trust, method=None, token=None, mismatch=False):
 def certificate(name):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-days", "1", "-subj", "/CN=" + name, "-addext",
-                    f"subjectAltName=DNS:{name},IP:127.0.0.1", "-keyout", name+".key",
+                    f"subjectAltName=DNS:{name},DNS:{RELAY},IP:127.0.0.1", "-keyout", name+".key",
                     "-out", name+".crt"], stderr=subprocess.DEVNULL, check=True)
 
 
@@ -104,7 +125,7 @@ def prepare(folder):
     Path("bump.pem").write_bytes(Path("bump.crt").read_bytes() + Path("bump.key").read_bytes())
     os.chmod("bump.pem", 0o600)
     shutil.chown("bump.pem", "proxy", "proxy")
-    Path("hosts").write_text(f"127.0.0.1 {NAME} localhost\n")
+    Path("hosts").write_text(f"127.0.0.1 {NAME} {RELAY} localhost\n")
     helper = "/usr/lib/squid/security_file_certgen"
     subprocess.run([helper, "-c", "-s", folder + "/db", "-M", "32MB"],
                    user="proxy", group="proxy", extra_groups=[], check=True)
@@ -123,7 +144,7 @@ http_port 127.0.0.1:3128 ssl-bump cert={folder}/bump.pem generate-host-certifica
 acl step1 at_step SslBump1
 ssl_bump peek step1
 ssl_bump bump all
-acl lab dstdomain {NAME}
+acl lab dstdomain {NAME} {RELAY}
 acl lab_port port 443
 http_access allow lab lab_port
 http_access deny all
@@ -138,7 +159,7 @@ def exercise(folder, narrow):
     prepare(folder)
     if narrow:
         with open("squid.conf", "a") as config:
-            config.write(UPGRADES)
+            config.write(upgrade_rules(NAME, [RELAY]))
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.load_cert_chain(NAME + ".crt", NAME + ".key")
     trust = ssl.create_default_context(cafile=NAME + ".crt")
@@ -174,6 +195,9 @@ def exercise(folder, narrow):
                 ]:
                     if request(path, True, trust, method, token) != 426:
                         raise RuntimeError("unexpected upgrade permission")
+                for path, wrong_host in [("/ts2021", RELAY), ("/derp", NAME)]:
+                    if request(path, True, trust, host=wrong_host) != 426:
+                        raise RuntimeError("unexpected cross-host upgrade")
                 for path in TOKENS:
                     if request(path, True, trust, mismatch=True) not in (403, 502):
                         raise RuntimeError("unexpected response to mismatched protocol")
@@ -188,6 +212,16 @@ def exercise(folder, narrow):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--render", metavar="RELAY", nargs="*",
+                        help="print the isolated trial rules and exit, with optional exact relay names")
+    args = parser.parse_args()
+    if args.render is not None:
+        try:
+            print(live_rules(args.render), end="")
+        except ValueError as err:
+            parser.error(str(err))
+        raise SystemExit(0)
     if [dev for _, dev in socket.if_nameindex()] != ["lo"]:
         raise SystemExit("requires a fresh network namespace with only lo")
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
