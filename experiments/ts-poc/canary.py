@@ -136,7 +136,14 @@ class Backend(Handler):
             if page:
                 self.wfile.write(body)
             elif download:
+                # A relayed client can fill the socket buffer for longer than
+                # the short canary request timeout. Bound the whole download.
+                deadline = time.monotonic() + 90
                 for _ in range(160):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    self.connection.settimeout(remaining)
                     self.wfile.write(BLOCK)
             else:
                 start = time.monotonic()
@@ -146,7 +153,10 @@ class Backend(Handler):
                     self.wfile.flush()
             if request_id:
                 print(datetime.now(timezone.utc).isoformat(), "sent", self.path, request_id, flush=True)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError) as exc:
+            if request_id:
+                print(datetime.now(timezone.utc).isoformat(), "interrupted", self.path, request_id,
+                      type(exc).__name__, flush=True)
             return
 
 

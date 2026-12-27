@@ -3,8 +3,10 @@
 import hashlib
 import http.client
 from pathlib import Path
+import socket
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
@@ -82,3 +84,26 @@ class LabLogin(unittest.TestCase):
         with patch("canary.time.sleep"):
             ticks = fetch("/auth/ticks", headers, 200)
         self.assertEqual(ticks, b"".join(f"{n}\n".encode() for n in range(121)))
+
+    def test_download_replaces_short_socket_timeout(self):
+        class ShortTimeoutServer(ThreadingHTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+                conn.settimeout(0.1)
+                return conn, addr
+
+        server = ShortTimeoutServer(("127.0.0.1", 0), Backend)
+        server.login = b"Basic fixture"
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        client = http.client.HTTPConnection(*server.server_address, timeout=5)
+        self.addCleanup(client.close)
+        client.request("GET", "/auth/download", headers={"Authorization": server.login})
+        response = client.getresponse()
+        self.assertEqual(response.status, 200)
+        time.sleep(0.35)
+        self.assertEqual(len(response.read()), 10 * 1024 * 1024)
