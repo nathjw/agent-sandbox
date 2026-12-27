@@ -30,6 +30,9 @@ type Profile struct {
 	// covered by NetworkAllow (a grant never widens HTTP/DNS policy). Empty =
 	// no WebSocket upgrades, which is the default posture.
 	WebSocketAllow []WebSocketGrant
+	// TailscaleRelays enables the two inspected upgrades for a dedicated
+	// publisher. Empty profiles retain the ordinary proxy policy.
+	TailscaleRelays []string
 	// InjectGitCredentials (profile.json manifest).
 	InjectGitCredentials bool
 	// GlobalAgents maps a CLI harness name ("claude", "opencode", "codex", "dsh")
@@ -67,10 +70,11 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, err
 	}
 	var doc struct {
-		HostServices   []HostService       `json:"hostServices"`
-		NetworkAllow   map[string][]string `json:"networkAllow"`
-		DirectAllow    []DirectTarget      `json:"directAllow"`
-		WebSocketAllow []WebSocketGrant    `json:"webSocketAllow"`
+		HostServices    []HostService       `json:"hostServices"`
+		NetworkAllow    map[string][]string `json:"networkAllow"`
+		DirectAllow     []DirectTarget      `json:"directAllow"`
+		WebSocketAllow  []WebSocketGrant    `json:"webSocketAllow"`
+		TailscaleRelays []string            `json:"tailscaleRelays"`
 	}
 	if err := json.Unmarshal(portsRaw, &doc); err != nil {
 		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
@@ -100,6 +104,8 @@ func Load(stateRoot, name string) (*Profile, error) {
 		return nil, fmt.Errorf("parse %s/ports.json: %w", dir, err)
 	}
 	p.WebSocketAllow = wsGrants
+	p.TailscaleRelays = doc.TailscaleRelays
+	sort.Strings(p.TailscaleRelays)
 
 	// profile.json manifest (injectGitCredentials + distro). The file is
 	// REQUIRED: it carries the distro, and there is no implicit default — a
@@ -144,6 +150,11 @@ func Load(stateRoot, name string) (*Profile, error) {
 // Validate enforces hostServices semantics: unique names, unique ports;
 // networkAllow labels arbitrary.
 func (p *Profile) Validate() error {
+	if len(p.TailscaleRelays) > 0 {
+		if err := p.ValidatePublisher(nil); err != nil {
+			return err
+		}
+	}
 	seenName := map[string]bool{}
 	seenPort := map[int]bool{}
 	for _, s := range p.HostServices {

@@ -57,6 +57,7 @@ const (
 	// be passed empty. The rule's VALUES ride parameters, so a profile change
 	// re-attaches without touching other sandboxes' effective policy.
 	filterPrivSandboxDirect = "asb-priv-sandbox-direct"
+	filterPrivGWDirect      = "asb-priv-gw-direct"
 	filterMgmt              = "asb-mgmt"         // S2/S3 - BOTH mgmt NICs
 	filterEgressGW          = "asb-egress-gw"    // S4 - gateway egress NIC, no host services
 	filterEgressGWHS        = "asb-egress-gw-hs" // S4 variant WITH host-service carve-outs
@@ -234,6 +235,30 @@ func buildPrivSandboxFilterXML(direct bool) (string, error) {
 		return "", fmt.Errorf("author %s filter XML: %w", name, err)
 	}
 	return xml, nil
+}
+
+// Forwarded replies keep the target's source address after reverse NAT.
+// Admit only the selected TCP tuples from this gateway's MAC to its own
+// sandbox, after no-mac-spoofing (-800) and before no-ip-spoofing (-710).
+// The sandbox NIC still requires ESTABLISHED. All other gateway frames,
+// including ARP, keep the stock clean-traffic checks.
+func buildPrivGWDirectFilterXML() (string, error) {
+	f := &libvirtxml.NWFilter{
+		Name: filterPrivGWDirect, Chain: "root",
+		Entries: []libvirtxml.NWFilterEntry{
+			rule("accept", "out", -750, &libvirtxml.NWFilterRule{
+				IP: &libvirtxml.NWFilterRuleIP{
+					NWFilterRuleCommonMAC:  libvirtxml.NWFilterRuleCommonMAC{SrcMACAddr: ipVar("MAC")},
+					SrcIPAddr:              ipVar("DIRECT_IP[@1]"),
+					DstIPAddr:              ipVar("SANDBOX_IP"),
+					Protocol:               strField("tcp"),
+					NWFilterRuleCommonPort: libvirtxml.NWFilterRuleCommonPort{SrcPortStart: ipVar("DIRECT_PORT[@1]")},
+				},
+			}),
+			ref(filterCleanTraffic),
+		},
+	}
+	return f.Marshal()
 }
 
 // buildMgmtFilterXML authors S2/S3 (BOTH mgmt NICs - the ps1's sections 2
@@ -612,6 +637,12 @@ func (s *Service) ApplyEgressPolicy(ctx context.Context, spec virt.EgressSpec) e
 			return fmt.Errorf("ApplyEgressPolicy: %w", err)
 		}
 	}
+	if len(spec.DirectRules) != 0 {
+		xml := mustFilterXML("priv-gw-direct", buildPrivGWDirectFilterXML)
+		if err := s.defineFilter(ctx, filterPrivGWDirect, xml); err != nil {
+			return fmt.Errorf("ApplyEgressPolicy: %w", err)
+		}
+	}
 
 	// --- 2. per-VM state + MACs (fail-closed: a missing VM is a caller bug) ---
 	type vmState struct {
@@ -709,14 +740,21 @@ func planNicUpdates(spec virt.EgressSpec, sandboxPrivIP, egressNet, egressMask s
 		param("GATEWAY_IP", strings.TrimSpace(spec.GatewayPrivIP)),
 		param("IP", sandboxPrivIP),
 	}
+	gwFilter := filterCleanTraffic
+	gwParams := []libvirtxml.DomainInterfaceFilterParam{param("IP", strings.TrimSpace(spec.GatewayPrivIP))}
 	if len(spec.DirectRules) > 0 {
 		privFilter = filterPrivSandboxDirect
+		gwFilter = filterPrivGWDirect
+		gwParams = append(gwParams, param("SANDBOX_IP", sandboxPrivIP))
+		var pairs []libvirtxml.DomainInterfaceFilterParam
 		for _, r := range spec.DirectRules {
-			privParams = append(privParams, param("DIRECT_IP", strings.TrimSpace(r.IP)))
+			pairs = append(pairs, param("DIRECT_IP", strings.TrimSpace(r.IP)))
 		}
 		for _, r := range spec.DirectRules {
-			privParams = append(privParams, param("DIRECT_PORT", strconv.Itoa(r.Port)))
+			pairs = append(pairs, param("DIRECT_PORT", strconv.Itoa(r.Port)))
 		}
+		privParams = append(privParams, pairs...)
+		gwParams = append(gwParams, pairs...)
 	}
 	return []nicUpdate{
 		{
@@ -733,14 +771,9 @@ func planNicUpdates(spec virt.EgressSpec, sandboxPrivIP, egressNet, egressMask s
 			mac: macFor(spec.GatewayVM, mgmtNetworkName, gatewayDoc),
 		},
 		{
-			// the gateway priv NIC carries NO policy (the ps1 leaves it
-			// unfiltered - it is the proxy's own leg) but DOES get the
-			// statically-known-IP anti-spoof
-			vm: spec.GatewayVM, network: spec.PrivateNetwork, filter: filterCleanTraffic,
-			params: []libvirtxml.DomainInterfaceFilterParam{
-				param("IP", strings.TrimSpace(spec.GatewayPrivIP)),
-			},
-			mac: macFor(spec.GatewayVM, spec.PrivateNetwork, gatewayDoc),
+			vm: spec.GatewayVM, network: spec.PrivateNetwork, filter: gwFilter,
+			params: gwParams,
+			mac:    macFor(spec.GatewayVM, spec.PrivateNetwork, gatewayDoc),
 		},
 		{
 			vm: spec.GatewayVM, network: spec.EgressNetwork, filter: egressFilter,

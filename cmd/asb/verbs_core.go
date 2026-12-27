@@ -38,6 +38,10 @@ func verbNew(cmd *cobra.Command, args []string) int {
 }
 
 func handleCreateCommand(req contract.CreateCommand) int {
+	return createSandbox(ctxOf(), req, nil)
+}
+
+func createSandbox(ctx context.Context, req contract.CreateCommand, binding *state.TailnetBinding) int {
 	c := env.Console
 
 	// --profile and --agent REQUIRED (exit 2) — with the available
@@ -84,12 +88,15 @@ func handleCreateCommand(req contract.CreateCommand) int {
 	// build-if-changed gate hashes the requested body, so a --nested create
 	// against a lean template rebuilds it automatically (and a subsequent
 	// plain create rebuilds back) — no manual `asb build --nested` step.
-	if err := ensureTemplates(ctxOf(), factory, env, profile.Distro.ID); err != nil {
+	if err := ensureTemplates(ctx, factory, env, profile.Distro.ID); err != nil {
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
 	hostPath := req.Directory
-	ident := resolveGitIdentity(env, hostPath, c)
+	var ident state.GitIdentity
+	if binding == nil {
+		ident = resolveGitIdentity(env, hostPath, c)
+	}
 	keyBytes := loadKey(env)
 	orch := app.NewCreateOrchestrator(env, svc, factory, keyBytes, factoryPubkey(factory), env.Console, nil, nil)
 	cpus := req.CPUs
@@ -101,7 +108,8 @@ func handleCreateCommand(req contract.CreateCommand) int {
 	// [step-id] lines); pipes keep the plain step lines.
 	var st *state.State
 	err = c.Task(fmt.Sprintf("Creating sandbox '%s'", id), func(t *cli.TaskHandle) error {
-		st, err = orch.Run(ctxOf(), &app.CreateInput{
+		st, err = orch.Run(ctx, &app.CreateInput{
+			Tailnet:           binding,
 			ID:                id,
 			Profile:           profile,
 			Agent:             agentName,
@@ -119,6 +127,9 @@ func handleCreateCommand(req contract.CreateCommand) int {
 	if err != nil {
 		c.WriteError("create failed: %v", err)
 		return cli.ExitFailure
+	}
+	if binding != nil {
+		return cli.ExitOK
 	}
 	// IP-first banner: resolve the dial host through the (fresh) provider
 	// snapshot - the VM is running, so the mgmt IP resolves; a miss renders

@@ -29,7 +29,8 @@ type VMRef struct {
 // VMS holds the two VMs and their wiring — replaced wholesale on the
 // delete→new recreate path.
 type VMS struct {
-	TemplateUpdatePending bool `json:"templateUpdatePending,omitempty"`
+	PublisherHostKey      string `json:"publisherHostKey,omitempty"`
+	TemplateUpdatePending bool   `json:"templateUpdatePending,omitempty"`
 
 	Sandbox   VMRef  `json:"sandbox"`
 	Gateway   VMRef  `json:"gateway"`
@@ -45,9 +46,18 @@ type Sizing struct {
 	WorkspaceDiskBytes int64 `json:"workspaceDiskBytes"`
 }
 
+// TailnetBinding binds a retained node to the authenticated AO host chosen
+// during creation. Neither a reused port nor a config pull can retarget it.
+type TailnetBinding struct {
+	Harness  string `json:"harness"`
+	Hostname string `json:"hostname"`
+	HostID   string `json:"hostId"`
+}
+
 // Config is user intent at create/resize — survives the recreate path.
 type Config struct {
-	ProfileName string `json:"profileName"`
+	Tailnet     *TailnetBinding `json:"tailnet,omitempty"`
+	ProfileName string          `json:"profileName"`
 	// Distro is the sandbox guest distribution this sandbox was created with
 	// (distro id: "ubuntu", "kali"). A later profile change never rewrites it:
 	// existing sandboxes keep their template, only new/recreated ones move.
@@ -103,8 +113,14 @@ type Security struct {
 
 // Refresh holds warm-run gates — derived; updated by warm runs.
 type Refresh struct {
-	TemplateImageHash string `json:"templateImageHash"`
-	GitIdentityHash   string `json:"gitIdentityHash"`
+	// PublisherPolicyRevision advances before every deployment, including
+	// a repair. A completed deployment invalidates earlier idle snapshots.
+	PublisherPolicyRevision uint64 `json:"publisherPolicyRevision,omitempty"`
+	// PublisherPolicyPending spans the first gateway swap through the
+	// final successful warm refresh, including the removal of all relays.
+	PublisherPolicyPending bool   `json:"publisherPolicyPending,omitempty"`
+	TemplateImageHash      string `json:"templateImageHash"`
+	GitIdentityHash        string `json:"gitIdentityHash"`
 	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push: sha256 of
 	// the RENDERED includes — the HTTP include (merged effective entries +
 	// host-service hostnames + the opt-in WebSocket grant section) and the DNS
@@ -241,6 +257,7 @@ type State struct {
 	// WebSocket upgrades (omitted from the file so an unused feature leaves
 	// existing records unchanged).
 	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
+	TailscaleRelays []string         `json:"tailscaleRelays,omitempty"`
 	Refresh         Refresh          `json:"refresh"`
 	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM

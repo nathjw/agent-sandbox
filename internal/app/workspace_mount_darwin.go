@@ -181,7 +181,7 @@ func MountWorkspace(ctx context.Context, env *Env, id, workspace, path string) (
 		return "", err
 	}
 	defer unlock()
-	st, err := state.NewStore(env.SandboxDir(id)).Load()
+	st, err := loadMutableWorkspace(state.NewStore(env.SandboxDir(id)))
 	if err != nil {
 		return "", err
 	}

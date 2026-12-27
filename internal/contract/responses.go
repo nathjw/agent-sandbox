@@ -190,10 +190,12 @@ type StorageUsage struct {
 }
 
 type InspectResponse struct {
-	Allocated             *DiskAllocation `json:"allocated,omitempty"`
-	TemplatesChanged      bool            `json:"templatesChanged,omitempty"`
-	TemplateUpdatePending bool            `json:"templateUpdatePending,omitempty"`
-	SecretsUnavailable    bool            `json:"secretsUnavailable,omitempty"`
+	Allocated              *DiskAllocation `json:"allocated,omitempty"`
+	TemplatesChanged       bool            `json:"templatesChanged,omitempty"`
+	TemplateUpdatePending  bool            `json:"templateUpdatePending,omitempty"`
+	SecretsUnavailable     bool            `json:"secretsUnavailable,omitempty"`
+	SecretsExcluded        bool            `json:"secretsExcluded,omitempty"`
+	PublisherPolicyPending bool            `json:"publisherPolicyPending,omitempty"`
 
 	ID              string                 `json:"id"`
 	Status          string                 `json:"status"`
@@ -214,6 +216,7 @@ type InspectResponse struct {
 	HostServices    []state.HostService    `json:"hostServices"`
 	DirectRules     []state.DirectRule     `json:"directRules"`
 	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
+	TailscaleRelays []string               `json:"tailscaleRelays,omitempty"`
 	Harnesses       []string               `json:"harnesses"`
 }
 

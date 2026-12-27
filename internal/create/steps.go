@@ -313,10 +313,10 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 	if err := c.Gateway.InstallCA(ctx); err != nil {
 		return fmt.Errorf("gateway CA install: %w", err)
 	}
-	// allowlist include (merged entries + opt-in wss grants rendered by the
+	// allowlist include (merged entries + opt-in upgrades rendered by the
 	// gateway deps; empty grants = the plain HTTP/DNS policy)
 	entries := c.allowlistEntries
-	body, err := c.Gateway.RenderAllowlistWithWebSocket(entries, c.webSocketGrants)
+	body, err := c.Gateway.RenderHTTPPolicy(entries, c.webSocketGrants, c.TailscaleRelays)
 	if err != nil {
 		return err
 	}
@@ -449,9 +449,14 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	return nil
 }
 
-// stepBootstrap: git identity apply (as agent; POSIX single-quoted);
-// stamp refresh.gitIdentityHash (the wiring converts the record).
+// stepBootstrap sets the publisher host key and optional git identity.
+// The wiring records the Git identity hash.
 func stepBootstrap(ctx context.Context, c *Context) error {
+	if len(c.TailscaleRelays) > 0 {
+		if err := provisionPublisherKey(ctx, c); err != nil {
+			return err
+		}
+	}
 	if c.Input.Profile.InjectGitCredentials {
 		if err := c.Sandbox.ApplyGitIdentity(ctx, c.GitIdentity.Name, c.GitIdentity.Email); err != nil {
 			return fmt.Errorf("git identity: %w", err)

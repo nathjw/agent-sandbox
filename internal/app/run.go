@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -145,14 +146,10 @@ func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
 	return err
 }
 
-// Start implements vm start (unelevated): networks active, gateway first,
-// clock push, warnings, drift advisories.
+// Start checks existing firewall grants before a standalone VM start.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
-	// preflight already opened by the caller (RunInteractive) when it
-	// loaded state; Start only re-opens when invoked standalone (vm start).
-	if r.lastStepID != "preflight" {
-		r.stepTimed("preflight", "Loading sandbox state")
-	}
+	r.stepTimed("preflight", "Loading sandbox state")
+	defer r.endStep()
 	st, err := r.loadState(id)
 	if err != nil {
 		return nil, err
@@ -160,6 +157,57 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
+	if err := r.checkStartPolicy(ctx, st, nil); err != nil {
+		return st, err
+	}
+	return r.startVMs(ctx, st)
+}
+
+func tracksPublisherPolicy(st *state.State) bool {
+	return st.Config.Tailnet != nil || len(st.TailscaleRelays) != 0 || st.Refresh.PublisherPolicyPending
+}
+
+// Standalone start and recovery can operate without a profile only if
+// there are no saved grants to revoke. An enabled service may run as
+// soon as the guest boots, before any guest-side refresh.
+func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if profile == nil {
+		if !tracksPublisherPolicy(st) && len(st.DirectRules) == 0 && len(st.HostServices) == 0 {
+			return nil
+		}
+		var err error
+		profile, err = config.Load(r.Env.StateRoot, st.Config.ProfileName)
+		if err != nil {
+			return err
+		}
+	}
+	if err := checkPublisherPolicy(st, profile); err != nil {
+		return err
+	}
+	return r.hostServicesPreCheck(ctx, st, profile)
+}
+
+// A publisher unit can start before the first gateway refresh. Only a
+// running pair can take a changed policy via explicit config refresh.
+func checkPublisherPolicy(st *state.State, p *config.Profile) error {
+	if st.Refresh.PublisherPolicyPending {
+		return fmt.Errorf("publisher policy refresh incomplete for %s — run asb config refresh %s on the running pair or recreate it", st.ID, st.ID)
+	}
+	if !tracksPublisherPolicy(st) && len(p.TailscaleRelays) == 0 {
+		return nil
+	}
+	entries, err := config.EffectiveAllowlist(p, gateway.HostServicesHostname)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(st.TailscaleRelays, p.TailscaleRelays) || !slices.Equal(st.Refresh.AllowedHosts, entries) {
+		return fmt.Errorf("publisher policy differs from the applied gateway policy for %s — refresh a running pair with the bridge stopped or recreate the pair", st.ID)
+	}
+	return nil
+}
+
+// startVMs starts the pair using the state that passes the firewall check.
+func (r *RunFlow) startVMs(ctx context.Context, st *state.State) (*state.State, error) {
 	// Networks BEFORE any VM start: the per-sandbox private network is
 	// deliberately not autostarted, so a host reboot leaves it inactive
 	// while its definition survives — attaching a VM to it would fail the
@@ -182,7 +230,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// correct step.
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	var states map[string]bool
-	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
+	err := r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
 		if r.Snap != nil {
 			// snapshot-backed: the invocation already holds both VMs' facts
 			// (zero spawns). Not-found semantics preserved: a VM the snapshot
@@ -338,6 +386,11 @@ func (r *RunFlow) guestKey() []byte { return loadGuestKey(r.Env) }
 // recreate, and a hostServices-only re-apply must not silently drop the
 // direct rules.
 func (r *RunFlow) hostServicesPreCheck(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if st.Config.Tailnet != nil {
+		if err := profile.ValidatePublisher(st.Refresh.AllowedHosts); err != nil {
+			return err
+		}
+	}
 	resolved := resolveHostServices(profile)
 	resolvedDirect := directRulesSnapshot(profile.DirectAllow)
 	servicesSame := sameServices(resolved, st.HostServices)
@@ -404,10 +457,33 @@ func networkPlanForState(st *state.State) virt.NetworkPlan {
 // WarmRefresh applies changed host configuration and records the new hashes
 // only after all guest updates succeed.
 func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *config.Profile) error {
-	if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
-		return err
+	if st.Config.Tailnet == nil {
+		if err := EnsureOAuthLogin(ctx, r.Env); err != nil {
+			return err
+		}
 	}
-	enabled := configuredOAuthProviders(r.Env.StateRoot)
+	enabled := sandboxOAuthProviders(r.Env.StateRoot, st)
+	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
+	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
+	return r.warmRefresh(ctx, st, profile, enabled, ga)
+}
+
+type refreshGateway interface {
+	InstallCAWith(context.Context, string) error
+	PushAllowlistInclude(context.Context, string) error
+	PushDNSAllowlist(context.Context, string) error
+	PushSecretInclude(context.Context, string) error
+	withCurrentSecretInclude(string, func(string) error) error
+	swapSecretInclude(context.Context, string) error
+}
+
+func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *config.Profile, enabled oauthProviders, ga refreshGateway) error {
+	if st.Config.Tailnet != nil {
+		if err := profile.ValidatePublisher(st.Refresh.AllowedHosts); err != nil {
+			return err
+		}
+	}
 	registered, err := readOAuthTarget(r.Env, st)
 	if err != nil {
 		return err
@@ -419,10 +495,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 	}
-	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
-	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP, PublisherHostKey: st.VMS.PublisherHostKey}
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -475,7 +548,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	policy, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+	policy, err := gateway.RenderHTTPPolicy(entries, profile.WebSocketAllow, profile.TailscaleRelays)
 	if err != nil {
 		return err
 	}
@@ -485,13 +558,23 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return fmt.Errorf("dns allowlist render: %w", err)
 	}
 	allowHash := state.AllowlistHash(httpPolicy, dnsBody)
-	pushPolicy := st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash
+	pushPolicy := st.Refresh.PublisherPolicyPending || st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash
 	// secrets gate: canonical hash vs security.secretsHash → re-push merged include
 	src, hash, err := r.mergedSecrets(st, profile)
 	if err != nil {
 		return err
 	}
 	pushSecrets := st.Security.SecretsHash == "" || st.Security.SecretsHash != hash
+	store := state.NewStore(r.Env.SandboxDir(st.ID))
+	// A joint secret deployment can swap HTTP before the DNS step.
+	// Include transitions into and out of the dedicated publisher profile.
+	if pushPolicy && (tracksPublisherPolicy(st) || len(profile.TailscaleRelays) > 0) {
+		release, err := store.BeginPublisherRefresh(ctx, st)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if pushSecrets {
 		Logf("gate=secrets changed stamped=%s now=%s", state.Fingerprint8(st.Security.SecretsHash), state.Fingerprint8(hash))
 		if err := r.SubStep("refresh", "secrets", "secret include re-render + push (staged swap)", func() error {
@@ -537,6 +620,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		// profile on disk: a failed push returns above and leaves the old
 		// snapshot in place.
 		st.WebSocketGrants = webSocketGrantsSnapshot(profile.WebSocketAllow)
+		st.TailscaleRelays = append([]string(nil), profile.TailscaleRelays...)
 		refreshed = true
 		Logf("allowlist pushed (%d entries)", len(entries))
 	} else {
@@ -599,10 +683,10 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// persist gate hashes ONLY after successful pushes (invariant:
 	// the save is unconditional — the gates are skip-no-ops when unchanged)
 	_ = refreshed
-	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
-		return err
+	if st.Refresh.PublisherPolicyPending {
+		return store.FinishPublisherRefresh(st)
 	}
-	return nil
+	return store.Save(st)
 }
 
 // refreshAgentConfigs re-pushes the agent config seed into every provisioned
@@ -616,6 +700,9 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 // provisionAgentForRun. A failed push leaves the stamp untouched; the
 // caller (WarmRefresh) saves st after the gates complete.
 func (r *RunFlow) refreshAgentConfigs(ctx context.Context, st *state.State) error {
+	if st.Config.Tailnet != nil {
+		return nil
+	}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	filesByAgent := map[string]map[string][]byte{}
 	hashByAgent := map[string]string{}
@@ -709,7 +796,7 @@ func hasOwnerGitHubSecrets(src []gateway.SecretSource) bool {
 
 // mergedSecrets for the warm path (same merge as create).
 func (r *RunFlow) mergedSecrets(st *state.State, profile *config.Profile) ([]gateway.SecretSource, string, error) {
-	resolved, warns, hash, err := resolveGatewaySecrets(r.Env.StateRoot, st.ID, profile.InjectGitCredentials)
+	resolved, warns, hash, err := resolveGatewaySecrets(r.Env.StateRoot, st, profile.InjectGitCredentials, nil)
 	for _, w := range warns {
 		r.cons().warn("%s", w)
 	}

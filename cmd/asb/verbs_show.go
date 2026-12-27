@@ -112,18 +112,27 @@ func buildShowView(id string, st *state.State) showView {
 		Nested:          st.Config.Nested,
 		Sizing:          st.Config.Sizing,
 		CAFingerprint:   st.Security.CAFingerprint,
-		Secrets:         effectiveSecretLabels(id),
+		SecretsExcluded: st.Config.Tailnet != nil,
+		Secrets:         []string{},
 		Workspaces:      make([]listWorkspace, 0, len(st.Workspaces)),
 		HostServices:    st.HostServices,
 		DirectRules:     st.DirectRules,
 		WebSocketGrants: st.WebSocketGrants,
+		TailscaleRelays: st.TailscaleRelays,
 		Harnesses:       make([]string, 0, len(st.Harnesses)),
 	}
-	if v.Secrets == nil {
-		v.SecretsUnavailable = true
-		v.Secrets = []string{}
+	if !v.SecretsExcluded {
+		v.Secrets = effectiveSecretLabels(id)
+		if v.Secrets == nil {
+			v.SecretsUnavailable = true
+			v.Secrets = []string{}
+		}
 	}
-	if st.Refresh.AllowlistHash != "" {
+	if st.Refresh.PublisherPolicyPending {
+		v.PublisherPolicyPending = true
+		v.TailscaleRelays = nil
+		v.WebSocketGrants = nil
+	} else if st.Refresh.AllowlistHash != "" {
 		v.AllowedHosts.Applied = st.Refresh.AllowedHosts
 	}
 	// A missing or invalid local profile must not block inspection.
@@ -334,6 +343,11 @@ func renderShow(v showView, plain bool) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if v.PublisherPolicyPending {
+		kv("publisher policy", "refresh incomplete, applied grants unknown")
+	} else if len(v.TailscaleRelays) > 0 {
+		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
+	}
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
 	}
@@ -393,6 +407,11 @@ func renderShowPlain(v showView) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if v.PublisherPolicyPending {
+		kv("publisher policy", "refresh incomplete, applied grants unknown")
+	} else if len(v.TailscaleRelays) > 0 {
+		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
+	}
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
 	}
@@ -523,6 +542,9 @@ func orDash(s string) string {
 }
 
 func secretLabels(v showView) string {
+	if v.SecretsExcluded {
+		return "all host secrets excluded for managed publishers"
+	}
 	if v.SecretsUnavailable {
 		return "unavailable"
 	}

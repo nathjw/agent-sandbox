@@ -41,18 +41,24 @@ func (r *RunFlow) activateHarnessBundle(ctx context.Context, sb *GuestAdapter, s
 		if backup != "" {
 			r.cons().info("verified daemon backup: %s", backup)
 		}
-		// Persist the exact candidate and backup before changing current. A
-		// crashed process leaves the successful receipt untouched and fenced.
-		if st.HarnessPending == nil {
-			st.HarnessPending = map[string]state.HarnessBundle{}
-		}
-		st.HarnessPending[m.Name] = tx.Receipt
-		if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st); err != nil {
+	}
+	if (m.Release != nil || m.GuestService || m.Tailnet != nil) && !tx.Resume {
+		if err := r.recordPendingBundle(st, m.Name, tx.Receipt); err != nil {
 			return err
 		}
 	}
 	tx.Switching = true
 	return setHarnessBundleTarget(ctx, sb, m.Bundle.Root, tx.Receipt.Current)
+}
+
+// Save the candidate before changing current. The last successful receipt
+// stays authoritative until the running process passes verification.
+func (r *RunFlow) recordPendingBundle(st *state.State, name string, candidate state.HarnessBundle) error {
+	if st.HarnessPending == nil {
+		st.HarnessPending = map[string]state.HarnessBundle{}
+	}
+	st.HarnessPending[name] = candidate
+	return state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st)
 }
 
 func (tx *harnessBundleTransaction) canRestore() bool {
@@ -66,6 +72,9 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	recovery := func(err error) error {
+		if m.Tailnet != nil {
+			return fmt.Errorf("retry asb harness %s with this CLI to recover the publisher: %w", m.Name, err)
+		}
 		return fmt.Errorf("recovery required for %s (verified backup %q): %w", m.Name, tx.Receipt.Backup, err)
 	}
 	if err := stopHarness(ctx, sb, unit); err != nil {
@@ -73,6 +82,11 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	}
 	if !tx.canRestore() {
 		return recovery(fmt.Errorf("service stopped; no storage-compatible previous release"))
+	}
+	if m.Tailnet != nil {
+		if err := tx.verifyPublisherRestore(ctx, m, sb.execAgent); err != nil {
+			return recovery(err)
+		}
 	}
 	if err := setHarnessBundleTarget(ctx, sb, m.Bundle.Root, tx.Previous); err != nil {
 		return recovery(err)
@@ -92,7 +106,7 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 	if err := r.verifyRunningHarnessBundle(ctx, sb, m, unit, restored); err != nil {
 		return recovery(err)
 	}
-	if m.Release != nil || m.GuestService {
+	if m.Release != nil || m.GuestService || m.Tailnet != nil {
 		store := state.NewStore(r.Env.SandboxDir(st.ID))
 		saved, err := store.Load()
 		if err != nil {
@@ -102,6 +116,9 @@ func (r *RunFlow) restoreHarnessBundle(sb *GuestAdapter, st *state.State, m *har
 		if err := store.SaveHarness(saved); err != nil {
 			return recovery(err)
 		}
+	}
+	if m.Tailnet != nil {
+		return fmt.Errorf("previous publisher restored and verified")
 	}
 	return fmt.Errorf("previous service restored and verified (backup %q)", tx.Receipt.Backup)
 }

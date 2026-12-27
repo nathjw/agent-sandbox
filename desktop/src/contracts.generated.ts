@@ -388,6 +388,8 @@ export const InspectResponse = z.object({
   templatesChanged: z.boolean().optional(),
   templateUpdatePending: z.boolean().optional(),
   secretsUnavailable: z.boolean().optional(),
+  secretsExcluded: z.boolean().optional(),
+  publisherPolicyPending: z.boolean().optional(),
   id: z.string(),
   status: z.string(),
   createdAt: z.string(),
@@ -449,6 +451,7 @@ export const InspectResponse = z.object({
     pathPrefix: z.string(),
     subprotocols: z.array(z.string()).optional(),
   })),
+  tailscaleRelays: z.array(z.string()).optional(),
   harnesses: z.array(z.string()),
 });
 export const ResourcesResponse = z.object({

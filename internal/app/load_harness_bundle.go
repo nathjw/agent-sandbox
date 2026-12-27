@@ -28,6 +28,7 @@ type bundleMetadata struct {
 	acp                           struct{ Signature string }
 	tmux                          map[string]any
 	executableHash                string
+	publisherHash                 string
 	FormatVersion                 int    `json:"formatVersion"`
 	SourceCommit                  string `json:"sourceCommit"`
 	Compatibility                 string `json:"compatibility"`
@@ -115,12 +116,16 @@ func inspectHarnessArchive(filename string, release *state.HarnessRelease) (bund
 			return metadata, fmt.Errorf("bundle expands beyond 2 GiB")
 		}
 		size += h.Size
-		if name == "resources/daemon/ao" {
+		if name == "resources/daemon/ao" || name == "resources/bin/publisher" && h.Typeflag == tar.TypeReg && h.Mode&0100 != 0 {
 			hash := sha256.New()
 			if _, err := io.Copy(hash, r); err != nil {
 				return metadata, err
 			}
-			metadata.executableHash = fmt.Sprintf("%x", hash.Sum(nil))
+			if name == "resources/daemon/ao" {
+				metadata.executableHash = fmt.Sprintf("%x", hash.Sum(nil))
+			} else {
+				metadata.publisherHash = fmt.Sprintf("%x", hash.Sum(nil))
+			}
 		}
 		if release != nil {
 			// The initial release layout predates the bare-host update pair.
@@ -275,6 +280,9 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err := validatePreviousDigest(receipt, digest); err != nil {
 		return nil, err
 	}
+	if m.Tailnet != nil && digest != opts.tailnetDigest {
+		return nil, fmt.Errorf("publisher archive differs from this CLI's embedded bundle")
+	}
 	if selected.SHA256 != "" && digest != selected.SHA256 {
 		return nil, fmt.Errorf("cached bundle differs from receipt")
 	}
@@ -287,6 +295,12 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	}
 	if selected.Compatibility != "" && selected.Compatibility != meta.Compatibility {
 		return nil, fmt.Errorf("bundle storage compatibility changed")
+	}
+	if m.Tailnet != nil {
+		if meta.publisherHash == "" || meta.Compatibility == "" {
+			return nil, fmt.Errorf("missing publisher executable or storage compatibility")
+		}
+		meta.executableHash = meta.publisherHash
 	}
 	remote := root + "/.bundle-" + digest + ".tar.gz"
 	content, err := os.ReadFile(cached)
@@ -317,18 +331,48 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 	if err != nil || code != 0 {
 		return nil, fmt.Errorf("stage bundle (exit %d): %v %s", code, err, stderr)
 	}
-	var staged struct {
-		Release        string `json:"release"`
-		Previous       string `json:"previous"`
-		PreviousSHA256 string `json:"previousSHA256"`
-	}
+	var staged stagedHarnessBundle
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &staged); err != nil {
 		return nil, fmt.Errorf("bundle stage response: %w", err)
 	}
 	if staged.Release != root+"/releases/fork-"+digest || (tx.Resume && selected.Current != staged.Release) {
 		return nil, fmt.Errorf("unexpected staged release")
 	}
-	if err := tx.validateActiveBundle(staged.Previous, selected, sameVM); err != nil {
+	selected.Current, selected.Archive, selected.SHA256, selected.Compatibility = staged.Release, cached, digest, meta.Compatibility
+	selected.ExecutableSHA256 = meta.executableHash
+	return tx.verifyStaged(ctx, m, selected, staged, meta, sameVM, opts.offer != nil, sb.execAgent)
+}
+
+type stagedHarnessBundle struct {
+	Release        string `json:"release"`
+	Previous       string `json:"previous"`
+	PreviousSHA256 string `json:"previousSHA256"`
+}
+
+func (tx *harnessBundleTransaction) verifyStaged(ctx context.Context, m *harnesses.Manifest, selected state.HarnessBundle, staged stagedHarnessBundle, meta bundleMetadata, sameVM, offer bool, run bundleRunner) (*harnessBundleTransaction, error) {
+	receipt := tx.Original
+	if m.Tailnet != nil {
+		// Staging verifies the cached release against every file in the
+		// embedded archive. A crash can leave that exact release active
+		// before the successful receipt replaces its predecessor.
+		switch staged.Previous {
+		case selected.Current:
+			if staged.PreviousSHA256 != selected.ExecutableSHA256 {
+				return nil, fmt.Errorf("active publisher differs from the embedded executable")
+			}
+			if receipt.Current != selected.Current {
+				tx.Switching = true
+			}
+		case receipt.Current:
+			if receipt.ExecutableSHA256 != "" && staged.PreviousSHA256 != receipt.ExecutableSHA256 {
+				return nil, fmt.Errorf("active publisher differs from its receipt")
+			}
+		default:
+			if sameVM || staged.Previous != "" {
+				return nil, fmt.Errorf("unexpected active publisher release")
+			}
+		}
+	} else if err := tx.validateActiveBundle(staged.Previous, selected, sameVM); err != nil {
 		return nil, err
 	}
 	verify := strings.ReplaceAll(m.Bundle.Verify, "{release}", guest.POSIXSingleQuote(staged.Release))
@@ -338,17 +382,16 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 		exe := guest.POSIXSingleQuote(staged.Release + "/" + m.Bundle.Executable)
 		verify = `test "$(` + exe + ` version)" = ` + guest.POSIXSingleQuote(expected) + " && " + verify
 	}
-	if code, _, stderr, err := sb.execAgent(ctx, verify, m.Bundle.VerificationTimeout()); err != nil || code != 0 {
+	if code, _, stderr, err := run(ctx, verify, m.Bundle.VerificationTimeout()); err != nil || code != 0 {
 		return nil, fmt.Errorf("bundle verification (exit %d): %v %s", code, err, stderr)
 	}
-	selected.Current, selected.Archive, selected.SHA256, selected.Compatibility = staged.Release, cached, digest, meta.Compatibility
-	selected.ExecutableSHA256 = meta.executableHash
 	tx.Previous = staged.Previous
-	tx.Changed = staged.Previous != staged.Release || tx.Resume || opts.offer != nil
-	if tx.Resume {
+	tx.Changed = staged.Previous != staged.Release || tx.Resume || offer || tx.Switching
+	if tx.Resume || tx.Switching {
 		tx.Previous = receipt.Current
-	} else if receipt.Current != staged.Release {
-		if receipt.Current == "" {
+	}
+	if !tx.Resume && receipt.Current != staged.Release {
+		if receipt.Current == "" && m.Tailnet == nil {
 			receipt.Current = staged.Previous
 			receipt.ExecutableSHA256 = staged.PreviousSHA256
 			if meta.PreviousExecutableSHA256 != "" && meta.PreviousExecutableSHA256 == staged.PreviousSHA256 {
@@ -356,12 +399,12 @@ func (r *RunFlow) prepareHarnessBundle(ctx context.Context, sb *GuestAdapter, st
 			}
 		}
 		selected = nextReceipt(receipt, selected)
-	} else {
+	} else if !tx.Resume {
 		// Reinstalling identical bytes retains rollback history. Explicit
 		// --bundle still pins a previously managed archive.
-		receipt.Archive = cached
+		receipt.Archive = selected.Archive
 		receipt.Release = selected.Release
-		receipt.ExecutableSHA256 = meta.executableHash
+		receipt.ExecutableSHA256 = selected.ExecutableSHA256
 		selected = receipt
 	}
 	tx.Receipt = selected
@@ -387,14 +430,9 @@ func (tx *harnessBundleTransaction) prepareRetainedBundle(ctx context.Context, b
 	} else {
 		selected = nextReceipt(original, selected)
 	}
-	cmd := daemonCommand(retainedBundlePython, bundle.Root, selected.Current, bundle.Executable)
-	code, out, _, err := run(ctx, cmd, 30*time.Second)
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("inspect retained release (exit %d): %v", code, err)
-	}
-	var found struct{ Active, SHA256 string }
-	if json.Unmarshal([]byte(out), &found) != nil || found.Active == "" || len(found.SHA256) != 64 {
-		return nil, fmt.Errorf("invalid retained release identity")
+	found, err := inspectRetainedBundle(ctx, bundle, selected.Current, run)
+	if err != nil {
+		return nil, err
 	}
 	if err := tx.validateActiveBundle(found.Active, selected, sameVM); err != nil {
 		return nil, err
@@ -411,6 +449,35 @@ func (tx *harnessBundleTransaction) prepareRetainedBundle(ctx context.Context, b
 	tx.Receipt = selected
 	tx.Changed, tx.Previous = true, original.Current
 	return tx, nil
+}
+
+type retainedBundleIdentity struct{ Active, SHA256 string }
+
+func inspectRetainedBundle(ctx context.Context, bundle *harnesses.BundleSpec, target string, run bundleRunner) (*retainedBundleIdentity, error) {
+	cmd := daemonCommand(retainedBundlePython, bundle.Root, target, bundle.Executable)
+	code, out, _, err := run(ctx, cmd, 30*time.Second)
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("inspect retained release (exit %d): %v", code, err)
+	}
+	var found retainedBundleIdentity
+	if json.Unmarshal([]byte(out), &found) != nil || found.Active == "" || len(found.SHA256) != 64 {
+		return nil, fmt.Errorf("invalid retained release identity")
+	}
+	return &found, nil
+}
+
+func (tx *harnessBundleTransaction) verifyPublisherRestore(ctx context.Context, m *harnesses.Manifest, run bundleRunner) error {
+	if tx.Previous != tx.Original.Current || tx.Previous != m.Bundle.Root+"/releases/fork-"+tx.Original.SHA256 {
+		return fmt.Errorf("previous publisher is untracked")
+	}
+	found, err := inspectRetainedBundle(ctx, m.Bundle, tx.Previous, run)
+	if err != nil {
+		return err
+	}
+	if found.SHA256 != tx.Original.ExecutableSHA256 || (found.Active != tx.Receipt.Current && found.Active != tx.Previous) {
+		return fmt.Errorf("retained publisher differs from the deployment receipt")
+	}
+	return nil
 }
 
 const retainedBundlePython = `import hashlib,json,os,sys

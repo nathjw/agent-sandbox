@@ -87,6 +87,7 @@ func toWebSocketGrantRefs(in []config.WebSocketGrant) []create.WebSocketGrantRef
 
 // CreateInput is the CLI-resolved input for vm new.
 type CreateInput struct {
+	Tailnet *state.TailnetBinding
 	// Only TemplateUpdateInput authorizes replacing this specific VM pair.
 	replace           *state.State
 	ID                string
@@ -124,6 +125,19 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	if in.replace != nil && !reflect.DeepEqual(st, in.replace) {
 		return nil, "", vmfactory.Sizing{}, fmt.Errorf("sandbox changed while preparing the update; refresh and retry")
 	}
+	if st != nil && !reflect.DeepEqual(st.Config.Tailnet, in.Tailnet) {
+		return nil, "", vmfactory.Sizing{}, fmt.Errorf("existing sandbox has a different tailnet binding")
+	}
+	if in.Tailnet != nil {
+		if err := checkPublisherDisk(o.Env, in.ID, st); err != nil {
+			return nil, "", vmfactory.Sizing{}, err
+		}
+	}
+	path := o.Env.WorkspaceVHDX(in.ID)
+	bound := st != nil && st.WorkspaceDisk != nil && filepath.Clean(st.WorkspaceDisk.Path) == path
+	if err := checkDiskRole(path, in.Tailnet != nil, bound); err != nil {
+		return nil, "", vmfactory.Sizing{}, err
+	}
 	if st == nil {
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
 		if err != nil {
@@ -143,7 +157,11 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	live := false
 	if in.replace == nil && st.VMS != nil {
 		for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
-			if ok, err := o.Hyperv.VMExists(ctx, ref.Name); err == nil && ok {
+			ok, err := o.Hyperv.VMExists(ctx, ref.Name)
+			if err != nil && in.Tailnet != nil {
+				return nil, "", vmfactory.Sizing{}, fmt.Errorf("confirm publisher VM %s is absent: %w", ref.Name, err)
+			}
+			if err == nil && ok {
 				live = true
 				break
 			}
@@ -196,7 +214,11 @@ func validateDirectEgressPlacement(nested bool, profile *config.Profile) error {
 
 // Run executes the whole create flow (preflight + pipeline + tail).
 func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.State, error) {
-	if err := EnsureOAuthLogin(ctx, o.Env); err != nil {
+	if in.Tailnet == nil {
+		if err := EnsureOAuthLogin(ctx, o.Env); err != nil {
+			return nil, err
+		}
+	} else if err := validatePublisherProfile(in.Profile); err != nil {
 		return nil, err
 	}
 	if err := validateDirectEgressPlacement(in.Nested, in.Profile); err != nil {
@@ -330,6 +352,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	c.SetAllowlist(entries)
 	c.SetWebSocketGrants(toWebSocketGrantRefs(in.Profile.WebSocketAllow))
+	c.TailscaleRelays = in.Profile.TailscaleRelays
 	c.SetSecrets(secretSrc)
 
 	// Nested egress: when this host is ITSELF a sandbox, its own egress is a
@@ -358,7 +381,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	o.multi.sbx.ResolveIP = o.resolveVMIP
 	o.multi.gw.ResolveIP = o.resolveVMIP
 	o.caPEM = ca.CertPEM + "\n" + ca.KeyPEM
-	enabled := configuredOAuthProviders(o.Env.StateRoot)
+	enabled := sandboxOAuthProviders(o.Env.StateRoot, st)
 	o.gwAdapter = &GatewayAdapter{
 		CurrentSecretInclude: enabled.activationInclude(o.Env, st, in.Profile.InjectGitCredentials),
 		HostStateRoot:        o.Env.StateRoot,
@@ -407,7 +430,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// persisted explicitly: an unsaved stamp is discarded by the reload below
 	// and every first warm run would re-push identical bodies.
 	stamped := false
-	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
+	if httpBody, rerr := gateway.RenderHTTPPolicy(entries, in.Profile.WebSocketAllow, in.Profile.TailscaleRelays); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(enabled.decorate(st.VMS.Sandbox.IP, httpBody), dnsBody)
 			st.Refresh.AllowedHosts = entries
@@ -419,7 +442,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 			Logf("allowlist hash stamp write failed (first warm run will re-push): %v", err)
 		}
 	}
-	if adopted != nil && len(enabled) == 0 {
+	if adopted != nil && len(enabled) == 0 && st.Config.Tailnet == nil {
 		// A deleted pair leaves the workspace disk behind. The previous
 		// gateway registration cannot describe this replacement VM.
 		if err := registerOAuthSandbox(o.Env, st, oauthProviders{"codex": false}); err != nil {

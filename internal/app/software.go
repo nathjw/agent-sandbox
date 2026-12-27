@@ -41,6 +41,12 @@ type softwareTarget struct {
 // softwareTargets reads definitions only. Config seeds, workspace homes and
 // install stamps are independent of the version of the shared executable.
 func softwareTargets(root string, st *state.State, sel SoftwareSelection) ([]softwareTarget, error) {
+	if err := checkAgentWorkspace(st); err != nil {
+		if sel.bulk() {
+			return nil, nil
+		}
+		return nil, err
+	}
 	globals := map[string]string{}
 	if sel.Harness == orchestrator {
 		return nil, fmt.Errorf("manage daemon updates in Orchestrator under Remote hosts")

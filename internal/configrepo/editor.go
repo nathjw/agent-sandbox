@@ -224,7 +224,7 @@ func (d *Documents) validate(c Change) error {
 				var entries []string
 				entries, err = config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 				if err == nil {
-					_, err = gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+					_, err = gateway.RenderHTTPPolicy(entries, profile.WebSocketAllow, profile.TailscaleRelays)
 				}
 			}
 		}

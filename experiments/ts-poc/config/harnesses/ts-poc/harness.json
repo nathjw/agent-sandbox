@@ -1,0 +1,12 @@
+{
+  "port": 13881,
+  "url": "http://127.0.0.1:13881/livez",
+  "home": "/data/.config/harness/ts-poc",
+  "serve": "exec /data/.config/harness/ts-poc/current/resources/bin/publisher serve --health 127.0.0.1:{port} --mode local",
+  "health": "curl --noproxy '*' -fsS http://127.0.0.1:{port}/livez",
+  "bundle": {
+    "root": "/data/.config/harness/ts-poc",
+    "executable": "resources/bin/publisher",
+    "verify": "{release}/resources/bin/publisher version"
+  }
+}

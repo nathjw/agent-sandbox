@@ -273,6 +273,17 @@ func TestShowEffectiveSecretLabels(t *testing.T) {
 	if got := effectiveSecretLabels("other"); len(got) != 1 || got[0] != "anthropic (global)" {
 		t.Errorf("global-only = %v, want [anthropic (global)]", got)
 	}
+	publisher := &state.State{ID: "sbx", Config: state.Config{Tailnet: &state.TailnetBinding{Harness: "tailnet"}}}
+	v := buildShowView(publisher.ID, publisher)
+	if !v.SecretsExcluded || v.SecretsUnavailable || v.Secrets == nil || len(v.Secrets) != 0 {
+		t.Errorf("publisher reports host bindings: %v", v.Secrets)
+	}
+	for _, plain := range []bool{true, false} {
+		out := renderShow(v, plain)
+		if !strings.Contains(out, "excluded for managed publishers") || strings.Contains(out, "anthropic (global)") || strings.Contains(out, "github-token (sandbox)") {
+			t.Errorf("misleading publisher secret labels, plain=%v", plain)
+		}
+	}
 }
 
 func TestShowUnavailableSecretMetadata(t *testing.T) {
@@ -545,5 +556,29 @@ func TestTemplateWarningInDesktopViews(t *testing.T) {
 		if code != cli.ExitOK || !strings.Contains(out.String(), `"templatesChanged": true`) {
 			t.Fatalf("%s: exit %d, got %s", cmd.Name(), code, out.String())
 		}
+	}
+}
+
+func TestShowPendingPublisherGrants(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("pending")
+	st.Refresh.PublisherPolicyPending = true
+	st.TailscaleRelays = []string{"derp1a.tailscale.com"}
+	st.Refresh.AllowedHosts = []string{"derp1a.tailscale.com:443"}
+	st.Refresh.AllowlistHash = "old"
+	if err := state.NewStore(e.SandboxDir(st.ID)).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	out := captureShow(t, st.ID)
+	if !strings.Contains(out, "refresh incomplete") || strings.Contains(out, "derp1a") {
+		t.Fatal(out)
+	}
+	var view showView
+	if err := json.Unmarshal([]byte(captureShow(t, st.ID, "--json")), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.PublisherPolicyPending || len(view.TailscaleRelays) > 0 || view.AllowedHosts.Applied != nil {
+		t.Fatal("show reports pre-interruption grants as applied")
 	}
 }

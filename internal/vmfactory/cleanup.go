@@ -121,12 +121,14 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 		}
 		return err
 	}
-	// stale VMs: one pwsh spawn listing all VM names (provider ListVMs);
-	// a template-named VM
-	// that is neither current nor parent-protected is removed (its VHDX is
-	// handled by the file pass below; a protected VHDX keeps its VM only if
-	// the VM name matches a liveName whose VHDX is protected — the VM pass
-	// must therefore consult the SAME protection set via the name→VHDX map).
+	// ListVMs spans the host. Only consider templates with a regular disk
+	// here, since build info and clone references belong to this root.
+	localDisks := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			localDisks[entry.Name()] = true
+		}
+	}
 	names, err := b.Hyperv.ListVMs(ctx, "")
 	if err != nil {
 		return err
@@ -139,7 +141,7 @@ func (b *Builder) SweepTemplates(ctx context.Context, bi *state.BuildInfo) error
 				break
 			}
 		}
-		if !stale || current[vmName] {
+		if !stale || current[vmName] || !localDisks[vmName+".vhdx"] {
 			continue
 		}
 		if protected[strings.ToLower(filepath.Join(tplDir, vmName+".vhdx"))] {

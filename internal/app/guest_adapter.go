@@ -17,9 +17,10 @@ import (
 // GuestAdapter implements create.GuestDeps + the runtime channel surface for
 // one VM (sandbox or gateway) over the in-process SSH client.
 type GuestAdapter struct {
-	VMName string
-	Key    []byte // host private key PEM
-	Warnf  func(format string, args ...any)
+	PublisherHostKey string
+	VMName           string
+	Key              []byte // host private key PEM
+	Warnf            func(format string, args ...any)
 	// TemplateLogDir enables live provisioning output and full host log copies.
 	TemplateLogDir string
 	// TemplateProgress receives concise activity updates during provisioning.
@@ -82,7 +83,16 @@ func (g *GuestAdapter) connect(ctx context.Context) (*guest.Client, error) {
 	for attempt := 0; attempt < attempts; attempt++ {
 		host, _ := g.dialTarget(g.VMName)
 		host, port := guest.SSHHostPort(host)
-		c, err := guest.Dial(ctx, host, port, "agent", g.Key)
+		var c *guest.Client
+		var err error
+		if g.PublisherHostKey != "" {
+			c, err = guest.DialPublisher(ctx, host, port, g.Key, g.PublisherHostKey)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			c, err = guest.Dial(ctx, host, port, "agent", g.Key)
+		}
 		if err == nil {
 			return c, nil
 		}

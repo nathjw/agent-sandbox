@@ -65,6 +65,13 @@ func handleHarnessCommand(ctx context.Context, req contract.HarnessCommand, opts
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}
+	if manifest.Tailnet != nil {
+		if req.ID != "" || desktop || opts.BundlePath != "" || opts.Rollback || opts.Reseed || opts.ForceInstall || noTunnel {
+			c.WriteError("use asb harness %s in the foreground without a sandbox id or install options", harness)
+			return cli.ExitUsage
+		}
+		return launchTailnet(ctx, manifest)
+	}
 	// The managed daemon release and its bundle verifier require Linux x64.
 	if app.GuestArch() == "arm64" && (manifest.Release != nil || manifest.Name == "orchestrator" && opts.BundlePath != "") {
 		c.WriteError("the Orchestrator daemon release requires a Linux amd64 guest")

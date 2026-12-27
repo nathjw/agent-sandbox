@@ -28,13 +28,15 @@ import (
 
 // LoadOptions tunes the global-harness load flow.
 type LoadOptions struct {
-	Desktop      bool
-	resume       bool
-	offer        *harnesses.Offer
-	BundlePath   string
-	Rollback     bool
-	ForceInstall bool // re-run install even when stamped
-	Reseed       bool // re-push the config seed and dance again
+	tailnetHostID, tailnetAuth string
+	tailnetDigest              string
+	Desktop                    bool
+	resume                     bool
+	offer                      *harnesses.Offer
+	BundlePath                 string
+	Rollback                   bool
+	ForceInstall               bool // re-run install even when stamped
+	Reseed                     bool // re-push the config seed and dance again
 }
 
 // LoadResult carries the launched harness's connection details.
@@ -210,18 +212,46 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 	return r.loadHarnessLocked(ctx, id, manifest, opts)
 }
 
+// Commit the successful receipt, VM stamp and removal of the pending plan
+// together, after verifying the service and its running executable.
+func (r *RunFlow) recordHealthyHarness(st *state.State, harnessName string, bundle *harnessBundleTransaction) error {
+	if bundle != nil {
+		if st.HarnessBundles == nil {
+			st.HarnessBundles = map[string]state.HarnessBundle{}
+		}
+		st.HarnessBundles[harnessName] = bundle.Receipt
+		delete(st.HarnessPending, harnessName)
+	}
+	if st.Harnesses == nil {
+		st.Harnesses = map[string]string{}
+	}
+	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
+	return state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st)
+}
+
 func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *harnesses.Manifest, opts LoadOptions) (result LoadResult, resultErr error) {
 	harnessName := manifest.Name
-	// The RunInteractive prelude window: Start recognizes an open preflight
-	// window and does not re-open it — any other open id would be closed by
-	// Start's own stepTimed and the outer timing window lost.
 	r.stepTimed("preflight", "Loading sandbox state")
 	defer r.endStep()
 	st, err := r.loadState(id)
 	if err != nil {
 		return LoadResult{}, err
 	}
-	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume {
+	if manifest.Tailnet != nil || st.Config.Tailnet != nil {
+		if err := CheckTailnetBinding(st, manifest, opts.tailnetHostID); err != nil {
+			return LoadResult{}, err
+		}
+		if opts.tailnetAuth == "" || opts.BundlePath == "" {
+			return LoadResult{}, fmt.Errorf("use asb harness %s without a sandbox id", harnessName)
+		}
+		if err := checkPublisherUpgrade(st, manifest, opts.tailnetDigest); err != nil {
+			return LoadResult{}, err
+		}
+		if err := ValidateTailnet(r.Env.StateRoot, manifest); err != nil {
+			return LoadResult{}, err
+		}
+	}
+	if pending, ok := st.HarnessPending[harnessName]; ok && !opts.resume && manifest.Tailnet == nil {
 		return LoadResult{}, fmt.Errorf("interrupted deployment; run asb update %s --harness %s --resume (backup %s)", id, harnessName, pending.Backup)
 	}
 	if st.VMS == nil {
@@ -234,11 +264,14 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 			return LoadResult{}, err
 		}
 	}
+	if err := r.checkStartPolicy(ctx, st, profile); err != nil {
+		return LoadResult{}, err
+	}
 	// ONE provider snapshot for the whole invocation (the run flow's hot
 	// path: every dialer resolves its IP from this cache instead of paying
 	// a per-dial provider spawn).
 	r.Snap = snapshotFor(ctx, r.Env, st)
-	if _, err := r.Start(ctx, id); err != nil {
+	if _, err := r.startVMs(ctx, st); err != nil {
 		return LoadResult{}, err
 	}
 	if profile != nil {
@@ -266,7 +299,7 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 			return LoadResult{}, fmt.Errorf("harness %q credentialPattern: %w", harnessName, err)
 		}
 	}
-	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP, PublisherHostKey: st.VMS.PublisherHostKey}
 	unitName := "asb-harness-" + harnessName + ".service"
 
 	// home: the manifest's persistent state dir is agent-owned. A
@@ -405,6 +438,11 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		}
 	}
 
+	if manifest.Tailnet != nil {
+		if err := prepareTailnet(ctx, sb, opts.tailnetAuth, st.Harnesses[harnessName] != ""); err != nil {
+			return LoadResult{}, err
+		}
+	}
 	// start for real (a fresh log file so the URL capture reads THIS boot).
 	startupSeconds := manifest.StartupTimeoutSeconds
 	if startupSeconds == 0 {
@@ -454,27 +492,13 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 		if err := r.verifyRunningHarnessBundle(ctx, sb, manifest, unitName, bundle); err != nil {
 			return LoadResult{}, err
 		}
-		if st.HarnessBundles == nil {
-			st.HarnessBundles = map[string]state.HarnessBundle{}
-		}
-		st.HarnessBundles[harnessName] = bundle.Receipt
-		delete(st.HarnessPending, harnessName)
 	}
 	r.cons().info("harness %s healthy", harnessName)
-
-	// stamp only now: the stamp means install verified AND the service came
-	// up healthy — a failed poll must not silence the next run's
-	// re-verification (on a fresh sandbox the pre-start install exec could
-	// never prove health: the unit's port only listens after the start).
-	if st.Harnesses == nil {
-		st.Harnesses = map[string]string{}
-	}
-	st.Harnesses[harnessName] = st.VMS.Sandbox.Name
-	if err := state.NewStore(r.Env.SandboxDir(st.ID)).SaveHarness(st); err != nil {
+	if err := r.recordHealthyHarness(st, harnessName, bundle); err != nil {
 		return LoadResult{}, err
 	}
 	activated = true
-	if opts.resume {
+	if opts.resume || manifest.Tailnet != nil {
 		return LoadResult{Harness: harnessName}, nil
 	}
 

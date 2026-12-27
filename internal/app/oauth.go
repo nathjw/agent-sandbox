@@ -51,11 +51,13 @@ func EnsureOAuthLogin(ctx context.Context, env *Env) error {
 	return nil
 }
 
-func resolveGatewaySecrets(root, id string, injectGit bool) ([]secrets.ResolvedBinding, []string, string, error) {
-	return resolveGatewaySecretsFor(root, id, injectGit, nil)
-}
-
-func resolveGatewaySecretsFor(root, id string, injectGit bool, allowed oauthProviders) ([]secrets.ResolvedBinding, []string, string, error) {
+// The managed publisher has no agent workload. Keep host credentials
+// out of its gateway, including the final re-read under the deployment lock.
+func resolveGatewaySecrets(root string, st *state.State, injectGit bool, allowed oauthProviders) ([]secrets.ResolvedBinding, []string, string, error) {
+	if st.Config.Tailnet != nil {
+		return nil, nil, secrets.ResolvedHash(nil), nil
+	}
+	id := st.ID
 	resolved, warnings, _, err := secrets.ResolveEffective(secrets.NewStore(root), id, injectGit)
 	if err != nil {
 		return nil, warnings, "", err
@@ -139,6 +141,9 @@ http_access deny asb_codex_src asb_codex_auth
 
 // ActivateOAuthSandbox applies an enabled login to a started VM pair.
 func ActivateOAuthSandbox(ctx context.Context, env *Env, st *state.State) error {
+	if st.Config.Tailnet != nil {
+		return nil
+	}
 	if err := EnsureOAuthLogin(ctx, env); err != nil {
 		return err
 	}
@@ -163,15 +168,21 @@ func activateOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *
 }
 
 func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSnapshot, enabled oauthProviders, cleanup bool) error {
+	if st.Config.Tailnet != nil {
+		return nil
+	}
 	profile, err := config.Load(env.StateRoot, st.Config.ProfileName)
 	if err != nil {
+		return err
+	}
+	if err := checkPublisherPolicy(st, profile); err != nil {
 		return err
 	}
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
 	}
-	body, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+	body, err := gateway.RenderHTTPPolicy(entries, profile.WebSocketAllow, profile.TailscaleRelays)
 	if err != nil {
 		return err
 	}
@@ -213,7 +224,7 @@ func invalidateOAuthGatewayHashes(env *Env, st *state.State) error {
 
 // Both standalone activation and warm refresh must use the registration
 // and secret values read under the gateway deployment lock.
-func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g *GatewayAdapter, body string) error {
+func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g refreshGateway, body string) error {
 	return g.withCurrentSecretInclude("", func(secrets string) error {
 		registered, err := readOAuthTarget(env, st)
 		if err != nil {
@@ -256,7 +267,7 @@ func renderOAuthGatewaySecrets(env *Env, st *state.State, injectGit bool) (strin
 }
 
 func (allowed oauthProviders) renderSecrets(env *Env, st *state.State, injectGit bool) (string, error) {
-	resolved, _, _, err := resolveGatewaySecretsFor(env.StateRoot, st.ID, injectGit, allowed)
+	resolved, _, _, err := resolveGatewaySecrets(env.StateRoot, st, injectGit, allowed)
 	if err != nil {
 		return "", err
 	}

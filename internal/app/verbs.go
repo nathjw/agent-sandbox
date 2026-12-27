@@ -154,7 +154,17 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			if st != nil && st.WorkspaceDisk != nil {
 				wsPath = st.WorkspaceDisk.Path
 			}
-			if err := os.Remove(wsPath); err != nil && !os.IsNotExist(err) {
+			if err := removeWorkspaceDisk(wsPath); err != nil {
+				return err
+			}
+		} else if st != nil && st.WorkspaceDisk != nil && needsDiskRole(st.WorkspaceDisk.Path) {
+			// Backfill a retained disk before discarding its only binding.
+			path := st.WorkspaceDisk.Path
+			if _, err := os.Lstat(path); err == nil {
+				if err := reserveDiskRole(path, st.Config.Tailnet != nil); err != nil {
+					return fmt.Errorf("retain workspace disk reservation: %w", err)
+				}
+			} else if !os.IsNotExist(err) {
 				return err
 			}
 		}
@@ -177,7 +187,7 @@ func DeleteSandbox(ctx context.Context, env *Env, id string, opts DeleteOptions)
 			}
 		}
 		if st.WorkspaceDisk != nil {
-			if err := os.Remove(st.WorkspaceDisk.Path); err != nil && !os.IsNotExist(err) {
+			if err := removeWorkspaceDisk(st.WorkspaceDisk.Path); err != nil {
 				return err
 			}
 		}
@@ -268,6 +278,15 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 		}
 		newSizing.WorkspaceDiskBytes = wsNew
 	}
+	// Disk growth boots both VMs even when retrying the same size. Check
+	// saved grants before any irreversible host-side resize.
+	resizedAny := disk != "" || wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
+	if resizedAny {
+		flow := &RunFlow{Env: env, Hyperv: svc}
+		if err := flow.checkStartPolicy(ctx, st, nil); err != nil {
+			return err
+		}
+	}
 	// apply: Set-VMProcessor/Set-VMMemory/Resize-VHD
 	sbxVhdx := filepath.Join(env.SandboxDiskDir(id), "sandbox.vhdx")
 	if err := svc.ApplySizing(ctx, st.VMS.Sandbox.Name, newSizing.CPUs, newSizing.MemoryBytes, sbxVhdx, newSizing.DiskBytes); err != nil {
@@ -295,7 +314,6 @@ func ResizeSandbox(ctx context.Context, env *Env, id string, cpus int64, mem, di
 	// disk after --workspace-disk), then stop again — the verb's stopped-only
 	// contract holds after it returns. A guest grow failure returns an error;
 	// repeating the same command retries growth after the host resize.
-	resizedAny := disk != "" || wsd != "" || newSizing.DiskBytes != st.Config.Sizing.DiskBytes
 	// persist the APPLIED values
 	st.Config.Sizing.CPUs = newSizing.CPUs
 	st.Config.Sizing.MemoryBytes = newSizing.MemoryBytes

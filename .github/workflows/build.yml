@@ -66,7 +66,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version-file: go.mod
+          # The release builds both modules with GOTOOLCHAIN=local.
+          # The embedded publisher requires the newer Go toolchain.
+          go-version-file: experiments/ts-poc/go.mod
+          cache-dependency-path: |
+            go.sum
+            experiments/ts-poc/go.sum
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.os == 'macOS'
         with:
@@ -85,6 +90,8 @@ jobs:
           go test . ./internal/hostexec ./internal/selfupdate ./cmd/asb ./cmd/asb-desktop-launcher -count=1
           go test ./internal/guest -run 'Test(HostKey|MigrateToOpenSSHFormat|DesktopTunnel)' -count=1
           go test ./internal/vmfactory -run 'Test(SizingForHost|ResolveSizingDefaultsAndFlags)$' -count=1
+      - name: Embed the matching tailnet publisher
+        run: go generate ./internal/tailnet
       - name: Build, smoke test and checksum the CLI
         run: |
           mkdir dist

@@ -320,6 +320,19 @@ func TestSweepIgnoresNonTemplateArtifacts(t *testing.T) {
 	}
 }
 
+func TestSweepLeavesTemplatesOutsideDiskRoot(t *testing.T) {
+	f := newSweepFixture(t)
+	f.setBuildInfo(map[string]string{})
+	f.writeTemplate("asb-sbx-template-local")
+	f.setVMs("asb-sbx-template-local", "asb-gw-template-elsewhere")
+	if err := f.sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if f.vmRemoved("asb-gw-template-elsewhere") || !f.vmRemoved("asb-sbx-template-local") {
+		t.Fatal("sweep must remove only stale template VMs with a disk in this root")
+	}
+}
+
 func TestSweepAfterDeleteNeverFailsTheDelete(t *testing.T) {
 	f := newSweepFixture(t)
 	f.writeTemplate("asb-sbx-template-old")

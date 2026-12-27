@@ -21,6 +21,10 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		r.endStep()
 		return nil, err
 	}
+	if err := checkAgentWorkspace(st); err != nil {
+		r.endStep()
+		return nil, err
+	}
 	if st.VMS == nil {
 		r.endStep()
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", opts.ID, opts.ID)
@@ -48,16 +52,16 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	// step 2.5: hostServices pre-check BEFORE any VM starts
 	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
-		return r.hostServicesPreCheck(ctx, st, profile)
+		return r.checkStartPolicy(ctx, st, profile)
 	}); err != nil {
 		r.endStep()
 		return nil, err
 	}
 	// steps 2-7: start sequence (gateway first + warnings + clock + drift)
-	// — Start owns the nat/gateway/sandbox/clock timing windows internally.
+	// — startVMs owns the gateway/sandbox/clock timing windows internally.
 	// Post-start IPs are re-resolved lazily through the snapshot (a stopped
 	// VM reports no adapter IP; the miss path refreshes the cache once).
-	if _, err := r.Start(ctx, opts.ID); err != nil {
+	if _, err := r.startVMs(ctx, st); err != nil {
 		r.endStep()
 		return nil, err
 	}
