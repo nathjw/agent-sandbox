@@ -330,6 +330,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	}
 	c.SetAllowlist(entries)
 	c.SetWebSocketGrants(toWebSocketGrantRefs(in.Profile.WebSocketAllow))
+	c.TailscaleRelays = in.Profile.TailscaleRelays
 	c.SetSecrets(secretSrc)
 
 	// Nested egress: when this host is ITSELF a sandbox, its own egress is a
@@ -407,7 +408,7 @@ func (o *CreateOrchestrator) Run(ctx context.Context, in *CreateInput) (*state.S
 	// persisted explicitly: an unsaved stamp is discarded by the reload below
 	// and every first warm run would re-push identical bodies.
 	stamped := false
-	if httpBody, rerr := gateway.RenderAllowlistWithWebSocket(entries, in.Profile.WebSocketAllow); rerr == nil {
+	if httpBody, rerr := gateway.RenderHTTPPolicy(entries, in.Profile.WebSocketAllow, in.Profile.TailscaleRelays); rerr == nil {
 		if dnsBody, derr := gateway.RenderDNSAllowlist(entries); derr == nil {
 			st.Refresh.AllowlistHash = state.AllowlistHash(enabled.decorate(st.VMS.Sandbox.IP, httpBody), dnsBody)
 			st.Refresh.AllowedHosts = entries

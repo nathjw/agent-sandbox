@@ -48,7 +48,7 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 	}
 	// step 2.5: hostServices pre-check BEFORE any VM starts
 	if err := r.SubStep("run", "hostservices", "hostServices pre-check (profile vs state; firewall re-apply on delta)", func() error {
-		return r.hostServicesPreCheck(ctx, st, profile)
+		return r.checkStartPolicy(ctx, st, profile)
 	}); err != nil {
 		r.endStep()
 		return nil, err

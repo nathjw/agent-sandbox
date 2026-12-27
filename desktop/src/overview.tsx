@@ -206,6 +206,14 @@ export function Network({ box, run, busy, configLink }: PageProps) {
         ))}
         {!box.directRules.length && <Row title="Proxy only" />}
       </Section>
+      {box.tailscaleRelays?.length ? (
+        <Section title="Tailscale upgrades">
+          <Row title="Control" description="controlplane.tailscale.com:443" />
+          {box.tailscaleRelays.map((host) => (
+            <Row key={host} title="DERP" description={host + ":443"} />
+          ))}
+        </Section>
+      ) : null}
       <Section title="WebSocket grants">
         {box.webSocketGrants.map((s, i) => (
           <Row

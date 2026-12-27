@@ -241,6 +241,7 @@ type State struct {
 	// WebSocket upgrades (omitted from the file so an unused feature leaves
 	// existing records unchanged).
 	WebSocketGrants []WebSocketGrant `json:"webSocketGrants,omitempty"`
+	TailscaleRelays []string         `json:"tailscaleRelays,omitempty"`
 	Refresh         Refresh          `json:"refresh"`
 	Workspaces      []Workspace      `json:"workspaces"`
 	// Harnesses stamps installed global harnesses: harness name → the sandbox VM

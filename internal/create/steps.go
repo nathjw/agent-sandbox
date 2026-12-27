@@ -313,10 +313,10 @@ func stepGatewayProxy(ctx context.Context, c *Context) error {
 	if err := c.Gateway.InstallCA(ctx); err != nil {
 		return fmt.Errorf("gateway CA install: %w", err)
 	}
-	// allowlist include (merged entries + opt-in wss grants rendered by the
+	// allowlist include (merged entries + opt-in upgrades rendered by the
 	// gateway deps; empty grants = the plain HTTP/DNS policy)
 	entries := c.allowlistEntries
-	body, err := c.Gateway.RenderAllowlistWithWebSocket(entries, c.webSocketGrants)
+	body, err := c.Gateway.RenderHTTPPolicy(entries, c.webSocketGrants, c.TailscaleRelays)
 	if err != nil {
 		return err
 	}

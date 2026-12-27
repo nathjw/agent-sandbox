@@ -156,4 +156,27 @@ or store arbitrary data — a general CDN/SaaS/relay defeats the point. Revocati
 to new handshakes on the next `asb run`; live tunnels persist until they close or Squid
 restarts.
 
+## Private Tailscale publisher
+
+A dedicated profile can list exact DERP names in `tailscaleRelays` in
+`ports.json`. The matching `networkAllow` entries are the same names and
+`controlplane.tailscale.com`, each with explicit port 443. The only optional
+entry is `acme-v02.api.letsencrypt.org:443` for managed HTTPS. Leave host
+services, direct access, WebSocket grants, Git injection and global agents
+off. Empty or missing `tailscaleRelays` keeps the ordinary upgrade policy.
+
+The gateway inspects HTTPS and forwards the control upgrade only for POST
+`/ts2021` on the control host and DERP only for GET `/derp` on the named
+relays. Ordinary HTTPS requests to these hosts remain allowed. A matching
+101 opens an opaque tunnel. The gateway cannot distinguish tailnets or
+enforce peer identity inside it. Review names individually and use a
+restrictive tailnet policy. See the [AO Android setup](../experiments/ts-poc/ao.md).
+
+Check the applied relays with `asb show`. Stop the host bridge and publisher
+before changing grants. Refresh a running pair with `asb config refresh`
+and verify the applied policy. A changed publisher policy blocks VM start
+until the running pair receives the change or the pair is recreated. If
+refresh fails or access needs immediate revocation, stop the pair on the
+host. A reload alone can leave an existing tunnel open.
+
 [Documentation index](README.md) · [Getting started](../README.md)

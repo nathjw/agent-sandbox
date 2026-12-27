@@ -334,6 +334,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		// allowlist hash matches the pushed policy, so WarmRefresh skips the
 		// push that would otherwise correct it.
 		adopted.WebSocketGrants = webSocketGrantsSnapshot(in.Profile.WebSocketAllow)
+		adopted.TailscaleRelays = append([]string(nil), in.Profile.TailscaleRelays...)
 		o.adoptingOctet = octet // already stamped above
 		return adopted
 	}
@@ -384,6 +385,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		HostServices:    hostServicesSnapshot(in.Profile.HostServices),
 		DirectRules:     directRulesSnapshot(in.Profile.DirectAllow),
 		WebSocketGrants: webSocketGrantsSnapshot(in.Profile.WebSocketAllow),
+		TailscaleRelays: append([]string(nil), in.Profile.TailscaleRelays...),
 		Workspaces: []state.Workspace{{
 			Name:     "default",
 			InVmPath: "/data/workspace/default",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -167,7 +168,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 // soon as the guest boots, before any guest-side refresh.
 func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile *config.Profile) error {
 	if profile == nil {
-		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 {
+		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 && len(st.TailscaleRelays) == 0 {
 			return nil
 		}
 		var err error
@@ -176,7 +177,26 @@ func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile
 			return err
 		}
 	}
+	if err := checkPublisherPolicy(st, profile); err != nil {
+		return err
+	}
 	return r.hostServicesPreCheck(ctx, st, profile)
+}
+
+// A publisher unit can start before the first gateway refresh. Only a
+// running pair can take a changed policy via explicit config refresh.
+func checkPublisherPolicy(st *state.State, p *config.Profile) error {
+	if len(st.TailscaleRelays) == 0 && len(p.TailscaleRelays) == 0 {
+		return nil
+	}
+	entries, err := config.EffectiveAllowlist(p, gateway.HostServicesHostname)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(st.TailscaleRelays, p.TailscaleRelays) || !slices.Equal(st.Refresh.AllowedHosts, entries) {
+		return fmt.Errorf("publisher policy differs from the applied gateway policy for %s — refresh a running pair with the bridge stopped or recreate the pair", st.ID)
+	}
+	return nil
 }
 
 // startVMs starts the pair using the state that passes the firewall check.
@@ -496,7 +516,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	if err != nil {
 		return err
 	}
-	policy, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+	policy, err := gateway.RenderHTTPPolicy(entries, profile.WebSocketAllow, profile.TailscaleRelays)
 	if err != nil {
 		return err
 	}
@@ -558,6 +578,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		// profile on disk: a failed push returns above and leaves the old
 		// snapshot in place.
 		st.WebSocketGrants = webSocketGrantsSnapshot(profile.WebSocketAllow)
+		st.TailscaleRelays = append([]string(nil), profile.TailscaleRelays...)
 		refreshed = true
 		Logf("allowlist pushed (%d entries)", len(entries))
 	} else {

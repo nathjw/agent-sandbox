@@ -214,6 +214,7 @@ type InspectResponse struct {
 	HostServices    []state.HostService    `json:"hostServices"`
 	DirectRules     []state.DirectRule     `json:"directRules"`
 	WebSocketGrants []state.WebSocketGrant `json:"webSocketGrants"`
+	TailscaleRelays []string               `json:"tailscaleRelays,omitempty"`
 	Harnesses       []string               `json:"harnesses"`
 }
 

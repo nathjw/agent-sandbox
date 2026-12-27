@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"asb/internal/config"
 	"asb/internal/harnesses"
 	"asb/internal/state"
 	"asb/internal/virt"
@@ -98,6 +99,34 @@ func TestReconcileBeforeStart(t *testing.T) {
 					t.Fatalf("saved rules %+v, applied=%v", updated.DirectRules, applied)
 				}
 			})
+		}
+	}
+}
+
+func TestPublisherPolicyBeforeBoot(t *testing.T) {
+	env := startFixture(t, "sbx")
+	p := &policyStartProvider{}
+	flow := startFlow(env, p)
+	st, err := flow.loadState("sbx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Config.ProfileName = "missing"
+	st.TailscaleRelays = []string{"derp1a.tailscale.com"}
+	st.Refresh.AllowedHosts = []string{"controlplane.tailscale.com:443", "derp1a.tailscale.com:443"}
+	if err := state.NewStore(env.SandboxDir(st.ID)).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := flow.Start(t.Context(), st.ID); err == nil || len(p.calls) != 0 {
+		t.Fatalf("missing profile: err=%v calls=%v", err, p.calls)
+	}
+	profile := &config.Profile{TailscaleRelays: st.TailscaleRelays, NetworkAllow: map[string][]string{"test": st.Refresh.AllowedHosts}}
+	if err := flow.checkStartPolicy(t.Context(), st, profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range []*config.Profile{{}, {NetworkAllow: profile.NetworkAllow}, {TailscaleRelays: st.TailscaleRelays, NetworkAllow: map[string][]string{"test": append(slices.Clone(st.Refresh.AllowedHosts), "acme-v02.api.letsencrypt.org:443")}}} {
+		if err := flow.checkStartPolicy(t.Context(), st, changed); err == nil || len(p.calls) != 0 {
+			t.Fatalf("stale publisher policy: err=%v calls=%v", err, p.calls)
 		}
 	}
 }

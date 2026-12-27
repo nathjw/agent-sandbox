@@ -117,6 +117,7 @@ func buildShowView(id string, st *state.State) showView {
 		HostServices:    st.HostServices,
 		DirectRules:     st.DirectRules,
 		WebSocketGrants: st.WebSocketGrants,
+		TailscaleRelays: st.TailscaleRelays,
 		Harnesses:       make([]string, 0, len(st.Harnesses)),
 	}
 	if v.Secrets == nil {
@@ -334,6 +335,9 @@ func renderShow(v showView, plain bool) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if len(v.TailscaleRelays) > 0 {
+		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
+	}
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
 	}
@@ -393,6 +397,9 @@ func renderShowPlain(v showView) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
+	if len(v.TailscaleRelays) > 0 {
+		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
+	}
 	if len(v.WebSocketGrants) > 0 {
 		kv("webSocket", webSocketCell(v.WebSocketGrants))
 	}

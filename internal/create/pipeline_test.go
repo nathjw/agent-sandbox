@@ -95,7 +95,7 @@ func (g *fakeGateway) RenderAllowlist(entries []string) (string, error) {
 	g.f.log("render-allowlist")
 	return "allowlist-body", nil
 }
-func (g *fakeGateway) RenderAllowlistWithWebSocket(entries []string, grants []WebSocketGrantRef) (string, error) {
+func (g *fakeGateway) RenderHTTPPolicy(entries []string, grants []WebSocketGrantRef, relays []string) (string, error) {
 	g.f.wsGrantCount = len(grants)
 	g.f.log("render-allowlist")
 	return "allowlist-body", nil

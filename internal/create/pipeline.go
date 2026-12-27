@@ -131,6 +131,7 @@ type Context struct {
 	SandboxTemplateHash string // refresh.templateImageHash source
 	allowlistEntries    []string
 	webSocketGrants     []WebSocketGrantRef
+	TailscaleRelays     []string
 	directRules         []DirectRuleRef
 	secretSources       []SecretBindingSource
 	gatewayMAC          string
@@ -236,9 +237,8 @@ type DirectRuleRef struct {
 // from the SAME merged entry set as the HTTP allowlist.
 type GatewayDeps interface {
 	RenderAllowlist(entries []string) (string, error)
-	// RenderAllowlistWithWebSocket renders the same allowlist plus the opt-in
-	// wss grant section (empty grants = byte-identical to RenderAllowlist).
-	RenderAllowlistWithWebSocket(entries []string, grants []WebSocketGrantRef) (string, error)
+	// RenderHTTPPolicy renders the allowlist with opt-in upgrade grants.
+	RenderHTTPPolicy(entries []string, grants []WebSocketGrantRef, relays []string) (string, error)
 	RenderDNSAllowlist(entries []string) (string, error)
 	// RenderDNSAllowlistWithUpstreams renders the DNS gate against explicit
 	// forwarders (nested sandboxes cannot reach the public resolvers).

@@ -449,6 +449,7 @@ export const InspectResponse = z.object({
     pathPrefix: z.string(),
     subprotocols: z.array(z.string()).optional(),
   })),
+  tailscaleRelays: z.array(z.string()).optional(),
   harnesses: z.array(z.string()),
 });
 export const ResourcesResponse = z.object({

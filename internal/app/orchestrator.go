@@ -214,9 +214,8 @@ func (g *createGatewayDeps) RenderAllowlist(entries []string) (string, error) {
 	return gateway.RenderAllowlist(entries)
 }
 
-// RenderAllowlistWithWebSocket renders the allowlist plus the profile's
-// opt-in wss grants (already validated against networkAllow by the loader).
-func (g *createGatewayDeps) RenderAllowlistWithWebSocket(entries []string, grants []create.WebSocketGrantRef) (string, error) {
+// RenderHTTPPolicy renders the profile allowlist and its upgrade grants.
+func (g *createGatewayDeps) RenderHTTPPolicy(entries []string, grants []create.WebSocketGrantRef, relays []string) (string, error) {
 	gs := make([]config.WebSocketGrant, 0, len(grants))
 	for _, r := range grants {
 		gs = append(gs, config.WebSocketGrant{
@@ -226,7 +225,7 @@ func (g *createGatewayDeps) RenderAllowlistWithWebSocket(entries []string, grant
 			Subprotocols: append([]string(nil), r.Subprotocols...),
 		})
 	}
-	body, err := gateway.RenderAllowlistWithWebSocket(entries, gs)
+	body, err := gateway.RenderHTTPPolicy(entries, gs, relays)
 	if err != nil {
 		return "", err
 	}

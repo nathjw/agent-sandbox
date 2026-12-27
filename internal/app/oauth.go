@@ -167,11 +167,14 @@ func syncOAuthSandbox(ctx context.Context, env *Env, st *state.State, snap *VMSn
 	if err != nil {
 		return err
 	}
+	if err := checkPublisherPolicy(st, profile); err != nil {
+		return err
+	}
 	entries, err := config.EffectiveAllowlist(profile, gateway.HostServicesHostname)
 	if err != nil {
 		return err
 	}
-	body, err := gateway.RenderAllowlistWithWebSocket(entries, profile.WebSocketAllow)
+	body, err := gateway.RenderHTTPPolicy(entries, profile.WebSocketAllow, profile.TailscaleRelays)
 	if err != nil {
 		return err
 	}
