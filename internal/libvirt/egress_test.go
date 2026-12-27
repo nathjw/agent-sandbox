@@ -9,6 +9,7 @@ package libvirt
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -460,10 +461,20 @@ func TestPlanNicUpdatesDirect(t *testing.T) {
 	if got := strings.Join(params["DIRECT_PORT"], ","); got != "22,2222,22" {
 		t.Errorf("DIRECT_PORT = %q (index i must pair with DIRECT_IP[i])", got)
 	}
+	gw := got[3]
+	expected := append([]libvirtxml.DomainInterfaceFilterParam{
+		param("IP", spec.GatewayPrivIP), param("SANDBOX_IP", "10.42.7.10"),
+	}, priv.params[2:]...)
+	if gw.filter != filterPrivGWDirect || !slices.Equal(gw.params, expected) {
+		t.Errorf("gateway return parameters do not match the sandbox pairs: %+v", gw)
+	}
 
 	// no targets → base variant, no DIRECT_* parameters
 	spec.DirectRules = nil
 	got = planNicUpdates(spec, "10.42.7.10", "192.168.64.0", "24", nil)
+	if got[3].filter != filterCleanTraffic || len(got[3].params) != 1 || got[3].params[0] != param("IP", spec.GatewayPrivIP) {
+		t.Errorf("empty directAllow must restore clean-traffic on the gateway: %+v", got[3])
+	}
 	if got[0].filter != filterPrivSandbox {
 		t.Errorf("empty directAllow: filter = %s, want %s", got[0].filter, filterPrivSandbox)
 	}
@@ -472,6 +483,40 @@ func TestPlanNicUpdatesDirect(t *testing.T) {
 			t.Errorf("empty directAllow must not carry %s", p.Name)
 		}
 	}
+}
+
+func TestPrivGatewayDirectReplies(t *testing.T) {
+	const want = `<filter name="asb-priv-gw-direct" chain="root">
+  <rule action="accept" direction="out" priority="-750">
+    <ip srcmacaddr="$MAC" srcipaddr="$DIRECT_IP[@1]" dstipaddr="$SANDBOX_IP" protocol="tcp" srcportstart="$DIRECT_PORT[@1]"></ip>
+  </rule>
+  <filterref filter="clean-traffic"></filterref>
+</filter>`
+	got, err := buildPrivGWDirectFilterXML()
+	if err != nil || got != want {
+		t.Fatalf("gateway private reply filter: %v\n%s", err, got)
+	}
+}
+
+func TestDirectGatewayFilterDefinedBeforeAttach(t *testing.T) {
+	s := stubService(t)
+	logPath := stubEgressEnv(t, "running")
+	spec := egressSpec()
+	spec.DirectRules = []virt.DirectRule{{IP: "192.0.2.10", Port: 18189}}
+	if err := s.ApplyEgressPolicy(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	lines := readLog(t, logPath)
+	for i, line := range lines {
+		if strings.Contains(line, " update-device ") {
+			defines, _, probes, _, _, _ := logCounts(t, lines[:i])
+			if defines != 6 || probes != 6 || !strings.Contains(strings.Join(lines[:i], "\n"), filterPrivGWDirect) {
+				t.Fatalf("direct gateway filter missing before device updates: %v", lines[:i])
+			}
+			return
+		}
+	}
+	t.Fatal("no NIC updates")
 }
 
 // domainDumpXML is the canned dumpxml for both VMs: explicit (foreign) MACs
