@@ -66,7 +66,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version-file: go.mod
+          # The release builds both modules with GOTOOLCHAIN=local.
+          # The embedded publisher requires the newer Go toolchain.
+          go-version-file: experiments/ts-poc/go.mod
+          cache-dependency-path: |
+            go.sum
+            experiments/ts-poc/go.sum
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.os == 'macOS'
         with:
