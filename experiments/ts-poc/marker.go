@@ -50,7 +50,7 @@ func consumeKey(path string) (string, error) {
 func (s *service) enrol(ctx context.Context, cfg config) error {
 	if buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasUDPTransport ||
 		buildfeatures.HasPortMapper || !buildfeatures.HasUseProxy {
-		return errors.New("marker mode requires the lab build tags")
+		return errors.New("tailnet access requires the lab build tags")
 	}
 	req, _ := http.NewRequest(http.MethodGet, ipn.DefaultControlURL, nil)
 	if proxy, err := http.ProxyFromEnvironment(req); err != nil || proxy == nil || proxy.Scheme != "http" || proxy.User != nil {
@@ -61,6 +61,10 @@ func (s *service) enrol(ctx context.Context, cfg config) error {
 		return errors.New("private state directory unavailable")
 	}
 	defer os.RemoveAll(dir)
+	if cfg.addressFile != "" && (filepath.Dir(cfg.keyFile) != filepath.Dir(cfg.addressFile) ||
+		filepath.Clean(cfg.addressFile) == filepath.Clean(cfg.keyFile)) {
+		return errors.New("address output must be separate from and beside the key file")
+	}
 	key, err := consumeKey(cfg.keyFile)
 	if err != nil {
 		return err
@@ -71,6 +75,24 @@ func (s *service) enrol(ctx context.Context, cfg config) error {
 		Logf: logger.Discard, UserLogf: logger.Discard,
 	}
 	return s.publish(ctx, node)
+}
+
+func writeAddress(path string, addr netip.Addr) error {
+	bad := errors.New("private address output unavailable")
+	parent, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0077 != 0 || !filepath.IsAbs(path) || !addr.Is4() {
+		return bad
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return bad
+	}
+	_, err = io.WriteString(f, addr.String()+"\n")
+	if f.Close() != nil || err != nil {
+		os.Remove(path)
+		return bad
+	}
+	return nil
 }
 
 func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
@@ -86,6 +108,14 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 	ln, err := node.Listen("tcp", ":8443")
 	if err != nil {
 		return errors.New("tailnet listener unavailable")
+	}
+	if s.addressFile != "" {
+		ip, _ := node.TailscaleIPs()
+		if err := writeAddress(s.addressFile, ip); err != nil {
+			ln.Close()
+			return err
+		}
+		defer os.Remove(s.addressFile)
 	}
 	ctx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -105,7 +135,11 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 	}()
 	defer func() { stop(); <-done }()
 	return serve(ctx, ln, s.handler(false, func(r *http.Request) {
-		log.Printf("marker peer transport=%s", markerTransport(r, node))
+		kind := "marker"
+		if s.backend != nil {
+			kind = "fixture"
+		}
+		log.Printf("%s peer transport=%s", kind, markerTransport(r, node))
 	}))
 }
 

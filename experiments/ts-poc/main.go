@@ -1,4 +1,4 @@
-// Command publisher serves a loopback health check and an opt-in tsnet marker.
+// Command publisher serves loopback health and an opt-in tsnet lab fixture.
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -44,31 +45,45 @@ func main() {
 
 type config struct {
 	health, mode, hostname, keyFile string
+	addressFile                     string
+	target                          url.URL
 }
 
 func parse(args []string) (config, error) {
 	var c config
+	var upstream string
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	f.StringVar(&c.health, "health", "127.0.0.1:13881", "loopback IP and port")
-	f.StringVar(&c.mode, "mode", "local", "local or marker")
+	f.StringVar(&c.mode, "mode", "local", "local, marker or backend")
 	f.StringVar(&c.hostname, "hostname", "", "unique lab node name")
 	f.StringVar(&c.keyFile, "key-file", "", "one-use auth key file")
+	f.StringVar(&c.addressFile, "address-file", "", "optional private output for the node IPv4 address")
+	f.StringVar(&upstream, "backend", "", "fixed lab HTTP or HTTPS origin")
 	if len(args) == 0 || args[0] != "serve" || f.Parse(args[1:]) != nil || f.NArg() != 0 {
-		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker --hostname NAME --key-file PATH]")
+		return c, errors.New("usage: publisher version | serve [--health IP:port] [--mode marker|backend --hostname NAME --key-file PATH [--address-file PATH] [--backend ORIGIN]]")
 	}
 	addr, err := netip.ParseAddrPort(c.health)
 	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
 		return c, errors.New("health requires a numeric loopback address and port")
 	}
+	if c.mode != "backend" && upstream != "" {
+		return c, errors.New("only backend mode accepts an origin")
+	}
 	switch c.mode {
 	case "local":
-		if c.hostname != "" || c.keyFile != "" {
+		if c.hostname != "" || c.keyFile != "" || c.addressFile != "" {
 			return c, errors.New("local mode does not accept enrolment options")
 		}
-	case "marker":
+	case "marker", "backend":
 		if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(c.hostname) || c.keyFile == "" {
-			return c, errors.New("marker mode requires a DNS label and a key file")
+			return c, errors.New("tailnet access requires a DNS label and a key file")
+		}
+		if c.mode == "backend" {
+			c.target, err = backendTarget(upstream)
+			if err != nil {
+				return c, err
+			}
 		}
 	default:
 		return c, errors.New("unknown mode")
@@ -77,8 +92,10 @@ func parse(args []string) (config, error) {
 }
 
 type service struct {
-	marker string
-	ready  atomic.Bool
+	marker      string
+	ready       atomic.Bool
+	backend     *backend
+	addressFile string
 }
 
 func (s *service) handler(local bool, observe func(*http.Request)) http.Handler {
@@ -88,12 +105,25 @@ func (s *service) handler(local bool, observe func(*http.Request)) http.Handler 
 			io.WriteString(w, "live\n")
 		})
 		mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-			if !s.ready.Load() {
+			if !s.ready.Load() || s.backend != nil && !s.backend.ready(r.Context()) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			io.WriteString(w, "ready\n")
 		})
+	}
+	if s.backend != nil {
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if !s.ready.Load() {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			s.backend.ServeHTTP(w, r)
+			if !local && observe != nil {
+				observe(r)
+			}
+		})
+		return mux
 	}
 	mux.HandleFunc("GET /marker", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -110,7 +140,7 @@ func (s *service) handler(local bool, observe func(*http.Request)) http.Handler 
 
 func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 	server := &http.Server{
-		Handler: h, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		Handler: h, ReadTimeout: 5 * time.Second, WriteTimeout: 18 * time.Second,
 		IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0),
 	}
 	done := make(chan error, 1)
@@ -135,8 +165,12 @@ func run(ctx context.Context, cfg config) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &service{marker: rand.Text()}
-	if cfg.mode == "marker" {
+	s := &service{marker: rand.Text(), addressFile: cfg.addressFile}
+	if cfg.mode == "backend" {
+		s.backend = newBackend(cfg.target)
+		defer s.backend.transport.CloseIdleConnections()
+	}
+	if cfg.mode == "marker" || cfg.mode == "backend" {
 		done := make(chan struct{})
 		defer func() { cancel(); <-done }()
 		go func() {
