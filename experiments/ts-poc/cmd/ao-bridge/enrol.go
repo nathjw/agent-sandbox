@@ -13,8 +13,8 @@ import (
 // directories and refuse to replace a retained identity or pending input.
 const stageKey = `set -eu
 umask 077
-mkdir -p /data/.config/asb-ao
-mkdir /data/.config/asb-ao/node
+mkdir -p /data/.asb-ao
+mkdir /data/.asb-ao/node
 mkdir /dev/shm/asb-ao
 cat > /dev/shm/asb-ao/input.auth
 `

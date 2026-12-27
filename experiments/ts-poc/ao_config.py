@@ -35,7 +35,7 @@ def generate(root, name, relays):
                 f"exec env TS_FORCE_NOISE_443=true {home}/current/resources/bin/publisher"
                 " serve --health 127.0.0.1:{port} --mode ao --https"
                 f" --hostname {name} --key-file /dev/shm/asb-ao/input.auth"
-                " --state-dir /data/.config/asb-ao/node"
+                " --state-dir /data/.asb-ao/node"
             ),
             "health": "curl --noproxy '*' -fsS http://127.0.0.1:{port}/livez",
             "bundle": {

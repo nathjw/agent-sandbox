@@ -27,6 +27,7 @@ class TestAOConfig(unittest.TestCase):
                 cmd = json.loads(original)["serve"]
                 self.assertIn("--mode ao --https --hostname " + name + " ", cmd)
                 self.assertIn("--key-file /dev/shm/asb-ao/input.auth", cmd)
+                self.assertIn("--state-dir /data/.asb-ao/node", cmd)
                 self.assertNotIn("--backend", cmd)
                 with self.assertRaises(ValueError):
                     generate(root, name, relays[:1])
