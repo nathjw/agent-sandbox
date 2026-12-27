@@ -136,6 +136,13 @@ with that tag. Use different tags for different access groups.
   `asb exec ao-mobile-link -- sudo journalctl -u asb-harness-tailnet -n 20 --no-pager`.
   Keep logs private. Corrupt or missing retained state requires inspection
   before replacement. ASB never overwrites an existing node with a new key.
+- If VM provisioning fails or stops midway, fix the cause, run
+  `asb delete ao-mobile-link`, then run `asb harness tailnet` again.
+  Ordinary deletion keeps the AO binding and workspace disk. ASB checks
+  both VMs are gone, reuses the recorded disk path and pins the new clone.
+  Keep the same `ASB_DISK_ROOT`. Using `--forget` removes the binding and
+  leaves an unbound disk that ASB refuses to adopt. Restore the matching
+  ASB state or choose a new hostname for a separate publisher.
 - The [sample profile](../../examples/tailnet/profiles/tailnet/ports.json)
   allows two individually selected Sydney relays. Review reachability
   for your location. For relay changes, close forwarding, stop the guest

@@ -128,6 +128,11 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	if st != nil && !reflect.DeepEqual(st.Config.Tailnet, in.Tailnet) {
 		return nil, "", vmfactory.Sizing{}, fmt.Errorf("existing sandbox has a different tailnet binding")
 	}
+	if in.Tailnet != nil {
+		if err := checkPublisherDisk(o.Env, in.ID, st); err != nil {
+			return nil, "", vmfactory.Sizing{}, err
+		}
+	}
 	if st == nil {
 		sizing, err := vmfactory.ResolveSizing(in.CPUsFlag, in.MemoryFlag, in.DiskFlag, nil)
 		if err != nil {
@@ -147,7 +152,11 @@ func (o *CreateOrchestrator) PreFlight(ctx context.Context, in *CreateInput) (*s
 	live := false
 	if in.replace == nil && st.VMS != nil {
 		for _, ref := range []state.VMRef{st.VMS.Sandbox, st.VMS.Gateway} {
-			if ok, err := o.Hyperv.VMExists(ctx, ref.Name); err == nil && ok {
+			ok, err := o.Hyperv.VMExists(ctx, ref.Name)
+			if err != nil && in.Tailnet != nil {
+				return nil, "", vmfactory.Sizing{}, fmt.Errorf("confirm publisher VM %s is absent: %w", ref.Name, err)
+			}
+			if err == nil && ok {
 				live = true
 				break
 			}
