@@ -112,7 +112,8 @@ func buildShowView(id string, st *state.State) showView {
 		Nested:          st.Config.Nested,
 		Sizing:          st.Config.Sizing,
 		CAFingerprint:   st.Security.CAFingerprint,
-		Secrets:         effectiveSecretLabels(id),
+		SecretsExcluded: st.Config.Tailnet != nil,
+		Secrets:         []string{},
 		Workspaces:      make([]listWorkspace, 0, len(st.Workspaces)),
 		HostServices:    st.HostServices,
 		DirectRules:     st.DirectRules,
@@ -120,9 +121,12 @@ func buildShowView(id string, st *state.State) showView {
 		TailscaleRelays: st.TailscaleRelays,
 		Harnesses:       make([]string, 0, len(st.Harnesses)),
 	}
-	if v.Secrets == nil {
-		v.SecretsUnavailable = true
-		v.Secrets = []string{}
+	if !v.SecretsExcluded {
+		v.Secrets = effectiveSecretLabels(id)
+		if v.Secrets == nil {
+			v.SecretsUnavailable = true
+			v.Secrets = []string{}
+		}
 	}
 	if st.Refresh.PublisherPolicyPending {
 		v.PublisherPolicyPending = true
@@ -538,6 +542,9 @@ func orDash(s string) string {
 }
 
 func secretLabels(v showView) string {
+	if v.SecretsExcluded {
+		return "all host secrets excluded for managed publishers"
+	}
 	if v.SecretsUnavailable {
 		return "unavailable"
 	}

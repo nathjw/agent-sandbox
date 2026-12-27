@@ -194,6 +194,7 @@ type InspectResponse struct {
 	TemplatesChanged       bool            `json:"templatesChanged,omitempty"`
 	TemplateUpdatePending  bool            `json:"templateUpdatePending,omitempty"`
 	SecretsUnavailable     bool            `json:"secretsUnavailable,omitempty"`
+	SecretsExcluded        bool            `json:"secretsExcluded,omitempty"`
 	PublisherPolicyPending bool            `json:"publisherPolicyPending,omitempty"`
 
 	ID              string                 `json:"id"`

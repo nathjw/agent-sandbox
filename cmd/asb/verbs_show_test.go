@@ -273,6 +273,17 @@ func TestShowEffectiveSecretLabels(t *testing.T) {
 	if got := effectiveSecretLabels("other"); len(got) != 1 || got[0] != "anthropic (global)" {
 		t.Errorf("global-only = %v, want [anthropic (global)]", got)
 	}
+	publisher := &state.State{ID: "sbx", Config: state.Config{Tailnet: &state.TailnetBinding{Harness: "tailnet"}}}
+	v := buildShowView(publisher.ID, publisher)
+	if !v.SecretsExcluded || v.SecretsUnavailable || v.Secrets == nil || len(v.Secrets) != 0 {
+		t.Errorf("publisher reports host bindings: %v", v.Secrets)
+	}
+	for _, plain := range []bool{true, false} {
+		out := renderShow(v, plain)
+		if !strings.Contains(out, "excluded for managed publishers") || strings.Contains(out, "anthropic (global)") || strings.Contains(out, "github-token (sandbox)") {
+			t.Errorf("misleading publisher secret labels, plain=%v", plain)
+		}
+	}
 }
 
 func TestShowUnavailableSecretMetadata(t *testing.T) {
