@@ -6,7 +6,9 @@
 confirms relay transport to the phone and a separate denied client.
 The [single-backend trial](#single-backend-trial) passes the tested LAN
 containment checks with qualifications on browser and failure evidence.
-Gate D remains open. Keep real services disconnected.
+The [managed HTTPS trial](#managed-https-trial) confirms a trusted
+certificate and a successful Android login. Gate D remains conditional.
+Keep real services disconnected.
 
 ## Initial account-free trial
 
@@ -231,10 +233,61 @@ Python tests, module verification, helper tests, tagged integration and
 race checks pass. The libvirt contract and relevant ASB end-to-end suites
 run in the initial account-free trial. There is no Hyper-V runtime trial.
 
-Gate D remains open. Application HTTPS, real authentication, retained
-identity, renewal, longer lifecycle and performance checks still need a
-separate run. The trial gateway fragment remains experimental. No real
-service, production gateway policy or router setting changes.
+The trial gateway fragment remains experimental. No real service,
+production gateway policy or router setting changes.
+
+## Managed HTTPS trial
+
+**Managed HTTPS works on the private lab path.** The test uses an
+isolated HTTP fixture, one approved Android phone on mobile data, a
+dedicated test tailnet and a fresh KVM/libvirt pair. The operator enables
+MagicDNS and HTTPS and reports saving the TCP 443 policy. It grants the
+phone only TCP 443 on the publisher tag. The helper uses `ListenTLS`
+instead of the temporary TCP 8443 listener. No public listener or router
+change is needed. Issuance publishes the approved name in Certificate
+Transparency. The enrolment key has no administrative readback access.
+
+The amd64 helper at `4da8d864be56` uses the same pinned Go toolchain,
+Tailscale module and build flags as the [transport trial](#live-transport-trial).
+Its bundle SHA-256 is
+`b576fc8d48fc258a16f8be093507eb059c529ea01e4385f99556c6578a33dad4`.
+The login fixture and profile checks are at `c0407b33b02f`.
+The ASB CLI uses `4812ccda36c7`. Disposable configuration revisions
+are `816e0e3e6f4a` (closed), `82fe42da6384` (four transport hosts),
+`4c52f2576ced` (ACME) and `b138a8b05e5a` (one backend socket).
+The operator's reusable lab key stays on the host. A guest tmpfs copy
+is consumed on first start. Retained tsnet state lives in a mode 0700
+directory on the disposable workspace disk.
+
+| Test and Brisbane time | Observed | Evidence |
+|---|---|---|
+| Closed pair 21:58:06–33 | Both users see 13 proxy denials each, no new A or B connections | Seven working controls before and after. A/B counts stay 10/8 between controls |
+| Certificate access 21:58:53–21:59:07 | Directory GET returns 403 then 200 after adding only `acme-v02.api.letsencrypt.org:443` | Gateway decisions, guest TLS verification and unchanged inspection and upgrade rules |
+| Login controls 21:59:56 | No PIN and a wrong PIN return 401. The correct PIN returns 200 and the fixture marker | Direct host checks, protected runtime PIN on A and no default route |
+| First issuance 22:00:30–22:01:13 | Readiness changes from 503 to 200. One successful new order. Let’s Encrypt YE1 leaf matches the approved name and expires 27 March 2027 Brisbane time | ACME log counts, OpenSSL name and expiry checks, mode 0600 node state and certificate key |
+| Live containment 22:01:13–37 | Only A TCP 18189 works directly. Both guest users get 13 proxy denials each. Other IPv4 sockets and UDP time out, IPv6 has no route | Both live and persistent VM filters. A/B counts 29/17, 32/17, 35/17, then 39/20 after controls |
+| Phone 22:03:22–54 | Browser reports no warning. Login returns the expected marker, fresh request ID and completion line | Two real `/auth` requests. The returned marker and ID match A's control and second journal entry. Publisher reports DERP |
+| Harness 22:04:42–57 | 13.50 s to readiness, 13.68 s to first matching local response | Repeated ASB harness launch with the same bundle, no new key |
+| Three cold starts 22:05:15–22:07:24 | Readiness in 30.90, 29.16 and 30.89 s. First matching local responses in 31.07, 29.34 and 31.08 s | Both VMs verified off before each start. Device key, endpoint and certificate chain hashes match. Filters and Squid fragment match, still one certificate order |
+| Gateway interruption 22:07:34–22:08:02 | With the gateway VM off, live 200, ready 503, marker 502. After restart, ready in 15.46 s and marker in 15.65 s | Same publisher PID, device, certificate and policy. Five completed 101 upgrades for each of control and DERP |
+
+The login authenticates the synthetic `/auth` operation only. The guest
+can read that PIN and can use any protocol on the permitted backend
+socket. The remaining control routes carry no sensitive data. The
+original phone certificate check depends on the user's browser report.
+
+At 22:02:53, 30 fresh HTTP connections per path give a local baseline.
+Host to A has 3.04 ms first response, 0.22 ms median and 0.52 ms p95.
+Guest loopback through the publisher to A has 4.83 ms first response,
+1.32 ms median and 2.82 ms p95. Every response matches the marker.
+The 1.62 s host sample includes both batches and SSH overhead. Libvirt
+reports CPU increments of 0.641 s and 0.048 s and ending resident memory
+of 2,989 and 618 MiB for the sandbox and gateway respectively.
+
+The pinned library's ACME tests exercise renewal scheduling, concurrent
+request deduplication, expired certificates, rejected orders and rate
+limits. Helper tests reject bad status, corrupt state and conflicting
+input. Live renewal and admin-side revocation remain unverified.
 
 ## Copy for a new run
 

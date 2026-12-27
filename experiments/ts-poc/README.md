@@ -2,7 +2,8 @@
 
 The default harness serves health on guest loopback. Marker mode adds an
 ephemeral TCP 8443 listener inside tsnet. Backend mode proxies a small set of
-requests to one disposable fixture. Keep the publisher in its own pair.
+requests to one disposable fixture. Either lab mode can use managed
+HTTPS on TCP 443 with a private persistent identity. Keep the publisher in its own pair.
 The [run record](results.md) covers the account-free checks, live Sydney
 relay, Android phone, denied device and backend containment tests.
 
@@ -311,6 +312,72 @@ manifest, commit and pull. Restart the harness with the **same bundle**.
 An older release can trigger the rollback guard. Confirm the stream stalls,
 new connections fail and the filters lose the grant. Repeat after a full
 host stop and cold start. For emergency cutoff always stop both VMs.
+
+## Gate D, private managed HTTPS
+
+This opt-in experiment uses the same reviewed Squid upgrade rules and one
+fixed backend. Start with the closed controls on a new pair. Reserve a
+non-sensitive device name. The full name, including the tailnet DNS suffix,
+appears in public Certificate Transparency logs. Enable MagicDNS and
+[HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
+in the test tailnet. Replace the phone grant with TCP 443 only. In the
+policy tests above swap 8443 and 443, deny UDP on both and keep the
+publisher-to-publisher and publisher-to-phone denials for both ports.
+Review the effective policy before joining. Keep Funnel off.
+
+Add one key to `networkAllow` in the private test profile.
+
+```json
+{"certificate": ["acme-v02.api.letsencrypt.org:443"]}
+```
+
+Check `https://acme-v02.api.letsencrypt.org/directory` from the guest
+using its normal proxy and trust store before and after activation. Expect
+403 then 200. Require inspection on this host and no new upgrade token.
+Check ACME status codes and order counts separately. Keep challenge
+values, full URLs, keys and the endpoint out of diagnostics.
+
+Use a protected enrolment key for the one tagged lab machine. For retained
+identity use a non-ephemeral key. On the guest, create a fresh directory
+owned by the harness user with mode 0700 on the persistent workspace disk.
+Keep it outside releases, the configuration repo and backups. Use a
+separate private tmpfs directory for the bootstrap file. In the private
+harness retain `exec env TS_FORCE_NOISE_443=true` and use these arguments
+with the approved name, bootstrap directory and fixture address substituted.
+
+```text
+--mode backend --https --hostname NAME --key-file DIR/input.auth --state-dir /data/.config/harness/ts-poc/state --backend http://FIXTURE_A_IPV4:18189
+```
+
+After the usual commit, pull and harness launch, check that the guest
+input file is gone. On restart keep the argument and leave the input
+absent. The helper checks for a stored machine key, refuses conflicting
+bootstrap input and checks the assigned name and certificate eligibility
+before requesting a certificate. The private `endpoint` file under the
+state directory contains the address and name on separate lines. Read it
+only over the management channel after `/readyz` succeeds. The listener
+uses `tsnet.ListenTLS` on 443. Liveness stays on loopback. Readiness
+requires a recent relay frame, a valid cached certificate and a successful
+backend health check. Certificate requests at startup and client
+handshakes let tsnet check renewal. An idle service needs separate
+expiry monitoring. A successful restart alone cannot prove renewal.
+
+For the login test add `--auth-file PATH` to A's `--backend` command.
+Use a disposable eight-digit test PIN in a mode 0600 file readable only
+by the fixture account. Keep this file in a mode 0700 runtime directory.
+On an approved mobile client open `https://FULL_NAME/auth`. Require
+a trusted certificate, a Basic challenge, then three lines for username
+`lab` and the temporary PIN. Compare the marker and request ID with A's
+journal. Keep the PIN out of logs and URLs. Only `/auth` tests a login.
+The other routes remain inert controls. The publisher can read the PIN,
+and the isolated fixture leg uses plain HTTP. Never send real credentials.
+
+Repeat the containment command with `--managed-https --live-backend`
+and the reviewed relay list in place of `--bundle`. Keep other requests
+idle while journal counts are checked. Compare the device, address, name,
+certificate and ACME order count after each restart. Stop the pair before
+replacing a lost, corrupt or revoked identity. Remove the old machine in
+the console and explicitly provision fresh state. Never clone a live node.
 
 ## Stop and remove
 
