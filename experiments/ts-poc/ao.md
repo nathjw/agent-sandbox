@@ -200,7 +200,8 @@ testing, or use the user services below. The bridge must remain running.
 In another terminal with `ASB` and `ID` set, wait for readiness and use
 the **second line** of the endpoint file as the HTTPS name. Startup
 allows 90 seconds for node approval and two minutes for certificate
-issuance. Verify the device, name and grants in the Tailscale console.
+per certificate attempt. The publisher retries independently of readiness
+and rejects any other TLS name before certificate lookup. Verify the device, name and grants in the Tailscale console.
 
 ```bash
 "$ASB" exec "$ID" -- curl --noproxy '*' -fsS http://127.0.0.1:13881/readyz

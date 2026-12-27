@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -114,9 +115,17 @@ func testAO(t *testing.T, ln net.Listener, dial func(context.Context, string, st
 	defer fixture.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(fixture.Certificate())
+	keyDER, err := x509.MarshalPKCS8PrivateKey(fixture.TLS.Certificates[0].PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := managedCertificate{"example.com", &testCertificates{t: t, name: "example.com",
+		cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: fixture.Certificate().Raw}),
+		key:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+	}}
 	done := make(chan error, 2)
 	go func() { done <- aobridge.Serve(ctx, bridge, aobridge.Handler(port, "alpha")) }()
-	go func() { done <- s.serveAO(ctx, tls.NewListener(ln, fixture.TLS), "example.com") }()
+	go func() { done <- s.serveAO(ctx, cert.listener(ln), "example.com") }()
 	defer func() {
 		cancel()
 		for range 2 {

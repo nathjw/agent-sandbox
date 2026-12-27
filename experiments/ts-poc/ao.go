@@ -19,7 +19,7 @@ func (s *service) bridgeReady(ctx context.Context) bool {
 	return true
 }
 
-// tsnet.ListenTLS terminates managed HTTPS. The native client keeps its
+// The publisher terminates managed HTTPS. The native client keeps its
 // identity check, authentication challenge and request on this connection.
 func (s *service) serveAO(ctx context.Context, ln net.Listener, name string) error {
 	return aobridge.Serve(ctx, ln, func(ctx context.Context, client net.Conn) {
@@ -30,7 +30,7 @@ func (s *service) serveAO(ctx context.Context, ln net.Listener, name string) err
 		handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := c.HandshakeContext(handshake)
 		cancel()
-		if err != nil || !strings.EqualFold(c.ConnectionState().ServerName, name) {
+		if err != nil || !s.ready.Load() || !strings.EqualFold(c.ConnectionState().ServerName, name) {
 			return
 		}
 		tunnel, err := aobridge.Open(ctx, s.ao)

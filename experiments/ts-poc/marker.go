@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"tailscale.com/feature/buildfeatures"
@@ -117,15 +118,22 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 	}
 	var ln net.Listener
 	var name string
+	var certificate managedCertificate
 	if s.stateDir != "" {
 		name, err = approvedName(st, node.Hostname)
 		if err != nil {
 			return err
 		}
-		if err := primeCertificate(ctx, node, name); err != nil {
-			return err
+		client, err := node.LocalClient()
+		if err != nil {
+			return errors.New("local certificate client unavailable")
 		}
-		ln, err = node.ListenTLS("tcp", ":443")
+		certificate = managedCertificate{name: name, client: client}
+		raw, err := node.Listen("tcp", ":443")
+		if err != nil {
+			return errors.New("tailnet listener unavailable")
+		}
+		ln = certificate.listener(raw)
 	} else {
 		ln, err = node.Listen("tcp", ":8443")
 	}
@@ -149,22 +157,24 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 		defer os.Remove(s.addressFile)
 	}
 	ctx, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	var workers sync.WaitGroup
+	if name != "" {
+		workers.Go(func() { certificate.maintain(ctx) })
+	}
+	workers.Go(func() {
 		defer s.ready.Store(false)
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()
 		for {
-			s.ready.Store(relayReady(ctx, node) && (name == "" || certificateReady(ctx, node, name)))
+			s.ready.Store(relayReady(ctx, node) && (name == "" || certificate.ready(ctx)))
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
 			}
 		}
-	}()
-	defer func() { stop(); <-done }()
+	})
+	defer func() { stop(); workers.Wait() }()
 	if s.ao != "" {
 		return s.serveAO(ctx, ln, name)
 	}

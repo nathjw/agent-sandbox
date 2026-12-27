@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"log"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -11,11 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/tailcfg"
-	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
 )
 
@@ -79,31 +82,64 @@ func approvedName(st *ipnstate.Status, hostname string) (string, error) {
 	return name, nil
 }
 
-// Prime the same local cache used by tsnet.ListenTLS. A slow ACME order
-// must not consume a mobile client's first TLS handshake timeout.
-func primeCertificate(ctx context.Context, node *tsnet.Server, name string) error {
-	lc, err := node.LocalClient()
-	if err != nil {
-		return errors.New("local certificate client unavailable")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	_, key, err := lc.CertPair(ctx, name)
-	clear(key)
-	if err != nil {
-		return errors.New("managed certificate unavailable, check ACME egress, DNS and issuance limits")
-	}
-	return nil
+type certificateClient interface {
+	CertPair(context.Context, string) ([]byte, []byte, error)
+	CertStatus(context.Context, string) (*tailcfg.C2NTLSCertInfo, error)
 }
 
-func certificateReady(ctx context.Context, node *tsnet.Server, name string) bool {
-	lc, err := node.LocalClient()
-	if err != nil {
-		return false
+type managedCertificate struct {
+	name   string
+	client certificateClient
+}
+
+// Never pass client-controlled SNI to ACME. Even a failed handshake
+// can publish a renamed node in Certificate Transparency.
+func (m managedCertificate) listener(ln net.Listener) net.Listener {
+	return tls.NewListener(ln, &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if m.name == "" || !strings.EqualFold(hello.ServerName, m.name) {
+			return nil, errors.New("unapproved server name")
+		}
+		cert, key, err := m.client.CertPair(hello.Context(), m.name)
+		defer clear(key)
+		if err != nil {
+			return nil, errors.New("managed certificate unavailable")
+		}
+		pair, err := tls.X509KeyPair(cert, key)
+		if err != nil {
+			return nil, errors.New("invalid managed certificate")
+		}
+		return &pair, nil
+	}})
+}
+
+// CertStatus only reads the cache. Request the approved pair at startup
+// and periodically even when the listener is idle or unready. CertPair
+// reuses a valid cached certificate and schedules renewal when due.
+func (m managedCertificate) maintain(ctx context.Context) {
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_, key, err := m.client.CertPair(attempt, m.name)
+		clear(key)
+		cancel()
+		delay := 5 * time.Minute
+		if err != nil && ctx.Err() == nil {
+			if retry, ok := local.RateLimitRetryAfter(err); ok {
+				delay = max(delay, retry)
+			}
+			log.Print("managed certificate unavailable, retrying after cooldown")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
 	}
+}
+
+func (m managedCertificate) ready(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	status, err := lc.CertStatus(ctx, name)
+	status, err := m.client.CertStatus(ctx, m.name)
 	return usableCertificate(status, err)
 }
 

@@ -362,11 +362,13 @@ bootstrap input and checks the assigned name and certificate eligibility
 before requesting a certificate. The private `endpoint` file under the
 state directory contains the address and name on separate lines. Read it
 only over the management channel after `/readyz` succeeds. The listener
-uses `tsnet.ListenTLS` on 443. Liveness stays on loopback. Readiness
-requires a recent relay frame, a valid cached certificate and a successful
-backend health check. Certificate requests at startup and client
-handshakes let tsnet check renewal. An idle service needs separate
-expiry monitoring. A successful restart alone cannot prove renewal.
+wraps the private tsnet listener on 443 in TLS. Only the name approved
+at startup can reach certificate lookup. Liveness stays on loopback.
+Readiness requires a recent relay frame, a valid cached certificate and
+a successful backend health check. The publisher requests the cached
+pair at startup and every five minutes, even during an outage. Each
+attempt has a two-minute timeout and respects longer CA retry delays.
+A successful restart alone cannot prove renewal.
 
 For the login test add `--auth-file PATH` to A's `--backend` command.
 Use a disposable eight-digit test PIN in a mode 0600 file readable only
