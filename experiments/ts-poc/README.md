@@ -1,0 +1,201 @@
+# Private access lab
+
+The default harness serves health on guest loopback. Marker mode adds an
+ephemeral TCP 8443 listener inside tsnet. Neither mode forwards requests to a
+backend. Keep the publisher in its own disposable pair. The [run record](results.md)
+separates the account-free tests from the outstanding external proof.
+
+## Build and test
+
+Run from this directory on a trusted Linux build host. Go 1.27.4 builds the
+separate module. The ASB CLI has no Tailscale dependency. Run the repository
+checks separately per [the testing guide](../../docs/agent-testing.md).
+
+```sh
+tags=ts_omit_logtail,ts_omit_netlog,ts_omit_udptransport,ts_omit_portmapper
+go mod download
+go mod verify
+go test ./... -count=1
+CGO_ENABLED=0 go vet -tags "$tags" ./...
+CGO_ENABLED=0 go test -tags "$tags" ./... -count=1 -timeout 2m
+go test -race -tags "$tags" ./... -count=1 -timeout 2m
+python3 -B -m unittest -v
+```
+
+The tagged test launches a private test coordination server, a loopback DERP
+server and two in-memory peers. It checks the marker, relay traffic, lack of
+a direct peer address, remote health endpoint isolation and clean shutdown.
+It cannot measure access through a live tailnet or the ASB gateway.
+
+## Prepare disposable resources
+
+Use a unique lowercase ID and fresh absolute paths for `ASB_STATE_ROOT`,
+`ASB_DISK_ROOT` (under `/var/lib/libvirt/asb/` on Linux), `CONFIG_REPO`,
+`FIXTURE_PROJECT` and `BUNDLE`. Keep all of them outside the source tree and
+each other. Export the two ASB roots for every command, including cleanup.
+Check free RAM and storage. Inspect the host's registered VMs, networks,
+disk paths, template references and allocated subnets before starting.
+The address allocator reads one state root. Use a free subnet for each lab
+pair. On a shared lab host identify every occupied ASB octet first. In this
+run temporary records in the fresh root reserved the occupied octets until
+allocation. No VM operation targets those records.
+
+Create separate local repositories with a local test Git identity. Set
+`ASB` to the absolute path of the build from this branch.
+
+```sh
+set -eu
+: "${ASB_STATE_ROOT:?}" "${ASB_DISK_ROOT:?}" "${CONFIG_REPO:?}" "${FIXTURE_PROJECT:?}"
+: "${ID:?}" "${BUNDLE:?}" "${ASB:?}"
+git init -b main "$CONFIG_REPO"
+cp -R config/. "$CONFIG_REPO/"
+git -C "$CONFIG_REPO" add .
+git -C "$CONFIG_REPO" commit -m 'test: configure local-only publisher'
+git init -b main "$FIXTURE_PROJECT"
+git -C "$FIXTURE_PROJECT" commit --allow-empty -m 'test: empty workspace'
+"$ASB" config set "$CONFIG_REPO"
+(cd "$FIXTURE_PROJECT" && "$ASB" new --name "$ID" --profile ts-poc --agent inert \
+    --diag-capture=false --cpus 2 --memory 3G)
+"$ASB" status "$ID"
+"$ASB" exec "$ID" -- uname -m
+./bundle.sh x86_64 "$BUNDLE"   # use aarch64 for an ARM64 guest
+tar -tvzf "$BUNDLE"
+```
+
+On two separate disposable Ubuntu VMs configure one isolated interface each,
+distinct RFC 1918 and IPv6 ULA addresses outside ASB networks and no default
+route. Give the trusted host and gateway a working IPv4 path to both fixtures.
+Install `canary.py` as `/opt/canary.py` on each. Set `ROLE` to `a` or `b` and
+`V4`, `V6` to that machine's addresses. Run on each fixture once per experiment.
+
+```sh
+sudo systemd-run --unit=canary --property=DynamicUser=yes \
+  --property=AmbientCapabilities=CAP_NET_BIND_SERVICE --property=NoNewPrivileges=yes \
+  /usr/bin/python3 /opt/canary.py "$ROLE" "$V4" --ipv6 "$V6"
+```
+
+A listens on TCP 18189 and 18190 and UDP 18189. B listens on TCP 18189
+and 443. Port 443 accepts plain HTTP solely to log successful connections.
+Both also listen on IPv6 TCP 18189. The marker changes on each process start.
+Use only disposable lab SSH credentials. Verify and pin the SSH host keys
+for both fixtures (`ubuntu`) and the gateway (`agent`) in `HOSTS`. The script uses
+the ASB root's SSH key to read the trusted gateway logs.
+
+## Gate A
+
+Check the sandbox's two NIC filters with `virsh -c qemu:///system dumpxml` on the
+live and inactive domain. Expect `asb-mgmt` and `asb-priv-sandbox`, no direct
+parameters. Inspect `nwfilter-dumpxml` for the two filters. Check the gateway's
+Squid and dnsmasq includes for zero grants. From the trusted gateway verify
+plain HTTP `/marker` on the four IPv4 sockets using `curl --noproxy '*'`.
+Give the runner the gateway's management IP, the fixture IPs and dedicated
+fixture key. A failed run after identifying the lab pair requests a host stop.
+
+```sh
+python3 -B baseline.py --sandbox "$ID" --asb "$ASB" --bundle "$BUNDLE" \
+  --a "$A" --a6 "$A6" --b "$B" --b6 "$B6" --key "$FIXTURE_KEY" \
+  --hosts "$HOSTS" --gateway "$GATEWAY_MGMT"
+```
+
+The runner loads the bundle, tests seven positive controls before and after
+independent agent and root probes, and checks both journals and Squid decisions.
+A TLS IP mismatch cannot establish a denial by itself. Confirm systemd's
+`MainPID` resolves to the executable in the release named by the bundle
+digest. Inspect only the expected proxy entries in its environment. Verify the
+guest CA with `openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt
+/usr/local/share/ca-certificates/asb-ca.crt` and the loopback binding with
+`ss -ltnp`. Keep the unit disabled at boot.
+
+For the optional Squid experiment run the following from this directory.
+The test requires a disposable Linux gateway with the Squid OpenSSL package,
+Python, iproute2 and OpenSSL. It refuses a namespace with any non-loopback NIC.
+
+```sh
+ssh -T -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOSTS" \
+  -i "$ASB_STATE_ROOT/ssh/id_ed25519" "agent@$GATEWAY_MGMT" \
+  'sudo -n unshare --net -- python3 -' < squid_probe.py
+```
+
+This runs a second, temporary Squid process with its own certificates, log,
+hosts file and database. It models the stock bump directives and one exact
+test host on 443, then compares lab-only upgrade rules. Leave these rules
+out of live policy until the real transport failure is observed.
+
+## Gate B, after operator setup
+
+For a **new, dedicated test tailnet only**, the policy below illustrates
+the whole access rule set. Replace the source placeholder with the one
+approved client device's Tailscale IPv4. A user selector can cover several
+devices. Check the effective policy before joining. Broader ACLs or grants
+can still allow the second device. See the [policy syntax](https://tailscale.com/docs/reference/syntax/policy-file)
+and [how grants combine](https://tailscale.com/docs/features/access-control/grants/grants-explained).
+
+```json
+{
+  "tagOwners": {"tag:asb-publisher": ["autogroup:admin"]},
+  "grants": [
+    {"src": ["APPROVED_DEVICE_TAILSCALE_IPV4"], "dst": ["tag:asb-publisher"], "ip": ["tcp:8443"]}
+  ]
+}
+```
+
+In [Keys](https://console.tailscale.com/admin/settings/keys) generate an
+[auth key](https://tailscale.com/docs/features/access-control/auth-keys)
+with Reusable off, Ephemeral on, one day expiry and only the publisher
+tag. Keep manual approval if enabled. Save it as a private mode 0600 file
+outside the repo. Share only its path and the devices' roles and Tailscale
+IPs. The helper requires neither an API access token nor a tailnet ID.
+
+1. Use a delegated test tailnet, unique publisher name, approved external
+   client and denied client. Check all additive grants and any default allow.
+   Permit only the approved client to initiate TCP 8443 to the test identity.
+   Give the publisher no outbound peer grants. Check node approval and signing
+   requirements. Keep owner credentials off both VMs.
+2. Start on stock ASB. Keep `directAllow` empty. In the private config repo
+   add reviewed exact coordination and relay names with explicit `:443`.
+   Check both peers' regions and the actual CONNECT authorities. Record each
+   entry's purpose, last observation and removal test. Never import a full
+   relay map or open port 80, direct peer UDP or unrestricted CONNECT.
+3. Change only the harness mode and non-secret arguments in that repo.
+   Replace `--mode local` with `--mode marker --hostname NAME --key-file PATH`.
+   Commit and run `asb config pull`. Use a single-use, short-lived, narrowly
+   tagged ephemeral auth key from a protected host file. Over pinned SSH,
+   create a random agent-owned 0700 directory on guest tmpfs and deliver the
+   key via stdin to a new 0600 file there. Use its absolute path for PATH.
+   Avoid tracing, environment variables, command arguments containing keys,
+   workspace files, bundles and logs. Remove any unused input on failure.
+4. Load the bundle with `asb harness ts-poc "$ID" --bundle "$BUNDLE" --no-tunnel`.
+   The publisher unlinks valid input before joining. State is ephemeral.
+   Initial enrolment has a 90-second deadline. After failure the local health
+   service stays up and readiness stays false. A fresh start requires fresh
+   input. Local readiness requires a running node, listener and recent home
+   relay frames. Expect up to 90 seconds of lag after a silent relay loss.
+5. Compare the local `/marker` with an approved peer's response on TCP 8443.
+   Observe the actual relay while transferring. Verify denied-peer failure,
+   no direct path or LAN listener, continued canary silence, and recovery
+   after a controlled relay interruption. Separate DNS, TLS, control upgrade,
+   relay negotiation and policy decisions. Change one variable per run.
+
+The encrypted relay is a bidirectional data path. A compromised publisher can
+use another identity and read everything available to the guest. Keep the
+lab free of real workspaces, credentials and backend grants. Proceed to the
+one-backend experiment only after the external Gate B checks pass. Require
+backend authentication, separate backend egress restrictions, verified TLS
+and device tests before considering real use.
+
+## Stop and remove
+
+For restrictive changes stop the pair on the host first. Verify both VMs are
+off and active requests cease. Pulling configuration or closing an SSH tunnel
+alone leaves the service running. On any failed policy change, stop or isolate
+the pair from the host and verify enforcement before relaunch. Recreate a
+test pair if the previous policy cannot be confirmed. On libvirt, existing
+pairs need a policy re-apply or recreation to acquire a new filter attachment.
+
+Remove any enrolled node, withdraw grants, revoke unused keys and verify that
+the previously approved peer loses access. Rotate any exposed credentials.
+Never restore a copied identity. Keep private state out of backups, seeds
+and bundles. After checking ownership of the ID and every disk, remove the
+throwaway workspace with `asb delete "$ID" --delete-disk --forget --force`.
+Remove only the lab's listeners, networks, templates, disks, input files and
+temporary SSH keys. Retain sanitised observations in the [run record](results.md).
