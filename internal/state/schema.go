@@ -113,6 +113,9 @@ type Security struct {
 
 // Refresh holds warm-run gates — derived; updated by warm runs.
 type Refresh struct {
+	// PublisherPolicyRevision advances before every deployment, including
+	// a repair. A completed deployment invalidates earlier idle snapshots.
+	PublisherPolicyRevision uint64 `json:"publisherPolicyRevision,omitempty"`
 	// PublisherPolicyPending spans the first gateway swap through the
 	// final successful warm refresh, including the removal of all relays.
 	PublisherPolicyPending bool   `json:"publisherPolicyPending,omitempty"`

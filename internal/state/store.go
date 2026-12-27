@@ -107,6 +107,11 @@ func (s *Store) Save(st *State) error {
 	return s.save(st, false)
 }
 
+func publisherRefreshChanged(current, snapshot Refresh) bool {
+	return current.PublisherPolicyRevision != snapshot.PublisherPolicyRevision ||
+		current.PublisherPolicyPending != snapshot.PublisherPolicyPending
+}
+
 // BeginPublisherRefresh serializes publisher changes through the final
 // save. Persist uncertainty on the current gateway before either include
 // can change. The caller releases the deployment lock even on failure.
@@ -121,15 +126,17 @@ func (s *Store) BeginPublisherRefresh(ctx context.Context, st *State) (func(), e
 			return err
 		}
 		if current.VMS == nil || st.VMS == nil || current.VMS.Gateway.Name != st.VMS.Gateway.Name ||
-			current.Refresh.PublisherPolicyPending != st.Refresh.PublisherPolicyPending {
+			publisherRefreshChanged(current.Refresh, st.Refresh) {
 			return errors.New("publisher gateway changed before refresh")
 		}
+		current.Refresh.PublisherPolicyRevision++
 		current.Refresh.PublisherPolicyPending = true
 		current.Refresh.AllowlistHash = ""
 		current.Security.SecretsHash = ""
 		if err := s.saveLocked(current); err != nil {
 			return err
 		}
+		st.Refresh.PublisherPolicyRevision = current.Refresh.PublisherPolicyRevision
 		st.Refresh.PublisherPolicyPending = true
 		return nil
 	})
@@ -150,7 +157,7 @@ func (s *Store) save(st *State, finishPublisher bool) error {
 	return withLock(s.lockPath(), func() error {
 		current, err := s.Load()
 		sameGateway := err == nil && st.VMS != nil && current.VMS != nil && current.VMS.Gateway.Name == st.VMS.Gateway.Name
-		if sameGateway && current.Refresh.PublisherPolicyPending != st.Refresh.PublisherPolicyPending {
+		if sameGateway && publisherRefreshChanged(current.Refresh, st.Refresh) {
 			return errors.New("publisher refresh state changed, reload the sandbox")
 		}
 		if finishPublisher {

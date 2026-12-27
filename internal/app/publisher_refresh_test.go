@@ -167,3 +167,54 @@ func TestPublisherPendingSurvivesFinalSaveFailure(t *testing.T) {
 		t.Fatalf("save failure clears pending marker: %v", err)
 	}
 }
+
+func TestCompletedPublisherRefreshRejectsStaleWriters(t *testing.T) {
+	env := startFixture(t, "sbx")
+	store := state.NewStore(env.SandboxDir("sbx"))
+	load := func() *state.State {
+		st, err := store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	st := load()
+	st.TailscaleRelays = []string{"derp1a.tailscale.com"}
+	st.Refresh.AllowedHosts = []string{"controlplane.tailscale.com:443", "derp1a.tailscale.com:443"}
+	st.Refresh.AllowlistHash = "old"
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	stale, current := load(), load()
+	release, err := store.BeginPublisherRefresh(t.Context(), current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.TailscaleRelays = append(current.TailscaleRelays, "derp2b.tailscale.com")
+	current.Refresh.AllowedHosts = append(current.Refresh.AllowedHosts, "derp2b.tailscale.com:443")
+	current.Refresh.AllowlistHash = "new"
+	err = store.FinishPublisherRefresh(current)
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(stale); err == nil {
+		t.Error("saved snapshot from before completed refresh")
+	}
+	saved := load()
+	if !slices.Equal(saved.TailscaleRelays, current.TailscaleRelays) || !slices.Equal(saved.Refresh.AllowedHosts, current.Refresh.AllowedHosts) || saved.Refresh.AllowlistHash != "new" || saved.Refresh.PublisherPolicyPending {
+		t.Error("stale save restored previous inventory or hash")
+	}
+	old := &config.Profile{TailscaleRelays: stale.TailscaleRelays, NetworkAllow: map[string][]string{"publisher": stale.Refresh.AllowedHosts}}
+	if checkPublisherPolicy(saved, old) == nil {
+		t.Error("profile rollback allows a start under a different live policy")
+	}
+	if unlock, err := store.BeginPublisherRefresh(t.Context(), stale); err == nil {
+		unlock()
+		t.Error("stale writer can start another deployment")
+	}
+	saved.Config.Sizing.CPUs = 4
+	if err := store.Save(saved); err != nil {
+		t.Errorf("fresh unrelated save: %v", err)
+	}
+}
