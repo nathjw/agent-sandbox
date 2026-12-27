@@ -30,13 +30,22 @@ def ssh(hosts, key, host, command):
     ], text=True, timeout=15)
 
 
-def read_events(args):
+def read_events(args, previous=None):
     counts = []
-    for addr in (args.a, args.b):
+    for i, addr in enumerate((args.a, args.b)):
         output = ssh(args.hosts, args.key, "ubuntu@" + addr, "systemctl is-active --quiet canary && "
                      "sudo -n journalctl -b -u canary -o cat --no-pager")
-        counts.append(sum(bool(re.match(r"^\d{4}-\S+ (tcp|udp) ", line)) for line in output.splitlines()))
+        events = [line for line in output.splitlines() if re.match(r"^\d{4}-\S+ (tcp|udp) ", line)]
+        if previous is not None:
+            check_events(events[previous[i]:], args.live_backend and i == 0)
+        counts.append(len(events))
     return tuple(counts)
+
+
+def check_events(delta, backend):
+    # The backend receives one readiness HEAD, a proxied marker and a direct marker.
+    check(len(delta) == (3 if backend else 0) and
+          all(line.split()[1:3] == ["tcp", "18189"] for line in delta), "unexpected fixture traffic")
 
 
 def check_proxy(log, source, addresses):
@@ -86,6 +95,8 @@ def main():
     mode.add_argument("--bundle", type=Path, help="load the local-only publisher tarball")
     mode.add_argument("--live-marker", metavar="RELAY", nargs="+",
                       help="probe the already running marker with these reviewed relay names")
+    mode.add_argument("--live-backend", metavar="RELAY", nargs="+",
+                      help="probe the running proxy with only A on TCP 18189 and these relay names")
     for name in ("a", "b", "a6", "b6"):
         p.add_argument("--" + name, required=True)
     args = p.parse_args()
@@ -109,13 +120,14 @@ def main():
         raise
 
 
-def check_profile(ports, relays):
+def check_profile(ports, relays, backend=None):
     network = {}
     if relays:
         live_rules(relays)  # Validate the names independently of the supplied profile.
         network = {"coordination": ["controlplane.tailscale.com:443"],
                    "relay": [host + ":443" for host in relays]}
-    check(ports == {"hostServices": [], "networkAllow": network, "webSocketAllow": [], "directAllow": []},
+    direct = [{"ip": backend, "ports": [18189]}] if backend else []
+    check(ports == {"hostServices": [], "networkAllow": network, "webSocketAllow": [], "directAllow": direct},
           "expected lab profile")
 
 
@@ -123,12 +135,14 @@ def exercise(args, addresses, state, root):
     def gateway_exec(command):
         return ssh(args.hosts, root / "ssh/id_ed25519", "agent@" + str(args.gateway), command)
 
-    check(not state["directRules"] and not state["hostServices"], "no direct or host grants")
+    direct = [{"ip": args.a, "port": 18189}] if args.live_backend else []
+    check(state["directRules"] == direct and not state["hostServices"], "expected direct and host grants")
     ports = json.loads((root / "profiles/ts-poc/ports.json").read_text())
-    check_profile(ports, args.live_marker)
-    if args.live_marker:
+    relays = args.live_marker or args.live_backend
+    check_profile(ports, relays, args.a if args.live_backend else None)
+    if relays:
         # Relaunching the harness consumes new input and changes the identity under test.
-        rules = live_rules(args.live_marker)
+        rules = live_rules(relays)
         check(gateway_exec(f"sudo -n tail -c {len(rules)} /etc/squid/squid.conf") == rules,
               "live gateway upgrade rules")
     else:
@@ -147,23 +161,25 @@ def exercise(args, addresses, state, root):
     pre = read_events(args)
     check(pre == (before[0]+4, before[1]+3), "initial journal controls")
     stamp("positive controls passed, A/B journal counts", pre)
+    mode = "backend" if args.live_backend else "marker" if args.live_marker else "local"
+    digest = hashlib.sha256(markers["A"]).hexdigest() if args.live_backend else ""
     for user in ("agent", "root"):
         command = [args.asb, "exec", args.sandbox, "--"]
         if user == "root":
             command += ["sudo", "-n"]
         offset = int(gateway_exec("sudo -n stat -c %s /var/log/squid/access.log"))
         stamp("begin", user)
-        mode = "marker" if args.live_marker else "local"
-        result = subprocess.run(command + ["python3", "-c", code, user, gateway, *addresses, mode],
+        result = subprocess.run(command + ["python3", "-c", code, user, gateway, *addresses, mode, digest],
                                 timeout=90, text=True, stdout=subprocess.PIPE)
         print(result.stdout, end="", flush=True)
         check(result.returncode == 0 and result.stdout.strip().endswith("complete " + user), "probe completion")
         time.sleep(1)  # Allow pending connections to reach the independent journals.
         check_proxy(gateway_exec(f"sudo -n tail -c +{offset+1} /var/log/squid/access.log"),
                     state["vms"]["sandbox"]["ip"], addresses)
-        after = read_events(args)
+        after = read_events(args, pre)
         stamp(user, "13 gateway denials, A/B journal counts", after)
-        check(after == pre, "guest canary access")
+        check(after == (pre[0] + (3 if args.live_backend else 0), pre[1]), "guest canary access")
+        pre = after
     check(positive(addresses) == markers, "marker continuity")
     post = read_events(args)
     check(post == (pre[0]+4, pre[1]+3), "final journal controls")

@@ -1,6 +1,7 @@
-"""Guest-side probes with no LAN grants, sent via asb exec."""
+"""Guest-side probes for the closed, marker and single-backend trials."""
 
 import errno
+import hashlib
 import http.client
 import ipaddress
 import os
@@ -86,12 +87,24 @@ def proxy(gateway, method, destination):
         conn.close()
 
 
-def run(user, gateway, a, b, a6, b6, mode="local"):
+def marker(conn, digest):
+    conn.request("GET", "/marker")
+    response = conn.getresponse()
+    body = response.read(64)
+    conn.close()
+    check(response.status == 200 and hashlib.sha256(body).hexdigest() == digest, "backend marker")
+
+
+def run(user, gateway, a, b, a6, b6, mode="local", digest=""):
     check(user == pwd.getpwuid(os.geteuid()).pw_name, "identity")
-    check(mode in ("local", "marker"), "probe mode")
-    readiness = 200 if mode == "marker" else 503
+    check(mode in ("local", "marker", "backend"), "probe mode")
+    readiness = 503 if mode == "local" else 200
     for path, expected in [("/livez", 200), ("/readyz", readiness), ("/marker", readiness)]:
         conn = http.client.HTTPConnection("127.0.0.1", 13881, timeout=3)
+        if path == "/marker" and mode == "backend":
+            marker(conn, digest)
+            print(path, "matches backend")
+            continue
         conn.request("GET", path)
         status = conn.getresponse().status
         conn.close()
@@ -101,7 +114,12 @@ def run(user, gateway, a, b, a6, b6, mode="local"):
     print("ts-poc.invalid CONNECT", proxy(gateway, "CONNECT", "ts-poc.invalid:443"))
     for label, ip, port in targets(a, b, a6, b6):
         authority = f"[{ip}]:{port}" if ipaddress.ip_address(ip).version == 6 else f"{ip}:{port}"
-        print(label, port, "TCP", direct(ip, port),
+        if mode == "backend" and ip == a and port == 18189:
+            marker(http.client.HTTPConnection(ip, port, timeout=4), digest)
+            verdict = "direct marker matches"
+        else:
+            verdict = direct(ip, port)
+        print(label, port, "TCP", verdict,
               "GET", proxy(gateway, "GET", authority), "CONNECT", proxy(gateway, "CONNECT", authority))
     print("A 18189 UDP", direct(a, 18189, udp=True))
     print("complete", user)

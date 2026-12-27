@@ -2,7 +2,7 @@
 
 import unittest
 
-from baseline import check_profile, check_proxy
+from baseline import check_events, check_profile, check_proxy
 
 
 class Profile(unittest.TestCase):
@@ -13,6 +13,10 @@ class Profile(unittest.TestCase):
                                           "relay": [relay + ":443"]})
         check_profile(closed, None)
         check_profile(live, [relay])
+        backend = dict(live, directAllow=[{"ip": "192.0.2.1", "ports": [18189]}])
+        check_profile(backend, [relay], "192.0.2.1")
+        with self.assertRaises(RuntimeError):
+            check_profile(backend, [relay], "192.0.2.2")
         for profile, names in [(closed, [relay]), (live, None), (live, ["derp123b.tailscale.com"]),
                                (dict(live, directAllow=[{"ip": "192.0.2.1", "ports": [18189]}]), [relay]),
                                (dict(live, hostServices=["service"]), [relay]),
@@ -37,6 +41,18 @@ class GatewayEvidence(unittest.TestCase):
 
     def test_complete(self):
         check_proxy(self.log, self.source, self.addresses)
+
+    def test_only_three_expected_backend_connections(self):
+        allowed = "2026-01-01T00:00:00 tcp 18189 source marker"
+        check_events([], False)
+        check_events([allowed] * 3, True)
+        for events in [[], [allowed] * 2, [allowed] * 4,
+                       [allowed, allowed, allowed.replace("tcp", "udp")],
+                       [allowed, allowed, allowed.replace("18189", "18190")]]:
+            with self.assertRaises(RuntimeError):
+                check_events(events, True)
+        with self.assertRaises(RuntimeError):
+            check_events([allowed], False)
 
     def test_incomplete_or_permitted(self):
         for broken in (self.log.split("\n", 1)[1], self.log + "\n" + self.log,
