@@ -168,7 +168,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 // soon as the guest boots, before any guest-side refresh.
 func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile *config.Profile) error {
 	if profile == nil {
-		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 && len(st.TailscaleRelays) == 0 {
+		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 && len(st.TailscaleRelays) == 0 && !st.Refresh.PublisherPolicyPending {
 			return nil
 		}
 		var err error
@@ -186,6 +186,9 @@ func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile
 // A publisher unit can start before the first gateway refresh. Only a
 // running pair can take a changed policy via explicit config refresh.
 func checkPublisherPolicy(st *state.State, p *config.Profile) error {
+	if st.Refresh.PublisherPolicyPending {
+		return fmt.Errorf("publisher policy refresh incomplete for %s — run asb config refresh %s on the running pair or recreate it", st.ID, st.ID)
+	}
 	if len(st.TailscaleRelays) == 0 && len(p.TailscaleRelays) == 0 {
 		return nil
 	}
@@ -449,6 +452,22 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return err
 	}
 	enabled := configuredOAuthProviders(r.Env.StateRoot)
+	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
+	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
+	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
+	return r.warmRefresh(ctx, st, profile, enabled, ga)
+}
+
+type refreshGateway interface {
+	InstallCAWith(context.Context, string) error
+	PushAllowlistInclude(context.Context, string) error
+	PushDNSAllowlist(context.Context, string) error
+	PushSecretInclude(context.Context, string) error
+	withCurrentSecretInclude(string, func(string) error) error
+	swapSecretInclude(context.Context, string) error
+}
+
+func (r *RunFlow) warmRefresh(ctx context.Context, st *state.State, profile *config.Profile, enabled oauthProviders, ga refreshGateway) error {
 	registered, err := readOAuthTarget(r.Env, st)
 	if err != nil {
 		return err
@@ -460,10 +479,7 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 			return err
 		}
 	}
-	gw := &GuestAdapter{VMName: st.VMS.Gateway.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
 	sb := &GuestAdapter{VMName: st.VMS.Sandbox.Name, Key: r.guestKey(), ResolveIP: r.resolveVMIP}
-	ga := &GatewayAdapter{HostStateRoot: r.Env.StateRoot, Guest: gw, GatewayIP: st.VMS.Gateway.IP, ParentProxyHost: detectNestedEgress().ParentHost}
-	ga.CurrentSecretInclude = enabled.activationInclude(r.Env, st, profile.InjectGitCredentials)
 	refreshed := false
 
 	// CA material gate: sha256(certPem+"\n"+keyPem) vs security.caMaterialHash
@@ -526,13 +542,23 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 		return fmt.Errorf("dns allowlist render: %w", err)
 	}
 	allowHash := state.AllowlistHash(httpPolicy, dnsBody)
-	pushPolicy := st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash
+	pushPolicy := st.Refresh.PublisherPolicyPending || st.Refresh.AllowlistHash == "" || st.Refresh.AllowlistHash != allowHash
 	// secrets gate: canonical hash vs security.secretsHash → re-push merged include
 	src, hash, err := r.mergedSecrets(st, profile)
 	if err != nil {
 		return err
 	}
 	pushSecrets := st.Security.SecretsHash == "" || st.Security.SecretsHash != hash
+	store := state.NewStore(r.Env.SandboxDir(st.ID))
+	// A joint secret deployment can swap HTTP before the DNS step.
+	// Include transitions into and out of the dedicated publisher profile.
+	if pushPolicy && (st.Refresh.PublisherPolicyPending || len(st.TailscaleRelays) > 0 || len(profile.TailscaleRelays) > 0) {
+		release, err := store.BeginPublisherRefresh(ctx, st)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if pushSecrets {
 		Logf("gate=secrets changed stamped=%s now=%s", state.Fingerprint8(st.Security.SecretsHash), state.Fingerprint8(hash))
 		if err := r.SubStep("refresh", "secrets", "secret include re-render + push (staged swap)", func() error {
@@ -641,10 +667,10 @@ func (r *RunFlow) WarmRefresh(ctx context.Context, st *state.State, profile *con
 	// persist gate hashes ONLY after successful pushes (invariant:
 	// the save is unconditional — the gates are skip-no-ops when unchanged)
 	_ = refreshed
-	if err := state.NewStore(r.Env.SandboxDir(st.ID)).Save(st); err != nil {
-		return err
+	if st.Refresh.PublisherPolicyPending {
+		return store.FinishPublisherRefresh(st)
 	}
-	return nil
+	return store.Save(st)
 }
 
 // refreshAgentConfigs re-pushes the agent config seed into every provisioned

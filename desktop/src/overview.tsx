@@ -206,7 +206,14 @@ export function Network({ box, run, busy, configLink }: PageProps) {
         ))}
         {!box.directRules.length && <Row title="Proxy only" />}
       </Section>
-      {box.tailscaleRelays?.length ? (
+      {box.publisherPolicyPending ? (
+        <Section title="Publisher policy">
+          <Row
+            title="Refresh incomplete"
+            description="Applied grants are unknown. Refresh the running pair before restarting."
+          />
+        </Section>
+      ) : box.tailscaleRelays?.length ? (
         <Section title="Tailscale upgrades">
           <Row title="Control" description="controlplane.tailscale.com:443" />
           {box.tailscaleRelays.map((host) => (
@@ -227,7 +234,7 @@ export function Network({ box, run, busy, configLink }: PageProps) {
             description={s.subprotocols?.join(", ")}
           />
         ))}
-        {!box.webSocketGrants.length && <Row title="No grants" />}
+        {!box.webSocketGrants.length && <Row title={box.publisherPolicyPending ? "Grants unknown" : "No grants"} />}
       </Section>
     </>
   );

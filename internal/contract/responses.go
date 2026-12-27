@@ -190,10 +190,11 @@ type StorageUsage struct {
 }
 
 type InspectResponse struct {
-	Allocated             *DiskAllocation `json:"allocated,omitempty"`
-	TemplatesChanged      bool            `json:"templatesChanged,omitempty"`
-	TemplateUpdatePending bool            `json:"templateUpdatePending,omitempty"`
-	SecretsUnavailable    bool            `json:"secretsUnavailable,omitempty"`
+	Allocated              *DiskAllocation `json:"allocated,omitempty"`
+	TemplatesChanged       bool            `json:"templatesChanged,omitempty"`
+	TemplateUpdatePending  bool            `json:"templateUpdatePending,omitempty"`
+	SecretsUnavailable     bool            `json:"secretsUnavailable,omitempty"`
+	PublisherPolicyPending bool            `json:"publisherPolicyPending,omitempty"`
 
 	ID              string                 `json:"id"`
 	Status          string                 `json:"status"`

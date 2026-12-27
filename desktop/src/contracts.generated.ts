@@ -388,6 +388,7 @@ export const InspectResponse = z.object({
   templatesChanged: z.boolean().optional(),
   templateUpdatePending: z.boolean().optional(),
   secretsUnavailable: z.boolean().optional(),
+  publisherPolicyPending: z.boolean().optional(),
   id: z.string(),
   status: z.string(),
   createdAt: z.string(),

@@ -104,16 +104,78 @@ func Parse(raw []byte) (*State, error) {
 // Save atomically persists state (serialize → .tmp → replace; previous
 // becomes .bak). Takes the cross-process lock.
 func (s *Store) Save(st *State) error {
+	return s.save(st, false)
+}
+
+// BeginPublisherRefresh serializes publisher changes through the final
+// save. Persist uncertainty on the current gateway before either include
+// can change. The caller releases the deployment lock even on failure.
+func (s *Store) BeginPublisherRefresh(ctx context.Context, st *State) (func(), error) {
+	release, err := AcquireFileLockContext(ctx, filepath.Join(s.dir, "publisher.lock"))
+	if err != nil {
+		return nil, err
+	}
+	err = withLock(s.lockPath(), func() error {
+		current, err := s.Load()
+		if err != nil {
+			return err
+		}
+		if current.VMS == nil || st.VMS == nil || current.VMS.Gateway.Name != st.VMS.Gateway.Name ||
+			current.Refresh.PublisherPolicyPending != st.Refresh.PublisherPolicyPending {
+			return errors.New("publisher gateway changed before refresh")
+		}
+		current.Refresh.PublisherPolicyPending = true
+		current.Refresh.AllowlistHash = ""
+		current.Security.SecretsHash = ""
+		if err := s.saveLocked(current); err != nil {
+			return err
+		}
+		st.Refresh.PublisherPolicyPending = true
+		return nil
+	})
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// FinishPublisherRefresh commits the applied inventory and clears the
+// pending marker in the same replacement of state.json.
+func (s *Store) FinishPublisherRefresh(st *State) error {
+	return s.save(st, true)
+}
+
+func (s *Store) save(st *State, finishPublisher bool) error {
 	return withLock(s.lockPath(), func() error {
+		current, err := s.Load()
+		sameGateway := err == nil && st.VMS != nil && current.VMS != nil && current.VMS.Gateway.Name == st.VMS.Gateway.Name
+		if sameGateway && current.Refresh.PublisherPolicyPending != st.Refresh.PublisherPolicyPending {
+			return errors.New("publisher refresh state changed, reload the sandbox")
+		}
+		if finishPublisher {
+			if !sameGateway || !st.Refresh.PublisherPolicyPending || st.Refresh.AllowlistHash == "" {
+				return errors.New("cannot commit an incomplete or replaced publisher policy")
+			}
+		}
 		// A concurrent workspace or provisioning operation can hold a
 		// snapshot from before a deployment. Only SaveHarness changes
 		// existing bundle receipts and recovery records.
-		if current, err := s.Load(); err == nil && (len(current.HarnessBundles) > 0 || len(current.HarnessPending) > 0) {
+		if err == nil && (len(current.HarnessBundles) > 0 || len(current.HarnessPending) > 0) {
 			st.HarnessBundles = current.HarnessBundles
 			st.HarnessPending = current.HarnessPending
 			st.Harnesses = current.Harnesses
 		}
-		return s.saveLocked(st)
+		if finishPublisher {
+			st.Refresh.PublisherPolicyPending = false
+		}
+		if err := s.saveLocked(st); err != nil {
+			if finishPublisher {
+				st.Refresh.PublisherPolicyPending = true
+			}
+			return err
+		}
+		return nil
 	})
 }
 

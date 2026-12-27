@@ -324,6 +324,7 @@ func (o *CreateOrchestrator) newState(in *CreateInput, adopted *state.State, nam
 		// The first warm refresh reconciles any binding changes during creation.
 		adopted.Security.SecretsHash = ""
 		adopted.Refresh.AllowedHosts = nil
+		adopted.Refresh.PublisherPolicyPending = false
 		adopted.HostServices = hostServicesSnapshot(in.Profile.HostServices)
 		adopted.DirectRules = directRulesSnapshot(in.Profile.DirectAllow)
 		adopted.Status = state.StatusProvisioning

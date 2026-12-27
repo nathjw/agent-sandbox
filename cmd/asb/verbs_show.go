@@ -124,7 +124,11 @@ func buildShowView(id string, st *state.State) showView {
 		v.SecretsUnavailable = true
 		v.Secrets = []string{}
 	}
-	if st.Refresh.AllowlistHash != "" {
+	if st.Refresh.PublisherPolicyPending {
+		v.PublisherPolicyPending = true
+		v.TailscaleRelays = nil
+		v.WebSocketGrants = nil
+	} else if st.Refresh.AllowlistHash != "" {
 		v.AllowedHosts.Applied = st.Refresh.AllowedHosts
 	}
 	// A missing or invalid local profile must not block inspection.
@@ -335,7 +339,9 @@ func renderShow(v showView, plain bool) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
-	if len(v.TailscaleRelays) > 0 {
+	if v.PublisherPolicyPending {
+		kv("publisher policy", "refresh incomplete, applied grants unknown")
+	} else if len(v.TailscaleRelays) > 0 {
 		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
 	}
 	if len(v.WebSocketGrants) > 0 {
@@ -397,7 +403,9 @@ func renderShowPlain(v showView) string {
 	kv("ca", orDash(v.CAFingerprint))
 	kv("secrets", secretLabels(v))
 	kv("direct egress", directEgressCell(v.DirectRules))
-	if len(v.TailscaleRelays) > 0 {
+	if v.PublisherPolicyPending {
+		kv("publisher policy", "refresh incomplete, applied grants unknown")
+	} else if len(v.TailscaleRelays) > 0 {
 		kv("tailscaleRelays", strings.Join(v.TailscaleRelays, ", "))
 	}
 	if len(v.WebSocketGrants) > 0 {

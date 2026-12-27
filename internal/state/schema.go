@@ -103,8 +103,11 @@ type Security struct {
 
 // Refresh holds warm-run gates — derived; updated by warm runs.
 type Refresh struct {
-	TemplateImageHash string `json:"templateImageHash"`
-	GitIdentityHash   string `json:"gitIdentityHash"`
+	// PublisherPolicyPending spans the first gateway swap through the
+	// final successful warm refresh, including the removal of all relays.
+	PublisherPolicyPending bool   `json:"publisherPolicyPending,omitempty"`
+	TemplateImageHash      string `json:"templateImageHash"`
+	GitIdentityHash        string `json:"gitIdentityHash"`
 	// AllowlistHash gates the warm-run HTTP+DNS allowlist re-push: sha256 of
 	// the RENDERED includes — the HTTP include (merged effective entries +
 	// host-service hostnames + the opt-in WebSocket grant section) and the DNS

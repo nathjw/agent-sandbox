@@ -547,3 +547,27 @@ func TestTemplateWarningInDesktopViews(t *testing.T) {
 		}
 	}
 }
+
+func TestShowPendingPublisherGrants(t *testing.T) {
+	e := testEnv(t)
+	withEnv(t, e)
+	st := showState("pending")
+	st.Refresh.PublisherPolicyPending = true
+	st.TailscaleRelays = []string{"derp1a.tailscale.com"}
+	st.Refresh.AllowedHosts = []string{"derp1a.tailscale.com:443"}
+	st.Refresh.AllowlistHash = "old"
+	if err := state.NewStore(e.SandboxDir(st.ID)).Save(st); err != nil {
+		t.Fatal(err)
+	}
+	out := captureShow(t, st.ID)
+	if !strings.Contains(out, "refresh incomplete") || strings.Contains(out, "derp1a") {
+		t.Fatal(out)
+	}
+	var view showView
+	if err := json.Unmarshal([]byte(captureShow(t, st.ID, "--json")), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.PublisherPolicyPending || len(view.TailscaleRelays) > 0 || view.AllowedHosts.Applied != nil {
+		t.Fatal("show reports pre-interruption grants as applied")
+	}
+}

@@ -216,7 +216,7 @@ func invalidateOAuthGatewayHashes(env *Env, st *state.State) error {
 
 // Both standalone activation and warm refresh must use the registration
 // and secret values read under the gateway deployment lock.
-func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g *GatewayAdapter, body string) error {
+func (enabled oauthProviders) deployGatewayIncludes(ctx context.Context, env *Env, st *state.State, g refreshGateway, body string) error {
 	return g.withCurrentSecretInclude("", func(secrets string) error {
 		registered, err := readOAuthTarget(env, st)
 		if err != nil {
