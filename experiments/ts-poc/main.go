@@ -81,7 +81,7 @@ type service struct {
 	ready  atomic.Bool
 }
 
-func (s *service) handler(local bool) http.Handler {
+func (s *service) handler(local bool, observe func(*http.Request)) http.Handler {
 	mux := http.NewServeMux()
 	if local {
 		mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +101,9 @@ func (s *service) handler(local bool) http.Handler {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprintln(w, s.marker)
+		if _, err := fmt.Fprintln(w, s.marker); err == nil && !local && r.Method == http.MethodGet && observe != nil {
+			observe(r)
+		}
 	})
 	return mux
 }
@@ -146,5 +148,5 @@ func run(ctx context.Context, cfg config) error {
 			}
 		}()
 	}
-	return serve(ctx, ln, s.handler(true))
+	return serve(ctx, ln, s.handler(true, nil))
 }

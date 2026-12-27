@@ -187,8 +187,12 @@ IPs. The helper requires neither an API access token nor a tailnet ID.
    input. Local readiness requires a running node, listener and recent home
    relay frames. Expect up to 90 seconds of lag after a silent relay loss.
 5. Compare the local `/marker` with an approved peer's response on TCP 8443.
-   Observe the actual relay while transferring. Verify denied-peer failure,
-   no direct path or LAN listener, continued canary silence, and recovery
+   Observe the actual relay while transferring. For a remote marker GET,
+   the helper samples the requesting peer's status and logs just
+   `marker peer transport=derp`, `direct`, `peer-relay` or `unknown`.
+   Match this sample to the request, gateway connections and host counters.
+   Missing or unknown transport is inconclusive. Verify denied-peer failure,
+   no direct path or LAN listener, continued canary silence and recovery
    after a controlled relay interruption. Separate DNS, TLS, control upgrade,
    relay negotiation and policy decisions. Change one variable per run.
 

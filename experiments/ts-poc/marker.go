@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
@@ -100,7 +104,46 @@ func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
 		}
 	}()
 	defer func() { stop(); <-done }()
-	return serve(ctx, ln, s.handler(false))
+	return serve(ctx, ln, s.handler(false, func(r *http.Request) {
+		log.Printf("marker peer transport=%s", markerTransport(r, node))
+	}))
+}
+
+// Sample only the requesting peer. Never log the status, remote address,
+// headers or marker. A configured home relay by itself proves no traffic.
+func markerTransport(r *http.Request, node *tsnet.Server) string {
+	addr, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return "unknown"
+	}
+	lc, err := node.LocalClient()
+	if err != nil {
+		return "unknown"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return "unknown"
+	}
+	return peerTransport(st, addr.Addr().Unmap())
+}
+
+func peerTransport(st *ipnstate.Status, addr netip.Addr) string {
+	for _, p := range st.Peer {
+		if !slices.Contains(p.TailscaleIPs, addr) || p.RxBytes == 0 {
+			continue
+		}
+		switch {
+		case p.CurAddr != "":
+			return "direct"
+		case p.PeerRelay != "":
+			return "peer-relay"
+		case p.Relay != "":
+			return "derp"
+		}
+	}
+	return "unknown"
 }
 
 // A running node can still be waiting for its first home relay connection.

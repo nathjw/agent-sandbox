@@ -5,12 +5,37 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/types/key"
 )
+
+func TestPeerTransport(t *testing.T) {
+	ip := netip.MustParseAddr("192.0.2.1")
+	peer := &ipnstate.PeerStatus{TailscaleIPs: []netip.Addr{ip}, Relay: "lab"}
+	st := &ipnstate.Status{Peer: map[key.NodePublic]*ipnstate.PeerStatus{{}: peer}}
+	if peerTransport(st, ip) != "unknown" {
+		t.Fatal("idle peer counts as a transfer")
+	}
+	peer.RxBytes = 1
+	if peerTransport(st, ip) != "derp" || peerTransport(st, netip.MustParseAddr("192.0.2.2")) != "unknown" {
+		t.Fatal("expected relay activity for just the matching peer")
+	}
+	peer.PeerRelay = "some-relay"
+	if peerTransport(st, ip) != "peer-relay" {
+		t.Fatal("peer relay counts as DERP")
+	}
+	peer.PeerRelay, peer.CurAddr = "", "192.0.2.1:1234"
+	if peerTransport(st, ip) != "direct" {
+		t.Fatal("direct connection counts as DERP")
+	}
+}
 
 func TestParse(t *testing.T) {
 	cfg, err := parse([]string{"serve"})
@@ -48,7 +73,11 @@ func TestEndpoints(t *testing.T) {
 	} {
 		s.ready.Store(tc.ready)
 		w := httptest.NewRecorder()
-		s.handler(tc.local).ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		observed := false
+		s.handler(tc.local, func(*http.Request) { observed = true }).ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		if observed != (!tc.local && tc.path == "/marker" && tc.code == 200) {
+			t.Errorf("%+v unexpected transport observation %t", tc, observed)
+		}
 		if w.Code != tc.code || strings.Contains(w.Body.String(), s.marker) != (tc.ready && tc.path == "/marker") {
 			t.Errorf("%+v got %d %q", tc, w.Code, w.Body)
 		}
@@ -105,7 +134,7 @@ func TestShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- serve(ctx, ln, new(service).handler(true)) }()
+	go func() { result <- serve(ctx, ln, new(service).handler(true, nil)) }()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	defer client.CloseIdleConnections()
 	resp, err := client.Get("http://" + ln.Addr().String() + "/livez")

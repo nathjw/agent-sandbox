@@ -3,10 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +41,17 @@ func TestLocalRelay(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	var journal bytes.Buffer
+	writer, flags := log.Writer(), log.Flags()
+	log.SetOutput(&journal)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+		if !t.Failed() && strings.TrimSpace(journal.String()) != "marker peer transport=derp" {
+			t.Error("expected only a redacted DERP observation for the remote marker")
+		}
+	}()
 	s := &service{marker: "relay-fixture"}
 	pub := newNode("publisher")
 	result := make(chan error, 1)
