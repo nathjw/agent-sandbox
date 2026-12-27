@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"tailscale.com/feature/buildfeatures"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/store/mem"
+	"tailscale.com/tsnet"
+	"tailscale.com/types/logger"
+)
+
+// consumeKey unlinks the protected input before any network activity.
+// No caller prints the input, its path or errors from the Tailscale library.
+func consumeKey(path string) (string, error) {
+	bad := errors.New("a private one-use auth key file is required")
+	info, err := os.Lstat(path)
+	if err != nil || !filepath.IsAbs(path) || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return "", bad
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", bad
+	}
+	defer f.Close()
+	if actual, err := f.Stat(); err != nil || !os.SameFile(info, actual) || actual.Mode().Perm()&0077 != 0 {
+		return "", bad
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4097))
+	defer clear(b)
+	key := strings.TrimSpace(string(b))
+	if err != nil || len(b) > 4096 || !strings.HasPrefix(key, "tskey-auth-") ||
+		len(key) == len("tskey-auth-") || strings.ContainsAny(key, " \t\r\n") || os.Remove(path) != nil {
+		return "", bad
+	}
+	return key, nil
+}
+
+func (s *service) enrol(ctx context.Context, cfg config) error {
+	if buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasUDPTransport ||
+		buildfeatures.HasPortMapper || !buildfeatures.HasUseProxy {
+		return errors.New("marker mode requires the lab build tags")
+	}
+	req, _ := http.NewRequest(http.MethodGet, ipn.DefaultControlURL, nil)
+	if proxy, err := http.ProxyFromEnvironment(req); err != nil || proxy == nil || proxy.Scheme != "http" || proxy.User != nil {
+		return errors.New("the gateway proxy is required")
+	}
+	dir, err := os.MkdirTemp("", "ts-poc-")
+	if err != nil {
+		return errors.New("private state directory unavailable")
+	}
+	defer os.RemoveAll(dir)
+	key, err := consumeKey(cfg.keyFile)
+	if err != nil {
+		return err
+	}
+	node := &tsnet.Server{
+		Dir: dir, Hostname: cfg.hostname, Ephemeral: true, Store: new(mem.Store),
+		AuthKey: key, ControlURL: ipn.DefaultControlURL,
+		Logf: logger.Discard, UserLogf: logger.Discard,
+	}
+	return s.publish(ctx, node)
+}
+
+func (s *service) publish(ctx context.Context, node *tsnet.Server) error {
+	defer node.Close()
+	// tsnet retries control and relay connections internally. Limit the
+	// entire initial join, including any pending operator approval.
+	start, cancel := context.WithTimeout(ctx, 90*time.Second)
+	_, err := node.Up(start)
+	cancel()
+	if err != nil {
+		return errors.New("tailnet startup failed, check proxy, control upgrades and node approval")
+	}
+	ln, err := node.Listen("tcp", ":8443")
+	if err != nil {
+		return errors.New("tailnet listener unavailable")
+	}
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer s.ready.Store(false)
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
+		for {
+			s.ready.Store(relayReady(ctx, node))
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	defer func() { stop(); <-done }()
+	return serve(ctx, ln, s.handler(false))
+}
+
+// A running node can still be waiting for its first home relay connection.
+// Recent frames are a local readiness signal. Only an external request can
+// verify the peer's grants and the full path.
+func relayReady(ctx context.Context, node *tsnet.Server) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	lc, err := node.LocalClient()
+	if err != nil {
+		return false
+	}
+	st, err := lc.StatusWithoutPeers(ctx)
+	if err != nil || st.BackendState != "Running" || len(st.TailscaleIPs) == 0 {
+		return false
+	}
+	sys := node.Sys()
+	report := sys.MagicSock.Get().GetLastNetcheckReport(ctx)
+	if report == nil || report.PreferredDERP == 0 {
+		return false
+	}
+	last := sys.HealthTracker.Get().GetDERPRegionReceivedTime(report.PreferredDERP)
+	return time.Since(last) < 90*time.Second
+}

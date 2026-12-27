@@ -1,0 +1,6 @@
+{
+  "hostServices": [],
+  "networkAllow": {},
+  "webSocketAllow": [],
+  "directAllow": []
+}

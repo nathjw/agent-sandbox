@@ -1,0 +1,5 @@
+{
+  "distro": "ubuntu",
+  "injectGitCredentials": false,
+  "globalAgents": {}
+}
