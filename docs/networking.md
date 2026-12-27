@@ -101,8 +101,15 @@ Rules the loader enforces (loud errors, no silent narrowing):
 - Targets inside `10.42.0.0/16` (the private sandbox network) or `192.168.64.0/24` (the
   shared egress network) are refused: the gateway's control plane and other sandboxes'
   egress addresses are not sandbox-reachable. Reach the **host** with `hostServices`.
-- Changing the set is picked up on the next `asb run` (elevated re-apply, same path as a
-  `hostServices` change) — no recreate needed.
+- `asb run` and `asb harness` compare the profile with the saved firewall rules
+  before starting either VM. A change requires an elevated re-apply.
+  Standalone `asb start` and harness recovery also check the profile when
+  the pair has saved `directAllow` or `hostServices` grants.
+- Pulling a config alone does not revoke access. For immediate cutoff, stop
+  the pair from the host and verify that both VMs are off. Keep it stopped
+  if applying a restriction fails. A failed launch on an already running
+  pair can leave the old service running, and existing connections may
+  outlive a firewall update.
 
 Two things this deliberately does not do:
 

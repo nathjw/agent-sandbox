@@ -212,9 +212,6 @@ func (r *RunFlow) LoadHarness(ctx context.Context, id, harnessName string, opts 
 
 func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *harnesses.Manifest, opts LoadOptions) (result LoadResult, resultErr error) {
 	harnessName := manifest.Name
-	// The RunInteractive prelude window: Start recognizes an open preflight
-	// window and does not re-open it — any other open id would be closed by
-	// Start's own stepTimed and the outer timing window lost.
 	r.stepTimed("preflight", "Loading sandbox state")
 	defer r.endStep()
 	st, err := r.loadState(id)
@@ -234,11 +231,14 @@ func (r *RunFlow) loadHarnessLocked(ctx context.Context, id string, manifest *ha
 			return LoadResult{}, err
 		}
 	}
+	if err := r.checkStartPolicy(ctx, st, profile); err != nil {
+		return LoadResult{}, err
+	}
 	// ONE provider snapshot for the whole invocation (the run flow's hot
 	// path: every dialer resolves its IP from this cache instead of paying
 	// a per-dial provider spawn).
 	r.Snap = snapshotFor(ctx, r.Env, st)
-	if _, err := r.Start(ctx, id); err != nil {
+	if _, err := r.startVMs(ctx, st); err != nil {
 		return LoadResult{}, err
 	}
 	if profile != nil {

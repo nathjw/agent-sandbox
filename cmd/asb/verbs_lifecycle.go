@@ -225,6 +225,10 @@ func handleStartCommand(req contract.StartCommand) int {
 		return app.ActivateOAuthSandbox(ctxOf(), env, st)
 	})
 	if err != nil {
+		if elev, ok := err.(*app.ElevationRequired); ok {
+			c.WriteError("%s", elev.Remediation)
+			return cli.ExitNotElevated
+		}
 		c.WriteError("%v", err)
 		return cli.ExitFailure
 	}

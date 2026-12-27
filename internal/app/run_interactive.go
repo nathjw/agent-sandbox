@@ -54,10 +54,10 @@ func (r *RunFlow) RunInteractive(ctx context.Context, opts RunOptions) (*state.S
 		return nil, err
 	}
 	// steps 2-7: start sequence (gateway first + warnings + clock + drift)
-	// — Start owns the nat/gateway/sandbox/clock timing windows internally.
+	// — startVMs owns the gateway/sandbox/clock timing windows internally.
 	// Post-start IPs are re-resolved lazily through the snapshot (a stopped
 	// VM reports no adapter IP; the miss path refreshes the cache once).
-	if _, err := r.Start(ctx, opts.ID); err != nil {
+	if _, err := r.startVMs(ctx, st); err != nil {
 		r.endStep()
 		return nil, err
 	}

@@ -1,0 +1,103 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"asb/internal/harnesses"
+	"asb/internal/state"
+	"asb/internal/virt"
+)
+
+type policyStartProvider struct {
+	startOrderProvider
+	specs []virt.EgressSpec
+	fail  error
+}
+
+func (p *policyStartProvider) ApplyEgressPolicy(_ context.Context, spec virt.EgressSpec) error {
+	p.calls = append(p.calls, "policy")
+	p.specs = append(p.specs, spec)
+	return p.fail
+}
+
+func TestReconcileBeforeStart(t *testing.T) {
+	for _, entry := range []string{"harness", "resume", "start"} {
+		for _, scenario := range []string{"remove", "apply failure", "missing profile"} {
+			t.Run(entry+"/"+scenario, func(t *testing.T) {
+				env := startFixture(t, "sbx")
+				end := errors.New("stop before VM operations")
+				p := &policyStartProvider{startOrderProvider: startOrderProvider{netErr: end}}
+				env.testProvider = p
+				flow := startFlow(env, p)
+				st, err := flow.loadState("sbx")
+				if err != nil {
+					t.Fatal(err)
+				}
+				st.Config.ProfileName = "demo"
+				st.DirectRules = []state.DirectRule{{IP: "192.0.2.10", Port: 18189}}
+				if err := state.NewStore(env.SandboxDir(st.ID)).Save(st); err != nil {
+					t.Fatal(err)
+				}
+				if scenario != "missing profile" {
+					dir := filepath.Join(env.StateRoot, "profiles", "demo")
+					if err := os.MkdirAll(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					for file, body := range map[string]string{"profile.json": `{"distro":"ubuntu"}`, "ports.json": `{"directAllow":[]}`} {
+						if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if scenario == "apply failure" {
+					p.fail = errors.New("filter update failed")
+				}
+				if entry == "start" {
+					_, err = flow.Start(t.Context(), "sbx")
+				} else {
+					_, err = flow.loadHarnessLocked(t.Context(), "sbx", &harnesses.Manifest{Name: "demo"}, LoadOptions{resume: entry == "resume"})
+				}
+				updated, loadErr := flow.loadState("sbx")
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				applied := false
+				switch {
+				case scenario == "missing profile":
+					if err == nil || len(p.calls) != 0 {
+						t.Fatalf("missing policy should block start, calls=%v err=%v", p.calls, err)
+					}
+				case !Elevated():
+					var elev *ElevationRequired
+					if !errors.As(err, &elev) || len(p.calls) != 0 {
+						t.Fatalf("want elevation before start, calls=%v err=%v", p.calls, err)
+					}
+				case p.fail != nil:
+					if !errors.Is(err, p.fail) || !slices.Equal(p.calls, []string{"policy"}) {
+						t.Fatalf("failed update should block start, calls=%v err=%v", p.calls, err)
+					}
+				default:
+					want := []string{"policy", "snapshot", "network"}
+					if entry == "start" {
+						want = []string{"policy", "network"}
+					}
+					if !errors.Is(err, end) || !slices.Equal(p.calls, want) {
+						t.Fatalf("want policy before network, calls=%v err=%v", p.calls, err)
+					}
+					if len(p.specs) != 1 || len(p.specs[0].DirectRules) != 0 || p.specs[0].SandboxVM != st.VMS.Sandbox.Name {
+						t.Fatalf("unexpected replacement policy %+v", p.specs)
+					}
+					applied = true
+				}
+				if (len(updated.DirectRules) == 0) != applied {
+					t.Fatalf("saved rules %+v, applied=%v", updated.DirectRules, applied)
+				}
+			})
+		}
+	}
+}

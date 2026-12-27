@@ -145,14 +145,10 @@ func (r *RunFlow) SubStep(parent, id, desc string, fn func() error) error {
 	return err
 }
 
-// Start implements vm start (unelevated): networks active, gateway first,
-// clock push, warnings, drift advisories.
+// Start checks existing firewall grants before a standalone VM start.
 func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
-	// preflight already opened by the caller (RunInteractive) when it
-	// loaded state; Start only re-opens when invoked standalone (vm start).
-	if r.lastStepID != "preflight" {
-		r.stepTimed("preflight", "Loading sandbox state")
-	}
+	r.stepTimed("preflight", "Loading sandbox state")
+	defer r.endStep()
 	st, err := r.loadState(id)
 	if err != nil {
 		return nil, err
@@ -160,6 +156,31 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	if st.VMS == nil {
 		return nil, fmt.Errorf("sandbox '%s' has no VM record — recreate with 'asb new %s'", id, id)
 	}
+	if err := r.checkStartPolicy(ctx, st, nil); err != nil {
+		return st, err
+	}
+	return r.startVMs(ctx, st)
+}
+
+// Standalone start and recovery can operate without a profile only if
+// there are no saved grants to revoke. An enabled service may run as
+// soon as the guest boots, before any guest-side refresh.
+func (r *RunFlow) checkStartPolicy(ctx context.Context, st *state.State, profile *config.Profile) error {
+	if profile == nil {
+		if len(st.DirectRules) == 0 && len(st.HostServices) == 0 {
+			return nil
+		}
+		var err error
+		profile, err = config.Load(r.Env.StateRoot, st.Config.ProfileName)
+		if err != nil {
+			return err
+		}
+	}
+	return r.hostServicesPreCheck(ctx, st, profile)
+}
+
+// startVMs starts the pair using the state that passes the firewall check.
+func (r *RunFlow) startVMs(ctx context.Context, st *state.State) (*state.State, error) {
 	// Networks BEFORE any VM start: the per-sandbox private network is
 	// deliberately not autostarted, so a host reboot leaves it inactive
 	// while its definition survives — attaching a VM to it would fail the
@@ -182,7 +203,7 @@ func (r *RunFlow) Start(ctx context.Context, id string) (*state.State, error) {
 	// correct step.
 	r.stepTimed("gateway", "Starting gateway VM ("+st.VMS.Gateway.Name+")")
 	var states map[string]bool
-	err = r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
+	err := r.SubStep("start", "vm-query", "querying VM states (pwsh)", func() error {
 		if r.Snap != nil {
 			// snapshot-backed: the invocation already holds both VMs' facts
 			// (zero spawns). Not-found semantics preserved: a VM the snapshot
