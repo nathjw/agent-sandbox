@@ -2,11 +2,12 @@
 
 ## Decision for 27 December 2026
 
-**Gate A passes on KVM/libvirt. Gate B is open.** Keep all publisher
-egress grants empty until the test scope and clients are ready. A live
-relay carries arbitrary encrypted data and the guest can use another
-identity. Restrict everything available to the guest, even after an
-authorised client succeeds.
+**Gate A passes on KVM/libvirt. Gate B is conditional.** The [live
+trial](#live-transport-trial) confirms relay transport and the Android
+marker. A denied peer still needs testing under restricted policy. Keep
+all LAN grants empty. Gates C and D remain open.
+
+## Initial account-free trial
 
 Source `4812ccda36c7`, Linux amd64 guest, Go 1.27.4 helper, Go 1.27.1 ASB,
 private config `b60d8783de40`, bundle SHA-256
@@ -36,6 +37,94 @@ retain their initial states.
 No live Tailscale identity, external peer, backend, Android client or Hyper-V
 host participates in this run. No claim about real relay recovery, HTTPS,
 persistent identity or performance follows from the synthetic tests.
+
+## Live transport trial
+
+**Conditional go for the relay experiment.** A second ASB pair on this host
+confirms the data path over Sydney DERP. A separate Android phone on mobile
+data returns the same per-run marker. Tailnet access restrictions remain
+unverified. Keep the publisher disconnected from backends.
+
+This run uses a dedicated test tailnet with its initial access settings and
+an operator-authorised reusable seven-day auth key. This differs from the
+restricted, tagged enrolment in the [operator guide](README.md). Both ASB
+nodes request ephemeral state. The publisher consumes a private tmpfs file
+before registration, the client reads stdin and the host retains the original
+input. The lab has no owner credentials, real project data or backend tokens.
+
+- Linux KVM/libvirt, Ubuntu 24.04 amd64 guests, ASB source `4812ccda36c7`,
+  helper revision `55711d99f4c7`. The intervening change is documentation.
+  The [Squid renderer](squid_probe.py) at `3c337709c0b2` reproduces the
+  tested upgrade fragment byte for byte.
+- Go 1.27.4, `tailscale.com v1.106.7` with
+  `h1:UFEwT20+pFrRzvfAaotA3GboGB36bYE156nZYHG41iI=`. The
+  [bundle script](bundle.sh) uses `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`
+  and `ts_omit_logtail,ts_omit_netlog,ts_omit_udptransport,ts_omit_portmapper`.
+  Bundle SHA-256 `0664dc11ed1725159ba3ca294a258fb5567237f486cbdc8184e84259ecb074ce`.
+- Disposable config revisions are `08de56c54afd` (closed), `7e0db262f454`
+  (four exact HTTPS hosts), `4962a1c5e9f6` (same network for the client)
+  and `7e18b100a37a` (publisher marker). Both pairs have empty direct,
+  host-service and WebSocket grants. No shared templates or gateway defaults
+  change.
+
+### What the gateway needs
+
+With the reviewed names on TCP 443, stock Squid 6.14 handles key discovery
+but drops the required upgrade. The smallest working change tested keeps
+bumped HTTPS. It permits the following upgrade requests and requires a
+matching protocol on each 101 reply. Other 101 replies are denied.
+
+| Destination on TCP 443 | Method and path | Upgrade token | Evidence on 27 December |
+|---|---|---|---|
+| `controlplane.tailscale.com` | POST `/ts2021` | `tailscale-control-protocol` | Key discovery works without a change. The control rule enables the handshake. |
+| `derp5e.tailscale.com` | GET `/derp` | `DERP` | Isolated relay handshake and ping |
+| `derp5f.tailscale.com` | GET `/derp` | `DERP` | Reviewed Sydney candidate. Necessity remains unproven. |
+| `derp5g.tailscale.com` | GET `/derp` | `DERP` | Active publisher relay, interruption and reconnection |
+
+Removing the relay upgrade breaks transfers. Individual hostname removal
+tests remain open. Recheck the [DERP map](https://controlplane.tailscale.com/derpmap/default)
+and actual CONNECT names before each run. Other regions' probes are denied.
+The trial does not require `login.tailscale.com`, TLS passthrough, a WebSocket
+exception, port 80 or direct peer UDP. The encrypted streams can still carry
+arbitrary data from a compromised guest using a different identity.
+
+### Live observations
+
+Times are in Australia/Brisbane on 27 December 2026. Counts are for canaries
+A and B. Only trusted positive controls should increase them.
+
+| ID and time | Expected | Observed | Independent evidence |
+|---|---|---|---|
+| A-repeat 20:38:22–49 | Agent and root fail to reach either fixture | 13 proxy denials each. No guest events. Trusted probes take counts from 6/5 to 10/8 | Host NIC filters, gateway log, two fixture journals |
+| B-stock 20:39:04 | Isolate the first protocol failure | Verified GET `/key` 200, control POST 400, relay GET 426 | Guest control and relay probes plus Squid |
+| B-control 20:39:18 | Change only the control upgrade | Control 101, relay still 426 | Control handshake before registration, gateway log |
+| B-relay 20:39:30 | Enable only reviewed DERP upgrades as well | Relay 101, ping acknowledged | DERP client and gateway |
+| B-enrol 20:40:01–10 | Marker unavailable until connected | Liveness 200, readiness 503 then 200. Guest input gone | Loopback HTTP, systemd process, guest file check |
+| B-transfer 20:40:40–20:43:35 | Real traffic over relay | 45 matching responses, eight timeouts during the interruption. Client and peer report `syd`, no direct address on successful requests. Peer RX increases from 1,948 to 33,912 bytes | Peer status, gateway CONNECT, host NIC counters, publisher socket list |
+| B-containment 20:40:42–20:41:10 | Agent and root still blocked during transfer | IPv4 TCP and UDP time out, IPv6 unreachable, denied DNS, 13 proxy denials per user. Counts stay 14/11 until trusted repeat takes them to 18/14 | Both fixture journals and gateway verdicts |
+| B-outage 20:41:27 | Active relay loss prevents requests | Control stays connected, DERP retries return 426. No alternate listener. First sampled readiness 503 at 20:43:01, 94 s after cutoff | Selected gateway socket closed after restricting upgrades, client timeouts, loopback HTTP |
+| B-recovery 20:43:07 | Recover without re-enrolment | Same PID ready at 20:43:10. Same marker at 20:43:11 | Gateway restoration, systemd and client digest |
+| B-mobile | Separate network retrieves the current marker | Operator confirms Android, mobile data, Wi-Fi off. Returned text with its final newline matches the local SHA-256 prefix `91ad85ca86c0c6c4` | Operator response and publisher digest. No phone-side transport telemetry |
+| B-denied | Only the approved phone succeeds | Open. No restrictive grant or denied peer in this trial | Requires a new policy and live positive and negative checks together |
+| B-regression 20:45 | Only the correct host/protocol pairs upgrade | Two 101 echoes, seven invalid requests return 426 including swapped hosts, two incorrect replies return 502. Ordinary HTTPS returns 200 | Separate loopback-only Squid process |
+| Cutoff 20:49–20:52 | Remove owned resources | Both pairs and workspaces, canaries, lab networks, templates, storage and temporary keys removed. Ten original domains remain off and all six original networks retain their states | ASB, libvirt inventory and path checks |
+
+The temporary client uses the pinned library's control dialer and DERP
+client before enrolment. During transfer it dials the publisher's Tailscale
+IPv4 on TCP 8443 through tsnet, disables redirects and connection reuse,
+hashes each HTTP 200 body and samples peer status after each response.
+Host NIC counts include other traffic. The tagged in-repo test exercises
+the equivalent path with local control and relay servers. The temporary
+client and raw diagnostics are discarded.
+
+Local readiness can stay true until the last relay frame ages out. Only
+a fresh request proves the entire path. No persistent identity, HTTPS to
+the application, backend, Hyper-V runtime or performance test participates.
+The auth key cannot verify the admin console's machine inventory. Check
+for remaining lab nodes in [Machines](https://console.tailscale.com/admin/machines)
+and remove any that remain. [Revoking the enrolment key](https://tailscale.com/docs/features/access-control/auth-keys)
+is a separate action. Repeat the phone check with the restricted grant,
+a separate denied client and no publisher-initiated peer access before C.
 
 ## Copy for a new run
 

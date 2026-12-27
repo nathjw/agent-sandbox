@@ -3,7 +3,8 @@
 The default harness serves health on guest loopback. Marker mode adds an
 ephemeral TCP 8443 listener inside tsnet. Neither mode forwards requests to a
 backend. Keep the publisher in its own disposable pair. The [run record](results.md)
-separates the account-free tests from the outstanding external proof.
+covers the account-free checks, live Sydney relay trial and Android marker.
+The denied-device test still requires a restricted test tailnet.
 
 ## Build and test
 
@@ -117,9 +118,9 @@ ssh -T -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=
 ```
 
 This runs a second, temporary Squid process with its own certificates, log,
-hosts file and database. It models the stock bump directives and one exact
-test host on 443, then compares lab-only upgrade rules. Leave these rules
-out of live policy until the real transport failure is observed.
+hosts file and database. It models the stock bump directives with separate
+control and relay hosts on 443. It checks both upgraded streams, swaps the
+hosts and tests incorrect methods, paths, requests and replies.
 
 ## Gate B, after operator setup
 
@@ -132,12 +133,25 @@ and [how grants combine](https://tailscale.com/docs/features/access-control/gran
 
 ```json
 {
+  "hosts": {"asb-phone": "APPROVED_DEVICE_TAILSCALE_IPV4"},
   "tagOwners": {"tag:asb-publisher": ["autogroup:admin"]},
   "grants": [
-    {"src": ["APPROVED_DEVICE_TAILSCALE_IPV4"], "dst": ["tag:asb-publisher"], "ip": ["tcp:8443"]}
+    {"src": ["asb-phone"], "dst": ["tag:asb-publisher"], "ip": ["tcp:8443"]}
+  ],
+  "tests": [
+    {"src": "asb-phone", "proto": "tcp", "accept": ["tag:asb-publisher:8443"],
+     "deny": ["tag:asb-publisher:443", "tag:asb-publisher:13881"]},
+    {"src": "asb-phone", "proto": "udp", "deny": ["tag:asb-publisher:8443"]},
+    {"src": "tag:asb-publisher", "proto": "tcp",
+     "deny": ["asb-phone:8443", "tag:asb-publisher:8443"]}
   ]
 }
 ```
+
+Check that the console accepts the [policy tests](https://tailscale.com/docs/reference/syntax/policy-file#tests).
+Give only the disposable publisher this tag. Repeat the marker request from
+the approved device and a separate unapproved device against the same live
+address. A policy assertion alone cannot verify the live path.
 
 In [Keys](https://console.tailscale.com/admin/settings/keys) generate an
 [auth key](https://tailscale.com/docs/features/access-control/auth-keys)
@@ -154,8 +168,10 @@ IPs. The helper requires neither an API access token nor a tailnet ID.
 2. Start on stock ASB. Keep `directAllow` empty. In the private config repo
    add reviewed exact coordination and relay names with explicit `:443`.
    Check both peers' regions and the actual CONNECT authorities. Record each
-   entry's purpose, last observation and removal test. Never import a full
-   relay map or open port 80, direct peer UDP or unrestricted CONNECT.
+   entry's purpose, last observation and removal test. If the upgrades fail
+   after verified TLS, use the [isolated trial](#isolated-upgrade-trial).
+   Never import a full relay map or open port 80, direct peer UDP or
+   unrestricted CONNECT.
 3. Change only the harness mode and non-secret arguments in that repo.
    Replace `--mode local` with `--mode marker --hostname NAME --key-file PATH`.
    Commit and run `asb config pull`. Use a single-use, short-lived, narrowly
@@ -182,6 +198,43 @@ lab free of real workspaces, credentials and backend grants. Proceed to the
 one-backend experiment only after the external Gate B checks pass. Require
 backend authentication, separate backend egress restrictions, verified TLS
 and device tests before considering real use.
+
+### Isolated upgrade trial
+
+The following commands **only print** the Squid 6.14 fragments. The final
+command reproduces the observed run. Review each relay again using the
+[DERP map](https://controlplane.tailscale.com/derpmap/default) and the test
+clients' actual regions before using it. The renderer checks syntax only.
+
+```sh
+python3 -B squid_probe.py --render
+python3 -B squid_probe.py --render derp5e.tailscale.com derp5f.tailscale.com derp5g.tailscale.com
+```
+
+Use a fresh, disposable gateway with no secrets, WebSocket grants or other
+upgrade or reply rules. The fragment ends the response access list. It
+requires the ordinary ASB HTTP allowlist and TLS inspection. Do not install
+it on a shared gateway. Use the same exact control and relay hosts on TCP
+443 in `networkAllow` in all three trials. Keep the remaining grants empty.
+
+1. With the original Squid configuration verify HTTPS key discovery, then
+   test the control POST and DERP GET separately. Keep port 80 closed. Record
+   the results before any enrolment attempt.
+2. Add just the control fragment to a private copy of that configuration.
+   Parse the entire candidate with `sudo squid -k parse -f "$CANDIDATE"`.
+   Only on success, replace the test configuration atomically, reload Squid,
+   check the running service and compare both probes with the baseline.
+3. Start from the original configuration again and add the second fragment
+   alone. Repeat validation and the same probes. Require a successful control
+   handshake and a relay ping before testing the actual marker. Verify the
+   live rules again after any harness refresh. If enforcement is uncertain,
+   stop the pair on the host.
+
+For a transport outage, keep control up and interrupt only the publisher's
+lab relay. A reload alone can leave an existing upgraded stream connected.
+Check the socket, relay retries, remote requests and local readiness
+separately. Restore the reviewed fragment and require a fresh successful
+request with the original marker. Destroy the trial gateway at the end.
 
 ## Stop and remove
 
