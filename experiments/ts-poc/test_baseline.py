@@ -15,6 +15,18 @@ class Profile(unittest.TestCase):
         check_profile(live, [relay])
         backend = dict(live, directAllow=[{"ip": "192.0.2.1", "ports": [18189]}])
         check_profile(backend, [relay], "192.0.2.1")
+        managed = dict(backend, networkAllow=dict(backend["networkAllow"],
+                                                 certificate=["acme-v02.api.letsencrypt.org:443"]))
+        check_profile(managed, [relay], "192.0.2.1", True)
+        with self.assertRaises(RuntimeError):
+            check_profile(managed, [relay], "192.0.2.1")
+        with self.assertRaises(RuntimeError):
+            check_profile(backend, [relay], "192.0.2.1", True)
+        with self.assertRaises(RuntimeError):
+            check_profile(closed, None, managed_https=True)
+        managed["networkAllow"]["certificate"].append("extra.invalid:443")
+        with self.assertRaises(RuntimeError):
+            check_profile(managed, [relay], "192.0.2.1", True)
         with self.assertRaises(RuntimeError):
             check_profile(backend, [relay], "192.0.2.2")
         for profile, names in [(closed, [relay]), (live, None), (live, ["derp123b.tailscale.com"]),

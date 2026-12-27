@@ -97,9 +97,13 @@ def main():
                       help="probe the already running marker with these reviewed relay names")
     mode.add_argument("--live-backend", metavar="RELAY", nargs="+",
                       help="probe the running proxy with only A on TCP 18189 and these relay names")
+    p.add_argument("--managed-https", action="store_true",
+                   help="require the additional HTTPS certificate host in a live profile")
     for name in ("a", "b", "a6", "b6"):
         p.add_argument("--" + name, required=True)
     args = p.parse_args()
+    if args.managed_https and args.bundle:
+        p.error("--managed-https requires --live-marker or --live-backend")
     addresses = args.a, args.b, args.a6, args.b6
     private = [ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
     reserved = [ipaddress.ip_network(net) for net in ("10.42.0.0/16", "192.168.64.0/23")]
@@ -120,12 +124,15 @@ def main():
         raise
 
 
-def check_profile(ports, relays, backend=None):
+def check_profile(ports, relays, backend=None, managed_https=False):
     network = {}
     if relays:
         live_rules(relays)  # Validate the names independently of the supplied profile.
         network = {"coordination": ["controlplane.tailscale.com:443"],
                    "relay": [host + ":443" for host in relays]}
+    if managed_https:
+        check(bool(relays), "managed HTTPS requires a live profile")
+        network["certificate"] = ["acme-v02.api.letsencrypt.org:443"]
     direct = [{"ip": backend, "ports": [18189]}] if backend else []
     check(ports == {"hostServices": [], "networkAllow": network, "webSocketAllow": [], "directAllow": direct},
           "expected lab profile")
@@ -139,7 +146,7 @@ def exercise(args, addresses, state, root):
     check(state["directRules"] == direct and not state["hostServices"], "expected direct and host grants")
     ports = json.loads((root / "profiles/ts-poc/ports.json").read_text())
     relays = args.live_marker or args.live_backend
-    check_profile(ports, relays, args.a if args.live_backend else None)
+    check_profile(ports, relays, args.a if args.live_backend else None, args.managed_https)
     if relays:
         # Relaunching the harness consumes new input and changes the identity under test.
         rules = live_rules(relays)

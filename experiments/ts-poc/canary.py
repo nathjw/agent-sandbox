@@ -1,9 +1,11 @@
 """Disposable lab listener. Run one instance on each fixture VM."""
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import http.server
 import ipaddress
+from pathlib import Path
 import re
 import secrets
 import socket
@@ -12,6 +14,16 @@ import threading
 import time
 
 MARKER = secrets.token_hex(16).encode() + b"\n"
+
+
+def lab_login(path):
+    """Accept only a short, synthetic fixture PIN via a protected file."""
+    if not path.is_file() or path.stat().st_mode & 0o077:
+        raise ValueError("provide a private fixture PIN file")
+    pin = path.read_bytes().strip()
+    if not re.fullmatch(rb"[0-9]{8}", pin):
+        raise ValueError("expected eight test digits")
+    return b"Basic " + base64.b64encode(b"lab:" + pin)
 
 
 def record(proto, port, source):
@@ -59,11 +71,17 @@ class Backend(Handler):
         if self.path == "/marker":
             return super().do_GET()
         if self.path == "/auth":
-            # A controlled authentication failure. No client secret is provisioned.
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Bearer realm="fixture"')
-            self.end_headers()
-            return
+            expected = self.server.login
+            supplied = self.headers.get_all("Authorization", [])
+            if (not expected or len(supplied) != 1 or
+                    not secrets.compare_digest(expected, supplied[0].encode())):
+                self.send_response(401)
+                scheme = "Basic" if expected else "Bearer"
+                self.send_header("WWW-Authenticate", scheme + ' realm="fixture"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            # A successful login returns the same three-line operation as /stream.
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "http://%s:18190/marker" % self.server.server_address[0])
@@ -117,7 +135,10 @@ def main():
     parser.add_argument("ip", type=ipaddress.IPv4Address)
     parser.add_argument("--ipv6", type=ipaddress.IPv6Address)
     parser.add_argument("--backend", action="store_true", help="enable the extra Gate C fixture paths on A")
+    parser.add_argument("--auth-file", type=Path, help="enable lab login on A's /auth with a private test PIN")
     args = parser.parse_args()
+    if args.auth_file and not args.backend:
+        parser.error("only the backend can use a test PIN")
     if args.backend and args.role != "a":
         parser.error("only A can serve the backend fixture")
     for ip in (args.ip, args.ipv6):
@@ -127,6 +148,7 @@ def main():
     ports = (18189, 18190) if args.role == "a" else (18189, 443)
     servers = [TCP((str(args.ip), port), Backend if args.backend and port == 18189 else Handler)
                for port in ports]
+    servers[0].login = lab_login(args.auth_file) if args.auth_file else None
     if args.role == "a":
         servers.append(socketserver.UDPServer((str(args.ip), 18189), UDP))
     if args.ipv6:
