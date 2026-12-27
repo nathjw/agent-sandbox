@@ -1,10 +1,10 @@
 # Private access lab
 
 The default harness serves health on guest loopback. Marker mode adds an
-ephemeral TCP 8443 listener inside tsnet. Neither mode forwards requests to a
-backend. Keep the publisher in its own disposable pair. The [run record](results.md)
-covers the account-free checks, live Sydney relay trial and Android marker.
-The restricted trial also checks the separate denied device.
+ephemeral TCP 8443 listener inside tsnet. Backend mode proxies a small set of
+requests to one disposable fixture. Keep the publisher in its own pair.
+The [run record](results.md) covers the account-free checks, live Sydney
+relay, Android phone, denied device and backend containment tests.
 
 ## Build and test
 
@@ -247,6 +247,70 @@ lab relay. A reload alone can leave an existing upgraded stream connected.
 Check the socket, relay retries, remote requests and local readiness
 separately. Restore the reviewed fragment and require a fresh successful
 request with the original marker. Destroy the trial gateway at the end.
+
+## Gate C, one disposable backend
+
+First prove the restricted marker path and stop that publisher. Run
+`canary.py` on A with the extra `--backend` flag. Only A's IPv4 TCP 18189
+listener gains the extra fixture routes. Verify all seven controls again.
+In the private profile keep the four reviewed HTTPS hosts from the trial
+or their reviewed replacements. Set `directAllow` to exactly one entry
+for A's actual private IPv4 and TCP 18189. For example, the following
+fragment requires replacing the placeholder.
+
+```json
+{"directAllow": [{"ip": "FIXTURE_A_IPV4", "ports": [18189]}]}
+```
+
+In the private harness replace `--mode local` with the following arguments.
+Use a new name, a new private tmpfs directory and a fresh protected input.
+Commit the non-secret changes, run `asb config pull` and load the current
+bundle as in B. On this run the command starts with
+`exec env TS_FORCE_NOISE_443=true` to keep control on HTTPS.
+
+```text
+--mode backend --hostname NAME --key-file DIR/input.auth --address-file DIR/address --backend http://FIXTURE_A_IPV4:18189
+```
+
+The optional address file gives the operator the ephemeral node's IPv4 over
+the existing SSH channel. It must be new, beside the key and inside a
+private directory. The service removes it on normal shutdown. No endpoint
+returns machine state. An HTTPS upstream requires a trusted certificate
+valid for the configured IP. The lab fixture uses plain HTTP on the
+isolated bridge.
+
+Inspect the live and inactive VM filters and ASB state. Expect just the
+declared socket. The reverse proxy uses a fixed dial target, rebuilds
+headers and allows only bodyless GET requests. Only `/auth` passes an
+Authorization value. A compromised guest can still use arbitrary
+protocols on the permitted socket.
+
+| Path | Expected result |
+|---|---|
+| `/livez`, `/readyz` | Loopback only. Readiness includes a HEAD to the backend when the relay is ready. |
+| `/marker` | Per-process fixture marker, identical to the trusted host's control |
+| `/stream` | Three lines with the marker, a fresh request ID and `complete`. Match the ID to one entry in A's journal. |
+| `/auth` | Deliberate 401 from the synthetic backend. This tests propagation of a failure only. |
+| `/redirect` | The proxy returns 502 and sends no request to the redirect target on A's second port. |
+| `/hold` | Direct fixture heartbeat, excluded from the proxy. Use only for the revocation test. |
+
+Use the approved phone to open `http://NODE_IPV4:8443/stream` over
+mobile data. Repeat the denied-client check. Between mobile requests run
+the Gate A command with `--live-backend` and the exact reviewed relay list
+in place of `--bundle`. No other requests should be active during this
+check. For each guest user, the runner expects three connections on A's
+one permitted socket and no other events. Both markers must match the
+trusted host's digest. All fixture requests through Squid must be denied.
+Check separate host listeners and attempted peer connections as well.
+
+Stop A. Expect local liveness 200, readiness 503 and marker 502. Restart
+A and verify its new marker. For the isolated revocation test stop the
+publisher, keep the pair up and read A's `/hold` from the guest with a
+bounded timeout. Remove the grant in the private repo, restore the local
+manifest, commit and pull. Restart the harness with the **same bundle**.
+An older release can trigger the rollback guard. Confirm the stream stalls,
+new connections fail and the filters lose the grant. Repeat after a full
+host stop and cold start. For emergency cutoff always stop both VMs.
 
 ## Stop and remove
 

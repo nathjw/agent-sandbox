@@ -4,7 +4,9 @@
 
 **Gates A and B pass on KVM/libvirt.** The [restricted trial](#restricted-access-trial)
 confirms relay transport to the phone and a separate denied client.
-Gates C and D remain open. Keep real services disconnected.
+The [single-backend trial](#single-backend-trial) passes the tested LAN
+containment checks with qualifications on browser and failure evidence.
+Gate D remains open. Keep real services disconnected.
 
 ## Initial account-free trial
 
@@ -171,6 +173,68 @@ Both gateways show a control and relay 101 in the completed logs. The
 publisher service stops at 21:19:54. Its listener closes before any LAN
 grant is added. The two lab pairs and canaries are retained for the
 one-backend trial. **Gate B passes for this lab configuration.**
+
+## Single-backend trial
+
+**The tested LAN boundary holds on KVM/libvirt.** A compromised guest
+can reach one approved socket independently of the reverse proxy. The
+fixture sees the ASB host's isolated bridge address after NAT. This
+address cannot authenticate a phone or application user. The relay
+remains an encrypted data path for any identity the guest can use.
+
+Ubuntu 24.04 amd64 guests, ASB source `4812ccda36c7`, helper
+`07e6b82e632b`, same verified module and release flags as the restricted
+trial. Bundle SHA-256
+`9da282f8710a26489441878f497dc73f517a96ab2047bc0f989dc4abc2fcd2a1`.
+Disposable configuration revisions are `3e50181b3deb` (A on TCP 18189),
+`5612cf95aea9` (withdraw), `03c55b719855` (controlled replay with no
+publication), `b924102a325c` (withdraw again) and `845ffefb11a1`
+(stale manifest without a key). The host and fixtures use separate
+clocks. Times below are Brisbane times on 27 December 2026. Durations
+use the observing process's clock.
+
+| Test and time | Expected | Observed | Independent evidence |
+|---|---|---|---|
+| C-controls 21:23:38 | A responds on the nominated socket | Readiness 204, auth challenge 401, redirect 302, stream 200. Seven original controls work | Trusted host and two fixture VMs |
+| C-grant 21:24:49 | Exactly one backend | Local marker matches A. Both filter variants contain only A and TCP 18189 | Stored ASB rules and active and inactive private NIC XML |
+| C-denied 21:25:02–30 | No access for another tagged source | Three seven-second TCP 8443 attempts time out with relay active. No backend traffic | Client peer map, two 101 upgrades on its gateway and counts 34/20 |
+| C-mobile 21:26:23 | Approved Android device completes a single stream | Per-run marker and request ID match independently. Third line confirms completion over DERP. One more A connection, counts 35/20 | Operator response, fixture ID digest prefix `76649e6cf0b59f7e`, redacted publisher status and both journals |
+| C-host 21:26:36–53 | Guest user and root denied on host listeners | Direct connections to isolated, management and egress bridge listeners time out. Six proxy denials per user, no guest accept | Three temporary host listeners with trusted positives before and after, Squid logs |
+| C-guest 21:27:12–36 | Agent and root can use only A TCP 18189 directly | Both receive matching direct and proxied application markers. All 13 Squid requests per user denied. A second port, B, IPv6, UDP and unapproved DNS blocked | Counts 39/23 to 42/23 to 45/23. All six new events are A TCP 18189. Trusted controls reach 49/26 |
+| C-request 21:27:45–57 | No client-selected destination, redirect follow or injected identity | Host and spoofed headers replaced, marker 200. Auth 401, redirect 502, payload, upgrade and absolute targets 400. Raw CONNECT 404. First and last stream lines at 1 and 1,003 ms | Fixture checks authority and received headers. Four accepted requests and exactly four A contacts on the complete pass |
+| C-outage 21:28:12–15 | Service fails closed | A stopped, liveness 200, readiness 503 and marker 502. All return 200 after restart. New marker matches | Fixture systemd status, trusted host and guest |
+| C-first withdrawal 21:29–21:30 | Stop on refresh failure | Selecting the previous bundle triggers the storage rollback guard. Pair stopped. No saved grant. Cold restart with current bundle denies both users | Host VM state, config, inactive filter and direct checks. Stream cutoff on this run is inconclusive |
+| C-warm 21:31:09–34 | Active and new connections lose access | With the same bundle the stream delivers 11 ticks, then stalls and the reader times out after seven seconds. Fresh TCP connection fails. Trusted control still works | Guest reader, both filter variants, empty ASB grant list and host control |
+| C-cold 21:32:02–36 | Revoked permission stays absent | Both VMs verified off before boot. Both guest users time out while A responds to the host | Persistent filter before startup, live filter and HTTP controls |
+| C-outbound 21:33:53–21:34:21 | Publisher cannot initiate a peer connection | A fresh identity with the publisher tag inside its VM times out three times on the other controlled device's TCP 8443 | Recent DERP frames and absent peer route, separate listener accepts the approved phone |
+| C-ports 21:33–21:36 | Phone reaches only TCP 8443 | One allowed page visit. Browser reports early failures on 443 and 13881. The two listeners accept zero connections | Controlled test listeners on a separate tagged identity, operator result and saved policy tests. Browser errors alone cannot locate the blocking layer |
+| C-stale 21:34:51 | No identity reuse without new input | Previous manifest with no key returns 200 live, 503 ready and 503 marker. Only the loopback listener remains | Publisher journal and sockets |
+| C-failure 21:35:09–27 | Reject invalid configuration and keep offline | Invalid Squid candidate rejected before installation. Active file unchanged. Both VMs stopped and still off after launch with missing profile | Squid parser, host power checks and launch error. Provider apply failure covered by injected unit test |
+| Cleanup 21:36–21:38 | No disposable resources on host | Both pairs, workspaces, temporary test identities' local state, host listeners, canaries, templates, networks, temporary storage and keys removed. Host auth file remains mode 0600 | Domain names and network states match the starting inventory, all ten pre-existing domains off, six original networks. No retained disk references |
+
+The raw CONNECT probe initially expects 400. The live Go server rejects
+the authority-form request with 404 before the proxy. Both runs show no
+extra backend connection. The successful stream timing is a fixture
+observation on guest loopback. No mobile performance estimate follows.
+
+**Decision.** The single-backend checks support continued lab testing.
+The phone's alternate-port failures have no application delivery, with
+no packet-level attribution of the early browser error. The outbound
+probe uses the same tag and VM with a new ephemeral identity. The
+failure exercise uses a real rejected Squid candidate and a simulated
+provider error. The lab key cannot verify the admin-side inventory or
+delete machines. Check [Machines](https://console.tailscale.com/admin/machines)
+for any remaining test identities.
+
+The host build, Linux and Windows builds, vet, root unit tests, seven
+Python tests, module verification, helper tests, tagged integration and
+race checks pass. The libvirt contract and relevant ASB end-to-end suites
+run in the initial account-free trial. There is no Hyper-V runtime trial.
+
+Gate D remains open. Application HTTPS, real authentication, retained
+identity, renewal, longer lifecycle and performance checks still need a
+separate run. The trial gateway fragment remains experimental. No real
+service, production gateway policy or router setting changes.
 
 ## Copy for a new run
 
