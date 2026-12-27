@@ -1,13 +1,15 @@
 """Verify the disposable login fixture without a VM or an external client."""
 
+import hashlib
 import http.client
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
-from canary import Backend, MARKER, lab_login
+from canary import Backend, MARKER, TRANSFERS, lab_login
 
 
 class LabLogin(unittest.TestCase):
@@ -51,3 +53,32 @@ class LabLogin(unittest.TestCase):
                 self.assertEqual(response.read(), b"")
             else:
                 self.assertEqual(response.read(), MARKER + b"\ncomplete\n")
+
+    def test_transfers(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Backend)
+        server.login = b"Basic fixture"
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+        def fetch(path, headers, status):
+            client = http.client.HTTPConnection(*server.server_address, timeout=4)
+            self.addCleanup(client.close)
+            client.request("GET", path, headers=headers)
+            response = client.getresponse()
+            self.assertEqual(response.status, status)
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            return response.read()
+
+        for path in TRANSFERS:
+            self.assertEqual(fetch(path, {}, 401), b"")
+        headers = {"Authorization": server.login}
+        page = fetch("/auth/check", headers, 200)
+        body = fetch("/auth/download", headers, 200)
+        self.assertEqual(len(body), 10 * 1024 * 1024)
+        self.assertIn(hashlib.sha256(body).hexdigest().encode(), page)
+        with patch("canary.time.sleep"):
+            ticks = fetch("/auth/ticks", headers, 200)
+        self.assertEqual(ticks, b"".join(f"{n}\n".encode() for n in range(121)))

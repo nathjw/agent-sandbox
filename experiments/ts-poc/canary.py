@@ -14,6 +14,8 @@ import threading
 import time
 
 MARKER = secrets.token_hex(16).encode() + b"\n"
+TRANSFERS = ("/auth/check", "/auth/download", "/auth/ticks")
+BLOCK = bytes(range(256)) * 256
 
 
 def lab_login(path):
@@ -55,7 +57,7 @@ class Backend(Handler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path not in ("/marker", "/auth", "/redirect", "/stream", "/hold"):
+        if self.path not in ("/marker", "/auth", "/redirect", "/stream", "/hold", *TRANSFERS):
             self.send_error(404)
             return
         request_id = self.headers.get("X-ASB-Request-ID", "")
@@ -70,7 +72,7 @@ class Backend(Handler):
             print(datetime.now(timezone.utc).isoformat(), "fixture", self.path, request_id, flush=True)
         if self.path == "/marker":
             return super().do_GET()
-        if self.path == "/auth":
+        if self.path == "/auth" or self.path in TRANSFERS:
             expected = self.server.login
             supplied = self.headers.get_all("Authorization", [])
             if (not expected or len(supplied) != 1 or
@@ -81,7 +83,9 @@ class Backend(Handler):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return
-            # A successful login returns the same three-line operation as /stream.
+            if self.path in TRANSFERS:
+                self.transfer(request_id)
+                return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "http://%s:18190/marker" % self.server.server_address[0])
@@ -105,6 +109,43 @@ class Backend(Handler):
             self.wfile.flush()
             time.sleep(0.5)
             self.wfile.write(b"complete\n")
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+
+    def transfer(self, request_id):
+        page = self.path == "/auth/check"
+        download = self.path == "/auth/download"
+        if page:
+            body = Path(__file__).with_name("check.html").read_bytes()
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-ASB-Request-ID", request_id)
+        if page:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
+                             "style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+        elif download:
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(160 * len(BLOCK)))
+        else:
+            self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        try:
+            if page:
+                self.wfile.write(body)
+            elif download:
+                for _ in range(160):
+                    self.wfile.write(BLOCK)
+            else:
+                start = time.monotonic()
+                for tick in range(121):
+                    time.sleep(max(0, start + tick - time.monotonic()))
+                    self.wfile.write(f"{tick}\n".encode())
+                    self.wfile.flush()
+            if request_id:
+                print(datetime.now(timezone.utc).isoformat(), "sent", self.path, request_id, flush=True)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return
 

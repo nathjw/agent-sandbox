@@ -110,6 +110,7 @@ func TestFixedBackend(t *testing.T) {
 		{"CONNECT", "other.invalid:443"}, {"POST", "/marker"}, {"GET", "http://other.invalid/marker"},
 		{"GET", "/marker?url=http://other.invalid"}, {"GET", "/%6darker"}, {"GET", "/readyz"},
 		{"GET", "/livez"}, {"GET", "/debug/pprof"},
+		{"GET", "/auth/check"}, {"GET", "/auth/download"}, {"GET", "/auth/ticks"},
 	} {
 		if code := fixtureRequest(remote, tc[0], tc[1]).Code; code < 400 || calls.Load() != 0 {
 			t.Fatalf("unexpected path or method passed through %v", tc)
@@ -149,6 +150,45 @@ func TestFixedBackend(t *testing.T) {
 	up.Close()
 	if fixtureRequest(local, "GET", "/readyz").Code != 503 || fixtureRequest(remote, "GET", "/marker").Code != 502 {
 		t.Fatal("unexpected result with upstream offline")
+	}
+}
+
+func TestTransferRoutesRequireTLS(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Basic fixture" || len(r.Header.Get("X-ASB-Request-ID")) != 26 {
+			t.Error("expected fixture login and fresh request ID")
+		}
+		io.WriteString(w, r.URL.Path)
+	}))
+	defer up.Close()
+	target, _ := url.Parse(up.URL)
+	b := newBackend(*target)
+	pub := httptest.NewTLSServer(b)
+	defer pub.Close()
+	for _, path := range []string{"/auth/check", "/auth/download", "/auth/ticks", "/auth/other"} {
+		req, err := http.NewRequest("GET", pub.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Basic fixture")
+		res, err := pub.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if path == "/auth/other" {
+			if res.StatusCode != 404 {
+				t.Fatal("unexpected fixture route")
+			}
+		} else if err != nil || res.StatusCode != 200 || string(body) != path {
+			t.Fatalf("%s returned %d", path, res.StatusCode)
+		}
+	}
+	if calls.Load() != 3 {
+		t.Fatal("unexpected transfer count")
 	}
 }
 

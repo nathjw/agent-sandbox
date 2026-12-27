@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -63,7 +64,7 @@ func newBackend(target url.URL) *backend {
 			r.Out.Trailer = nil
 			r.Out.Header = make(http.Header)
 			r.Out.Header.Set("X-ASB-Request-ID", rand.Text())
-			if out.Path == "/auth" {
+			if out.Path == "/auth" || strings.HasPrefix(out.Path, "/auth/") {
 				r.Out.Header.Set("Authorization", r.In.Header.Get("Authorization"))
 			}
 		},
@@ -104,8 +105,19 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid fixture request", http.StatusBadRequest)
 		return
 	}
+	limit := 12 * time.Second
 	switch r.URL.Path {
 	case "/marker", "/auth", "/redirect", "/stream":
+	case "/auth/check", "/auth/download", "/auth/ticks":
+		if r.TLS == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/auth/download" {
+			limit = 90 * time.Second
+		} else if r.URL.Path == "/auth/ticks" {
+			limit = 135 * time.Second
+		}
 	default:
 		http.NotFound(w, r)
 		return
@@ -117,7 +129,14 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	// Extend the write deadline only for the two fixed transfer fixtures.
+	if limit > 12*time.Second {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(limit + 3*time.Second)); err != nil {
+			http.Error(w, "transfer deadline unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	b.proxy.ServeHTTP(w, r.WithContext(ctx))
 }

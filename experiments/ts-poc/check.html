@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASB private connection check</title>
+<style>
+  :root { font: 17px/1.5 system-ui, sans-serif; color: #173e40; background: #eff5f4 }
+  main { margin: 8vh auto; max-width: 26rem; padding: 1rem }
+  small { font-weight: 700; letter-spacing: .14em; color: #136f62 }
+  h1 { margin: .3rem 0; font-size: 1.9rem; line-height: 1.2 }
+  button { width: 100%; padding: .8rem; background: #08594e; color: white; font: inherit; font-weight: 650; border: 0; border-radius: .6rem }
+  button:disabled { background: #486964 }
+  progress { display: block; margin: .25rem 0 1rem; width: 100%; accent-color: #147062 }
+  output { display: block; margin: 1rem 0; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+  output:empty { display: none }
+</style>
+<main>
+  <small>ASB LAB</small>
+  <h1>Private connection check</h1>
+  <p>Keep this tab open. The check verifies 10 MiB of test data in memory and listens for a message every second for two minutes.</p>
+  <label for="bytes">Download</label>
+  <progress id="bytes" value="0" max="10485760"></progress>
+  <label for="ticks">Stream</label>
+  <progress id="ticks" value="0" max="120"></progress>
+  <button id="run">Start check</button>
+  <output id="result" aria-live="polite"></output>
+  <button id="copy" hidden>Copy results</button>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const run = get('run'), copy = get('copy'), result = get('result');
+const seconds = ms => (ms / 1000).toFixed(2) + ' s';
+const expected = 'aecf3c2ab8aca74852bca07b54136cecb3fdafdc35540068ed952c0b89538e0d';
+
+async function read(path, receive) {
+  const start = performance.now();
+  const response = await fetch(path, {cache: 'no-store', credentials: 'same-origin'});
+  if (!response.ok) throw new Error(path + ' returned HTTP ' + response.status);
+  const id = response.headers.get('X-ASB-Request-ID');
+  if (!/^[A-Z2-7]{26}$/.test(id || '')) throw new Error('Missing request ID');
+  const reader = response.body.getReader();
+  let first, previous, gap = 0, chunks = 0;
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    const now = performance.now();
+    if (!chunks) first = now;
+    else gap = Math.max(gap, now - previous);
+    previous = now;
+    chunks++;
+    receive(value);
+  }
+  return {id, chunks, gap, first: first - start, span: previous - first, total: performance.now() - start};
+}
+
+run.onclick = async () => {
+  run.disabled = true;
+  copy.hidden = true;
+  get('bytes').value = get('ticks').value = 0;
+  let summary = '';
+  try {
+    run.textContent = 'Downloading…';
+    result.textContent = '';
+    const data = new Uint8Array(10485760);
+    let size = 0;
+    const file = await read('download', chunk => {
+      data.set(chunk, size);
+      size += chunk.length;
+      get('bytes').value = size;
+    });
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    const hex = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    if (size !== data.length || hex !== expected) throw new Error('Download integrity check failed');
+    summary = '10 MiB verified in ' + seconds(file.total) + ', first byte ' + seconds(file.first) + '\n' + file.id + '\n';
+    result.textContent = summary;
+    let pending = '', count = 0;
+    const decoder = new TextDecoder();
+    const stream = await read('ticks', chunk => {
+      const lines = (pending + decoder.decode(chunk, {stream:true})).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        if (line !== String(count) || count > 120) throw new Error('Unexpected stream sequence');
+        get('ticks').value = count;
+        run.textContent = 'Streaming · ' + count + ' / 120 s';
+        count++;
+      }
+    });
+    if (pending || decoder.decode() || count !== 121) throw new Error('Incomplete stream');
+    summary += '121 messages in ' + seconds(stream.total) + ', largest gap ' + seconds(stream.gap) + '\n' + stream.id;
+    if (stream.span < 110000 || stream.chunks < 2) throw new Error('Stream arrived buffered');
+    result.textContent = summary + '\nComplete';
+  } catch (err) {
+    result.textContent = summary + '\nCheck stopped. ' + err.message;
+  } finally {
+    run.disabled = false;
+    run.textContent = 'Run again';
+    copy.hidden = false;
+  }
+};
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(result.textContent);
+    copy.textContent = 'Copied';
+  } catch {
+    copy.textContent = 'Select the results above to copy';
+  }
+};
+</script>
+</html>
