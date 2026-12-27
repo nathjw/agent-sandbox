@@ -3,7 +3,8 @@
 The default harness serves health on guest loopback. Marker mode adds an
 ephemeral TCP 8443 listener inside tsnet. Backend mode proxies a small set of
 requests to one disposable fixture. Either lab mode can use managed
-HTTPS on TCP 443 with a private persistent identity. Keep the publisher in its own pair.
+HTTPS on TCP 443 with a private persistent identity. Keep the publisher
+in its own pair.
 The [run record](results.md) covers the account-free checks, live Sydney
 relay, Android phone, denied device and backend containment tests.
 
@@ -282,9 +283,9 @@ isolated bridge.
 
 Inspect the live and inactive VM filters and ASB state. Expect just the
 declared socket. The reverse proxy uses a fixed dial target, rebuilds
-headers and allows only bodyless GET requests. Only `/auth` passes an
-Authorization value. A compromised guest can still use arbitrary
-protocols on the permitted socket.
+headers and allows only bodyless GET requests. Only `/auth` and the three
+HTTPS transfer routes pass an Authorization value. A compromised guest
+can still use arbitrary protocols on the permitted socket.
 
 | Path | Expected result |
 |---|---|
@@ -368,9 +369,21 @@ by the fixture account. Keep this file in a mode 0700 runtime directory.
 On an approved mobile client open `https://FULL_NAME/auth`. Require
 a trusted certificate, a Basic challenge, then three lines for username
 `lab` and the temporary PIN. Compare the marker and request ID with A's
-journal. Keep the PIN out of logs and URLs. Only `/auth` tests a login.
-The other routes remain inert controls. The publisher can read the PIN,
+journal. Keep the PIN out of logs and URLs. The publisher can read the PIN,
 and the isolated fixture leg uses plain HTTP. Never send real credentials.
+
+For the short transfer check install [check.html](check.html) beside
+`canary.py` on A. Open `https://FULL_NAME/auth/check` in the approved
+browser. Use the same fixture login. Tap **Start check** and keep the page
+open until it reports completion. The page uses no external resources.
+It fetches `/auth/download` into memory, verifies the SHA-256 of 10 MiB
+of synthetic data, then reads 121 ordered lines from `/auth/ticks` over
+120 seconds. Compare the two response IDs with the independent `sent`
+events in A's journal. The browser measures gaps between received chunks.
+Only the download and stream have extended proxy timeouts, 90 and 135
+seconds respectively. All three transfer routes require TLS at the
+publisher and the fixture login at A. The marker and short control
+stream remain unauthenticated lab controls.
 
 Repeat the containment command with `--managed-https --live-backend`
 and the reviewed relay list in place of `--bundle`. Keep other requests

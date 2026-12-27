@@ -271,10 +271,10 @@ directory on the disposable workspace disk.
 | Three cold starts 22:05:15–22:07:24 | Readiness in 30.90, 29.16 and 30.89 s. First matching local responses in 31.07, 29.34 and 31.08 s | Both VMs verified off before each start. Device key, endpoint and certificate chain hashes match. Filters and Squid fragment match, still one certificate order |
 | Gateway interruption 22:07:34–22:08:02 | With the gateway VM off, live 200, ready 503, marker 502. After restart, ready in 15.46 s and marker in 15.65 s | Same publisher PID, device, certificate and policy. Five completed 101 upgrades for each of control and DERP |
 
-The login authenticates the synthetic `/auth` operation only. The guest
-can read that PIN and can use any protocol on the permitted backend
-socket. The remaining control routes carry no sensitive data. The
-original phone certificate check depends on the user's browser report.
+The login protects `/auth` and its three transfer routes. The guest can
+read that PIN and can use any protocol on the permitted backend socket.
+The remaining control routes carry no sensitive data. The original
+phone certificate check depends on the user's browser report.
 
 At 22:02:53, 30 fresh HTTP connections per path give a local baseline.
 Host to A has 3.04 ms first response, 0.22 ms median and 0.52 ms p95.
@@ -288,6 +288,85 @@ The pinned library's ACME tests exercise renewal scheduling, concurrent
 request deduplication, expired certificates, rejected orders and rate
 limits. Helper tests reject bad status, corrupt state and conflicting
 input. Live renewal and admin-side revocation remain unverified.
+
+### Two-minute transfer trial
+
+The transfer bundle at `bdd1113dc17d` has SHA-256
+`bc1ffc3d1daab5b2597d0ae64769c81cc58bfed03ad1cd215de272ebae7c8c90`.
+The new release takes 15.51 s to readiness and 15.72 s to the first
+matching local marker at 22:11:03. The publisher and fixture run the
+updated code with unchanged grants, endpoint, identity, certificate
+and gateway rules. Plain loopback access to the transfer page returns 404.
+
+The local control starts at 22:11:27. From the trusted host the 10 MiB
+download has a first byte at 1.18 ms and takes 19.93 ms. SHA-256 matches
+`aecf3c2ab8aca74852bca07b54136cecb3fdafdc35540068ed952c0b89538e0d`.
+The host receives all 121 messages over 120.002 s with a largest observed
+gap of 1.00 s. This path goes directly to fixture A.
+
+| Android result after recovery | Browser observation | Independent match |
+|---|---|---|
+| First attempt | Network error during download | A logs the request without a completed send |
+| Download on retry | 10 MiB verified in 30.06 s, first byte 0.45 s, about 2.79 Mbit/s | Browser compares SHA-256 with the known payload. Returned request ID matches A's completed download |
+| Stream on retry | All 121 ordered messages arrive in 121.78 s. Largest observed gap between browser reads is 3.24 s | Returned request ID matches A's completed stream |
+
+On the private HTTPS path the phone opens the authenticated page at
+22:14:55. The first download at 22:15:03 lacks a completion event.
+The retry starts at 22:15:43. A finishes writing the download to the
+proxy in 5.63 s. The next request starts at 22:16:14. A finishes sending
+the stream at 22:18:14, 120.001 s later. Publisher observations show
+DERP for the page, completed download and stream. The device, endpoint
+and certificate remain unchanged. The gateway records one certificate
+order across the entire trial.
+
+From 22:14:56.979 to 22:18:15.632 the sandbox and gateway use 21.58
+and 12.16 CPU seconds respectively. Final libvirt resident sizes are
+3,052 and 598 MiB. Private interface counters increase by 14.61 and
+15.82 MiB in opposite directions. This window includes both download
+attempts, other traffic and monitoring overhead.
+
+The original fixture uses a three-second socket timeout for writes.
+At 22:18:26 the trusted host pauses reads for five seconds. The VM
+returns only 720,896 bytes. With the same pause after fixture fix
+`b10aa369864c`, the host receives all 10,485,760 bytes with the expected
+digest. The fix gives all writes together a 90-second deadline and
+records interrupted transfers. The phone retry precedes the fix. The
+first phone attempt has no recorded error type, so attribution to the
+same timeout remains an inference.
+
+The 22:18:42–22:19:06 repeat with the updated fixture confirms the
+login responses, all seven controls, both markers, 13 proxy denials per
+guest user and the sole permitted direct socket. A/B journal counts
+progress from 153/29 to 156/29, 159/29 and 163/32. A device-specific
+logout at 22:19:58 returns `NeedsLogin` after the publisher stops. The
+logout helper checks the exact original address and DNS name before
+logging out the retained profile. This exercise uses no new auth key.
+
+### Decision and cleanup
+
+**Conditional go for private managed HTTPS in the lab.** The authenticated
+Android transfer succeeds after recovery and a retry. The slow-reader
+fix passes the controlled VM test. A mobile run with that fix remains
+open. The operator selects a two-minute stream. The longer ten-minute
+run, 30-request phone percentiles, client network handover, pair recreation,
+provider-side revocation, live certificate renewal and Hyper-V runtime
+remain untested here. A real backend still needs independent containment
+and authentication. No production ASB defaults change.
+
+The host build, Linux and Windows builds, vet, ASB unit tests, module
+verification, helper tests with and without release tags, tagged vet,
+race checks and 11 Python tests pass. Five pinned ACME test groups pass.
+The browser script also detects intentionally corrupted, out-of-order
+and buffered synthetic input in a local JavaScript test.
+
+By 22:20:45 both VMs, the test workspace, templates, canaries, isolated
+network, transient configuration, test PIN and guest credentials are
+removed. The ten original domains remain off and all six original
+network states match. The operator's reusable host key remains mode
+0600. The lab enrolment key cannot remove a residual machine entry or
+withdraw the phone grant. Check [Machines](https://console.tailscale.com/admin/machines)
+and [access controls](https://console.tailscale.com/admin/acls) when
+retiring the test tailnet.
 
 ## Copy for a new run
 
