@@ -449,9 +449,14 @@ func stepSandboxConfig(ctx context.Context, c *Context) error {
 	return nil
 }
 
-// stepBootstrap: git identity apply (as agent; POSIX single-quoted);
-// stamp refresh.gitIdentityHash (the wiring converts the record).
+// stepBootstrap sets the publisher host key and optional git identity.
+// The wiring records the Git identity hash.
 func stepBootstrap(ctx context.Context, c *Context) error {
+	if len(c.TailscaleRelays) > 0 {
+		if err := provisionPublisherKey(ctx, c); err != nil {
+			return err
+		}
+	}
 	if c.Input.Profile.InjectGitCredentials {
 		if err := c.Sandbox.ApplyGitIdentity(ctx, c.GitIdentity.Name, c.GitIdentity.Email); err != nil {
 			return fmt.Errorf("git identity: %w", err)

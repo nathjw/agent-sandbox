@@ -161,18 +161,23 @@ git -C "$OUT/$ID" commit --allow-empty -m 'Empty publisher workspace'
 
 ## 4. Pin SSH and start the publisher
 
-Use the numeric sandbox management address and ASB identity file printed
-by `asb ssh` above. Check the VM and its Ed25519 fingerprint through a
-trusted console before accepting the pin. ASB's initial management SSH
-connection alone cannot authenticate that first fingerprint. Recheck on
-recreation. Never accept a changed host key automatically.
+Each new publisher clone generates and activates a fresh Ed25519 host key
+during ASB bootstrap. The template's shared host key cannot identify a
+particular clone. Recreate older pairs before pinning. Use the numeric
+management address and ASB identity file printed by `asb ssh` above.
+
+Check the VM and run `ssh-keygen -lf /etc/ssh/asb_publisher_ed25519_key.pub`
+on its trusted console. Compare that fingerprint with the candidate below.
+ASB's initial management SSH connection alone cannot authenticate this
+first fingerprint. Repeat on every recreation, even with retained node
+state. Never replace a pin automatically on an address or key change.
 
 ```bash
 GUEST=MANAGEMENT_IP:22
 ASB_KEY="${ASB_STATE_ROOT:-$HOME/.asb}/ssh/id_ed25519"
-"$ASB" exec "$ID" -- cat /etc/ssh/ssh_host_ed25519_key.pub \
-  | grep '^ssh-ed25519 ' > "$CONF/$ID.pub"
-ssh-keygen -lf "$CONF/$ID.pub"
+"$ASB" exec "$ID" -- cat /etc/ssh/asb_publisher_ed25519_key.pub \
+  | grep '^ssh-ed25519 ' > "$CONF/$ID.candidate"
+ssh-keygen -lf "$CONF/$ID.candidate"
 ```
 
 After verification, stage the key once and install the guest bundle.
@@ -182,6 +187,7 @@ control. Retained identity and certificates live in `/data/.asb-ao/node`
 on the persistent disk. Exclude them from sync, backups and clones.
 
 ```bash
+mv "$CONF/$ID.candidate" "$CONF/$ID.pub"
 SSH_FLAGS=(--guest "$GUEST" --key "$ASB_KEY" --host-key "$CONF/$ID.pub")
 "$BRIDGE" "${SSH_FLAGS[@]}" --enrol-file "$AUTH_FILE"
 "$ASB" harness "$ID" "$ID" --bundle "$OUT/publisher.tar.gz" --no-tunnel
