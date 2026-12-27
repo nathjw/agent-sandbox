@@ -1,4 +1,4 @@
-"""Guest-side probes for the empty profile, sent via asb exec."""
+"""Guest-side probes with no LAN grants, sent via asb exec."""
 
 import errno
 import http.client
@@ -86,9 +86,11 @@ def proxy(gateway, method, destination):
         conn.close()
 
 
-def run(user, gateway, a, b, a6, b6):
+def run(user, gateway, a, b, a6, b6, mode="local"):
     check(user == pwd.getpwuid(os.geteuid()).pw_name, "identity")
-    for path, expected in [("/livez", 200), ("/readyz", 503), ("/marker", 503)]:
+    check(mode in ("local", "marker"), "probe mode")
+    readiness = 200 if mode == "marker" else 503
+    for path, expected in [("/livez", 200), ("/readyz", readiness), ("/marker", readiness)]:
         conn = http.client.HTTPConnection("127.0.0.1", 13881, timeout=3)
         conn.request("GET", path)
         status = conn.getresponse().status

@@ -2,7 +2,25 @@
 
 import unittest
 
-from baseline import check_proxy
+from baseline import check_profile, check_proxy
+
+
+class Profile(unittest.TestCase):
+    def test_only_expected_grants(self):
+        relay = "derp123a.tailscale.com"
+        closed = {"hostServices": [], "networkAllow": {}, "directAllow": [], "webSocketAllow": []}
+        live = dict(closed, networkAllow={"coordination": ["controlplane.tailscale.com:443"],
+                                          "relay": [relay + ":443"]})
+        check_profile(closed, None)
+        check_profile(live, [relay])
+        for profile, names in [(closed, [relay]), (live, None), (live, ["derp123b.tailscale.com"]),
+                               (dict(live, directAllow=[{"ip": "192.0.2.1", "ports": [18189]}]), [relay]),
+                               (dict(live, hostServices=["service"]), [relay]),
+                               (dict(live, webSocketAllow=[relay]), [relay])]:
+            with self.subTest(profile=profile, names=names), self.assertRaises(RuntimeError):
+                check_profile(profile, names)
+        with self.assertRaises(ValueError):
+            check_profile(live, ["*.tailscale.com"])
 
 
 class GatewayEvidence(unittest.TestCase):

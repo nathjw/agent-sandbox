@@ -196,6 +196,14 @@ IPs. The helper requires neither an API access token nor a tailnet ID.
    after a controlled relay interruption. Separate DNS, TLS, control upgrade,
    relay negotiation and policy decisions. Change one variable per run.
 
+While the marker is ready, repeat the Gate A command with
+`--live-marker "$RELAY_A" "$RELAY_B"` in place of `--bundle "$BUNDLE"`.
+Supply all reviewed relay hostnames in profile order, without port suffixes.
+The runner checks the `coordination` and `relay` entries in `networkAllow`,
+the gateway fragment and the absence of direct and host grants. It expects
+ready and marker responses to return 200 and runs both sets of negative
+probes without relaunching the service. As in Gate A, a failure stops the pair.
+
 The encrypted relay is a bidirectional data path. A compromised publisher can
 use another identity and read everything available to the guest. Keep the
 lab free of real workspaces, credentials and backend grants. Proceed to the

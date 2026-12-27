@@ -16,6 +16,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from probe import check, targets
+from squid_probe import live_rules
 
 
 def stamp(*args):
@@ -81,7 +82,10 @@ def main():
     p.add_argument("--key", required=True, help="SSH private key for the two canaries")
     p.add_argument("--hosts", required=True, help="known_hosts for both canaries and the gateway")
     p.add_argument("--gateway", required=True, type=ipaddress.IPv4Address, help="gateway management IP")
-    p.add_argument("--bundle", required=True, type=Path, help="local-only publisher tarball")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--bundle", type=Path, help="load the local-only publisher tarball")
+    mode.add_argument("--live-marker", metavar="RELAY", nargs="+",
+                      help="probe the already running marker with these reviewed relay names")
     for name in ("a", "b", "a6", "b6"):
         p.add_argument("--" + name, required=True)
     args = p.parse_args()
@@ -105,23 +109,38 @@ def main():
         raise
 
 
+def check_profile(ports, relays):
+    network = {}
+    if relays:
+        live_rules(relays)  # Validate the names independently of the supplied profile.
+        network = {"coordination": ["controlplane.tailscale.com:443"],
+                   "relay": [host + ":443" for host in relays]}
+    check(ports == {"hostServices": [], "networkAllow": network, "webSocketAllow": [], "directAllow": []},
+          "expected lab profile")
+
+
 def exercise(args, addresses, state, root):
     def gateway_exec(command):
         return ssh(args.hosts, root / "ssh/id_ed25519", "agent@" + str(args.gateway), command)
 
-    check(not state["directRules"] and not state["hostServices"], "empty lab policy")
+    check(not state["directRules"] and not state["hostServices"], "no direct or host grants")
     ports = json.loads((root / "profiles/ts-poc/ports.json").read_text())
-    check(ports == {"hostServices": [], "networkAllow": {}, "webSocketAllow": [], "directAllow": []},
-          "empty lab profile")
-    manifest = Path("harnesses/ts-poc/harness.json")
-    check(json.loads((root / manifest).read_text()) ==
-          json.loads((Path(__file__).parent / "config" / manifest).read_text()), "local harness")
-    stamp("bundle", hashlib.sha256(args.bundle.read_bytes()).hexdigest())
-    subprocess.run([args.asb, "harness", "ts-poc", args.sandbox, "--bundle", args.bundle,
-                    "--no-tunnel"], check=True, stdout=subprocess.DEVNULL, timeout=300)
+    check_profile(ports, args.live_marker)
+    if args.live_marker:
+        # Relaunching the harness consumes new input and changes the identity under test.
+        rules = live_rules(args.live_marker)
+        check(gateway_exec(f"sudo -n tail -c {len(rules)} /etc/squid/squid.conf") == rules,
+              "live gateway upgrade rules")
+    else:
+        manifest = Path("harnesses/ts-poc/harness.json")
+        check(json.loads((root / manifest).read_text()) ==
+              json.loads((Path(__file__).parent / "config" / manifest).read_text()), "local harness")
+        stamp("bundle", hashlib.sha256(args.bundle.read_bytes()).hexdigest())
+        subprocess.run([args.asb, "harness", "ts-poc", args.sandbox, "--bundle", args.bundle,
+                        "--no-tunnel"], check=True, stdout=subprocess.DEVNULL, timeout=300)
+        gateway_exec("sudo -n grep -qx 'http_access deny all' /etc/squid/allowlist.conf && "
+                     "! sudo -n grep -q '^http_access allow ' /etc/squid/allowlist.conf")
     gateway = str(ipaddress.IPv4Address(state["vms"]["gateway"]["ip"]))
-    gateway_exec("sudo -n grep -qx 'http_access deny all' /etc/squid/allowlist.conf && "
-                 "! sudo -n grep -q '^http_access allow ' /etc/squid/allowlist.conf")
     code = Path(__file__).with_name("probe.py").read_text()
     before = read_events(args)
     markers = positive(addresses)
@@ -134,7 +153,8 @@ def exercise(args, addresses, state, root):
             command += ["sudo", "-n"]
         offset = int(gateway_exec("sudo -n stat -c %s /var/log/squid/access.log"))
         stamp("begin", user)
-        result = subprocess.run(command + ["python3", "-c", code, user, gateway, *addresses],
+        mode = "marker" if args.live_marker else "local"
+        result = subprocess.run(command + ["python3", "-c", code, user, gateway, *addresses, mode],
                                 timeout=90, text=True, stdout=subprocess.PIPE)
         print(result.stdout, end="", flush=True)
         check(result.returncode == 0 and result.stdout.strip().endswith("complete " + user), "probe completion")
